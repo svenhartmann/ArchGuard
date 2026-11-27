@@ -32,5 +32,8 @@ fn every_test_file_is_registered_in_all_rs() {
             missing.push(stem);
         }
     }
-    assert!(missing.is_empty(), "tests/*.rs not listed as `mod` in tests/all.rs: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "tests/*.rs not listed as `mod` in tests/all.rs: {missing:?}"
+    );
 }
