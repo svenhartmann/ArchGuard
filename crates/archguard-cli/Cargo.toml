@@ -4,6 +4,7 @@ description = "L3: the `archguard` command-line interface."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [[bin]]
 name = "archguard"
