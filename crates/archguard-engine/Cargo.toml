@@ -4,6 +4,8 @@ description = "L2: config loading, pipeline orchestration, graph cache."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# One test binary `all` (tests/all.rs) instead of one per file; see [[test]] below.
+autotests = false
 
 [dependencies]
 quote = "1"
@@ -78,3 +80,8 @@ tempfile = "3.27.0"
 [[test]]
 name = "all"
 path = "tests/all.rs"
+
+# Own binary: sets process-wide state (set_var / set_current_dir).
+[[test]]
+name = "service_tables"
+path = "tests/service_tables.rs"

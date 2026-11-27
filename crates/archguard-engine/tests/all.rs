@@ -1,3 +1,77 @@
+mod analyze_pipeline;
+mod api_contracts;
+mod architecture_world;
+mod cache_identity;
+mod charset_decode;
+mod class_cohesion;
+mod code_metrics;
+mod cohesion;
+mod comparison_boundaries;
+mod component_contracts;
+mod config_validation;
+mod cpp;
+mod dependency_rules;
+mod duplicate_scan;
+mod effective_config;
+mod git_repo_config;
+mod go;
+mod graphql_contracts;
+mod knowledge_metrics;
+mod kotlin;
+mod kotlin_calls;
+mod measurement_runs;
+mod metric_gates;
+mod mutation_report;
+mod non_utf8_sources;
+mod ownership_rules;
+mod painless_calls;
+mod patterns;
+mod php;
+mod project_config_location;
+mod project_set;
+mod quality_findings;
+mod quality_gate;
+mod quality_goals;
+mod quality_history;
+mod relative_imports_roots;
+mod review_decision_export;
+mod review_register;
+mod review_session;
+mod review_sources;
+mod review_zones;
+mod ruby;
+mod runtime_probe_fixtures;
+mod runtime_profile;
+mod scala;
+mod semantic_config;
+mod service_clients;
+mod service_communications;
+mod service_datastores;
+mod service_deployments;
+mod service_elasticsearch;
+mod service_elasticsearch_analysis;
+mod service_elasticsearch_analysis_use;
+mod service_elasticsearch_code;
+mod service_elasticsearch_detail;
+mod service_elasticsearch_detail_probe;
+mod service_elasticsearch_findings;
+mod service_elasticsearch_graph;
+mod service_projects;
+mod service_set;
+mod service_shop_example;
+mod service_spring;
+mod service_terraform;
+mod service_topology;
+mod shared_run;
+mod snapshot_boundaries;
+mod swift;
+mod target_architecture;
+mod test_coverage;
+mod test_evidence;
+mod ui_flow_replay;
+mod workspace;
+mod workspace_sources;
+
 /// Guard: every `tests/*.rs` is a `mod` of this binary or its own `[[test]]` in Cargo.toml.
 #[test]
 fn every_test_file_is_registered() {
@@ -19,5 +93,8 @@ fn every_test_file_is_registered() {
         }
     }
     missing.sort();
-    assert!(missing.is_empty(), "not registered in tests/all.rs: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "not registered in tests/all.rs: {missing:?}"
+    );
 }
