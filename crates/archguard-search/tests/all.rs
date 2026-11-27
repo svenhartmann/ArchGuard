@@ -1,6 +1,20 @@
 // One test binary for the crate; every other tests/*.rs is a `mod` below.
 // Guard: a file not listed here (and not its own [[test]]) is never compiled.
 
+mod devtools;
+mod fos;
+mod http;
+mod inference;
+mod json;
+mod pydsl;
+mod spring;
+mod string_bodies;
+mod terraform_names;
+mod terraform_other;
+mod ts_bodies;
+mod unread_forms;
+mod vector_fields;
+
 #[test]
 fn every_test_file_is_registered_in_all_rs() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

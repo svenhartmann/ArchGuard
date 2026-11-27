@@ -3,6 +3,7 @@ name = "archguard-search"
 description = "L2: the Elasticsearch map: sources (Terraform, search templates, code), merge, findings, graph (ADR 0025)."
 version.workspace = true
 edition.workspace = true
+autotests = false
 license.workspace = true
 
 [dependencies]
