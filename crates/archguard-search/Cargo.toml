@@ -16,3 +16,7 @@ archguard-terraform = { path = "../archguard-terraform" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
