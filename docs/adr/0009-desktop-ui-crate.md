@@ -126,3 +126,19 @@ land first.
   `ARCHGUARD_DESKTOP_LANG=de`) shows translated texts. Measured again:
   a change in `state.rs` rebuilds in 1.9 s, and a change in `services.rs`
   in 3.7–5.1 s.
+- **2026-11-27:** Feature `ui-live` (`archguard-desktop` passes it to
+  `archguard-desktop-ui`, which enables `slint/live-preview`). With it
+  `build.rs` sets `SLINT_LIVE_PREVIEW` for its own process, and the
+  compiler then writes the thin live-preview shell instead of the full code
+  (`i-slint-compiler-1.18.1/generator/rust.rs:177`). Measured in the debug
+  profile: `app.rs` is 1.07 MB with the feature, 63.6 MB without; the test
+  `ui_live_check` asserts both (< 5 MB / > 20 MB). `cargo test -p
+  archguard-desktop --features ui-live`: 1038 pass, 1 fails
+  (`app_check::every_view_opens_from_the_view_bar_after_a_project_loads`,
+  ElementHandle API, needs debug info, ticket 11), 1 ignored; without the
+  feature 1039 pass, 1 ignored. The release build without the feature
+  (`cargo build -p archguard-desktop --release`) writes a full `app.rs` of
+  62.4 MB. Limit: the shell holds the absolute
+  path of `ui/app.slint` from the build and reads the `.slint` files at run
+  time, so a `ui-live` binary runs only in the checkout it was built in and
+  is never shipped.

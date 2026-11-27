@@ -61,3 +61,6 @@ i-slint-backend-testing = "=1.18.1"
 # `ARCHGUARD_DESKTOP_SNAPSHOT=<file.png>` renders the window to a PNG and
 # exits; used to check the real UI without screen-recording rights.
 snapshot = []
+# UI crate through Slint's live preview: a small app.rs, so UI-free Rust
+# checks build fast. For use in the checkout only (ADR 0009).
+ui-live = ["archguard-desktop-ui/ui-live"]
