@@ -1,0 +1,37 @@
+import re
+import unittest
+from pathlib import Path
+
+CI = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+
+
+def step(name):
+    """Text of the step with this name (up to the next step or job)."""
+    m = re.search(rf"- name: {re.escape(name)}\n(.*?)(?=\n      - |\n  \S|\Z)", CI, re.S)
+    assert m, f"step {name!r} missing"
+    return m.group(1)
+
+
+class CiWorkflow(unittest.TestCase):
+    def test_live_jobs_use_ui_live_without_job_limit(self):
+        self.assertNotIn("-j 2", CI)
+        self.assertIn("--features archguard-desktop/ui-live", step("Test slim"))
+        self.assertIn("--all-features", step("Clippy"))
+        self.assertIn("--all-features", step("Test DB feature"))
+
+    def test_native_ui_job_checks_generated_code_without_ui_live(self):
+        job = CI.split("\n  native-ui:\n", 1)
+        self.assertEqual(len(job), 2, "job native-ui missing")
+        body = job[1].split("\n  java21-complexity:", 1)[0]
+        self.assertIn("cargo build -p archguard-desktop --locked", body)
+        self.assertIn("cargo clippy -p archguard-desktop-ui -p archguard-desktop --all-targets --locked", body)
+        self.assertNotIn("ui-live", body)
+        self.assertIn("swapon", body)
+
+    def test_swap_only_in_native_ui(self):
+        check = CI.split("\n  native-ui:", 1)[0]
+        self.assertNotIn("swapon", check)
+
+
+if __name__ == "__main__":
+    unittest.main()

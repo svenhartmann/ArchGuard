@@ -25,8 +25,7 @@ env:
 
 jobs:
   check:
-    # Three runners in parallel: each builds the Slint UI crate (one ~60 MB generated app.rs, ~9 GB
-    # rustc peak) only once, so wall time is the longest part instead of the sum (2026-11-27).
+    # Three runners in parallel; the Slint UI crate builds with ui-live (no generated app.rs).
     name: ${{ matrix.part }}
     runs-on: ubuntu-latest
     # Cold cache (new crates) needs ~36 min clippy + tests; a timeout skips the cache save.
@@ -80,17 +79,6 @@ jobs:
 
       # archguard-desktop links Slint, whose font lookup builds against the
       # system fontconfig via pkg-config (yeslogic-fontconfig-sys).
-      # The UI crate's generated app.rs needs ~9-10 GB per rustc; the runner has 16 GB. Swap keeps a
-      # parallel link from ending in a runner shutdown (exit 143), see the Clippy step.
-      - name: Enlarge swap
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 16G /swapfile-ci
-          sudo chmod 600 /swapfile-ci
-          sudo mkswap /swapfile-ci
-          sudo swapon /swapfile-ci
-          free -h
-
       - name: Install fontconfig headers for the desktop crate
         run: |
           sudo apt-get update
@@ -105,18 +93,19 @@ jobs:
           node --version
           node -e 'if (Number(process.versions.node.split(".")[0]) < 20) throw new Error("TypeScript compiler and shop example tests require Node 20+")'
 
-      # Exit 143 after ~20 min since 2026-11-27: systemd-oomd ends clippy under memory pressure; fewer jobs keep the peak lower.
+      # --all-features includes archguard-desktop/ui-live: the UI crate loads its .slint files at
+      # runtime instead of compiling a ~60 MB generated app.rs; native-ui covers the compiled form.
       - name: Clippy
         if: matrix.part == 'lint'
-        run: cargo clippy -j 2 --workspace --all-targets --all-features --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       - name: Test slim
         if: matrix.part == 'test-slim'
-        run: cargo test -j 2 --workspace --locked
+        run: cargo test --workspace --features archguard-desktop/ui-live --locked
 
       - name: Test DB feature
         if: matrix.part == 'test-db'
-        run: cargo test -j 2 --workspace --all-features --locked
+        run: cargo test --workspace --all-features --locked
 
       - name: Install advisory checker
         if: matrix.part == 'test-db'
@@ -207,6 +196,48 @@ jobs:
         run: |
           ./target/debug/archguard check . --format text
           ./target/debug/archguard review . --format text
+
+  native-ui:
+    # The compiled Slint UI (one ~60 MB generated app.rs, ~9-10 GB rustc peak, runner has 16 GB):
+    # the only job that builds the compiled form, so the swap stays only here. Exit 143 = oomd.
+    name: native-ui
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, verified 2026-10-27
+        with:
+          toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: native-ui
+          cache-on-failure: true
+
+      - name: Enlarge swap
+        run: |
+          sudo swapoff -a
+          sudo fallocate -l 16G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          free -h
+
+      - name: Install fontconfig headers for the desktop crate
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libfontconfig1-dev
+
+      - name: Build compiled UI
+        run: cargo build -p archguard-desktop --locked
+
+      - name: Clippy compiled UI
+        run: cargo clippy -p archguard-desktop-ui -p archguard-desktop --all-targets --locked -- -D warnings
 
   java21-complexity:
     name: Java 21 pattern-switch metrics
