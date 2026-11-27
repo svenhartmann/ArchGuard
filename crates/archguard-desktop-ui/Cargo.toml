@@ -20,5 +20,10 @@ slint = "1.18"
 # Same renderer choice as archguard-desktop (src/platform.rs).
 slint = { version = "1.18", features = ["renderer-skia"] }
 
+[features]
+# Thin live-preview shell instead of the full generated code (ADR 0009);
+# the binary reads the .slint files from the checkout at run time.
+ui-live = ["slint/live-preview"]
+
 [build-dependencies]
 slint-build = "1.18"

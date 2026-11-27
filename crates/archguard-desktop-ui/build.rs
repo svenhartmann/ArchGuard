@@ -81,6 +81,13 @@ fn style() -> String {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UI_LIVE");
+    if std::env::var_os("CARGO_FEATURE_UI_LIVE").is_some() {
+        // The compiler runs in this process and picks live preview from this
+        // variable (i-slint-compiler-1.18.1/generator/rust.rs:177).
+        // SAFETY: the build script is single-threaded at this point.
+        unsafe { std::env::set_var("SLINT_LIVE_PREVIEW", "1") };
+    }
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("lang");
     merge_translations(Path::new("lang"), &out);
     let config = slint_build::CompilerConfiguration::new()
