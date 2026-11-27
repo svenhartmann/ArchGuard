@@ -59,7 +59,7 @@ fn quiet_run_does_not_write_warnings() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "quiet_run_does_not_write_warnings",
+                "shared_run::quiet_run_does_not_write_warnings",
                 "--nocapture",
             ])
             .env(CHILD, mode)
