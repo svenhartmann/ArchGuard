@@ -74,3 +74,7 @@ db = ["archguard-store/db"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
