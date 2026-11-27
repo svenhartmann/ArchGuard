@@ -26,3 +26,7 @@ tempfile = "3"
 
 [features]
 db = ["archguard-engine/db", "archguard-mcp/db"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
