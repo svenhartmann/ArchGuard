@@ -174,7 +174,9 @@ fn type_into_editor(ui: &AppWindow) -> Result<String, String> {
     // never reaches its input, with or without the click into it (measured:
     // "Neu" arrived as "eu", RichData.type saw "e", "u"); a modifier key
     // goes first, so every typed character counts. Without this line the
-    // test is red under `ui-live`.
+    // test is red under `ui-live`. The compiled build keeps no workaround, so
+    // a lost first key still fails there.
+    #[cfg(feature = "ui-live")]
     key(ui, Key::Shift);
     type_text(ui, "Neu");
     key(ui, Key::Return);
