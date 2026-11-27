@@ -1,0 +1,110 @@
+"""Runs gate.sh against stub tools: one exit code per step, red stays red."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+GATE = ROOT / "scripts/checks/gate.sh"
+
+# One stub for every tool the gate calls. It logs the call and fails for the
+# call prefix in $STUB_FAIL.
+STUB = r"""#!/bin/sh
+call="$(basename "$0") $*"
+echo "$call" >> "$STUB_LOG"
+case "$call" in
+  "sysctl -n vm.loadavg") echo "{ 1.00 1.00 1.00 }" ;;
+  "sysctl -n hw.ncpu") echo 16 ;;
+  "git diff"*) printf '%b' "${STUB_DIFF:-crates/archguard-search/src/x.rs\ndocs/y.md\n}" ;;
+  "cargo tree"*) printf 'archguard-search v0.1.0 (/x)\narchguard-cli v0.1.0 (/x)\n' ;;
+esac
+case "$call" in ${STUB_FAIL:-__none__}*) echo "stub failure"; exit 1 ;; esac
+exit 0
+"""
+
+
+class GateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        for tool in ("cargo", "python3", "sysctl", "git"):
+            stub = bin_dir / tool
+            stub.write_text(STUB)
+            stub.chmod(0o755)
+        self.env = {
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "STUB_LOG": str(self.dir / "calls"),
+            "GATE_LOCK": str(self.dir / "lock"),
+            "GATE_LOG_DIR": str(self.dir / "logs"),
+        }
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gate(self, *args, fail=None, diff=None):
+        env = dict(self.env, **({"STUB_FAIL": fail} if fail else {}), **({"STUB_DIFF": diff} if diff else {}))
+        return subprocess.run([str(GATE), *args], cwd=ROOT, env=env, capture_output=True, text=True)
+
+    def calls(self):
+        return (self.dir / "calls").read_text().splitlines()
+
+    def test_full_green_reports_every_step_and_frees_the_slot(self):
+        result = self.gate("full")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for step in ("fmt", "clippy", "test", "test-db", "checks", "architecture", "audit", "deny"):
+            self.assertRegex(result.stdout, rf"(?m)^{step}=0 ")
+        self.assertIn("cargo clippy --workspace --all-targets --all-features --locked -- -D warnings", self.calls())
+        self.assertEqual(list(self.dir.glob("lock.*")), [])
+
+    def test_red_step_gives_its_code_and_a_red_gate(self):
+        result = self.gate("full", fail="cargo clippy")
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stdout, r"(?m)^clippy=1 ")
+        # The log tail is indented: a log line like `gate=0` must not read as a step line.
+        self.assertRegex(result.stdout, r"(?m)^    stub failure$")
+        # Later steps still run: one review round sees every failure.
+        self.assertRegex(result.stdout, r"(?m)^architecture=0 ")
+
+    def test_crate_gate_takes_touched_crates_and_their_dependents(self):
+        result = self.gate("crate", "integ/x")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertIn("git diff --name-only integ/x...HEAD", calls)
+        self.assertIn(
+            "cargo clippy -p archguard-cli -p archguard-search --all-targets --locked -- -D warnings", calls
+        )
+        self.assertIn("cargo test -p archguard-cli -p archguard-search --locked", calls)
+        self.assertIn("cargo test --workspace --locked --no-run", calls)
+
+    def test_unknown_base_or_crate_stops_before_any_check(self):
+        for fail in ("git diff", "cargo tree"):
+            result = self.gate("crate", "integ/x", fail=fail)
+            self.assertEqual(result.returncode, 2, fail)
+            self.assertNotIn("fmt=", result.stdout)
+
+    def test_diff_without_a_crate_skips_clippy_and_test_only_for_harmless_paths(self):
+        result = self.gate("crate", "integ/x", diff="docs/y.md\nREADME.md\nscripts/checks/x.py\n.github/workflows/ci.yml\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("clippy=", result.stdout)
+        # Anything else may feed a crate's tests: no silent skip.
+        for diff in ("fixtures/es/a.json\n", "Cargo.lock\n", "Cargo.toml\n", "examples/shop/a.js\n", "fixtures/x/arc42.md\n", "docs/y.md\n.cargo/config.toml\n"):
+            result = self.gate("crate", "integ/x", diff=diff)
+            self.assertEqual(result.returncode, 2, diff)
+            self.assertNotIn("fmt=", result.stdout)
+        result = self.gate("crate", "integ/x", "archguard-search", diff="fixtures/es/a.json\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^clippy=0 ")
+
+    def test_second_gate_takes_the_second_slot(self):
+        (self.dir / "lock.1.lock").mkdir()
+        result = self.gate("full")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.dir / "lock.1.lock").is_dir())
+        self.assertFalse((self.dir / "lock.2.lock").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

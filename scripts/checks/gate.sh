@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Review gate of the agent loop. Prints one line `<step>=<exit code> (<seconds>s)`
+# per step and exits 1 when any step failed. Run it in the worktree root.
+#
+#   gate.sh crate <base> [crate...]   touched crates plus every workspace crate
+#                                     depending on them (ticket review); name
+#                                     extra crates for a fixtures-only diff
+#   gate.sh full                      the workspace as CI checks it (before main)
+#
+# Waits for one of two slots and a calm machine. Logs: $GATE_LOG_DIR.
+# shortcut: CI's compiler-backed scripts (scripts/integration: Java, Roslyn,
+# TypeScript, CLI smoke) are not run here; add them when the toolchains are pinned locally.
+set -u
+
+die() { echo "gate: $*" >&2; exit 2; }
+usage() { die "usage: gate.sh crate <base> [crate...] | gate.sh full"; }
+
+mode=${1:-}
+[ -f Cargo.lock ] || die "run in the worktree root (no Cargo.lock here)"
+lock=${GATE_LOCK:-/tmp/archguard-gate}
+logs=${GATE_LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/archguard-gate.XXXXXX")}
+mkdir -p "$logs"
+
+pkgs=
+case $mode in
+crate)
+    base=${2:-}
+    [ -n "$base" ] || usage
+    shift 2
+    files=$(git diff --name-only "$base"...HEAD) || die "cannot diff against $base"
+    touched=$(printf '%s\n' "$files" | sed -n 's#^crates/\([^/]*\)/.*#\1#p')
+    for crate in $touched "$@"; do
+        tree=$(cargo tree --workspace -i "$crate" -e normal,build,dev --prefix none --format '{p}') ||
+            die "cargo tree failed for $crate"
+        pkgs="$pkgs $(printf '%s\n' "$tree" | awk '{print $1}')"
+    done
+    pkgs=$(printf '%s\n' $pkgs | sort -u)
+    # Without a crate, clippy and test are skipped only for paths no crate reads.
+    if [ -z "$pkgs" ] && printf '%s\n' "$files" | grep -qvE '^(docs/|scripts/|\.github/|[^/]*\.md$|$)'; then
+        die "the diff changes files outside docs/, scripts/, .github/ and root *.md but no crate: name the crates or run gate.sh full"
+    fi
+    ;;
+full) ;;
+*) usage ;;
+esac
+
+slot=
+until [ -n "$slot" ]; do
+    for s in 1 2; do mkdir "$lock.$s.lock" 2>/dev/null && { slot=$s; break; }; done
+    [ -n "$slot" ] || sleep 20
+done
+trap 'rmdir "$lock.$slot.lock"' EXIT
+trap 'exit 130' INT TERM HUP
+while [ "$(sysctl -n vm.loadavg | awk '{printf "%d",$2}')" -ge "$(sysctl -n hw.ncpu)" ]; do sleep 30; done
+
+# lbug (feature `db`, built from source) accepts only OpenSSL 3; Homebrew's default is newer.
+if [ -z "${OPENSSL_ROOT_DIR:-}" ] && [ -d /opt/homebrew/opt/openssl@3 ]; then
+    export OPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3
+fi
+
+failed=0
+run() {
+    local name=$1 start=$SECONDS rc
+    shift
+    "$@" >"$logs/$name.log" 2>&1
+    rc=$?
+    echo "$name=$rc ($((SECONDS - start))s)"
+    if [ $rc -ne 0 ]; then
+        failed=1
+        # Indented: a log line such as `gate=0` must not read as a step line.
+        tail -n 40 "$logs/$name.log" | sed 's/^/    /'
+    fi
+}
+
+run fmt cargo fmt --all -- --check
+if [ "$mode" = full ]; then
+    run clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    run test cargo test --workspace --locked
+    run test-db cargo test --workspace --all-features --locked
+elif [ -n "$pkgs" ]; then
+    echo "crates: $(echo $pkgs)"
+    args=$(printf -- '-p %s ' $pkgs)
+    run clippy cargo clippy $args --all-targets --locked -- -D warnings
+    run test cargo test $args --locked
+    run test-build cargo test --workspace --locked --no-run
+else
+    echo "crates: none touched, clippy and test skipped"
+    run test-build cargo test --workspace --locked --no-run
+fi
+run checks python3 -m unittest discover -s scripts/checks -p 'test_*.py'
+run architecture python3 scripts/checks/check_architecture.py
+if [ "$mode" = full ]; then
+    run checks-release python3 -m unittest discover -s scripts/release -p 'test_*.py'
+    run checks-benchmarks python3 -m unittest discover -s scripts/benchmarks -p 'test_*.py'
+    run audit cargo audit --file Cargo.lock
+    run deny cargo deny check licenses sources
+fi
+
+echo "gate=$failed logs=$logs"
+exit $failed
