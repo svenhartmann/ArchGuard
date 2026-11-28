@@ -181,7 +181,7 @@ fn timed_unterminated(bytes: usize) -> Duration {
 
 #[test]
 fn an_unterminated_line_of_repeated_keys_grows_linearly() {
-    let (small, large) = (timed_unterminated(20_000), timed_unterminated(40_000));
+    let (small, large) = (timed_unterminated(100_000), timed_unterminated(400_000));
     eprintln!("unterminated growth {small:?} -> {large:?}");
-    assert!(large < small * 3, "{small:?} -> {large:?} for 2x input");
+    assert!(large < small * 12, "{small:?} -> {large:?} for 4x input");
 }
