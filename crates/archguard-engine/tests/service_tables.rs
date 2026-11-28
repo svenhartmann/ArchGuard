@@ -757,3 +757,77 @@ fn an_embedded_sqlite_service_reads_its_sql_in_the_sqlite_dialect() {
     assert_eq!(fk["referred_table"], "authors");
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
+
+#[test]
+fn a_non_relational_store_beside_the_relational_one_keeps_the_dialect() {
+    // Each service uses SQL Server plus memcached, DynamoDB or Cosmos DB; its SQL
+    // (bracketed names) must still be read in the SQL Server dialect.
+    let report = analyze_services(&fixture("e10")).unwrap();
+    for svc in ["mem", "dyn", "cos"] {
+        let t = report
+            .datastores
+            .tables
+            .iter()
+            .find(|t| {
+                t.service.ends_with(&format!("aws_ecs_service.{svc}"))
+                    && t.name == format!("{svc}_items")
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{svc}: {:?} {:?}",
+                    report.datastores.tables, report.diagnostics
+                )
+            });
+        let v = serde_json::to_value(t).unwrap();
+        assert_eq!(strings(&v["primary_key"]), ["id"], "{svc}");
+        assert_eq!(columns(&v)[1].0, "full title", "{svc}");
+    }
+}
+
+#[test]
+fn a_wide_table_is_read_in_linear_time() {
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let cols: Vec<String> = (0..n).map(|i| format!("c{i} int")).collect();
+        put(
+            dir.path(),
+            "a/m.sql",
+            &format!("CREATE TABLE wide ({});\n", cols.join(", ")),
+        );
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(5_000), run(20_000));
+    assert!(large / small < 12.0, "ratio {}", large / small);
+}
+
+#[test]
+fn the_word_scan_fallback_is_read_in_linear_time() {
+    // The trailing unclosed quote fails tokenizing, so the whole file is word-scanned.
+    let run = |k: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let mut sql: String = (0..k)
+            .map(|i| format!("create table t{i} (id int);\n"))
+            .collect();
+        sql.push_str("select 'open");
+        put(dir.path(), "a/m.sql", &sql);
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(2_000), run(8_000));
+    assert!(large / small < 12.0, "ratio {}", large / small);
+}
+
+fn min_of_3(mut f: impl FnMut()) -> f64 {
+    (0..3)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed().as_secs_f64()
+        })
+        .fold(f64::MAX, f64::min)
+}
