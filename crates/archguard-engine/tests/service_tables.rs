@@ -1183,6 +1183,8 @@ fn t_sql_table_hints_in_parentheses_keep_the_table_and_lookalikes_are_functions(
         "SELECT * FROM t JOIN nolock(1) n ON true",
         "SELECT * FROM t JOIN f(NOLOCK, 1) n ON true",
         "SELECT * FROM t JOIN generate_series(1, 3) n ON true",
+        "SELECT * FROM dbo.fn_x() x JOIN t ON true",
+        "SELECT * FROM now() n, t",
     ] {
         assert_eq!(view_tables(select), tbl(&["t"]), "{select}");
     }
