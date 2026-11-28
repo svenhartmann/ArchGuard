@@ -881,7 +881,11 @@ fn postgres_views_indexes_functions_procedures_and_triggers_are_listed() {
     want("big_orders", "view", &["customers", "orders"], 2);
     // A CTE name is no source table; a materialized view counts as a view.
     want("daily", "view", &["orders"], 3);
-    want("orders_total_idx", "index", &["orders"], 4);
+    let idx = object_of(&report, "orders_total_idx");
+    assert_eq!(
+        (idx.0.as_str(), idx.1.as_str(), idx.3, idx.4),
+        ("index", "", tbl(&["orders"]), 4)
+    );
     let (_, _, _, tables, line) = object_of(&report, "idx2");
     assert_eq!((tables, line), (tbl(&["orders"]), 5));
     want("total", "function", &[], 6);

@@ -10,6 +10,8 @@ use archguard_flow_common::support::{Discovery, diagnostic, owners, relative, te
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+#[path = "service_tables_objects.rs"]
+mod objects;
 #[path = "service_tables_sql.rs"]
 mod sql_ddl;
 use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
@@ -37,6 +39,8 @@ struct Scan {
     defs: Vec<TableDef>,
     /// SQL diagnostics: (file, note).
     notes: Vec<(String, sql_ddl::Note)>,
+    /// Views, indexes, procedures, functions and triggers from SQL files: (file, object).
+    objects: Vec<(String, objects::Found)>,
 }
 
 pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTopology) {
@@ -55,6 +59,11 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
                 gaps.insert(service.clone());
             }
         }
+        let found = std::mem::take(&mut scan.objects);
+        report
+            .datastores
+            .objects
+            .extend(objects::merge(&service, found));
         for def in std::mem::take(&mut scan.defs) {
             let key = (service.clone(), def.name.clone());
             defs.entry(key).or_default().merge(def);
@@ -322,7 +331,17 @@ impl Scan {
         match ext {
             "sql" => {
                 let mut notes = Vec::new();
-                sql_ddl::read(text, dialect, &mut found, &mut self.defs, &mut notes);
+                let mut objs = Vec::new();
+                sql_ddl::read(
+                    text,
+                    dialect,
+                    &mut found,
+                    &mut self.defs,
+                    &mut notes,
+                    &mut objs,
+                );
+                self.objects
+                    .extend(objs.into_iter().map(|o| (file.to_owned(), o)));
                 self.notes
                     .extend(notes.into_iter().map(|n| (file.to_owned(), n)));
             }
