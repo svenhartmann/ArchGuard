@@ -69,6 +69,7 @@ pub fn security_snapshot(project: &str, r: &SecurityReport, f: &SecurityFilters)
         json!({
             "snapshot": r,
             "findings": findings,
+            "configuration": r.configuration,
             "metrics": metrics(r, findings.len()),
             "notes": [
                 "Packages are distinct ecosystem, name and installed-version combinations; a package can have several findings. Per-target package totals can overlap.",
@@ -176,8 +177,35 @@ pub(super) fn markdown(s: &Value) -> Lines {
     for t in snap["targets"].as_array().into_iter().flatten() {
         lines.push(row(&["path", "ecosystem", "packages"].map(|k| vcell(&t[k]))));
     }
+    configuration(&mut lines, s);
     findings(&mut lines, s);
     lines
+}
+
+/// Static findings of the project files (never a value or user name).
+fn configuration(lines: &mut Lines, s: &Value) {
+    let list = s["configuration"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if list.is_empty() {
+        return;
+    }
+    lines.extend(
+        [
+            "",
+            "## Credentials in configuration",
+            "",
+            "| File | Line | Rule | Key | Engine |",
+            "| --- | ---: | --- | --- | --- |",
+        ]
+        .map(String::from),
+    );
+    for c in list {
+        lines.push(row(
+            &["file", "line", "rule", "key", "engine"].map(|k| vcell(&c[k]))
+        ));
+    }
 }
 
 fn findings(lines: &mut Lines, s: &Value) {

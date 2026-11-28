@@ -5,6 +5,7 @@
 //! All tab state is one [`SecurityState`], built by [`build_from`] and shown by
 //! [`push`] as one `SecurityModel` value.
 
+mod config;
 pub(crate) mod snapshot;
 
 use std::path::Path;
@@ -167,6 +168,7 @@ fn model(s: &SecurityState, texts: &Texts) -> SecurityModel {
                 .map(|t| line(format!("{} · {}", t.path, t.ecosystem), t.packages as i32)),
         ),
         diagnostics: rows(r.diagnostics.iter().map(|d| line(d.clone(), -1))),
+        configuration: rows(config::lines(r)),
         query: s.query.as_str().into(),
         severity: s.severity as i32,
         shown: page.len() as i32,
@@ -185,6 +187,7 @@ fn keep(old: &SecurityModel, new: &mut SecurityModel) {
     new.severities = sync_rows(&old.severities, new.severities.iter());
     new.targets = sync_rows(&old.targets, new.targets.iter());
     new.diagnostics = sync_rows(&old.diagnostics, new.diagnostics.iter());
+    new.configuration = sync_rows(&old.configuration, new.configuration.iter());
     new.findings = sync_rows_with(&old.findings, new.findings.iter(), |o, n| {
         n.targets = sync_rows(&o.targets, n.targets.iter());
     });
