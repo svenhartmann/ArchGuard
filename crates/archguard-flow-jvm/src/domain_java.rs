@@ -65,17 +65,17 @@
 //! classes. The marker names are the constants below with the ADR 0022
 //! defaults; reading them from the configuration comes later.
 use archguard_core::domain_model::{
-    DomainDiagnostic, DomainEvent, DomainModel, Entity, EntityKind, EventHandlerSite, Field,
-    MessageHandler, Relation, RelationKind, StateMachine, StateTransition, UseCase, UseCaseKind,
+    DomainEvent, DomainModel, Entity, EntityKind, EventHandlerSite, Field, MessageHandler,
+    Relation, RelationKind, StateMachine, StateTransition, UseCase, UseCaseKind,
 };
 use archguard_flow_clike::handlers::sends_in;
+use archguard_flow_common::domain_finish::{self as finish, finish_model, push_diag};
+use archguard_flow_common::domain_states::{Dialect, Head, Rules, Step};
 use archguard_flow_common::extract_ctx::{ExtractContext, domain_sources, with_root_config};
-use archguard_flow_common::lang_guard::{
-    calls_in, capitalize, created, exits, if_at, innermost_open, open_blocks,
-};
+use archguard_flow_common::lang_guard::{calls_in, capitalize, created, if_at, innermost_open};
 use archguard_flow_common::lang_text::*;
 use members::{Kind, Member, field, param_types};
-use states::{Rules, Step, assignments, new_type, raise_calls};
+use states::{assignments, new_type, raise_calls, rules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -289,12 +289,7 @@ impl Extractor {
     }
 
     fn push_diag(&mut self, file: &str, message: String) {
-        self.model.diagnostics.push(DomainDiagnostic {
-            file: file.into(),
-            line: 0,
-            message,
-        });
-        self.model.complete = false;
+        push_diag(&mut self.model, file, message);
     }
 
     fn declarations(&mut self, f: usize) {
@@ -528,7 +523,7 @@ impl Extractor {
         let src = &self.files[decl.file];
         let s = &src.text;
         let helpers = decl.throwing(s);
-        let rules = Rules::new(s, (field_name, &enum_type), &states, &helpers, &src.imports);
+        let rules = rules(s, (field_name, &enum_type), &states, &helpers, &src.imports);
         let mut machine = StateMachine {
             entity: ent.id.clone(),
             field: field_name.into(),
@@ -676,29 +671,10 @@ impl Extractor {
         self.model.message_handlers = found;
     }
 
-    fn finish(mut self) -> DomainModel {
-        for (f, pos, message, drops) in std::mem::take(&mut self.pending) {
-            let src = &self.files[f];
-            self.model.diagnostics.push(DomainDiagnostic {
-                file: src.rel.clone(),
-                line: line(&src.text, pos),
-                message,
-            });
-            self.model.complete &= !drops;
-        }
-        archguard_core::domain_model::link_integration_events(&mut self.model);
-        let m = &mut self.model;
-        m.rules.sort();
-        m.validations.sort();
-        m.entities.sort();
-        m.relations.sort();
-        m.relations.dedup();
-        m.state_machines.sort();
-        m.use_cases.sort();
-        m.events.sort();
-        m.diagnostics.sort();
-        m.diagnostics.dedup();
-        self.model
+    fn finish(self) -> DomainModel {
+        let files = self.files;
+        let file = |f: usize| (files[f].rel.as_str(), files[f].text.as_str());
+        finish_model(self.model, self.pending, file)
     }
 }
 
@@ -1462,241 +1438,27 @@ mod members {
 mod states {
     use super::*;
 
-    pub(super) enum Step {
-        Initial(String),
-        NonLiteral(String),
-        Transition {
-            from: Vec<String>,
-            to: String,
-            guard: Option<String>,
-            unread: Option<&'static str>,
-        },
-    }
-
-    enum Guard {
-        Any,
-        /// States for which the transition may start, and the condition text.
-        From(BTreeSet<String>, String),
-        Unread(Option<String>, &'static str),
-    }
-
-    enum Head {
-        If(Span),
-        /// `switch (…)`/`when (…)`, or a `when` without subject.
-        Switch(Option<Span>),
-        /// `else`, with the condition of its braced `if` when found.
-        Else(Option<Span>),
-        Other,
-    }
-
-    /// One state field of one entity.
-    pub(super) struct Rules<'a> {
+    pub(super) fn rules<'a>(
         s: &'a str,
-        field: &'a str,
-        enum_type: &'a str,
+        field_enum: (&'a str, &'a str),
         states: &'a [String],
-        all: BTreeSet<String>,
-        /// Constants usable without qualifier through an import.
-        bare: BTreeSet<String>,
         helpers: &'a BTreeSet<&'a str>,
-    }
-
-    impl<'a> Rules<'a> {
-        pub(super) fn new(
-            s: &'a str,
-            (field, enum_type): (&'a str, &'a str),
-            states: &'a [String],
-            helpers: &'a BTreeSet<&'a str>,
-            imports: &[String],
-        ) -> Self {
-            let all: BTreeSet<String> = states.iter().cloned().collect();
-            let imported = |c: &str| {
-                imports.iter().any(|i| {
-                    let mut parts = i.rsplit('.');
-                    let (last, owner) = (parts.next(), parts.next());
-                    owner == Some(enum_type) && (last == Some(c) || last == Some("*"))
-                })
-            };
-            let bare = all.iter().filter(|c| imported(c)).cloned().collect();
-            Self {
-                s,
-                field,
-                enum_type,
-                states,
-                all,
-                bare,
-                helpers,
-            }
-        }
-
-        /// What the assignment at `stmt` with value `rhs` means.
-        pub(super) fn step(&self, body: Span, stmt: usize, rhs: Span, ctor: bool) -> Step {
-            let value = collapse(&self.s[rhs.0..rhs.1]);
-            let Some(to) = self.literal(&value) else {
-                return Step::NonLiteral(value);
-            };
-            if ctor {
-                return Step::Initial(to);
-            }
-            let (from, guard, unread) = match self.guard(body, stmt) {
-                Guard::Any => (vec![], None, None),
-                Guard::From(set, text) => (self.ordered(&set), Some(text), None),
-                Guard::Unread(text, why) => (vec![], text, Some(why)),
-            };
-            Step::Transition {
-                from,
-                to,
-                guard,
-                unread,
-            }
-        }
-
-        /// `E.V` or an imported bare `V`.
-        pub(super) fn literal(&self, value: &str) -> Option<String> {
-            match value.rsplit_once('.') {
-                Some((t, v)) => {
-                    (simple(t) == self.enum_type && self.all.contains(v)).then(|| v.to_string())
-                }
-                None => self.bare.contains(value).then(|| value.to_string()),
-            }
-        }
-
-        fn ordered(&self, set: &BTreeSet<String>) -> Vec<String> {
-            (self.states.iter())
-                .filter(|x| set.contains(*x))
-                .cloned()
-                .collect()
-        }
-
-        fn guard(&self, body: Span, stmt: usize) -> Guard {
-            let stack = open_blocks(self.s.as_bytes(), body.0, stmt);
-            if let Some(g) = self.enclosing(stmt, &stack) {
-                return g;
-            }
-            let start = stack.last().map_or(body.0, |&k| k + 1);
-            self.preceding_exit(start, stmt)
-                .map_or(Guard::Any, |c| self.read(c, true))
-        }
-
-        /// The guard from the nearest enclosing `if`, `else` or `switch`/`when`
-        /// on the field.
-        fn enclosing(&self, stmt: usize, stack: &[usize]) -> Option<Guard> {
-            let on_field = |c: Span| mentions(&self.s[c.0..c.1], self.field);
-            for h in std::iter::once(stmt).chain(stack.iter().rev().copied()) {
-                match head(self.s, h) {
-                    Head::If(c) if on_field(c) => return Some(self.read(c, false)),
-                    Head::Else(Some(c)) if on_field(c) => return Some(self.read(c, true)),
-                    Head::Switch(Some(c)) if on_field(c) => {
-                        let text = collapse(&self.s[c.0..c.1]);
-                        return Some(Guard::Unread(Some(text), "switch/when"));
-                    }
-                    Head::Switch(None) => return Some(Guard::Unread(None, "when")),
-                    Head::Else(None) => {
-                        return Some(Guard::Unread(None, "else without a braced if"));
-                    }
-                    _ => {}
-                }
-            }
-            None
-        }
-
-        /// The condition of the nearest preceding sibling `if` on the field
-        /// whose block exits.
-        fn preceding_exit(&self, start: usize, stmt: usize) -> Option<Span> {
-            let b = self.s.as_bytes();
-            let mut found = None;
-            let mut depth = 0;
-            let mut k = start;
-            while k < stmt {
-                if depth == 0
-                    && let Some((cond, block)) = if_at(self.s, k).filter(|x| x.1.1 < stmt)
-                {
-                    if mentions(&self.s[cond.0..cond.1], self.field)
-                        && exits(self.s, block, self.helpers)
-                    {
-                        found = Some(cond);
-                    }
-                    k = block.1 + 1;
-                    continue;
-                }
-                match b[k] {
-                    b'{' | b'(' => depth += 1,
-                    b'}' | b')' => depth -= 1,
-                    _ => {}
-                }
-                k += 1;
-            }
-            found
-        }
-
-        /// `negate` for an exit or `else` guard: the text then reads as the
-        /// allowed condition, the literal `!(…)` of the source, never simplified.
-        fn read(&self, cond: Span, negate: bool) -> Guard {
-            let text = &self.s[cond.0..cond.1];
-            let shown = if negate {
-                format!("!({})", collapse(text))
-            } else {
-                collapse(text)
-            };
-            match self.cond_set(text) {
-                Some(set) if negate => {
-                    Guard::From(self.all.difference(&set).cloned().collect(), shown)
-                }
-                Some(set) => Guard::From(set, shown),
-                None => Guard::Unread(Some(shown), "condition shape"),
-            }
-        }
-
-        /// The states for which `cond` holds, when it is one of the read shapes.
-        fn cond_set(&self, cond: &str) -> Option<BTreeSet<String>> {
-            let c = unparen(cond);
-            let ors = split_top(c, "||");
-            if ors.len() > 1 {
-                return ors
-                    .into_iter()
-                    .map(|p| self.cmp(p).filter(|x| x.0).map(|x| x.1))
-                    .collect();
-            }
-            let ands = split_top(c, "&&");
-            if ands.len() > 1 {
-                let removed: BTreeSet<String> = ands
-                    .into_iter()
-                    .map(|p| self.cmp(p).filter(|x| !x.0).map(|x| x.1))
-                    .collect::<Option<_>>()?;
-                return Some(self.all.difference(&removed).cloned().collect());
-            }
-            let (eq, v) = self.cmp(c)?;
-            let one = BTreeSet::from([v]);
-            Some(if eq {
-                one
-            } else {
-                self.all.difference(&one).cloned().collect()
+        imports: &[String],
+    ) -> Rules<'a> {
+        let enum_type = field_enum.1;
+        let imported = |c: &str| {
+            imports.iter().any(|i| {
+                let mut parts = i.rsplit('.');
+                let (last, owner) = (parts.next(), parts.next());
+                owner == Some(enum_type) && (last == Some(c) || last == Some("*"))
             })
-        }
-
-        /// `field == E.A` → (true, A); `field != E.A` → (false, A).
-        fn cmp(&self, part: &str) -> Option<(bool, String)> {
-            let part = unparen(part);
-            let (op, eq) = if part.contains("==") {
-                ("==", true)
-            } else {
-                ("!=", false)
-            };
-            let (l, r) = part.split_once(op)?;
-            let (l, r) = (l.trim(), r.trim());
-            let lit = if self.is_field(l) {
-                r
-            } else if self.is_field(r) {
-                l
-            } else {
-                return None;
-            };
-            self.literal(lit).map(|v| (eq, v))
-        }
-
-        fn is_field(&self, x: &str) -> bool {
-            x == self.field || x.strip_prefix("this.") == Some(self.field)
-        }
+        };
+        let dialect = Dialect {
+            head,
+            if_at,
+            switch_label: "switch/when",
+        };
+        Rules::new(s, field_enum, states, helpers, &imported, dialect)
     }
 
     /// What precedes the block or statement starting at `at`.
@@ -2063,14 +1825,7 @@ mod rich {
                 }
             }
         }
-        (found.into_iter())
-            .map(|(type_name, by)| IntegrationEvent {
-                type_name,
-                published_by: by.into_iter().collect(),
-                handled_by: vec![],
-                source: SOURCE.into(),
-            })
-            .collect()
+        finish::integration_events(found, SOURCE)
     }
 
     /// Payload types sent to a broker in `body`: (type, offset of the call).
