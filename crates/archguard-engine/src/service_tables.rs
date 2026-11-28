@@ -14,6 +14,12 @@ use std::path::Path;
 mod objects;
 #[path = "service_tables_sql.rs"]
 mod sql_ddl;
+#[cfg(test)]
+#[path = "service_table_access_csharp_tests.rs"]
+mod service_table_access_csharp_tests;
+#[cfg(test)]
+#[path = "service_table_access_tests.rs"]
+mod service_table_access_tests;
 use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
 
 const MAX_BYTES: u64 = 1 << 20;

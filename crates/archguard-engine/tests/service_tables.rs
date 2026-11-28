@@ -1282,3 +1282,28 @@ fn sql_scan_never_regrows_large_blocks() {
         assert_eq!(grown, 0, "{statements} statements: {grown} large reallocs");
     }
 }
+
+// ---- ticket 18: SQL string literals as table accesses ----
+
+#[test]
+fn csharp_sql_literals_become_accesses_of_the_owning_service() {
+    let dir = pg_site(&[]);
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        "class Repo {\n    string q =\n        \"SELECT * FROM shop.orders WHERE id = @id\";\n    string w = $\"DELETE FROM {t} WHERE id = 1\";\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+    assert_eq!(json[0]["service"], "compose.yaml::a");
+    assert_eq!(json[0]["schema"], "shop");
+    assert_eq!(json[0]["table"], "orders");
+    assert_eq!(json[0]["mode"], "read");
+    assert_eq!(json[0]["evidence"][0]["line"], 3);
+    assert_eq!(json.as_array().unwrap().len(), 1);
+    assert!(report.diagnostics.iter().any(|d| {
+        d.service.as_deref() == Some("a")
+            && d.message
+                .contains("line 4: SQL string is built at run time")
+    }));
+}
