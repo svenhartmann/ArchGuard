@@ -196,3 +196,51 @@ fn the_candidate_cap_needs_a_candidate_that_parsed_with_a_table_go_php() {
         assert_eq!(count_diagnostics(&report, "limit of 200"), 1, "{file}");
     }
 }
+
+#[test]
+fn junk_candidates_never_use_up_the_limit_of_real_ones_nor_drop_them_silently_go_php() {
+    let words = ["update", "delete", "select-all", "insert coin"];
+    for file in ["a/r.go", "a/r.php"] {
+        let line = |name: String, text: String| {
+            if file.ends_with(".go") {
+                format!("var {name} = \"{text}\"\n")
+            } else {
+                format!("${name} = '{text}';\n")
+            }
+        };
+        let run = |junk: usize, real: usize| {
+            let head = if file.ends_with(".go") {
+                "package r\n"
+            } else {
+                "<?php\n"
+            };
+            let body: String = (0..junk)
+                .map(|i| line(format!("j{i}"), words[i % 4].into()))
+                .chain((0..real).map(|i| {
+                    line(
+                        format!("r{i}"),
+                        format!("select id from orders where x = {i}"),
+                    )
+                }))
+                .collect();
+            let dir = pg_site(&[]);
+            put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+            put(dir.path(), file, &format!("{head}{body}"));
+            let report = analyze_services(dir.path()).unwrap();
+            let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+            let evidence = json
+                .get(0)
+                .map_or(0, |a| a["evidence"].as_array().unwrap().len());
+            (
+                evidence,
+                count_diagnostics(&report, "limit of 200"),
+                count_diagnostics(&report, "than can be checked"),
+            )
+        };
+        assert_eq!(run(250, 0), (0, 0, 0), "{file}: junk only");
+        assert_eq!(run(200, 60), (60, 0, 0), "{file}: 200 junk + 60 real");
+        assert_eq!(run(0, 250), (200, 1, 0), "{file}: 250 real");
+        assert_eq!(run(2500, 0), (0, 0, 1), "{file}: 2500 junk");
+        assert_eq!(run(2000, 60), (0, 0, 1), "{file}: 2000 junk then real");
+    }
+}

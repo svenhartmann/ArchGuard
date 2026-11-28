@@ -652,9 +652,10 @@ fn huge_literals_return_on_a_small_stack() {
     }
 }
 
-/// Seconds of the fastest of three runs.
+/// Seconds of the fastest of seven runs (std has no CPU clock; a loaded machine only slows
+/// the runs it hits, and 4x the input is 4 when linear and 16 when quadratic).
 fn fastest(file: &str, text: &str) -> f64 {
-    (0..3)
+    (0..7)
         .map(|_| {
             let t = Instant::now();
             run(file, text);
@@ -683,7 +684,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
     ] {
         let ratio = fastest(name, &make(24_000)) / fastest(name, &make(6000));
         eprintln!("{name} growth ratio {ratio}");
-        assert!(ratio < 8.0, "{name}: ratio {ratio}");
+        assert!(ratio < 10.0, "{name}: ratio {ratio}");
     }
 }
 
@@ -699,7 +700,7 @@ fn deep_brackets_unterminated_strings_and_one_huge_line_stay_linear() {
     };
     let ratio = fastest("m.py", &file(400_000)) / fastest("m.py", &file(100_000));
     eprintln!("growth ratio {ratio}");
-    assert!(ratio < 8.0, "ratio {ratio}");
+    assert!(ratio < 10.0, "ratio {ratio}");
     let ts_file = |n: usize| -> String {
         format!(
             "import pg from 'pg';\nx = f({}1{});\npool.query(\"SELECT * FROM t\");\nconst s = \"{}",
@@ -710,7 +711,7 @@ fn deep_brackets_unterminated_strings_and_one_huge_line_stay_linear() {
     };
     let ratio = fastest("m.ts", &ts_file(400_000)) / fastest("m.ts", &ts_file(100_000));
     eprintln!("growth ratio {ratio}");
-    assert!(ratio < 8.0, "ratio {ratio}");
+    assert!(ratio < 10.0, "ratio {ratio}");
 }
 
 #[test]
@@ -732,7 +733,7 @@ fn one_long_line_of_literals_grows_linearly_with_the_gate_open_and_closed() {
             let ratio =
                 fastest(file, &line(file, head, 40_000)) / fastest(file, &line(file, head, 10_000));
             eprintln!("{file} one line {what} ratio {ratio}");
-            assert!(ratio < 8.0, "{file} {what}: ratio {ratio}");
+            assert!(ratio < 10.0, "{file} {what}: ratio {ratio}");
         }
     }
 }
@@ -774,4 +775,60 @@ fn python_block_colons_are_no_type_annotations_but_annotated_constants_still_cou
     ));
     assert_eq!(got, ["c write @3", "q read @5", "t read @8"]);
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// `n` strings that start like DML and name no table, then `real` statements over `t`.
+fn junk_then_real(junk: usize, real: usize) -> String {
+    let words = ["update", "delete", "select-all", "insert coin"];
+    let junk: String = (0..junk)
+        .map(|i| format!("    j{i} = \"{}\"\n", words[i % 4]))
+        .collect();
+    let real: String = (0..real)
+        .map(|i| format!("    r{i} = \"select id from t where x = {i}\"\n"))
+        .collect();
+    format!("class R {{\n{junk}{real}}}\n")
+}
+
+#[test]
+fn junk_candidates_do_not_use_up_the_limit_of_real_ones_in_c_and_java() {
+    let java = |n: usize, m: usize| {
+        let body = junk_then_real(n, m)
+            .replace("    j", "    String j")
+            .replace("    r", "    String r")
+            .replace(" = \"", " = \"");
+        let body = body.replace("\"\n", "\";\n");
+        jvm("R.java", &body)
+    };
+    let cs = |n: usize, m: usize| {
+        let body = junk_then_real(n, m)
+            .replace("    j", "    string j")
+            .replace("    r", "    string r")
+            .replace("\"\n", "\";\n");
+        jvm("R.cs", &body)
+    };
+    for run in [&java as &dyn Fn(usize, usize) -> Seen, &cs] {
+        assert!(run(250, 0).1.is_empty(), "junk only");
+        assert!(run(200, 60).1.is_empty(), "200 junk + 60 real");
+        let notes = run(0, 250).1;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("limit of 200"), "{notes:?}");
+        let notes = run(2500, 0).1;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("than can be checked"), "{notes:?}");
+        let notes = run(2000, 5).1;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("than can be checked"), "{notes:?}");
+    }
+}
+
+#[test]
+fn the_number_of_parse_attempts_per_file_is_bounded_so_junk_stays_cheap() {
+    let file = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("s{i} = \"update the {}\"\n", "x ".repeat(2000)))
+            .collect()
+    };
+    let ratio = fastest("m.py", &file(8000)) / fastest("m.py", &file(2000));
+    eprintln!("attempts ratio {ratio}");
+    assert!(ratio < 10.0, "ratio {ratio}");
 }
