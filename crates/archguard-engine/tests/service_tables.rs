@@ -3,12 +3,15 @@ use archguard_engine::{
     analyze_services,
     core::{ServiceTopology, SharedDatastore, SharedDatastoreScope},
 };
+#[path = "service_support.rs"]
+mod support;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     fs,
     path::Path,
 };
+use support::*;
 
 thread_local! {
     /// Growths of one block to 4 MiB or more on this thread (the file read stops below) (see `sql_scan_never_regrows_large_blocks`).
@@ -35,24 +38,6 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
-
-fn put(root: &Path, path: &str, text: &str) {
-    let p = root.join(path);
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(p, text).unwrap();
-}
-
-fn tables(report: &ServiceTopology, service: &str) -> Vec<String> {
-    let mut out: Vec<String> = report
-        .datastores
-        .tables
-        .iter()
-        .filter(|t| t.service == service)
-        .map(|t| t.name.clone())
-        .collect();
-    out.sort();
-    out
-}
 
 const COMPOSE: &str = "services:
   orders:
@@ -475,37 +460,6 @@ fn a_local_dbset_variable_is_no_table() {
 
 // ---- ticket 08: sqlparser reads `.sql` per statement ----
 
-fn fixture(name: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/sql-datastores/08")
-        .join(name)
-}
-
-/// One service `a` on one database; `url` names the engine, `image` the server.
-fn sql_site(url: &str, image: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    put(
-        root,
-        "compose.yaml",
-        &format!(
-            "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: {url}\n  db:\n    image: {image}\n"
-        ),
-    );
-    for (to, from) in files {
-        put(
-            root,
-            &format!("a/{to}"),
-            &fs::read_to_string(fixture(from)).unwrap(),
-        );
-    }
-    dir
-}
-
-fn pg_site(files: &[(&str, &str)]) -> tempfile::TempDir {
-    sql_site("postgres://u:p@db:5432/shop", "postgres:16", files)
-}
-
 fn table_json(report: &ServiceTopology, name: &str) -> serde_json::Value {
     let t = report
         .datastores
@@ -514,16 +468,6 @@ fn table_json(report: &ServiceTopology, name: &str) -> serde_json::Value {
         .find(|t| t.service == "compose.yaml::a" && t.name == name)
         .unwrap_or_else(|| panic!("no table {name}: {:?}", report.datastores.tables));
     serde_json::to_value(t).unwrap()
-}
-
-fn strings(v: &serde_json::Value) -> Vec<String> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|s| s.as_str().unwrap().to_lowercase())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// (name, lowercase type, nullable) per column.
@@ -864,34 +808,6 @@ fn min_of_3(mut f: impl FnMut()) -> f64 {
 }
 
 // ---- ticket 09: views, indexes, procedures, functions, triggers ----
-
-/// (kind, schema, name, tables, first evidence line) per object of the service, as listed.
-fn objects(report: &ServiceTopology) -> Vec<(String, String, String, Vec<String>, u64)> {
-    let all = serde_json::to_value(&report.datastores).unwrap();
-    all["objects"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .filter(|o| o["service"] == "compose.yaml::a")
-        .map(|o| {
-            (
-                o["kind"].as_str().unwrap().to_owned(),
-                o["schema"].as_str().unwrap_or("").to_owned(),
-                o["name"].as_str().unwrap().to_owned(),
-                strings(&o["tables"]),
-                o["evidence"][0]["line"].as_u64().unwrap(),
-            )
-        })
-        .collect()
-}
-
-fn object_of(report: &ServiceTopology, name: &str) -> (String, String, String, Vec<String>, u64) {
-    objects(report)
-        .into_iter()
-        .find(|o| o.2 == name)
-        .unwrap_or_else(|| panic!("no object {name}: {:?}", objects(report)))
-}
 
 fn tbl(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
@@ -1285,27 +1201,6 @@ fn sql_scan_never_regrows_large_blocks() {
 
 // ---- ticket 18: SQL string literals as table accesses ----
 
-/// `table mode @line` of the accesses of one service.
-fn accesses_of(report: &ServiceTopology, service: &str) -> Vec<String> {
-    let mut out: Vec<String> = report
-        .datastores
-        .accesses
-        .iter()
-        .filter(|a| a.service == service)
-        .map(|a| {
-            let json = serde_json::to_value(a).unwrap();
-            format!(
-                "{} {} @{}",
-                a.table,
-                json["mode"].as_str().unwrap(),
-                json["evidence"][0]["line"]
-            )
-        })
-        .collect();
-    out.sort();
-    out
-}
-
 #[test]
 fn csharp_sql_literals_in_a_call_become_accesses_of_the_owning_service() {
     let dir = pg_site(&[]);
@@ -1468,14 +1363,6 @@ fn java_kotlin_and_mybatis_statements_are_accesses_and_other_xml_is_not_read() {
             "orders write @9"
         ]
     );
-}
-
-fn count_diagnostics(report: &ServiceTopology, text: &str) -> usize {
-    report
-        .diagnostics
-        .iter()
-        .filter(|d| d.service.as_deref() == Some("a") && d.message.contains(text))
-        .count()
 }
 
 #[test]

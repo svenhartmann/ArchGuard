@@ -87,3 +87,8 @@ path = "tests/all.rs"
 [[test]]
 name = "service_tables"
 path = "tests/service_tables.rs"
+
+# Own binary: reader tickets 10-15 and 20 put their tests in tests/service_readers/.
+[[test]]
+name = "service_readers"
+path = "tests/service_readers.rs"
