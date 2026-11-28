@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 use archguard_core::{Graph, NodeId};
 
-use crate::render::{focus_subset, unique_ids};
+use crate::render::{unique_ids, visible_nodes};
 
 /// Red used for edges inside an SCC.
 const CYCLE_COLOR: &str = "#cc0000";
@@ -39,12 +39,7 @@ pub fn to_mermaid(
     depth: u32,
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
-    let keep = focus_subset(g, focus, depth);
-    let visible: Vec<&_> = g
-        .nodes
-        .iter()
-        .filter(|n| keep.as_ref().is_none_or(|set| set.contains(&n.id)))
-        .collect();
+    let visible = visible_nodes(g, focus, depth);
     let ids = unique_ids(visible.iter().copied());
 
     let mut out = String::from("flowchart TD\n");

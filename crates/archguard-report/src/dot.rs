@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 use archguard_core::{Graph, NodeId};
 
-use crate::render::{focus_subset, unique_ids};
+use crate::render::{unique_ids, visible_nodes};
 
 /// DOT attribute suffix that makes an edge inside an SCC stand out.
 const CYCLE_ATTRS: &str = " [color=red, penwidth=2.0]";
@@ -36,12 +36,7 @@ pub fn to_dot(
     depth: u32,
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
-    let keep = focus_subset(g, focus, depth);
-    let visible: Vec<&_> = g
-        .nodes
-        .iter()
-        .filter(|n| keep.as_ref().is_none_or(|set| set.contains(&n.id)))
-        .collect();
+    let visible = visible_nodes(g, focus, depth);
     let ids = unique_ids(visible.iter().copied());
 
     let mut out = String::from("digraph {\n");

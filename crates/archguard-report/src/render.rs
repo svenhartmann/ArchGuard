@@ -56,6 +56,16 @@ pub(crate) fn focus_subset(g: &Graph, focus: Option<&str>, depth: u32) -> Option
     Some(keep)
 }
 
+/// The nodes a renderer draws: all of `g`, or the [`focus_subset`] when
+/// `focus` is set — in graph node order.
+pub(crate) fn visible_nodes<'a>(g: &'a Graph, focus: Option<&str>, depth: u32) -> Vec<&'a Node> {
+    let keep = focus_subset(g, focus, depth);
+    g.nodes
+        .iter()
+        .filter(|n| keep.as_ref().is_none_or(|set| set.contains(&n.id)))
+        .collect()
+}
+
 /// A unique, valid mermaid/DOT id per node: [`sanitize_id`] on the node
 /// name, disambiguated with `_2`, `_3`, … on collisions (e.g. `a/b` and
 /// `a_b` both reduce to `a_b`). Ids are assigned in graph node order, so

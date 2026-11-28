@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 use archguard_core::{Graph, NodeId};
 
-use crate::render::{escape_xml, focus_subset, nodes_in_cycles};
+use crate::render::{escape_xml, nodes_in_cycles, visible_nodes};
 
 /// Render `g` as a GEXF 1.3 document.
 ///
@@ -34,12 +34,7 @@ pub fn to_gexf(
     depth: u32,
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
-    let keep = focus_subset(g, focus, depth);
-    let visible: Vec<&_> = g
-        .nodes
-        .iter()
-        .filter(|n| keep.as_ref().is_none_or(|set| set.contains(&n.id)))
-        .collect();
+    let visible = visible_nodes(g, focus, depth);
     let in_cycle = nodes_in_cycles(cyclic_edges);
 
     let mut out = String::from(
