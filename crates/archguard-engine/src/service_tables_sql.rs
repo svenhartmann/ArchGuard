@@ -161,19 +161,24 @@ pub(super) fn read(
 ) {
     let masked = mask_go(text);
     let parsing = dialect.parsing();
-    let tokens = match Tokenizer::new(&*parsing, &masked).tokenize_with_location() {
-        Ok(t) => t,
-        Err(e) => {
-            notes.push(Note {
-                message: format!(
-                    "line {}: SQL not tokenized ({}); table names come from the word scan.",
-                    e.location.line, e.message
-                ),
-                gap: false,
-            });
-            return scan_words(text, 0, found);
-        }
-    };
+    // One allocation: a list grown by doubling leaves freed pages the allocator does not
+    // reuse for the next file (25 MB per MiB of SQL, summed over the files). Untouched
+    // reserve costs no memory; a token takes at least a byte, so the list never grows.
+    let mut tokens = Vec::with_capacity(masked.len() + 1);
+    let tokens =
+        match Tokenizer::new(&*parsing, &masked).tokenize_with_location_into_buf(&mut tokens) {
+            Ok(()) => tokens,
+            Err(e) => {
+                notes.push(Note {
+                    message: format!(
+                        "line {}: SQL not tokenized ({}); table names come from the word scan.",
+                        e.location.line, e.message
+                    ),
+                    gap: false,
+                });
+                return scan_words(text, 0, found);
+            }
+        };
     for (n, stmt) in tokens.split(|t| t.token == Token::SemiColon).enumerate() {
         if n == MAX_STATEMENTS {
             let message = format!(

@@ -3,7 +3,38 @@ use archguard_engine::{
     analyze_services,
     core::{ServiceTopology, SharedDatastore, SharedDatastoreScope},
 };
-use std::{fs, path::Path};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+    fs,
+    path::Path,
+};
+
+thread_local! {
+    /// Growths of one block to 4 MiB or more on this thread (the file read stops below) (see `sql_scan_never_regrows_large_blocks`).
+    static BIG_REALLOCS: Cell<usize> = const { Cell::new(0) };
+}
+
+struct CountingAlloc;
+
+// SAFETY: every call is forwarded unchanged to `System`.
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+        if new >= 4 << 20 {
+            BIG_REALLOCS.with(|c| c.set(c.get() + 1));
+        }
+        unsafe { System.realloc(p, l, new) }
+    }
+}
+
+#[global_allocator]
+static ALLOC: CountingAlloc = CountingAlloc;
 
 fn put(root: &Path, path: &str, text: &str) {
     let p = root.join(path);
@@ -1233,4 +1264,21 @@ fn a_view_over_the_token_cap_is_not_parsed_and_stays_listed_with_a_diagnostic() 
     // Wide and flat: the price of the cap is an empty source list.
     let joins: String = (1..7_000).map(|i| format!(" JOIN t{i} ON true")).collect();
     assert_unread_view(&format!("SELECT * FROM t0{joins}"));
+}
+
+/// A big `.sql` file without tables leaves nothing behind, but a token list grown by
+/// doubling leaves freed pages the allocator does not hand to the next file: 25 MB per
+/// 1 MiB file, 1.3 GB for 50 files. The scan reserves the token list once instead.
+#[test]
+fn sql_scan_never_regrows_large_blocks() {
+    for statements in [1_000, 60_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "compose.yaml", "services:\n  a:\n    build: ./a\n");
+        put(root, "a/big.sql", &"SELECT 1;\n".repeat(statements));
+        let before = BIG_REALLOCS.with(Cell::get);
+        analyze_services(root).unwrap();
+        let grown = BIG_REALLOCS.with(Cell::get) - before;
+        assert_eq!(grown, 0, "{statements} statements: {grown} large reallocs");
+    }
 }
