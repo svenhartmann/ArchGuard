@@ -2,7 +2,7 @@
 //! limits and growth, over the text of one C# file. SQL positions: see the `_api_tests`.
 use super::access::Accesses;
 use super::access_csharp::read;
-use super::sql_ddl::Dialect;
+use super::sql_ddl::{Dialect, Note};
 use archguard_core::{AccessMode, ServiceDatastores, ServiceEvidence, TableAccess};
 use std::time::Instant;
 
@@ -10,6 +10,11 @@ use std::time::Instant;
 pub(super) fn run(text: &str, dialect: Dialect) -> (Vec<String>, Vec<String>) {
     let (mut found, mut notes) = (Accesses::default(), Vec::new());
     read("R.cs", text, dialect, &mut found, &mut notes);
+    summary(&found, notes)
+}
+
+/// The same lines for the result of any reader.
+pub(super) fn summary(found: &Accesses, notes: Vec<(String, Note)>) -> (Vec<String>, Vec<String>) {
     let mut out: Vec<String> = found
         .iter()
         .map(|((schema, table, mode), evidence)| {

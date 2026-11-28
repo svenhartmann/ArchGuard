@@ -16,6 +16,10 @@ mod access;
 mod access_api;
 #[path = "service_table_access_csharp.rs"]
 mod access_csharp;
+#[path = "service_table_access_jvm.rs"]
+mod access_jvm;
+#[path = "service_table_access_mapper.rs"]
+mod access_mapper;
 #[path = "service_tables_objects.rs"]
 mod objects;
 #[cfg(test)]
@@ -33,7 +37,7 @@ use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
-const SOURCES: [&str; 6] = ["cs", "java", "kt", "py", "ts", "sql"];
+const SOURCES: [&str; 7] = ["cs", "java", "kt", "py", "ts", "sql", "xml"];
 const SAME_DIR: &str = "Several services build from the same source directory; tables named in this file are attributed to none of them.";
 const GAP: &str =
     "Table name is not a literal (constant, variable or placeholder); the table stays unknown.";
@@ -161,7 +165,7 @@ fn walk(
         let owners = owners(report, &rel);
         let below = count(&mut scans, &mut skipped, &owners, &rel);
         let dialect = match (ext, owners.as_slice()) {
-            ("sql" | "cs", [one]) => *dialects
+            ("sql" | "cs" | "java" | "kt" | "xml", [one]) => *dialects
                 .entry(one.clone())
                 .or_insert_with(|| sql_ddl::dialect_of(&report.datastores, one)),
             _ => Dialect::Generic,
@@ -371,6 +375,11 @@ impl Scan {
                 self.ef_core(file, text, &mut found);
                 ef_tables(text, &mut found, &mut self.overrides);
             }
+            "java" | "kt" => {
+                access_jvm::read(file, text, dialect, &mut self.accesses, &mut self.notes);
+                entities(text, &mut found);
+            }
+            "xml" => access_mapper::read(file, text, dialect, &mut self.accesses, &mut self.notes),
             _ => entities(text, &mut found),
         }
         self.mentions
