@@ -169,7 +169,7 @@ const ENGINE_PREFIXES: [(&str, &str); 10] = [
     ("memcached", "memcached"),
 ];
 /// Datastore resources whose engine comes from their type.
-const FIXED_ENGINES: [(&str, &str); 8] = [
+const FIXED_ENGINES: [(&str, &str); 13] = [
     ("aws_dynamodb_table", "dynamodb"),
     ("google_redis_instance", "redis"),
     ("azurerm_redis_cache", "redis"),
@@ -177,6 +177,11 @@ const FIXED_ENGINES: [(&str, &str); 8] = [
     ("azurerm_postgresql_server", "postgresql"),
     ("azurerm_mysql_flexible_server", "mysql"),
     ("azurerm_mssql_server", "sqlserver"),
+    ("azurerm_mssql_managed_instance", "sqlserver"),
+    ("azurerm_mariadb_server", "mariadb"),
+    ("azurerm_cosmosdb_account", "cosmosdb"),
+    ("azurerm_oracle_autonomous_database", "oracle"),
+    ("azurerm_oracle_cloud_vm_cluster", "oracle"),
     // `engine` is optional here and defaults to Redis.
     ("aws_elasticache_replication_group", "redis"),
 ];
