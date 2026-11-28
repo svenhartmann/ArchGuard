@@ -60,6 +60,8 @@ struct Scan {
     sets: Vec<(String, u32, String, String)>,
     /// Source files counted for the file limit.
     files: usize,
+    /// XML files, counted apart so they never use the budget of the sources.
+    xml_files: usize,
     /// Table definitions read from SQL files (schema, columns, keys).
     defs: Vec<TableDef>,
     /// SQL diagnostics: (file, note).
@@ -169,7 +171,7 @@ fn walk(
             continue;
         }
         let owners = owners(report, &rel);
-        let below = count(&mut scans, &mut skipped, &owners, &rel);
+        let below = count(&mut scans, &mut skipped, &owners, &rel, ext);
         let dialect = match (ext, owners.as_slice()) {
             ("sql" | "cs" | "java" | "kt" | "xml", [one]) => *dialects
                 .entry(one.clone())
@@ -220,18 +222,32 @@ fn count(
     skipped: &mut Skipped,
     owners: &[String],
     rel: &str,
+    ext: &str,
 ) -> bool {
+    let xml = ext == "xml";
     let mut below = false;
     for owner in owners {
         let scan = scans.entry(owner.clone()).or_default();
-        scan.files += 1;
-        if scan.files == MAX_FILES + 1 {
-            let message = format!(
-                "Table scan of the service stopped after {MAX_FILES} files; tables in later files are unknown."
-            );
+        let counter = if xml {
+            &mut scan.xml_files
+        } else {
+            &mut scan.files
+        };
+        *counter += 1;
+        if *counter == MAX_FILES + 1 {
+            let message = if xml {
+                format!(
+                    "Service {} has more than {MAX_FILES} XML files; later ones are not checked for MyBatis mappers.",
+                    short(owner)
+                )
+            } else {
+                format!(
+                    "Table scan of the service stopped after {MAX_FILES} files; tables in later files are unknown."
+                )
+            };
             skipped.push((owner.clone(), rel.to_owned(), message));
         }
-        below |= scan.files <= MAX_FILES;
+        below |= *counter <= MAX_FILES;
     }
     below
 }

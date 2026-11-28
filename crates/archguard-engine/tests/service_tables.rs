@@ -1509,19 +1509,21 @@ fn the_source_file_limit_counts_as_before_without_xml() {
 
 #[test]
 fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
+    // The walk order is not fixed: every file is a mapper, so exactly the budget is read.
     let dir = pg_site(&[]);
-    for i in 0..5_000 {
-        put(dir.path(), &format!("a/x{i:05}.xml"), "<project/>\n");
+    for i in 0..5_001 {
+        put(
+            dir.path(),
+            &format!("a/x{i}.xml"),
+            &format!(
+                "<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM t{i}</select></mapper>\n"
+            ),
+        );
     }
-    put(
-        dir.path(),
-        "a/x05000.xml",
-        "<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM beyond</select></mapper>\n",
-    );
     put(dir.path(), "a/early.sql", "create table early (id int);\n");
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
     assert_eq!(count_diagnostics(&report, "XML files"), 1);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
-    assert!(report.datastores.accesses.is_empty());
+    assert_eq!(report.datastores.accesses.len(), 5_000);
 }
