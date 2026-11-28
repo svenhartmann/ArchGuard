@@ -73,3 +73,11 @@ analyzed".
 - **2026-11-19:** Web viewer removed (user decision). The tables are
   shown by the desktop app and returned by `archguard services --format
   json` and MCP `service_topology`.
+- **2026-11-28:** `.sql` files are read per statement with sqlparser (0.64),
+  in the dialect of the service's only relational engine, otherwise generic.
+  `ServiceTable` gains `schema`, `columns`, `primary_key` and `foreign_keys`
+  (omitted from JSON when empty). `name` stays lowercase without schema. A
+  statement sqlparser cannot read is a diagnostic with file and line; its
+  table name still comes from the word scan. Shared tables: the schema counts
+  only when both sides name one (`sales.items` and `items` are one table,
+  `a.audit` and `b.audit` are two).

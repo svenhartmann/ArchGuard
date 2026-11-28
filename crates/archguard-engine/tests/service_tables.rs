@@ -441,3 +441,393 @@ fn a_local_dbset_variable_is_no_table() {
     let report = analyze_services(root).unwrap();
     assert_eq!(tables(&report, "compose.yaml::orders"), ["orders"]);
 }
+
+// ---- ticket 08: sqlparser reads `.sql` per statement ----
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sql-datastores/08")
+        .join(name)
+}
+
+/// One service `a` on one database; `url` names the engine, `image` the server.
+fn sql_site(url: &str, image: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        &format!(
+            "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: {url}\n  db:\n    image: {image}\n"
+        ),
+    );
+    for (to, from) in files {
+        put(
+            root,
+            &format!("a/{to}"),
+            &fs::read_to_string(fixture(from)).unwrap(),
+        );
+    }
+    dir
+}
+
+fn pg_site(files: &[(&str, &str)]) -> tempfile::TempDir {
+    sql_site("postgres://u:p@db:5432/shop", "postgres:16", files)
+}
+
+fn table_json(report: &ServiceTopology, name: &str) -> serde_json::Value {
+    let t = report
+        .datastores
+        .tables
+        .iter()
+        .find(|t| t.service == "compose.yaml::a" && t.name == name)
+        .unwrap_or_else(|| panic!("no table {name}: {:?}", report.datastores.tables));
+    serde_json::to_value(t).unwrap()
+}
+
+fn strings(v: &serde_json::Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|s| s.as_str().unwrap().to_lowercase())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// (name, lowercase type, nullable) per column.
+fn columns(v: &serde_json::Value) -> Vec<(String, String, bool)> {
+    v["columns"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| {
+                    (
+                        c["name"].as_str().unwrap().to_owned(),
+                        c["data_type"].as_str().unwrap().to_lowercase(),
+                        c["nullable"].as_bool().unwrap(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn postgres_ddl_gives_schema_columns_keys_and_foreign_keys() {
+    let dir = pg_site(&[("db/V1__init.sql", "pg/V1__init.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    let customers = table_json(&report, "customers");
+    assert_eq!(customers["schema"], "public");
+    assert_eq!(
+        columns(&customers),
+        [
+            ("id".into(), "integer".into(), false),
+            ("email".into(), "varchar(200)".into(), false),
+            ("note".into(), "text".into(), true),
+        ]
+    );
+    assert_eq!(strings(&customers["primary_key"]), ["id"]);
+    // Evidence is the line of the CREATE keyword.
+    assert_eq!(customers["evidence"][0]["line"], 1);
+    let orders = table_json(&report, "orders");
+    assert_eq!(orders["schema"], "sales");
+    assert_eq!(strings(&orders["primary_key"]), ["id"]);
+    let fk = &orders["foreign_keys"][0];
+    assert_eq!(strings(&fk["columns"]), ["customer_id"]);
+    assert_eq!(fk["referred_schema"], "public");
+    assert_eq!(fk["referred_table"], "customers");
+    assert_eq!(strings(&fk["referred_columns"]), ["id"]);
+    // ALTER TABLE ONLY .. ADD CONSTRAINT .. FOREIGN KEY lands on its table.
+    let lines = table_json(&report, "order_lines");
+    let fk = &lines["foreign_keys"][0];
+    assert_eq!(strings(&fk["columns"]), ["order_id"]);
+    assert_eq!(fk["referred_table"], "orders");
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn sql_server_brackets_and_go_batches_are_read() {
+    let dir = sql_site(
+        "sqlserver://u:p@db:1433/shop",
+        "mcr.microsoft.com/mssql/server:2022",
+        &[("db/V1.sql", "mssql/V1.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let items = table_json(&report, "order items");
+    assert_eq!(items["schema"], "dbo");
+    assert_eq!(strings(&items["primary_key"]), ["id"]);
+    assert_eq!(
+        columns(&items),
+        [
+            ("Id".into(), "int".into(), false),
+            ("Sku".into(), "nvarchar(50)".into(), true),
+        ]
+    );
+    let ship = table_json(&report, "shipments");
+    assert_eq!(strings(&ship["primary_key"]), ["id"]);
+    let fk = &ship["foreign_keys"][0];
+    assert_eq!(fk["referred_table"], "order items");
+    assert_eq!(fk["referred_schema"], "dbo");
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn mysql_backticks_and_oracle_ddl_are_read() {
+    let dir = sql_site(
+        "mysql://u:p@db:3306/shop",
+        "mysql:8",
+        &[("db/V1.sql", "mysql/V1.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let invoices = table_json(&report, "invoices");
+    assert_eq!(invoices["schema"], "shop");
+    assert_eq!(strings(&invoices["primary_key"]), ["id"]);
+    assert_eq!(
+        columns(&invoices)[1],
+        ("total".into(), "decimal(10,2)".into(), true)
+    );
+    let dir = sql_site(
+        "oracle://u:p@db:1521/shop",
+        "gvenzl/oracle-free:23",
+        &[("db/V1.sql", "oracle/V1.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let accounts = table_json(&report, "accounts");
+    assert_eq!(accounts["schema"], "app");
+    assert_eq!(strings(&accounts["primary_key"]), ["id"]);
+    assert!(!columns(&accounts)[0].2);
+}
+
+#[test]
+fn a_statement_sqlparser_cannot_read_is_a_diagnostic_and_keeps_its_name() {
+    let dir = pg_site(&[("db/unparsable.sql", "unread/unparsable.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        tables(&report, "compose.yaml::a"),
+        ["broken_one", "ok_one", "ok_two"]
+    );
+    // The good statements around it are still parsed.
+    assert_eq!(columns(&table_json(&report, "ok_two")).len(), 1);
+    let d: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.file == "a/db/unparsable.sql")
+        .collect();
+    assert_eq!(d.len(), 1, "{:?}", report.diagnostics);
+    assert!(d[0].message.contains("line 2"), "{}", d[0].message);
+}
+
+#[test]
+fn truncated_sql_is_a_diagnostic_and_not_a_panic() {
+    let dir = pg_site(&[("db/truncated.sql", "unread/truncated.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        tables(&report, "compose.yaml::a"),
+        ["before_cut", "cut_off"]
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.file == "a/db/truncated.sql"),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn a_schema_counts_for_a_shared_table_only_when_both_sides_name_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, "compose.yaml", &two_on_shop("./a", "./b"));
+    put(
+        root,
+        "a/m.sql",
+        "CREATE TABLE sales.items (id int);\nCREATE TABLE x.audit (id int);\nCREATE TABLE only_a (id int);\n",
+    );
+    put(
+        root,
+        "b/m.sql",
+        "CREATE TABLE items (id int);\nCREATE TABLE y.audit (id int);\n",
+    );
+    let report = analyze_services(root).unwrap();
+    let share = shop_share(&report);
+    // `items`: one side names no schema; `audit`: the schemas differ.
+    assert_eq!(share.scope, SharedDatastoreScope::Table);
+    assert_eq!(share.tables, ["items"]);
+}
+
+#[test]
+fn sql_reading_time_grows_roughly_linearly_with_the_input() {
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let sql: String = (0..n)
+            .map(|i| {
+                format!("CREATE TABLE s.t{i} (id int PRIMARY KEY, o int REFERENCES s.t0 (id));\n")
+            })
+            .collect();
+        put(dir.path(), "a/m.sql", &sql);
+        (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                analyze_services(dir.path()).unwrap();
+                t.elapsed().as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let (small, large) = (run(1_000), run(8_000));
+    // 8x the input must stay far below the 64x of a quadratic reader.
+    assert!(large / small < 24.0, "ratio {}", large / small);
+}
+
+#[test]
+fn tables_without_sql_details_serialize_without_the_new_fields() {
+    let dir = shop();
+    let report = analyze_services(dir.path()).unwrap();
+    let t = report
+        .datastores
+        .tables
+        .iter()
+        .find(|t| t.service == "compose.yaml::billing" && t.name == "orders")
+        .unwrap();
+    let json = serde_json::to_string(t).unwrap();
+    for key in ["schema", "columns", "primary_key", "foreign_keys"] {
+        assert!(!json.contains(key), "{json}");
+    }
+}
+
+#[test]
+fn deeply_nested_parentheses_are_a_diagnostic_and_keep_the_table() {
+    // The parser's recursion limit stops it; no stack overflow.
+    let dir = pg_site(&[("db/deep.sql", "unread/deep.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["deep"]);
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "a/db/deep.sql"),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn statements_beyond_the_per_file_limit_are_a_gap() {
+    let dir = pg_site(&[("db/limit.sql", "unread/statement_limit.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.file == "a/db/limit.sql" && d.message.contains("stopped after 50000")),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn an_embedded_sqlite_service_reads_its_sql_in_the_sqlite_dialect() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: sqlite:///data/app.db\n",
+    );
+    put(
+        root,
+        "a/db/V1.sql",
+        &fs::read_to_string(fixture("sqlite/V1.sql")).unwrap(),
+    );
+    let report = analyze_services(root).unwrap();
+    let authors = table_json(&report, "authors");
+    assert_eq!(strings(&authors["primary_key"]), ["id"]);
+    assert_eq!(
+        columns(&authors),
+        [
+            ("id".into(), "integer".into(), false),
+            ("name".into(), "text".into(), false),
+        ]
+    );
+    let books = table_json(&report, "books");
+    assert_eq!(strings(&books["primary_key"]), ["id"]);
+    let fk = &books["foreign_keys"][0];
+    assert_eq!(strings(&fk["columns"]), ["author_id"]);
+    assert_eq!(fk["referred_table"], "authors");
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn a_non_relational_store_beside_the_relational_one_keeps_the_dialect() {
+    // Each service uses SQL Server plus memcached, DynamoDB or Cosmos DB; its SQL
+    // (bracketed names) must still be read in the SQL Server dialect.
+    let report = analyze_services(&fixture("e10")).unwrap();
+    for svc in ["mem", "dyn", "cos"] {
+        let t = report
+            .datastores
+            .tables
+            .iter()
+            .find(|t| {
+                t.service.ends_with(&format!("aws_ecs_service.{svc}"))
+                    && t.name == format!("{svc}_items")
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{svc}: {:?} {:?}",
+                    report.datastores.tables, report.diagnostics
+                )
+            });
+        let v = serde_json::to_value(t).unwrap();
+        assert_eq!(strings(&v["primary_key"]), ["id"], "{svc}");
+        assert_eq!(columns(&v)[1].0, "full title", "{svc}");
+    }
+}
+
+#[test]
+fn a_wide_table_is_read_in_linear_time() {
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let cols: Vec<String> = (0..n).map(|i| format!("c{i} int")).collect();
+        put(
+            dir.path(),
+            "a/m.sql",
+            &format!("CREATE TABLE wide ({});\n", cols.join(", ")),
+        );
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(5_000), run(20_000));
+    assert!(large / small < 12.0, "ratio {}", large / small);
+}
+
+#[test]
+fn the_word_scan_fallback_is_read_in_linear_time() {
+    // The trailing unclosed quote fails tokenizing, so the whole file is word-scanned.
+    let run = |k: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let mut sql: String = (0..k)
+            .map(|i| format!("create table t{i} (id int);\n"))
+            .collect();
+        sql.push_str("select 'open");
+        put(dir.path(), "a/m.sql", &sql);
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(2_000), run(8_000));
+    assert!(large / small < 12.0, "ratio {}", large / small);
+}
+
+fn min_of_3(mut f: impl FnMut()) -> f64 {
+    (0..3)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed().as_secs_f64()
+        })
+        .fold(f64::MAX, f64::min)
+}

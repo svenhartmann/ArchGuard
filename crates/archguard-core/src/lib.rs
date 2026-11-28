@@ -138,7 +138,7 @@ pub use services::{
     SearchReference, Service, ServiceCycle, ServiceDatastores, ServiceDependency,
     ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceProject, ServiceResilience,
     ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope,
-    TraceSequence, TraceStep,
+    TableColumn, TableForeignKey, TraceSequence, TraceStep,
 };
 pub use settings::{
     DenyCycles, LayerConfig, LayerOrigin, ModulesConfig, ProjectConfig, RulesConfig, StoreConfig,
