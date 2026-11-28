@@ -2,7 +2,9 @@
 //! (`CREATE [OR REPLACE | OR ALTER] .. kind name`) is read from tokens, so a body sqlparser
 //! cannot read (T-SQL `BEGIN .. END`, PL/SQL, MySQL `DELIMITER`) keeps the object.
 use archguard_core::{DbObject, DbObjectKind, ServiceEvidence};
-use sqlparser::ast::{Expr, ObjectName, Query, Statement, TableFactor, Visit, Visitor};
+use sqlparser::ast::{
+    Expr, FunctionArg, FunctionArgExpr, ObjectName, Query, Statement, TableFactor, Visit, Visitor,
+};
 use sqlparser::dialect::Dialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan};
@@ -105,7 +107,7 @@ pub(super) fn read(
     let name = parts.pop()?;
     let mut unread = false;
     let tables = match kind {
-        DbObjectKind::View => view_sources(stmt, parsing).unwrap_or_else(|| {
+        DbObjectKind::View => view_sources(stmt, toks.len(), parsing).unwrap_or_else(|| {
             unread = true;
             Vec::new()
         }),
@@ -185,16 +187,40 @@ fn on_table(toks: &[&Token]) -> Option<String> {
 /// than this would overflow the stack, so the view's query counts as not read.
 const MAX_EXPR_DEPTH: usize = 200;
 const MAX_SET_OPS: usize = 500;
+/// A view statement with more tokens is not parsed: this bounds the nesting depth of any
+/// parsed view AST to about 10 000, which dropping survives on a 2 MB stack.
+const MAX_VIEW_TOKENS: usize = 20_000;
+/// T-SQL table hints; `FROM t (NOLOCK)` names a table, any other arguments a table function.
+const HINTS: [&str; 14] = [
+    "nolock",
+    "readuncommitted",
+    "holdlock",
+    "updlock",
+    "rowlock",
+    "tablock",
+    "tablockx",
+    "paglock",
+    "nowait",
+    "readpast",
+    "serializable",
+    "repeatableread",
+    "readcommitted",
+    "xlock",
+];
 
 /// Source tables of a view, from every relation of its query (subqueries in expressions
 /// and joins included, CTE references and table functions left out); `None` when
 /// sqlparser does not read the query or it nests too deep.
-fn view_sources(stmt: &[TokenWithSpan], parsing: &dyn Dialect) -> Option<Vec<String>> {
+fn view_sources(
+    stmt: &[TokenWithSpan],
+    tokens: usize,
+    parsing: &dyn Dialect,
+) -> Option<Vec<String>> {
     let set_ops = stmt
         .iter()
         .filter(|t| any(&t.token, &["union", "except", "intersect", "minus"]))
         .count();
-    if set_ops > MAX_SET_OPS {
+    if tokens > MAX_VIEW_TOKENS || set_ops > MAX_SET_OPS {
         return None;
     }
     let parsed = Parser::new(parsing)
@@ -205,15 +231,7 @@ fn view_sources(stmt: &[TokenWithSpan], parsing: &dyn Dialect) -> Option<Vec<Str
         return None;
     };
     let mut walk = Walk::default();
-    // shortcut: a table read with arguments (`FROM t (NOLOCK)`, T-SQL) is taken for a
-    // table function and not listed.
-    let broke = v.query.visit(&mut walk).is_break();
-    if broke {
-        // shortcut: dropping an AST nested this deep would overflow the stack, so it leaks
-        // (bounded by the file size limit); upgrade with an iterative drop.
-        std::mem::forget(parsed);
-        return None;
-    }
+    v.query.visit(&mut walk).is_continue().then_some(())?;
     Some(walk.tables.into_iter().collect())
 }
 
@@ -278,9 +296,8 @@ impl Visitor for Walk {
     }
 
     fn pre_visit_table_factor(&mut self, f: &TableFactor) -> ControlFlow<()> {
-        if let TableFactor::Table {
-            name, args: None, ..
-        } = f
+        if let TableFactor::Table { name, args, .. } = f
+            && args.as_ref().is_none_or(|a| a.args.iter().all(hint))
         {
             self.relation(name);
         }
@@ -299,6 +316,14 @@ impl Visitor for Walk {
         self.depth -= 1;
         ControlFlow::Continue(())
     }
+}
+
+/// A bare identifier from the T-SQL table hint list.
+fn hint(a: &FunctionArg) -> bool {
+    let FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::Identifier(i))) = a else {
+        return false;
+    };
+    i.quote_style.is_none() && HINTS.iter().any(|h| i.value.eq_ignore_ascii_case(h))
 }
 
 impl Walk {
