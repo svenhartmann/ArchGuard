@@ -21,6 +21,7 @@ pub struct ConfigurationFinding {
 pub(crate) const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_FILES: usize = 2048;
+const VALUE_WINDOW: usize = 512;
 const RULE: &str = "hardcoded-connection-credentials";
 const SOURCES: [&str; 8] = ["cs", "java", "kt", "py", "ts", "js", "go", "php"];
 /// Keys that make `Password=` part of a connection string and not prose.
@@ -34,7 +35,7 @@ const SERVER_KEYS: [&str; 7] = [
     "database=",
 ];
 /// Datastore URL schemes (same set as the service datastore reader).
-const SCHEMES: [(&str, &str); 9] = [
+const SCHEMES: [(&str, &str); 10] = [
     ("postgres", "postgresql"),
     ("postgresql", "postgresql"),
     ("mysql", "mysql"),
@@ -44,6 +45,7 @@ const SCHEMES: [(&str, &str); 9] = [
     ("redis", "redis"),
     ("rediss", "redis"),
     ("sqlserver", "sqlserver"),
+    ("mssql", "sqlserver"),
 ];
 
 /// Findings and diagnostics of one static pass over the project files.
@@ -156,12 +158,22 @@ fn literal_parameter(line: &str, lower: &str, key: &str) -> bool {
             .chars()
             .next_back()
             .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
-        let value = &line[at + key.len()..];
-        let end = value
-            .find(|c: char| matches!(c, ';' | '&' | '"' | '\'' | ',') || c.is_whitespace())
-            .unwrap_or(value.len());
-        before_ok && !placeholder(&value[..end])
+        before_ok && !placeholder(parameter_value(&line[at + key.len()..]))
     })
+}
+
+/// The value up to its terminator. Longer than `VALUE_WINDOW` bytes it is judged on
+/// its first bytes, so one match never scans the rest of the line.
+fn parameter_value(value: &str) -> &str {
+    let mut window = value.len().min(VALUE_WINDOW);
+    while !value.is_char_boundary(window) {
+        window -= 1;
+    }
+    let value = &value[..window];
+    let end = value
+        .find(|c: char| matches!(c, ';' | '&' | '"' | '\'' | ',') || c.is_whitespace())
+        .unwrap_or(value.len());
+    &value[..end]
 }
 
 fn jdbc_engine(lower: &str) -> Option<String> {
