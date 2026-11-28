@@ -84,13 +84,11 @@ use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
-/// Every file extension the walk reads; `CONFIG` ones count apart.
+/// Every file extension the walk reads.
 const SOURCES: [&str; 19] = [
     "cs", "java", "kt", "py", "ts", "sql", "go", "php", "rb", "rs", "prisma", "js", "mjs", "tsx",
     "jsx", "xml", "yaml", "yml", "json",
 ];
-/// Configuration files (also in `SOURCES`): read only when a reader claims them from the file head; own budget.
-const CONFIG: [&str; 4] = ["xml", "yaml", "yml", "json"];
 const SAME_DIR: &str = "Several services build from the same source directory; tables named in this file are attributed to none of them.";
 const GAP: &str =
     "Table name is not a literal (constant, variable or placeholder); the table stays unknown.";
@@ -105,10 +103,8 @@ struct Scan {
     overrides: BTreeMap<String, Option<String>>,
     /// EF Core `DbSet<T> Name`: (file, line, T, Name).
     sets: Vec<(String, u32, String, String)>,
-    /// Source files counted for the file limit.
-    files: usize,
-    /// Configuration files, counted apart so they never use the budget of the sources.
-    config_files: usize,
+    /// Files counted for the file limit, one budget per extension class (`dispatch::class`).
+    counts: [usize; dispatch::CLASSES],
     /// Table definitions read from SQL files (schema, columns, keys).
     defs: Vec<TableDef>,
     /// SQL diagnostics: (file, note).
@@ -218,7 +214,13 @@ fn walk(
             continue;
         }
         let owners = owners(report, &rel);
-        let below = count(&mut scans, &mut skipped, &owners, &rel, ext);
+        let below = count(
+            &mut scans,
+            &mut skipped,
+            &owners,
+            &rel,
+            dispatch::class(ext),
+        );
         let dialect = match (ext, owners.as_slice()) {
             (_, [one]) => *dialects
                 .entry(one.clone())
@@ -269,29 +271,14 @@ fn count(
     skipped: &mut Skipped,
     owners: &[String],
     rel: &str,
-    ext: &str,
+    class: usize,
 ) -> bool {
-    let config = CONFIG.contains(&ext);
     let mut below = false;
     for owner in owners {
-        let scan = scans.entry(owner.clone()).or_default();
-        let counter = if config {
-            &mut scan.config_files
-        } else {
-            &mut scan.files
-        };
+        let counter = &mut scans.entry(owner.clone()).or_default().counts[class];
         *counter += 1;
         if *counter == MAX_FILES + 1 {
-            let message = if config {
-                format!(
-                    "Service {} has more than {MAX_FILES} configuration files (XML, YAML, JSON); later ones are not checked for mappers or changelogs.",
-                    short(owner)
-                )
-            } else {
-                format!(
-                    "Table scan of the service stopped after {MAX_FILES} files; tables in later files are unknown."
-                )
-            };
+            let message = dispatch::limit_message(class, short(owner), MAX_FILES);
             skipped.push((owner.clone(), rel.to_owned(), message));
         }
         below |= *counter <= MAX_FILES;

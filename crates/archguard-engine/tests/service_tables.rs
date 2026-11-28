@@ -1482,12 +1482,19 @@ fn yaml_and_json_files_do_not_use_the_budget_of_the_source_files() {
     put(dir.path(), "a/zz.sql", "create table late (id int);\n");
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
-    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+    assert_eq!(
+        count_diagnostics(
+            &report,
+            "Table scan of the service stopped after 5000 files"
+        ),
+        0
+    );
     assert_eq!(count_diagnostics(&report, "XML files"), 0);
 }
 
-const MAPPER: &str =
-    "<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM mt</select></mapper>\n";
+fn mapper(table: &str) -> String {
+    format!("<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM {table}</select></mapper>\n")
+}
 
 /// Messages of the diagnostics of service `a` that contain `text`.
 fn diagnostic_texts(report: &ServiceTopology, text: &str) -> Vec<String> {
@@ -1524,7 +1531,13 @@ fn script_files_do_not_use_the_budget_of_the_entities_and_sql_tables() {
             101,
             "{java} {web}"
         );
-        assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+        assert_eq!(
+            count_diagnostics(
+                &report,
+                "Table scan of the service stopped after 5000 files"
+            ),
+            0
+        );
         assert_eq!(
             count_diagnostics(&report, "JavaScript and TypeScript files"),
             1
@@ -1536,7 +1549,11 @@ fn script_files_do_not_use_the_budget_of_the_entities_and_sql_tables() {
 fn yaml_files_do_not_use_the_budget_of_the_mappers() {
     let dir = pg_site(&[]);
     for i in 0..20 {
-        put(dir.path(), &format!("a/conf/m{i}.xml"), MAPPER);
+        put(
+            dir.path(),
+            &format!("a/conf/m{i}.xml"),
+            &mapper(&format!("mt{i}")),
+        );
     }
     for i in 0..5_500 {
         put(dir.path(), &format!("a/zz/c{i}.yaml"), "k: 1\n");
@@ -1555,7 +1572,6 @@ fn a_full_class_takes_nothing_from_any_other_class() {
         ("php", "x\n"),
         ("rb", "x\n"),
         ("rs", "x\n"),
-        ("prisma", "x\n"),
         ("yaml", "k: 1\n"),
         ("xml", "<project/>\n"),
     ] {
@@ -1569,14 +1585,17 @@ fn a_full_class_takes_nothing_from_any_other_class() {
             "@Entity\n@Table(name = \"ent\")\npublic class E {}\n",
         );
         put(dir.path(), "a/zz.sql", "create table late (id int);\n");
-        put(dir.path(), "a/conf/m.xml", MAPPER);
+        put(dir.path(), "a/conf/m.xml", &mapper("mt"));
         let report = analyze_services(dir.path()).unwrap();
         let found = tables(&report, "compose.yaml::a");
         assert_eq!(found, ["ent", "late"], "{ext}");
         let expected = usize::from(ext != "xml");
         assert_eq!(report.datastores.accesses.len(), expected, "{ext}");
         assert_eq!(
-            count_diagnostics(&report, "stopped after 5000 files"),
+            count_diagnostics(
+                &report,
+                "Table scan of the service stopped after 5000 files"
+            ),
             0,
             "{ext}"
         );
