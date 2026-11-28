@@ -108,6 +108,8 @@ mod rust_imports_tests;
 #[cfg(test)]
 mod rust_types_tests;
 #[cfg(test)]
+mod security_config_tests;
+#[cfg(test)]
 mod security_tests;
 mod semantic_calls;
 mod semantic_crates;
