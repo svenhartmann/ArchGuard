@@ -975,6 +975,64 @@ fn an_unreadable_head_is_a_diagnostic_and_a_readable_head_keeps_the_object() {
     let report = analyze_services(dir.path()).unwrap();
     let v = object_of(&report, "broken_v");
     assert_eq!((v.0.as_str(), v.3), ("view", Vec::<String>::new()));
+    // The unread query is a diagnostic (spec decision r1), not an empty source list.
+    let d: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.file == "a/db/x.sql")
+        .collect();
+    assert!(
+        d.iter()
+            .any(|d| d.message.contains("line 2") && d.message.contains("view query not read")),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn a_view_lists_every_source_table_including_subqueries_and_excluding_ctes() {
+    let dir = pg_site(&[("db/x.sql", "../09/pg/view_sources.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        object_of(&report, "deep").3,
+        tbl(&[
+            "t1",
+            "t2",
+            "t_cte",
+            "t_derived",
+            "t_exists",
+            "t_in",
+            "t_on",
+            "t_scalar",
+            "t_union"
+        ])
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn view_source_merging_grows_linearly_with_joins_and_with_repeated_views() {
+    let run = |sql: String| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        put(dir.path(), "a/m.sql", &sql);
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let joins = |n: usize| {
+        let mut sql = String::from("CREATE VIEW v AS SELECT * FROM t0");
+        (1..n).for_each(|i| sql.push_str(&format!(" JOIN t{i} ON t{i}.id = t0.id")));
+        sql + ";\n"
+    };
+    let (small, large) = (run(joins(3_000)), run(joins(12_000)));
+    assert!(large / small < 8.0, "joins ratio {}", large / small);
+    let repeated = |n: usize| {
+        (0..n)
+            .map(|i| format!("CREATE OR REPLACE VIEW v AS SELECT * FROM t{i};\n"))
+            .collect::<String>()
+    };
+    let (small, large) = (run(repeated(1_500)), run(repeated(6_000)));
+    assert!(large / small < 8.0, "repeated ratio {}", large / small);
 }
 
 #[test]
