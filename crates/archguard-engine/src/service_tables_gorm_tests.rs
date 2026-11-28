@@ -1,6 +1,5 @@
 // Unit tests of the gorm reader (ticket 13).
 use super::gorm::read;
-use std::time::Instant;
 
 const HEAD: &str = "package m\n\nimport \"gorm.io/gorm\"\n";
 
@@ -281,14 +280,10 @@ fn many(n: usize) -> String {
 }
 
 fn best(src: &str) -> f64 {
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            let r = run(src);
-            assert!(!r.0.is_empty());
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    assert!(!run(src).0.is_empty());
+    crate::test_clock::fastest(3, || {
+        run(src);
+    })
 }
 
 #[test]
@@ -296,6 +291,5 @@ fn growth_with_four_times_the_structs_stays_below_eight() {
     let (small, big) = (many(5_000), many(20_000));
     let (t_small, t_big) = (best(&small).max(1e-6), best(&big));
     let ratio = t_big / t_small;
-    eprintln!("gorm growth: small {t_small:.4}s big {t_big:.4}s ratio {ratio:.2}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
