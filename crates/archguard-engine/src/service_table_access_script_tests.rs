@@ -5,7 +5,7 @@ use super::access::Accesses;
 use super::access_script::read;
 use super::service_table_access_tests::summary;
 use super::sql_ddl::Dialect;
-use std::{fs, path::Path, time::Instant};
+use std::{fs, path::Path};
 
 type Seen = (Vec<String>, Vec<String>);
 
@@ -652,16 +652,11 @@ fn huge_literals_return_on_a_small_stack() {
     }
 }
 
-/// Seconds of the fastest of seven runs (std has no CPU clock; a loaded machine only slows
-/// the runs it hits, and 4x the input is 4 when linear and 16 when quadratic).
+/// CPU seconds of the calling thread, the minimum of three runs.
 fn fastest(file: &str, text: &str) -> f64 {
-    (0..7)
-        .map(|_| {
-            let t = Instant::now();
-            run(file, text);
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    crate::test_clock::fastest(3, || {
+        run(file, text);
+    })
 }
 
 #[test]
@@ -684,7 +679,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
     ] {
         let ratio = fastest(name, &make(24_000)) / fastest(name, &make(6000));
         eprintln!("{name} growth ratio {ratio}");
-        assert!(ratio < 10.0, "{name}: ratio {ratio}");
+        assert!(ratio < 8.0, "{name}: ratio {ratio}");
     }
 }
 
@@ -700,7 +695,7 @@ fn deep_brackets_unterminated_strings_and_one_huge_line_stay_linear() {
     };
     let ratio = fastest("m.py", &file(400_000)) / fastest("m.py", &file(100_000));
     eprintln!("growth ratio {ratio}");
-    assert!(ratio < 10.0, "ratio {ratio}");
+    assert!(ratio < 8.0, "ratio {ratio}");
     let ts_file = |n: usize| -> String {
         format!(
             "import pg from 'pg';\nx = f({}1{});\npool.query(\"SELECT * FROM t\");\nconst s = \"{}",
@@ -711,7 +706,7 @@ fn deep_brackets_unterminated_strings_and_one_huge_line_stay_linear() {
     };
     let ratio = fastest("m.ts", &ts_file(400_000)) / fastest("m.ts", &ts_file(100_000));
     eprintln!("growth ratio {ratio}");
-    assert!(ratio < 10.0, "ratio {ratio}");
+    assert!(ratio < 8.0, "ratio {ratio}");
 }
 
 #[test]
@@ -733,7 +728,7 @@ fn one_long_line_of_literals_grows_linearly_with_the_gate_open_and_closed() {
             let ratio =
                 fastest(file, &line(file, head, 40_000)) / fastest(file, &line(file, head, 10_000));
             eprintln!("{file} one line {what} ratio {ratio}");
-            assert!(ratio < 10.0, "{file} {what}: ratio {ratio}");
+            assert!(ratio < 8.0, "{file} {what}: ratio {ratio}");
         }
     }
 }
@@ -829,5 +824,5 @@ fn the_number_of_parse_attempts_per_file_is_bounded_so_junk_stays_cheap() {
     };
     let ratio = fastest("m.py", &file(8000)) / fastest("m.py", &file(2000));
     eprintln!("attempts ratio {ratio}");
-    assert!(ratio < 10.0, "ratio {ratio}");
+    assert!(ratio < 8.0, "ratio {ratio}");
 }
