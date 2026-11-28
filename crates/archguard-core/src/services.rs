@@ -463,6 +463,30 @@ pub struct ServiceDatastores {
     /// Views, indexes, procedures, functions and triggers a service's SQL creates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<DbObject>,
+    /// Tables a service's source reads or writes in SQL string literals (ADR 0012).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accesses: Vec<TableAccess>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessMode {
+    Read,
+    Write,
+}
+
+/// A table a SQL string literal reads or writes; one entry per service, schema, table and mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableAccess {
+    pub service: String,
+    /// Lowercase table name without schema or quotes.
+    pub table: String,
+    /// Lowercase schema when the statement names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub mode: AccessMode,
+    /// The literals (line where each starts), in file order.
+    pub evidence: Vec<ServiceEvidence>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

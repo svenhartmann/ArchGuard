@@ -346,6 +346,7 @@ mod tests {
                 shared: vec![],
                 tables: vec![],
                 objects: vec![],
+                accesses: vec![],
                 note: String::new(),
             },
             complete: true,

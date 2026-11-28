@@ -81,3 +81,77 @@ analyzed".
   table name still comes from the word scan. Shared tables: the schema counts
   only when both sides name one (`sales.items` and `items` are one table,
   `a.audit` and `b.audit` are two).
+- **2026-11-28 (ticket 18):** String literals with SQL are read as table accesses
+  (`datastores.accesses`: service, schema, table, mode `read` or `write`, evidence =
+  line where the literal starts; omitted from JSON when empty). First reader: C#
+  (`"…"`, `@"…"`, `"""…"""`, `$"…"`). Decision E4/E13, refined the same day after
+  review: a literal never counts from the shape of its text (a sentence such as
+  "Select a file from the list" parses as `SELECT a file FROM the list`). It counts
+  only when sqlparser parses it completely as SELECT, INSERT, UPDATE, DELETE or MERGE
+  (also behind `WITH`) with at least one table, and either
+  (A) it sits in an SQL position: the argument of a known SQL API at the call's name
+  position (the identifier before `(` after `.` or `new`, never a receiver or a
+  variable), the first or a `sql:` / `commandText:` / `cmdText:` argument; or the
+  initializer of a constant, local, field or property of the same file whose name is
+  used as the first argument of such a call or in `CommandText = name` (one step, by
+  identifier name, no flow analysis; such an initializer must start with a DML keyword
+  or `WITH`); or
+  (B) it starts with a DML keyword, parses, and ALL tables it names are listed in
+  `datastores.tables` of some service (name without schema); one unknown table means no
+  access and no diagnostic for that literal. Candidates keep only their tables, modes and
+  line, at most 200 per file (counting named literals too); the file that reaches the limit
+  gets one diagnostic ("More SQL-like strings than the limit of 200 in this file"), other
+  files are unaffected.
+  Outside (A) and (B) nothing is reported, and from text shape alone there is never an
+  access nor a diagnostic. In an SQL position a literal that does not parse, is over
+  16 KiB or nests too deep is "SQL string not read"; one built at run time (holes in
+  `$"…"`, `+`) is "SQL string is built at run time" (at most 20 per file, then one
+  line that more were left out). The dialect is the service's only relational engine,
+  otherwise generic.
+  Known SQL APIs for C# (each confirmed in the vendor source or docs):
+  Dapper `SqlMapper` extension methods Query, QueryFirst, QueryFirstOrDefault,
+  QuerySingle, QuerySingleOrDefault, QueryMultiple, QueryUnbufferedAsync, Execute,
+  ExecuteScalar, ExecuteReader and the `…Async` forms, parameter `sql`, and
+  `new CommandDefinition(commandText, …)`
+  (https://github.com/DapperLib/Dapper, `Readme.md`, `Dapper/SqlMapper.cs`,
+  `Dapper/SqlMapper.Async.cs`, `Dapper/CommandDefinition.cs`); ADO.NET
+  `new <Type>(cmdText, …)` for an explicit list, no suffix pattern:
+  SqlCommand (https://learn.microsoft.com/dotnet/api/microsoft.data.sqlclient.sqlcommand.-ctor and
+  https://learn.microsoft.com/dotnet/api/system.data.sqlclient.sqlcommand.-ctor),
+  OleDbCommand (https://learn.microsoft.com/dotnet/api/system.data.oledb.oledbcommand.-ctor),
+  OdbcCommand (https://learn.microsoft.com/dotnet/api/system.data.odbc.odbccommand.-ctor),
+  NpgsqlCommand (https://github.com/npgsql/npgsql, `src/Npgsql/NpgsqlCommand.cs`),
+  MySqlCommand (https://github.com/mysql-net/MySqlConnector, `MySqlCommand.cs`),
+  SqliteCommand (https://github.com/dotnet/efcore, `Microsoft.Data.Sqlite.Core/SqliteCommand.cs`).
+  Not listed because not confirmed: OracleCommand, System.Data.SQLite `SQLiteCommand`,
+  DB2Command; SnowflakeDbCommand takes its command text as the second argument. And
+  `CommandText = …`, only as a member assignment or an object-initializer member
+  (https://learn.microsoft.com/dotnet/api/system.data.common.dbcommand.commandtext);
+  EF Core `FromSqlRaw`, `SqlQueryRaw`, `ExecuteSqlRaw(Async)` (string, `{0}` placeholders are
+  parameters) and `FromSql`, `FromSqlInterpolated`, `SqlQuery`, `ExecuteSql(Async)`,
+  `ExecuteSqlInterpolated(Async)` (`FormattableString`)
+  (https://learn.microsoft.com/ef/core/querying/sql-queries,
+  https://github.com/dotnet/efcore, `RelationalDatabaseFacadeExtensions.cs`).
+  The holes of `$"…"` in the `FormattableString` methods are parameters by design, not
+  run-time building: each is replaced by a parameter marker before parsing; in every
+  other API a hole is run-time building. `{0}`-style placeholders count as parameters.
+  Modes: the target of INSERT, UPDATE, DELETE, MERGE and `SELECT … INTO` is `write`
+  (also behind `WITH`; T-SQL `UPDATE o … FROM orders o` and `DELETE o FROM orders o`
+  resolve the alias to the table), every other table is `read`; CTE names, table
+  functions, `#temp` and `@variable` are no tables; a table both read and written by one
+  statement counts as written only.
+  Procedure calls: a literal in an SQL position that is one identifier without
+  whitespace (optionally schema-qualified, bracketed or quoted; brackets may hold spaces)
+  or starts with `EXEC`, `EXECUTE` or `CALL` is a procedure call: no access, no
+  diagnostic. `CommandType.StoredProcedure` is not read; the shape of the literal decides,
+  so `Execute("orders")` is silent by design and `Execute("DELETE orders")` is parsed.
+  Limits and known noise: only complete literals; same file only, one step; no data flow
+  (a SQL text built elsewhere, a custom wrapper such as `_db.Run("…")` only through (B),
+  i.e. only when it names a table known from entities, migrations or SQL files); ORM
+  query builders and `sb.Append(…)` chains are not read; a literal that is prose in an
+  SQL position (`Execute("Delete from cart?")`) is read as SQL or is the diagnostic "not
+  read", because the name position says SQL; a
+  `DELETE t WHERE …` without `FROM` is not read by sqlparser 0.64 (diagnostic); SQL-like
+  strings outside (A) and (B) are silently not counted. Known false positive of (B):
+  prose that is a complete statement over known tables only ("Delete from list" with a
+  table `list`) counts as an access.

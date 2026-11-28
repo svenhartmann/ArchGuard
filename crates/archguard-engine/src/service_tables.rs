@@ -10,8 +10,23 @@ use archguard_flow_common::support::{Discovery, diagnostic, owners, relative, te
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+#[path = "service_table_access.rs"]
+mod access;
+#[path = "service_table_access_api.rs"]
+mod access_api;
+#[path = "service_table_access_csharp.rs"]
+mod access_csharp;
 #[path = "service_tables_objects.rs"]
 mod objects;
+#[cfg(test)]
+#[path = "service_table_access_api_tests.rs"]
+mod service_table_access_api_tests;
+#[cfg(test)]
+#[path = "service_table_access_csharp_tests.rs"]
+mod service_table_access_csharp_tests;
+#[cfg(test)]
+#[path = "service_table_access_tests.rs"]
+mod service_table_access_tests;
 #[path = "service_tables_sql.rs"]
 mod sql_ddl;
 use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
@@ -41,6 +56,8 @@ struct Scan {
     notes: Vec<(String, sql_ddl::Note)>,
     /// Views, indexes, procedures, functions and triggers from SQL files: (file, object).
     objects: Vec<(String, objects::Found)>,
+    /// Tables read or written by SQL string literals of the service's source.
+    accesses: access::Accesses,
 }
 
 pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTopology) {
@@ -52,6 +69,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
         gaps.insert(service);
     }
     let mut defs: BTreeMap<(String, String), TableDef> = BTreeMap::new();
+    let mut access_found = Vec::new();
     for (service, mut scan) in scans {
         for (file, note) in std::mem::take(&mut scan.notes) {
             diagnostic(report, &file, Some(short(&service)), note.message);
@@ -64,6 +82,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
             .datastores
             .objects
             .extend(objects::merge(&service, found));
+        access_found.push((service.clone(), std::mem::take(&mut scan.accesses)));
         for def in std::mem::take(&mut scan.defs) {
             let key = (service.clone(), def.name.clone());
             defs.entry(key).or_default().merge(def);
@@ -106,6 +125,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
             }
         })
         .collect();
+    report.datastores.accesses = access::finish(access_found, &report.datastores.tables);
     attribute(report);
     refine(report, &gaps);
 }
@@ -141,7 +161,7 @@ fn walk(
         let owners = owners(report, &rel);
         let below = count(&mut scans, &mut skipped, &owners, &rel);
         let dialect = match (ext, owners.as_slice()) {
-            ("sql", [one]) => *dialects
+            ("sql" | "cs", [one]) => *dialects
                 .entry(one.clone())
                 .or_insert_with(|| sql_ddl::dialect_of(&report.datastores, one)),
             _ => Dialect::Generic,
@@ -347,6 +367,7 @@ impl Scan {
             }
             "py" => python(text, &mut found),
             "cs" => {
+                access_csharp::read(file, text, dialect, &mut self.accesses, &mut self.notes);
                 self.ef_core(file, text, &mut found);
                 ef_tables(text, &mut found, &mut self.overrides);
             }

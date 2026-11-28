@@ -1282,3 +1282,156 @@ fn sql_scan_never_regrows_large_blocks() {
         assert_eq!(grown, 0, "{statements} statements: {grown} large reallocs");
     }
 }
+
+// ---- ticket 18: SQL string literals as table accesses ----
+
+/// `table mode @line` of the accesses of one service.
+fn accesses_of(report: &ServiceTopology, service: &str) -> Vec<String> {
+    let mut out: Vec<String> = report
+        .datastores
+        .accesses
+        .iter()
+        .filter(|a| a.service == service)
+        .map(|a| {
+            let json = serde_json::to_value(a).unwrap();
+            format!(
+                "{} {} @{}",
+                a.table,
+                json["mode"].as_str().unwrap(),
+                json["evidence"][0]["line"]
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn csharp_sql_literals_in_a_call_become_accesses_of_the_owning_service() {
+    let dir = pg_site(&[]);
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        "class Repo {\n    var q = conn.Query(\n        \"SELECT * FROM shop.orders WHERE id = @id\");\n    var w = conn.Execute($\"DELETE FROM {t} WHERE id = 1\");\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+    assert_eq!(json[0]["service"], "compose.yaml::a");
+    assert_eq!(json[0]["schema"], "shop");
+    assert_eq!(json[0]["table"], "orders");
+    assert_eq!(json[0]["mode"], "read");
+    assert_eq!(json[0]["evidence"][0]["line"], 3);
+    assert_eq!(json.as_array().unwrap().len(), 1);
+    assert!(report.diagnostics.iter().any(|d| {
+        d.service.as_deref() == Some("a")
+            && d.message
+                .contains("line 4: SQL string is built at run time")
+    }));
+}
+
+#[test]
+fn a_literal_in_a_custom_wrapper_counts_only_when_it_names_a_known_table() {
+    let repo = "class Repo {\n    void M() {\n        _db.Run(\"select id from orders where x = 1\");\n        _db.Run(\"select id from nothing_known where x = 1\");\n        var s = \"Select a file from the orders, please\";\n    }\n}\n";
+    // `orders` known from a `.sql` file of the same service.
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+    put(dir.path(), "a/Repo.cs", repo);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["orders read @3"]);
+    // No known table: nothing, and no diagnostic.
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/Repo.cs", repo);
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(
+        report.datastores.accesses.is_empty(),
+        "{:?}",
+        report.datastores.accesses
+    );
+    assert!(
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("SQL string"))
+    );
+}
+
+#[test]
+fn a_table_known_from_another_service_makes_a_wrapper_literal_an_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: postgres://u:p@db:5432/shop\n  b:\n    build: ./b\n    environment:\n      DATABASE_URL: postgres://u:p@db:5432/shop\n  db:\n    image: postgres:16\n",
+    );
+    put(root, "b/V1.sql", "create table orders (id int);\n");
+    put(
+        root,
+        "a/Repo.cs",
+        "class Repo { void M() { _db.Run(\"update orders set x = 1 where id = 2\"); } }\n",
+    );
+    let report = analyze_services(root).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["orders write @1"]);
+}
+
+/// A site whose service `a` knows the tables users, orders, history, list, files and late.
+fn known_tables_site() -> tempfile::TempDir {
+    let dir = pg_site(&[]);
+    put(
+        dir.path(),
+        "a/V1.sql",
+        "create table users (id int);\ncreate table orders (id int, uid int);\ncreate table history (id int);\ncreate table list (id int);\ncreate table files (id int);\ncreate table late (id int);\n",
+    );
+    dir
+}
+
+#[test]
+fn a_candidate_needs_all_of_its_tables_known() {
+    let dir = known_tables_site();
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        "class Repo {\n    void M() {\n        var a = \"Delete from history, then refresh\";\n        var b = \"Delete files from the server\";\n        _db.Run(\"select u.id from users u join orders o on o.uid = u.id\");\n        _db.Run(\"select * from users join not_known on 1 = 1\");\n    }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        accesses_of(&report, "compose.yaml::a"),
+        ["orders read @5", "users read @5"]
+    );
+}
+
+#[test]
+fn delete_from_list_is_the_accepted_narrow_overlap_with_a_known_table() {
+    // Prose that is a complete statement over known tables only cannot be told from SQL.
+    let dir = known_tables_site();
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        "class Repo { string s = \"Delete from list\"; }\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["list write @1"]);
+}
+
+#[test]
+fn the_candidate_limit_is_per_file_with_one_diagnostic_for_the_file() {
+    let dir = known_tables_site();
+    let many: String = (0..250)
+        .map(|i| format!("    string s{i} = \"select id from unknown_{i} where x = 1\";\n"))
+        .collect();
+    put(dir.path(), "a/A.cs", &format!("class A {{\n{many}}}\n"));
+    put(
+        dir.path(),
+        "a/B.cs",
+        "class B {\n    void M() { _db.Run(\"DELETE FROM late WHERE id = 1\"); }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["late write @2"]);
+    let caps: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("SQL-like strings than the limit"))
+        .collect();
+    assert_eq!(caps.len(), 1, "{caps:?}");
+    assert_eq!(caps[0].file, "a/A.cs");
+}
