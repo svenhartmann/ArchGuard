@@ -1469,3 +1469,59 @@ fn java_kotlin_and_mybatis_statements_are_accesses_and_other_xml_is_not_read() {
         ]
     );
 }
+
+fn count_diagnostics(report: &ServiceTopology, text: &str) -> usize {
+    report
+        .diagnostics
+        .iter()
+        .filter(|d| d.service.as_deref() == Some("a") && d.message.contains(text))
+        .count()
+}
+
+#[test]
+fn xml_files_do_not_use_the_budget_of_the_source_files() {
+    let dir = pg_site(&[]);
+    for i in 0..5_000 {
+        put(dir.path(), &format!("a/b{i}.xml"), "<project/>\n");
+    }
+    put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+#[test]
+fn the_source_file_limit_counts_as_before_without_xml() {
+    let dir = pg_site(&[]);
+    for i in 0..5_001 {
+        put(
+            dir.path(),
+            &format!("a/t{i}.sql"),
+            &format!("create table t{i} (id int);\n"),
+        );
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a").len(), 5_000);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 1);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+#[test]
+fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
+    let dir = pg_site(&[]);
+    for i in 0..5_000 {
+        put(dir.path(), &format!("a/x{i:05}.xml"), "<project/>\n");
+    }
+    put(
+        dir.path(),
+        "a/x05000.xml",
+        "<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM beyond</select></mapper>\n",
+    );
+    put(dir.path(), "a/early.sql", "create table early (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
+    assert_eq!(count_diagnostics(&report, "XML files"), 1);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+    assert!(report.datastores.accesses.is_empty());
+}
