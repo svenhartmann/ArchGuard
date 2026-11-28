@@ -30,7 +30,7 @@ pub(crate) fn add(
     reply["configuration"] = json!([]);
     reply["configuration_next_offset"] = Value::Null;
     let mut returned = 0;
-    for row in rows.iter().skip(offset).take(limit) {
+    for (index, row) in rows.iter().enumerate().skip(offset).take(limit) {
         reply["configuration"]
             .as_array_mut()
             .unwrap()
@@ -39,7 +39,14 @@ pub(crate) fn add(
             > crate::tools::MAX_RESPONSE_BYTES / 4 * 3
         {
             reply["configuration"].as_array_mut().unwrap().pop();
-            break;
+            if returned > 0 {
+                break;
+            }
+            // Same placeholder shape as oversized advisory findings; no row content.
+            reply["configuration"].as_array_mut().unwrap().push(json!({
+                "index":index,"omitted":true,"reason":"finding_exceeds_response_limit",
+                "hint":"Run archguard security <path> for the complete configuration finding."
+            }));
         }
         returned += 1;
     }
