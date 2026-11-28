@@ -352,3 +352,56 @@ fn unreadable_embedded_paths_yield_a_diagnostic() {
         );
     }
 }
+
+fn project(dir: &str) -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/05");
+    let out = tempfile::tempdir().unwrap();
+    for e in fs::read_dir(from.join(dir)).unwrap() {
+        let e = e.unwrap();
+        fs::copy(e.path(), out.path().join(e.file_name())).unwrap();
+    }
+    out
+}
+
+#[test]
+fn oracle_descriptors_and_tnsnames_aliases_name_host_port_and_service() {
+    let report = analyze_services(project("main").path()).unwrap();
+    let usage = |service: &str| {
+        let u = report
+            .datastores
+            .usages
+            .iter()
+            .find(|u| u.service.ends_with(service))
+            .unwrap_or_else(|| panic!("{service}: {:?}", report.diagnostics));
+        (u.datastore.clone(), u.database.clone())
+    };
+    let some = |s: &str| Some(s.to_owned());
+    assert_eq!(usage("full"), ("external:dbhost:1521".into(), some("svca")));
+    assert_eq!(usage("aliased"), ("external:aliashost:1530".into(), some("prod")));
+    assert_eq!(usage("sid"), ("external:sidhost:1522".into(), some("orcl")));
+    assert_eq!(usage("plain"), ("external:plainhost:1521".into(), some("PLAINSID")));
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("tiger") && !json.contains("scott"));
+}
+
+#[test]
+fn unreadable_oracle_references_yield_a_diagnostic() {
+    for (name, message) in [
+        ("unknown-alias", "alias"),
+        ("broken-parens", "descriptor"),
+        ("too-deep", "descriptor"),
+        ("address-list", "multi-host"),
+        ("no-host", "descriptor"),
+        ("oversize-tns", "alias"),
+    ] {
+        let report = analyze_services(project(&format!("unread/{name}")).path()).unwrap();
+        assert!(report.datastores.nodes.is_empty(), "{name}");
+        assert!(
+            report.diagnostics.iter().any(|d| d.message.contains(message)),
+            "{name}: {:?}",
+            report.diagnostics
+        );
+    }
+    let prose = analyze_services(project("unread/prose").path()).unwrap();
+    assert!(prose.datastores.nodes.is_empty() && prose.diagnostics.is_empty());
+}

@@ -1,0 +1,17 @@
+services:
+  full:
+    image: demo/full
+    environment:
+      ORA_URL: jdbc:oracle:thin:scott/tiger@(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=dbhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=svca)(USER=scott)(PASSWORD=tiger)))
+  aliased:
+    image: demo/aliased
+    environment:
+      ORA_URL: jdbc:oracle:thin:@Prod_DB
+  sid:
+    image: demo/sid
+    environment:
+      ORA_URL: jdbc:oracle:thin:@(description=(address=(protocol=tcp)(host=sidhost)(port=1522))(connect_data=(sid=orcl)))
+  plain:
+    image: demo/plain
+    environment:
+      ORA_URL: jdbc:oracle:thin:@plainhost:1521:PLAINSID

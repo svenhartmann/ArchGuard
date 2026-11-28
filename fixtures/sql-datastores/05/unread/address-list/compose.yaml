@@ -1,0 +1,5 @@
+services:
+  app:
+    image: demo/app
+    environment:
+      ORA_URL: "jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS_LIST=(ADDRESS=(HOST=h1)(PORT=1521))(ADDRESS=(HOST=h2)(PORT=1521)))(CONNECT_DATA=(SERVICE_NAME=s)))"
