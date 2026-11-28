@@ -1,6 +1,6 @@
 // Unit tests of the django reader (ticket 12).
 use super::django::read;
-use std::time::Instant;
+use crate::test_clock;
 
 /// (name, line, pointer) per mention and the diagnostics, for one file.
 type Found = Vec<(Option<String>, u32, &'static str)>;
@@ -219,7 +219,7 @@ fn hostile_input_does_not_hang_or_panic() {
     );
 }
 
-fn timed(n: usize) -> u128 {
+fn timed(n: usize) -> f64 {
     let mut text = String::from(HEAD);
     for i in 0..n {
         let base = if i == 0 {
@@ -229,21 +229,16 @@ fn timed(n: usize) -> u128 {
         };
         text += &format!("class C{i}({base}):\n    class Meta:\n        db_table = \"t{i}\"\n");
     }
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            let (found, _) = run("shop/models.py", &text);
-            assert_eq!(found.len(), n);
-            t.elapsed().as_nanos()
-        })
-        .min()
-        .unwrap()
+    test_clock::fastest(3, || {
+        let (found, _) = run("shop/models.py", &text);
+        assert_eq!(found.len(), n);
+    })
 }
 
 #[test]
 fn fifty_thousand_classes_grow_linearly() {
     let (small, large) = (timed(12_500), timed(50_000));
-    assert!(large < small * 8, "{small} -> {large}");
+    assert!(large < small * 8.0, "{small} -> {large}");
 }
 
 #[test]
