@@ -1,5 +1,5 @@
 //! Table readers of tickets 10-15 and 20; each ticket fills its own module.
-#[path = "service_support.rs"]
+#[path = "support/service_support.rs"]
 mod support;
 
 #[path = "service_readers/access_gophp.rs"]

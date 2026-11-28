@@ -3,7 +3,7 @@ use archguard_engine::{
     analyze_services,
     core::{ServiceTopology, SharedDatastore, SharedDatastoreScope},
 };
-#[path = "service_support.rs"]
+#[path = "support/service_support.rs"]
 mod support;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
