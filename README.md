@@ -315,6 +315,8 @@ scenario = "A price rule change ships within one day"
 
 `architecture_context` (MCP and `archguard review`), `archguard doc` and arc42 chapters 1 and 10 then show per goal the matching finding ids, KPIs, the evidence sources and a status: `unclassified`, `not_assessable`, `no_evidence`, `findings` or `no_findings` (no findings from the available sources, not "goal met"). The mapping from evidence to characteristics is fixed: structural findings and review KPIs count for maintainability, a saved `archguard security` scan for security, imported measurements, test results, coverage and mutation reports for performance efficiency and reliability. ArchGuard has no evidence for the other four characteristics. Goals do not change `[review] health_weights`. Decision: [ADR 0003](docs/adr/0003-quality-goal-assessment.md).
 
+`archguard security` and the MCP tool `security_findings` also list configuration findings: connection strings with a literal password or user info in config files and source (rule, file, line, key, engine; never the value or the user name). They come from a static read on every call, independent of the dependency scan.
+
 ## MCP for coding agents
 
 Register ArchGuard as a stdio MCP server in your client, using an absolute project path:

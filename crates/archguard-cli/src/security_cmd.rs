@@ -105,6 +105,19 @@ fn print_report(report: &SecurityReport) {
             outln!("  {url}");
         }
     }
+    outln!("Configuration findings: {}", report.configuration.len());
+    for row in &report.configuration {
+        outln!(
+            "{}:{}  {}  {}{}",
+            row.file,
+            row.line,
+            row.rule,
+            row.key,
+            row.engine
+                .as_ref()
+                .map_or(String::new(), |engine| format!(" [{engine}]"))
+        );
+    }
     for diagnostic in &report.diagnostics {
         outln!("Note: {diagnostic}");
     }

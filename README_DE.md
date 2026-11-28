@@ -299,6 +299,8 @@ scenario = "A price rule change ships within one day"
 
 `architecture_context` (MCP und `archguard review`), `archguard doc` und die arc42-Kapitel 1 und 10 zeigen dann je Ziel die passenden Befund-IDs, Kennzahlen, die Belegquellen und einen Status: `unclassified`, `not_assessable`, `no_evidence`, `findings` oder `no_findings` (keine Befunde aus den verfügbaren Quellen, nicht „Ziel erreicht“). Die Zuordnung von Belegen zu Merkmalen ist fest: Strukturbefunde und Review-Kennzahlen zählen für Wartbarkeit, ein gespeicherter `archguard security`-Scan für Sicherheit, importierte Messungen, Testergebnisse, Abdeckungs- und Mutationsberichte für Leistungseffizienz und Zuverlässigkeit. Für die übrigen vier Merkmale hat ArchGuard keine Belege. Ziele ändern `[review] health_weights` nicht. Entscheidung: [ADR 0003](docs/adr/0003-quality-goal-assessment.md).
 
+`archguard security` und das MCP-Tool `security_findings` listen außerdem Konfigurations-Befunde: Connection-Strings mit festem Passwort oder Zugangsdaten in der URL in Konfigurationsdateien und Quelltext (Regel, Datei, Zeile, Schlüssel, Engine; nie der Wert oder der Benutzername). Sie stammen bei jedem Aufruf aus einem statischen Lesen, unabhängig vom Dependency-Scan.
+
 ## MCP für Coding-Agenten
 
 ArchGuard im Client als stdio-MCP-Server registrieren und einen absoluten Projektpfad verwenden:
