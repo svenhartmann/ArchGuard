@@ -154,16 +154,32 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// SQL objects by kind; a service's objects count only where its tables are placed
-    /// (`DatastoreUsage.tables` is filled for its single datastore with tables).
+    /// SQL objects by kind: a service's objects belong to its only relational datastore,
+    /// with or without tables; with several relational ones, or only non-relational, to none.
     fn objects(&self, id: &str) -> Option<String> {
-        let services: BTreeSet<&str> = self
-            .t
-            .datastores
-            .usages
+        let relational = |u: &&archguard_core::DatastoreUsage| {
+            let engine = self
+                .t
+                .datastores
+                .nodes
+                .iter()
+                .find(|n| n.id == u.datastore)
+                .and_then(|n| n.engine.as_deref());
+            archguard_core::engine_has_tables(engine)
+        };
+        let usages = &self.t.datastores.usages;
+        let services: BTreeSet<&str> = usages
             .iter()
-            .filter(|u| u.datastore == id && !u.tables.is_empty())
+            .filter(|u| u.datastore == id && relational(u))
             .map(|u| u.service.as_str())
+            .filter(|s| {
+                let own: BTreeSet<&str> = usages
+                    .iter()
+                    .filter(|u| u.service == *s && relational(u))
+                    .map(|u| u.datastore.as_str())
+                    .collect();
+                own.len() == 1
+            })
             .collect();
         let mut counts: BTreeMap<DbObjectKind, usize> = BTreeMap::new();
         for o in &self.t.datastores.objects {
