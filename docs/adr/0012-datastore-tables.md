@@ -81,3 +81,32 @@ analyzed".
   table name still comes from the word scan. Shared tables: the schema counts
   only when both sides name one (`sales.items` and `items` are one table,
   `a.audit` and `b.audit` are two).
+- **2026-11-28 (ticket 18):** String literals with `SELECT`, `INSERT`, `UPDATE`,
+  `DELETE`, `MERGE` (also `WITH … AS`) are read as table accesses
+  (`datastores.accesses`: service, schema, table, mode `read` or `write`,
+  evidence = line where the literal starts; omitted from JSON when empty).
+  First reader: C# (`"…"`, `@"…"`, `"""…"""`, `$"…"` without holes). Decision
+  E4/E13: a literal counts only when sqlparser parses it completely and it names
+  at least one table; the dialect is the service's only relational engine,
+  otherwise generic. The target of INSERT, UPDATE, DELETE and MERGE is `write`,
+  every other table (FROM, JOIN, subqueries, USING, source, CTE bodies; CTE names
+  and table functions excluded) is `read`; a table both written and read by one
+  statement counts as written only.
+  Prose rule (a sentence such as "Select a file from the list" parses as
+  `SELECT a file FROM the list`): a literal is looked at only when it starts with
+  `select`, `update`, `insert into`, `delete from`, `merge into` or a CTE head, and
+  counts only when its first word is in capitals, or it has SQL punctuation
+  (`* = , ( [`, a backtick, `@p`, `:p`, `$1`, a qualified `a.b`), or a clause word
+  other than `from`/`into` (`where`, `join`, `set`, `values`, `group`, `order`,
+  `having`, `union`, `limit`).
+  Known false positives: prose with a comma or `=` that parses ("Select all items
+  from the cart, then continue"). False negatives: `select id from users` in
+  lower case without any of the markers; `select ` + variable (a lone fragment
+  without punctuation); a table both read and written by one statement is only
+  written.
+  Limits: only complete literals; no data flow (a constant held in a variable and
+  joined elsewhere, ORM query builders, `FromSqlRaw` arguments built from parts);
+  strings with interpolation holes, `+` pieces and `Format`/`Append` fragments
+  are the diagnostic "SQL string is built at run time", literals that do not
+  parse, are over 16 KiB or nest too deep "SQL string not read" (at most 20 per
+  file, then one line that more were left out).
