@@ -96,9 +96,12 @@ analyzed".
   used as the first argument of such a call or in `CommandText = name` (one step, by
   identifier name, no flow analysis; such an initializer must start with a DML keyword
   or `WITH`); or
-  (B) it starts with a DML keyword, parses, and names a table that `datastores.tables`
-  lists for any service (name without schema); candidates keep only their tables, modes
-  and line (at most 200 per file) until the tables of all services are known.
+  (B) it starts with a DML keyword, parses, and ALL tables it names are listed in
+  `datastores.tables` of some service (name without schema); one unknown table means no
+  access and no diagnostic for that literal. Candidates keep only their tables, modes and
+  line, at most 200 per file (counting named literals too); the file that reaches the limit
+  gets one diagnostic ("More SQL-like strings than the limit of 200 in this file"), other
+  files are unaffected.
   Outside (A) and (B) nothing is reported, and from text shape alone there is never an
   access nor a diagnostic. In an SQL position a literal that does not parse, is over
   16 KiB or nests too deep is "SQL string not read"; one built at run time (holes in
@@ -111,11 +114,19 @@ analyzed".
   ExecuteScalar, ExecuteReader and the `…Async` forms, parameter `sql`, and
   `new CommandDefinition(commandText, …)`
   (https://github.com/DapperLib/Dapper, `Readme.md`, `Dapper/SqlMapper.cs`,
-  `Dapper/SqlMapper.Async.cs`, `Dapper/CommandDefinition.cs`); ADO.NET `new SqlCommand(cmdText, …)`
-  (https://learn.microsoft.com/dotnet/api/microsoft.data.sqlclient.sqlcommand.-ctor),
-  `CommandText = …` (https://learn.microsoft.com/dotnet/api/system.data.common.dbcommand.commandtext),
-  and by the same pattern any `new <Name>Command(` whose type name ends in `Command`
-  (other providers' `DbCommand` subclasses: the name rule, not confirmed one by one);
+  `Dapper/SqlMapper.Async.cs`, `Dapper/CommandDefinition.cs`); ADO.NET
+  `new <Type>(cmdText, …)` for an explicit list, no suffix pattern:
+  SqlCommand (https://learn.microsoft.com/dotnet/api/microsoft.data.sqlclient.sqlcommand.-ctor and
+  https://learn.microsoft.com/dotnet/api/system.data.sqlclient.sqlcommand.-ctor),
+  OleDbCommand (https://learn.microsoft.com/dotnet/api/system.data.oledb.oledbcommand.-ctor),
+  OdbcCommand (https://learn.microsoft.com/dotnet/api/system.data.odbc.odbccommand.-ctor),
+  NpgsqlCommand (https://github.com/npgsql/npgsql, `src/Npgsql/NpgsqlCommand.cs`),
+  MySqlCommand (https://github.com/mysql-net/MySqlConnector, `MySqlCommand.cs`),
+  SqliteCommand (https://github.com/dotnet/efcore, `Microsoft.Data.Sqlite.Core/SqliteCommand.cs`).
+  Not listed because not confirmed: OracleCommand, System.Data.SQLite `SQLiteCommand`,
+  DB2Command; SnowflakeDbCommand takes its command text as the second argument. And
+  `CommandText = …`, only as a member assignment or an object-initializer member
+  (https://learn.microsoft.com/dotnet/api/system.data.common.dbcommand.commandtext);
   EF Core `FromSqlRaw`, `SqlQueryRaw`, `ExecuteSqlRaw(Async)` (string, `{0}` placeholders are
   parameters) and `FromSql`, `FromSqlInterpolated`, `SqlQuery`, `ExecuteSql(Async)`,
   `ExecuteSqlInterpolated(Async)` (`FormattableString`)
@@ -129,12 +140,18 @@ analyzed".
   resolve the alias to the table), every other table is `read`; CTE names, table
   functions, `#temp` and `@variable` are no tables; a table both read and written by one
   statement counts as written only.
+  Procedure calls: a literal in an SQL position that is one identifier without
+  whitespace (optionally schema-qualified, bracketed or quoted; brackets may hold spaces)
+  or starts with `EXEC`, `EXECUTE` or `CALL` is a procedure call: no access, no
+  diagnostic. `CommandType.StoredProcedure` is not read; the shape of the literal decides,
+  so `Execute("orders")` is silent by design and `Execute("DELETE orders")` is parsed.
   Limits and known noise: only complete literals; same file only, one step; no data flow
   (a SQL text built elsewhere, a custom wrapper such as `_db.Run("…")` only through (B),
   i.e. only when it names a table known from entities, migrations or SQL files); ORM
   query builders and `sb.Append(…)` chains are not read; a literal that is prose in an
   SQL position (`Execute("Delete from cart?")`) is read as SQL or is the diagnostic "not
-  read", because the name position says SQL; stored procedure names passed to
-  `new SqlCommand("GetOrders", …)` do not parse and give the diagnostic "not read"; a
+  read", because the name position says SQL; a
   `DELETE t WHERE …` without `FROM` is not read by sqlparser 0.64 (diagnostic); SQL-like
-  strings outside (A) and (B) are silently not counted.
+  strings outside (A) and (B) are silently not counted. Known false positive of (B):
+  prose that is a complete statement over known tables only ("Delete from list" with a
+  table `list`) counts as an access.

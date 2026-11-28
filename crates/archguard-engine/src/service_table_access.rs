@@ -22,6 +22,8 @@ const MAX_NOTES: usize = 20;
 pub(super) const MAX_CANDIDATES: usize = 200;
 const BUILT: &str = "SQL string is built at run time; the tables it names are unknown.";
 const NOT_READ: &str = "SQL string not read: it does not parse as one statement, or it is too large or nested; the tables it names are unknown.";
+const OVER: &str =
+    "More SQL-like strings than the limit of 200 in this file; the later ones are not checked.";
 const MORE: &str =
     "Further SQL strings in this file were not read or are built at run time; they are not listed.";
 
@@ -79,6 +81,8 @@ pub(super) struct Reader<'a> {
     found: &'a mut Accesses,
     notes: &'a mut Vec<(String, Note)>,
     budget: usize,
+    /// Candidates and named literals kept for this file (at most [`MAX_CANDIDATES`]).
+    kept: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -94,6 +98,7 @@ impl<'a> Reader<'a> {
             found,
             notes,
             budget: MAX_NOTES,
+            kept: 0,
         }
     }
 
@@ -147,11 +152,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Room for one more candidate of this file; the first refusal is a diagnostic.
+    pub fn room(&mut self, line: u32) -> bool {
+        if self.kept < MAX_CANDIDATES {
+            self.kept += 1;
+            return true;
+        }
+        if self.kept == MAX_CANDIDATES {
+            self.kept += 1;
+            self.note(line, OVER);
+        }
+        false
+    }
+
     /// A literal outside an SQL position: kept (tables only) until [`finish`].
     pub fn candidate(&mut self, outcome: Outcome, line: u32) {
-        if let Outcome::Tables(touches) = outcome
-            && self.found.candidates.len() < MAX_CANDIDATES
-        {
+        if let Outcome::Tables(touches) = outcome {
             let file = self.file.to_owned();
             self.found.candidates.push(Candidate {
                 file,
@@ -356,7 +372,7 @@ pub(super) fn finish(found: Vec<(String, Accesses)>, tables: &[ServiceTable]) ->
     let mut out = Vec::new();
     for (service, mut accesses) in found {
         for c in std::mem::take(&mut accesses.candidates) {
-            if c.touches.iter().any(|(_, t, _)| known.contains(t.as_str())) {
+            if c.touches.iter().all(|(_, t, _)| known.contains(t.as_str())) {
                 accesses.add(&c.file, c.line, c.touches);
             }
         }
@@ -378,4 +394,32 @@ pub(super) fn finish(found: Vec<(String, Accesses)>, tables: &[ServiceTable]) ->
         );
     }
     out
+}
+
+/// A procedure call, not a statement: one identifier (schema-qualified, bracketed or
+/// quoted, brackets may hold spaces), or `EXEC`, `EXECUTE` or `CALL` first.
+pub(super) fn is_procedure_call(text: &str) -> bool {
+    let t = text.trim();
+    let first = t
+        .split(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or("");
+    if ["exec", "execute", "call"]
+        .iter()
+        .any(|k| first.eq_ignore_ascii_case(k))
+    {
+        return true;
+    }
+    let mut close = None;
+    for c in t.chars() {
+        match (close, c) {
+            (Some(q), c) if c == q => close = None,
+            (Some(_), _) => {}
+            (None, '[') => close = Some(']'),
+            (None, '"' | '`') => close = Some(c),
+            (None, c) if c.is_whitespace() => return false,
+            _ => {}
+        }
+    }
+    !t.is_empty()
 }

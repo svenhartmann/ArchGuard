@@ -3,7 +3,7 @@
 //! the shared C# lexer. A literal is read when it sits in an SQL position
 //! ([`super::access_api`]); other literals only become candidates for known tables.
 use super::access::{
-    Accesses, MAX_CANDIDATES, MAX_LITERAL_BYTES, Outcome, Reader, starts_like_dml,
+    Accesses, MAX_LITERAL_BYTES, Outcome, Reader, is_procedure_call, starts_like_dml,
 };
 use super::access_api::{Frame, Lead, assigns_command_text, call_frame, lead, used_name};
 use super::sql_ddl::{Dialect, Note};
@@ -157,8 +157,8 @@ impl Pass<'_> {
                 self.reader.apply(outcome, line);
             }
             Lead::Named(name) if starts_like_dml(content) => {
-                let outcome = self.parse(content, form, form.built());
-                if self.pending.len() < MAX_CANDIDATES {
+                if self.reader.room(line) {
+                    let outcome = self.parse(content, form, form.built());
                     self.pending.push(Pending {
                         name,
                         line,
@@ -166,7 +166,7 @@ impl Pass<'_> {
                     });
                 }
             }
-            Lead::Other if starts_like_dml(content) && !form.built() => {
+            Lead::Other if starts_like_dml(content) && !form.built() && self.reader.room(line) => {
                 let outcome = self.parse(content, form, false);
                 self.reader.candidate(outcome, line);
             }
@@ -183,6 +183,9 @@ impl Pass<'_> {
             return Outcome::NotRead;
         }
         let text = decode(content, form);
+        if is_procedure_call(&text) {
+            return Outcome::Nothing;
+        }
         self.reader.outcome(&numbered_to_params(&text))
     }
 

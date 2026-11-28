@@ -50,6 +50,17 @@ const PARAM: [&str; 7] = [
     "ExecuteSqlInterpolated",
     "ExecuteSqlInterpolatedAsync",
 ];
+/// ADO.NET command types whose first constructor argument is the command text; each is
+/// confirmed in the vendor documentation or source (see ADR 0012). No suffix pattern.
+const COMMANDS: [&str; 7] = [
+    "SqlCommand",
+    "OleDbCommand",
+    "OdbcCommand",
+    "NpgsqlCommand",
+    "MySqlCommand",
+    "SqliteCommand",
+    "CommandDefinition",
+];
 /// Named arguments that carry the SQL (`sql`: Dapper, EF; `commandText`: `CommandDefinition`;
 /// `cmdText`: `SqlCommand`).
 const LABELS: [&str; 3] = ["sql", "commandText", "cmdText"];
@@ -110,7 +121,7 @@ pub(super) fn call_frame(b: &[u8], open: usize) -> Frame {
         };
     }
     let is_new = is_word(b[before]) && word_ending(b, before).0 == "new";
-    if is_new && (name == "CommandDefinition" || name.ends_with("Command")) {
+    if is_new && COMMANDS.contains(&name) {
         Frame::Raw
     } else {
         Frame::Other
@@ -149,9 +160,13 @@ fn assigned(b: &[u8], eq: usize) -> Lead {
     let Some(last) = prev(b, eq).filter(|_| !operator && is_word_at(b, eq)) else {
         return Lead::Other;
     };
-    match word_ending(b, last).0 {
-        "CommandText" => Lead::Direct(Frame::Raw),
-        "" => Lead::Other,
+    let (name, start) = word_ending(b, last);
+    match name {
+        // The documented `DbCommand.CommandText`: a member or an object initializer member.
+        "CommandText" if prev(b, start).is_some_and(|p| matches!(b[p], b'.' | b'{' | b',')) => {
+            Lead::Direct(Frame::Raw)
+        }
+        "CommandText" | "" => Lead::Other,
         name => Lead::Named(name.to_owned()),
     }
 }
