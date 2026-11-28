@@ -148,3 +148,40 @@ fn the_scan_grows_linearly_with_the_input() {
     let (small, large) = (timed(20_000), timed(80_000));
     assert!(large < small * 12, "{small:?} -> {large:?} for 4x input");
 }
+
+#[test]
+fn an_mssql_url_with_a_literal_password_is_a_finding() {
+    let root = tempfile::tempdir().unwrap();
+    put(root.path(), ".env", "X=mssql://u:DUMMYPW-m@h/db\n");
+    let report = read_security(root.path(), &Config::default());
+    assert_eq!(
+        found(&report, ".env"),
+        [(1, "userinfo".into(), Some("sqlserver".into()))]
+    );
+}
+
+/// One line without any terminator: `xpassword=` never matches, `Password=${A}` is a placeholder.
+fn timed_unterminated(bytes: usize) -> Duration {
+    let root = tempfile::tempdir().unwrap();
+    let text = format!(
+        "Server=x;{}\nServer=x;{}\n",
+        "xpassword=".repeat(bytes / 10),
+        "Password=${A}".repeat(bytes / 13)
+    );
+    put(root.path(), "appsettings.json", &text);
+    (0..3)
+        .map(|_| {
+            let start = Instant::now();
+            read_security(root.path(), &Config::default());
+            start.elapsed()
+        })
+        .min()
+        .unwrap()
+}
+
+#[test]
+fn an_unterminated_line_of_repeated_keys_grows_linearly() {
+    let (small, large) = (timed_unterminated(20_000), timed_unterminated(40_000));
+    eprintln!("unterminated growth {small:?} -> {large:?}");
+    assert!(large < small * 3, "{small:?} -> {large:?} for 2x input");
+}
