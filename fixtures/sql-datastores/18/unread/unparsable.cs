@@ -1,3 +1,3 @@
 class A {
-    string Q = "SELECT id, FROM WHERE (";
+    object Q = conn.Query("SELECT id, FROM WHERE (");
 }

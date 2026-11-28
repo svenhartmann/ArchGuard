@@ -1,3 +1,3 @@
 class A {
-    string Q = "DELETE FROM orders WHERE id = @id AND";
+    object Q = conn.Execute("DELETE FROM orders WHERE id = @id AND");
 }

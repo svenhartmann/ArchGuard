@@ -1,5 +1,5 @@
-//! SQL string literals as table accesses (ADR 0012, tickets 18 ff.): modes, lookalikes,
-//! limits and growth, over the text of one C# file.
+//! SQL string literals as table accesses (ADR 0012, ticket 18): statement forms and modes,
+//! limits and growth, over the text of one C# file. SQL positions: see the `_api_tests`.
 use super::access::Accesses;
 use super::access_csharp::read;
 use super::sql_ddl::Dialect;
@@ -33,8 +33,20 @@ pub(super) fn run(text: &str, dialect: Dialect) -> (Vec<String>, Vec<String>) {
 }
 
 /// Accesses of one C# file holding `body` as the body of a class.
-fn cs(body: &str) -> (Vec<String>, Vec<String>) {
-    run(&format!("class R {{\n{body}\n}}\n"), Dialect::Generic)
+pub(super) fn cs(body: &str) -> (Vec<String>, Vec<String>) {
+    cs_in(body, Dialect::Generic)
+}
+
+pub(super) fn cs_in(body: &str, dialect: Dialect) -> (Vec<String>, Vec<String>) {
+    run(&format!("class R {{\n{body}\n}}\n"), dialect)
+}
+
+/// `sql` as the argument of a Dapper call (line 2 of the class).
+pub(super) fn api(sql: &str) -> String {
+    format!(
+        "    var r = conn.Query(\"{}\");",
+        sql.replace('\\', "\\\\").replace('"', "\\\"")
+    )
 }
 
 #[test]
@@ -81,8 +93,73 @@ fn statements_name_their_tables_with_the_right_mode() {
             "SELECT * FROM Shop.\"Orders\" WHERE id = @id",
             vec!["shop.orders read @2"],
         ),
+        ("select id from users", vec!["users read @2"]),
     ] {
-        let (got, notes) = cs(&format!("    string q = \"{}\";", sql.replace('"', "\\\"")));
+        let (got, notes) = cs(&api(sql));
+        assert_eq!(got, want, "{sql}");
+        assert!(notes.is_empty(), "{sql}: {notes:?}");
+    }
+}
+
+#[test]
+fn a_cte_in_front_of_dml_gives_the_dml_target_its_write_mode() {
+    for (sql, want) in [
+        (
+            "WITH x AS (SELECT * FROM a) INSERT INTO t SELECT * FROM x",
+            vec!["a read @2", "t write @2"],
+        ),
+        (
+            "WITH x AS (SELECT id FROM a) UPDATE t SET n = 1 WHERE id IN (SELECT id FROM x)",
+            vec!["a read @2", "t write @2"],
+        ),
+        (
+            "WITH x AS (SELECT id FROM a) DELETE FROM t WHERE id IN (SELECT id FROM x)",
+            vec!["a read @2", "t write @2"],
+        ),
+        (
+            "WITH x AS (SELECT id FROM a) UPDATE x SET n = 1",
+            vec!["a read @2"],
+        ),
+    ] {
+        let (got, notes) = cs(&api(sql));
+        assert_eq!(got, want, "{sql}");
+        assert!(notes.is_empty(), "{sql}: {notes:?}");
+    }
+}
+
+#[test]
+fn t_sql_alias_forms_resolve_to_the_real_table_and_never_list_the_alias() {
+    for (sql, want) in [
+        (
+            "UPDATE o SET o.a = 1 FROM orders o JOIN b ON b.id = o.id",
+            vec!["b read @2", "orders write @2"],
+        ),
+        (
+            "DELETE o FROM orders o JOIN b ON b.id = o.id",
+            vec!["b read @2", "orders write @2"],
+        ),
+        (
+            "DELETE a FROM a JOIN b ON a.id = b.id",
+            vec!["a write @2", "b read @2"],
+        ),
+        ("DELETE t WHERE x = 1", vec!["t write @2"]),
+        ("INSERT t VALUES (1)", vec!["t write @2"]),
+        (
+            "MERGE t USING s ON t.id = s.id WHEN MATCHED THEN DELETE;",
+            vec!["s read @2", "t write @2"],
+        ),
+        (
+            "SELECT * INTO newt FROM t",
+            vec!["newt write @2", "t read @2"],
+        ),
+        ("SELECT * INTO #tmp FROM t", vec!["t read @2"]),
+        ("INSERT INTO #tmp SELECT * FROM t", vec!["t read @2"]),
+        (
+            "SELECT * FROM t JOIN @tv v ON v.id = t.id",
+            vec!["t read @2"],
+        ),
+    ] {
+        let (got, notes) = cs_in(&api(sql), Dialect::MsSql);
         assert_eq!(got, want, "{sql}");
         assert!(notes.is_empty(), "{sql}: {notes:?}");
     }
@@ -90,47 +167,19 @@ fn statements_name_their_tables_with_the_right_mode() {
 
 #[test]
 fn a_table_function_or_no_table_is_no_access() {
-    let (got, notes) = cs("    string q = \"SELECT * FROM generate_series(1, 3)\";");
+    let (got, notes) = cs(&api("SELECT * FROM generate_series(1, 3)"));
     assert!(got.is_empty() && notes.is_empty(), "{got:?} {notes:?}");
-    let (got, notes) = cs("    string q = \"SELECT 1 + 1, (2)\";");
+    let (got, notes) = cs(&api("SELECT 1 + 1, (2)"));
     assert!(got.is_empty() && notes.is_empty(), "{got:?} {notes:?}");
-}
-
-#[test]
-fn prose_that_starts_like_sql_is_nothing() {
-    for prose in [
-        "Select a file from the list",
-        "Update available",
-        "Delete from cart?",
-        "insert into the slot",
-        "select all",
-    ] {
-        let (got, notes) = cs(&format!("    string t = \"{prose}\";"));
-        assert!(
-            got.is_empty() && notes.is_empty(),
-            "{prose}: {got:?} {notes:?}"
-        );
-    }
-}
-
-#[test]
-fn the_prose_rule_accepts_plain_upper_case_statements_and_marked_ones() {
-    for sql in [
-        "SELECT Id FROM Users",
-        "select id from users where a = 1",
-        "select u.id from users u",
-        "select id, name from users",
-    ] {
-        let (got, _) = cs(&format!("    string q = \"{sql}\";"));
-        assert_eq!(got.len(), 1, "{sql}: {got:?}");
-    }
 }
 
 #[test]
 fn the_same_table_twice_is_one_access_with_two_evidence_lines() {
-    let (got, _) = cs(
-        "    string a = \"SELECT * FROM t WHERE a = 1\";\n    string b = \"SELECT * FROM t WHERE b = 2\";",
-    );
+    let (got, _) = cs(&format!(
+        "{}\n{}",
+        api("SELECT * FROM t WHERE a = 1"),
+        api("SELECT * FROM t WHERE b = 2")
+    ));
     assert_eq!(got, ["t read @2,3"]);
 }
 
@@ -141,9 +190,7 @@ fn a_literal_over_the_cap_or_too_deep_is_a_diagnostic_and_no_partial_list() {
         vec!["a = 1"; 5000].join(" AND ")
     );
     let deep = format!("SELECT * FROM t WHERE x = {}1", "1 + ".repeat(5000));
-    let (got, notes) = cs(&format!(
-        "    string a = \"{wide}\";\n    string b = \"{deep}\";"
-    ));
+    let (got, notes) = cs(&format!("{}\n{}", api(&wide), api(&deep)));
     assert!(got.is_empty(), "{got:?}");
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes.iter().all(|n| n.contains("SQL string not read")));
@@ -165,7 +212,7 @@ fn huge_left_deep_literals_return_on_a_small_stack() {
     ];
     let text: String = shapes
         .iter()
-        .map(|s| format!("class R {{ string q = \"{s}\"; }}\n"))
+        .map(|s| format!("class R {{ void M() {{\n{}\n}} }}\n", api(s)))
         .collect();
     let (got, notes) = std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -180,7 +227,7 @@ fn huge_left_deep_literals_return_on_a_small_stack() {
 #[test]
 fn many_unreadable_strings_give_a_bounded_number_of_diagnostics() {
     let body: String = (0..2000)
-        .map(|i| format!("    string q{i} = \"SELECT * FROM \" + t{i};\n"))
+        .map(|i| format!("    var q{i} = conn.Query(\"SELECT * FROM \" + t{i});\n"))
         .collect();
     let (_, notes) = cs(&body);
     assert!(notes.len() <= 25, "{}", notes.len());
@@ -193,10 +240,12 @@ fn many_unreadable_strings_give_a_bounded_number_of_diagnostics() {
 
 #[test]
 fn the_dialect_of_the_service_reads_its_quoting() {
-    let text =
-        "class R { string q = \"SELECT * FROM [dbo].[Orders] WITH (NOLOCK) WHERE id = @id\"; }\n";
-    assert_eq!(run(text, Dialect::MsSql).0, ["dbo.orders read @1"]);
-    let (got, notes) = run(text, Dialect::Postgres);
+    let text = format!(
+        "class R {{\n{}\n}}\n",
+        api("SELECT * FROM [dbo].[Orders] WITH (NOLOCK) WHERE id = @id")
+    );
+    assert_eq!(run(&text, Dialect::MsSql).0, ["dbo.orders read @2"]);
+    let (got, notes) = run(&text, Dialect::Postgres);
     assert!(got.is_empty(), "{got:?}");
     assert_eq!(notes.len(), 1, "{notes:?}");
 }
@@ -235,7 +284,7 @@ fn fastest(text: &str) -> f64 {
 fn reading_grows_linearly_with_the_number_of_literals() {
     let file = |n: usize| -> String {
         (0..n)
-            .map(|i| format!("    // note {i}\n    string q{i} = \"SELECT a, b FROM t{} WHERE id = @id\";\n    string s{i} = \"hello\";\n", i % 50))
+            .map(|i| format!("    // note {i}\n    var q{i} = conn.Query(\"SELECT a, b FROM t{} WHERE id = @id\");\n    string s{i} = \"hello\";\n    var c{i} = new SqlCommand(sql{i}, conn);\n    const string sql{i} = \"SELECT * FROM u{} WHERE a = 1\";\n", i % 50, i % 50))
             .collect()
     };
     let ratio = fastest(&file(24_000)) / fastest(&file(6000));
@@ -247,11 +296,25 @@ fn reading_grows_linearly_with_the_number_of_literals() {
 fn reading_grows_linearly_with_the_length_of_a_line_and_of_the_file() {
     let file = |n: usize| -> String {
         format!(
-            "class R {{ string q = \"SELECT * FROM t WHERE a = 1\"; {} }}\n",
-            "int x = 1; // \"\n".repeat(n)
+            "class R {{ var q = conn.Query(\"SELECT * FROM t WHERE a = 1\"); {} }}\n",
+            "f(int x = (1)); // \"\n".repeat(n)
         )
     };
     let ratio = fastest(&file(160_000)) / fastest(&file(40_000));
+    eprintln!("growth ratio {ratio}");
+    assert!(ratio < 8.0, "ratio {ratio}");
+}
+
+#[test]
+fn deeply_nested_brackets_and_one_huge_line_stay_linear() {
+    let file = |n: usize| -> String {
+        format!(
+            "class R {{ var q = f({}1{}); var s = conn.Query(\"SELECT * FROM t WHERE a = 1\"); }}\n",
+            "(".repeat(n),
+            ")".repeat(n)
+        )
+    };
+    let ratio = fastest(&file(400_000)) / fastest(&file(100_000));
     eprintln!("growth ratio {ratio}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }

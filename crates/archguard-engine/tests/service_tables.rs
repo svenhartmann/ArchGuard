@@ -1285,13 +1285,34 @@ fn sql_scan_never_regrows_large_blocks() {
 
 // ---- ticket 18: SQL string literals as table accesses ----
 
+/// `table mode @line` of the accesses of one service.
+fn accesses_of(report: &ServiceTopology, service: &str) -> Vec<String> {
+    let mut out: Vec<String> = report
+        .datastores
+        .accesses
+        .iter()
+        .filter(|a| a.service == service)
+        .map(|a| {
+            let json = serde_json::to_value(a).unwrap();
+            format!(
+                "{} {} @{}",
+                a.table,
+                json["mode"].as_str().unwrap(),
+                json["evidence"][0]["line"]
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 #[test]
-fn csharp_sql_literals_become_accesses_of_the_owning_service() {
+fn csharp_sql_literals_in_a_call_become_accesses_of_the_owning_service() {
     let dir = pg_site(&[]);
     put(
         dir.path(),
         "a/Repo.cs",
-        "class Repo {\n    string q =\n        \"SELECT * FROM shop.orders WHERE id = @id\";\n    string w = $\"DELETE FROM {t} WHERE id = 1\";\n}\n",
+        "class Repo {\n    var q = conn.Query(\n        \"SELECT * FROM shop.orders WHERE id = @id\");\n    var w = conn.Execute($\"DELETE FROM {t} WHERE id = 1\");\n}\n",
     );
     let report = analyze_services(dir.path()).unwrap();
     let json = serde_json::to_value(&report.datastores.accesses).unwrap();
@@ -1306,4 +1327,49 @@ fn csharp_sql_literals_become_accesses_of_the_owning_service() {
             && d.message
                 .contains("line 4: SQL string is built at run time")
     }));
+}
+
+#[test]
+fn a_literal_in_a_custom_wrapper_counts_only_when_it_names_a_known_table() {
+    let repo = "class Repo {\n    void M() {\n        _db.Run(\"select id from orders where x = 1\");\n        _db.Run(\"select id from nothing_known where x = 1\");\n        var s = \"Select a file from the orders, please\";\n    }\n}\n";
+    // `orders` known from a `.sql` file of the same service.
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+    put(dir.path(), "a/Repo.cs", repo);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["orders read @3"]);
+    // No known table: nothing, and no diagnostic.
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/Repo.cs", repo);
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(
+        report.datastores.accesses.is_empty(),
+        "{:?}",
+        report.datastores.accesses
+    );
+    assert!(
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("SQL string"))
+    );
+}
+
+#[test]
+fn a_table_known_from_another_service_makes_a_wrapper_literal_an_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: postgres://u:p@db:5432/shop\n  b:\n    build: ./b\n    environment:\n      DATABASE_URL: postgres://u:p@db:5432/shop\n  db:\n    image: postgres:16\n",
+    );
+    put(root, "b/V1.sql", "create table orders (id int);\n");
+    put(
+        root,
+        "a/Repo.cs",
+        "class Repo { void M() { _db.Run(\"update orders set x = 1 where id = 2\"); } }\n",
+    );
+    let report = analyze_services(root).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["orders write @1"]);
 }

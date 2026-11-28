@@ -17,6 +17,9 @@ mod access_csharp;
 #[path = "service_tables_objects.rs"]
 mod objects;
 #[cfg(test)]
+#[path = "service_table_access_api_tests.rs"]
+mod service_table_access_api_tests;
+#[cfg(test)]
 #[path = "service_table_access_csharp_tests.rs"]
 mod service_table_access_csharp_tests;
 #[cfg(test)]
