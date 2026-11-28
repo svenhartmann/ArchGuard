@@ -25,7 +25,18 @@ pub struct Row {
 const ES: &str = "elasticsearch";
 const UNKNOWN: &str = "unknown";
 /// Engines without tables (as `archguard-engine`'s service tables); the other named ones are relational.
-const NOT_RELATIONAL: [&str; 6] = ["mongodb", "redis", "cassandra", ES, "neo4j", "couchdb"];
+/// Kept by hand in step with `NO_TABLES` there (a test names each engine).
+const NOT_RELATIONAL: [&str; 9] = [
+    "mongodb",
+    "redis",
+    "cassandra",
+    ES,
+    "neo4j",
+    "couchdb",
+    "memcached",
+    "dynamodb",
+    "cosmosdb",
+];
 
 pub(super) fn engine_of(engine: &Option<String>) -> &str {
     engine.as_deref().unwrap_or(UNKNOWN)

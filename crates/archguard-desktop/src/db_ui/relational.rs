@@ -7,15 +7,7 @@ use std::collections::HashSet;
 use archguard_engine::core::{ServiceTopology, SharedDatastore, SharedDatastoreScope};
 
 use super::model::{Engine, engine_of, name, used};
-
-/// A table with its evidence; a file carrying a `<project>:` prefix is not clickable.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Table {
-    pub name: String,
-    pub file: String,
-    pub line: u32,
-    pub clickable: bool,
-}
+use super::objects::{self, Line, Table, line};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Svc {
@@ -113,61 +105,32 @@ pub fn blocks(t: &ServiceTopology, engine: &str) -> Vec<Block> {
         .collect()
 }
 
-/// One display line of the sub-item, flat for the view.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Line {
-    /// 0 datastore, 1 service, 2 table, 3 shared table, 4 shared database, 5 shared server,
-    /// 6 schema, 7 column (detail: type), 8 foreign key, 9 object group (text: kind, flags: count),
-    /// 10 object (detail: its tables).
-    pub kind: i32,
-    pub text: String,
-    pub detail: String,
-    pub file: String,
-    pub line: i32,
-    pub clickable: bool,
-    /// Table: has a detail to open; `open` says it is; `key` names it for the toggle.
-    pub expandable: bool,
-    pub open: bool,
-    pub key: String,
-    /// Column: bit 0 primary key, bit 1 nullable.
-    pub flags: i32,
-}
-
-fn line(kind: i32, text: &str, detail: &str) -> Line {
-    Line {
-        kind,
-        text: text.into(),
-        detail: detail.into(),
-        file: String::new(),
-        line: 0,
-        clickable: false,
-        expandable: false,
-        open: false,
-        key: String::new(),
-        flags: 0,
+fn service_lines(t: &ServiceTopology, s: &Svc, open: &HashSet<String>, out: &mut Vec<Line>) {
+    out.push(line(1, &s.name, &s.database));
+    for tb in &s.tables {
+        objects::table_rows(t, &s.id, tb, open, out);
     }
 }
 
-fn service_lines(s: &Svc, out: &mut Vec<Line>) {
-    out.push(line(1, &s.name, &s.database));
-    out.extend(s.tables.iter().map(|t| Line {
-        file: t.file.clone(),
-        line: t.line as i32,
-        clickable: t.clickable,
-        ..line(2, &t.name, "")
-    }));
-}
-
 /// The lines of the active sub-item: the engine's datastores, or the tables without datastore.
-pub fn lines(t: &ServiceTopology, engine: &Engine, _open: &HashSet<String>) -> Vec<Line> {
+pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Vec<Line> {
     let mut out = Vec::new();
     if engine.orphan {
-        orphans(t).iter().for_each(|s| service_lines(s, &mut out));
+        let orphans = orphans(t);
+        orphans
+            .iter()
+            .for_each(|s| service_lines(t, s, open, &mut out));
+        let ids: Vec<&str> = orphans.iter().map(|s| s.id.as_str()).collect();
+        objects::object_rows(t, &ids, &mut out);
         return out;
     }
     for b in blocks(t, &engine.name) {
         out.push(line(0, &b.id, ""));
-        b.services.iter().for_each(|s| service_lines(s, &mut out));
+        b.services
+            .iter()
+            .for_each(|s| service_lines(t, s, open, &mut out));
+        let ids: Vec<&str> = b.services.iter().map(|s| s.id.as_str()).collect();
+        objects::object_rows(t, &ids, &mut out);
         out.extend(b.warnings.iter().map(|w| match w {
             Warn::Table { tables, services } => line(3, tables, services),
             Warn::Database { database, services } => line(4, database, services),
@@ -227,6 +190,8 @@ mod tests {
     };
 
     use super::*;
+    use crate::db_ui::objects::key;
+    use crate::db_ui::objects::tests::{SVC, kinds, topology as objects_topology};
 
     fn ev(file: &str, line: u32) -> ServiceEvidence {
         ServiceEvidence {
@@ -409,5 +374,17 @@ mod tests {
         let e = sub_item(&t).unwrap();
         assert!(e.orphan);
         assert_eq!(e.count, 2);
+    }
+
+    #[test]
+    fn the_datastore_lines_end_with_the_objects_of_its_services() {
+        let e = Engine {
+            name: "postgresql".into(),
+            count: 1,
+            orphan: false,
+        };
+        let open: HashSet<String> = [key(SVC, "orders")].into();
+        let l = lines(&objects_topology(), &e, &open);
+        assert_eq!(kinds(&l), [0, 1, 2, 6, 7, 7, 8, 2, 9, 10, 9, 10, 10, 9, 10]);
     }
 }

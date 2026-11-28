@@ -2,9 +2,51 @@
 
 use std::collections::HashSet;
 
-use archguard_engine::core::ServiceTopology;
+use archguard_engine::core::{DbObject, DbObjectKind, ServiceTopology};
 
-use super::relational::{Line, Table};
+/// A table with its evidence; a file carrying a `<project>:` prefix is not clickable.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Table {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+    pub clickable: bool,
+}
+
+/// One display line of the sub-item, flat for the view.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Line {
+    /// 0 datastore, 1 service, 2 table, 3 shared table, 4 shared database, 5 shared server,
+    /// 6 schema, 7 column (detail: type), 8 foreign key, 9 object group (text: kind, flags: count),
+    /// 10 object (detail: its tables).
+    pub kind: i32,
+    pub text: String,
+    pub detail: String,
+    pub file: String,
+    pub line: i32,
+    pub clickable: bool,
+    /// Table: has a detail to open; `open` says it is; `key` names it for the toggle.
+    pub expandable: bool,
+    pub open: bool,
+    pub key: String,
+    /// Column: bit 0 primary key, bit 1 nullable.
+    pub flags: i32,
+}
+
+pub fn line(kind: i32, text: &str, detail: &str) -> Line {
+    Line {
+        kind,
+        text: text.into(),
+        detail: detail.into(),
+        file: String::new(),
+        line: 0,
+        clickable: false,
+        expandable: false,
+        open: false,
+        key: String::new(),
+        flags: 0,
+    }
+}
 
 /// The toggle key of a table: its service and name.
 pub fn key(service: &str, name: &str) -> String {
@@ -13,29 +55,115 @@ pub fn key(service: &str, name: &str) -> String {
 
 /// The line of `table` and, when it has columns or keys, its detail (only if it is open).
 pub fn table_rows(
-    _t: &ServiceTopology,
-    _service: &str,
-    _table: &Table,
-    _open: &HashSet<String>,
-    _out: &mut Vec<Line>,
+    t: &ServiceTopology,
+    service: &str,
+    table: &Table,
+    open: &HashSet<String>,
+    out: &mut Vec<Line>,
 ) {
+    let st = t
+        .datastores
+        .tables
+        .iter()
+        .find(|x| x.service == service && x.name == table.name);
+    let expandable = st.is_some_and(|x| !x.columns.is_empty() || !x.foreign_keys.is_empty());
+    let key = key(service, &table.name);
+    let open = expandable && open.contains(&key);
+    out.push(Line {
+        file: table.file.clone(),
+        line: table.line as i32,
+        clickable: table.clickable,
+        expandable,
+        open,
+        key,
+        ..line(2, &table.name, "")
+    });
+    let Some(st) = st.filter(|_| open) else {
+        return;
+    };
+    if let Some(schema) = &st.schema {
+        out.push(line(6, schema, ""));
+    }
+    for c in &st.columns {
+        let pk = st
+            .primary_key
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(&c.name));
+        out.push(Line {
+            flags: i32::from(pk) | (i32::from(c.nullable) << 1),
+            ..line(7, &c.name, &c.data_type)
+        });
+    }
+    for fk in &st.foreign_keys {
+        let schema = fk
+            .referred_schema
+            .as_ref()
+            .map_or(String::new(), |s| format!("{s}."));
+        let refs = match fk.referred_columns.is_empty() {
+            true => String::new(),
+            false => format!("({})", fk.referred_columns.join(", ")),
+        };
+        let text = format!(
+            "{} → {schema}{}{refs}",
+            fk.columns.join(", "),
+            fk.referred_table
+        );
+        out.push(line(8, &text, ""));
+    }
 }
 
+const KINDS: [(DbObjectKind, &str); 5] = [
+    (DbObjectKind::View, "view"),
+    (DbObjectKind::Index, "index"),
+    (DbObjectKind::Procedure, "procedure"),
+    (DbObjectKind::Function, "function"),
+    (DbObjectKind::Trigger, "trigger"),
+];
+
 /// The objects of `services` grouped by kind; empty groups are left out.
-pub fn object_rows(_t: &ServiceTopology, _services: &[&str], _out: &mut Vec<Line>) {}
+pub fn object_rows(t: &ServiceTopology, services: &[&str], out: &mut Vec<Line>) {
+    for (kind, label) in KINDS {
+        let mut objects: Vec<&DbObject> = t
+            .datastores
+            .objects
+            .iter()
+            .filter(|o| o.kind == kind && services.contains(&o.service.as_str()))
+            .collect();
+        objects.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
+        if objects.is_empty() {
+            continue;
+        }
+        out.push(Line {
+            flags: objects.len() as i32,
+            ..line(9, label, "")
+        });
+        out.extend(objects.iter().map(|o| {
+            let e = o.evidence.first();
+            let file = e.map(|e| e.file.clone()).unwrap_or_default();
+            let name = match &o.schema {
+                Some(s) => format!("{s}.{}", o.name),
+                None => o.name.clone(),
+            };
+            Line {
+                clickable: !file.is_empty() && !file.contains(':'),
+                line: e.and_then(|e| e.line).unwrap_or(0) as i32,
+                file,
+                ..line(10, &name, &o.tables.join(", "))
+            }
+        }));
+    }
+}
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use archguard_engine::core::{
         Datastore, DatastoreUsage, DbObject, DbObjectKind, Service, ServiceEvidence, ServiceTable,
         TableColumn, TableForeignKey,
     };
 
     use super::*;
-    use crate::db_ui::model::Engine;
-    use crate::db_ui::relational::lines;
 
-    const SVC: &str = "c::orders";
+    pub(crate) const SVC: &str = "c::orders";
 
     fn col(name: &str, ty: &str, nullable: bool) -> TableColumn {
         TableColumn {
@@ -61,7 +189,7 @@ mod tests {
         }
     }
 
-    fn topology() -> ServiceTopology {
+    pub(crate) fn topology() -> ServiceTopology {
         let mut t = ServiceTopology {
             services: vec![Service {
                 id: SVC.into(),
@@ -135,7 +263,7 @@ mod tests {
         out
     }
 
-    fn kinds(l: &[Line]) -> Vec<i32> {
+    pub(crate) fn kinds(l: &[Line]) -> Vec<i32> {
         l.iter().map(|l| l.kind).collect()
     }
 
@@ -197,17 +325,5 @@ mod tests {
         let mut none = Vec::new();
         object_rows(&topology(), &["c::other"], &mut none);
         assert!(none.is_empty());
-    }
-
-    #[test]
-    fn the_datastore_lines_end_with_the_objects_of_its_services() {
-        let e = Engine {
-            name: "postgresql".into(),
-            count: 1,
-            orphan: false,
-        };
-        let open: HashSet<String> = [key(SVC, "orders")].into();
-        let l = lines(&topology(), &e, &open);
-        assert_eq!(kinds(&l), [0, 1, 2, 6, 7, 7, 8, 2, 9, 10, 9, 10, 10, 9, 10]);
     }
 }

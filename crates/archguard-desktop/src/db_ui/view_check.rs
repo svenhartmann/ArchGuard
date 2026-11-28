@@ -13,6 +13,7 @@ slint::slint! {
     export { DatabaseData, DbModel, DbEngine, DbRow, DbRel, EsClassData, EsClassModel }
     export component Page inherits Window {
         out property <bool> listed: view.listed;
+        out property <length> rel-min-width: view.rel-min-width;
         view := DbView {}
     }
 }
@@ -68,6 +69,7 @@ fn model(active: i32, es: bool, rows: Vec<DbRow>) -> DbModel {
         es,
         relational: false,
         rel: ModelRc::default(),
+        more: 0,
         problem: "".into(),
         rows: ModelRc::new(VecModel::from(rows)),
     }
@@ -144,6 +146,10 @@ fn a_relational_sub_item_shows_its_lines_and_a_problem() {
         file: "orders/Order.java".into(),
         line: 7,
         clickable: kind == 2,
+        expandable: false,
+        open: false,
+        key: "".into(),
+        flags: 0,
     };
     let mut m = model(1, false, Vec::new());
     m.relational = true;
@@ -162,4 +168,58 @@ fn a_relational_sub_item_shows_its_lines_and_a_problem() {
     m.problem = "editor: not found".into();
     data.set_model(m);
     assert_ne!(frame(&window), lines, "the problem appears");
+}
+
+fn long(kind: i32, text: &str) -> DbRel {
+    DbRel {
+        kind,
+        text: text.into(),
+        detail: "a_very_long_column_type_name_without_any_break_points_at_all".into(),
+        file: "db/migrations/V1__create_orders_and_everything_else.sql".into(),
+        line: 7,
+        clickable: kind == 2 || kind == 10,
+        expandable: kind == 2,
+        open: false,
+        key: "k".into(),
+        flags: 3,
+    }
+}
+
+#[test]
+fn table_details_objects_and_more_appear_and_stay_inside_a_narrow_pane() {
+    let window = window();
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    let data = page.global::<DatabaseData>();
+    let mut m = model(1, false, Vec::new());
+    m.relational = true;
+    let show = |rows: Vec<DbRel>, more: i32| {
+        let mut m = m.clone();
+        m.rel = ModelRc::new(VecModel::from(rows));
+        m.more = more;
+        data.set_model(m);
+        frame(&window)
+    };
+    let closed = show(vec![long(2, "orders")], 0);
+    let mut open = long(2, "orders");
+    open.open = true;
+    let detail = vec![open, long(6, "shop"), long(7, "id"), long(8, "customer_id")];
+    let opened = show(detail.clone(), 0);
+    assert_ne!(opened, closed, "the open detail appears");
+    let marks = show(detail.clone(), 0);
+    let mut flat = detail.clone();
+    flat[2].flags = 0;
+    assert_ne!(
+        show(flat, 0),
+        marks,
+        "the primary-key and nullable marks appear"
+    );
+    let mut objects = detail;
+    objects.extend([long(9, "view"), long(10, "v_orders")]);
+    let grouped = show(objects.clone(), 0);
+    assert_ne!(grouped, opened, "the object group appears");
+    assert_ne!(show(objects, 5), grouped, "the Show more button appears");
+    // The widest cell wraps: the list asks for less than a 300 px pane.
+    let w = page.get_rel_min_width();
+    assert!(w > 16.0 && w < 300.0, "min width {w}");
 }
