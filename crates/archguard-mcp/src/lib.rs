@@ -451,7 +451,7 @@ impl ArchguardTools {
     }
 
     #[tool(
-        description = "Discover monorepo projects and applications from supported manifests alongside Docker Compose services, local build contexts and service-cycle groups without requiring an import graph. Project kinds distinguish applications, libraries and tooling; shared libraries or identical class names do not prove API connections. Distinguishes configured HTTP endpoints from depends_on startup dependencies; neither proves observed runtime calls. Lists statically configured datastores, which services point at them, and shared datastores: shared table (same database and a table both services' source names: EF Core, JPA, TypeORM, SQLAlchemy entities or SQL migrations), shared database (same datastore and database name; disjoint_tables when every service's tables are known and none repeats) versus shared server only; datastores.tables lists each service's tables with file and line. Table names from constants or configuration stay unknown and appear as diagnostics; configuration does not prove runtime use and queries are never analyzed. Includes sanitized source pointers and coverage diagnostics. Large responses contain partial lists with exact totals and truncated=true; the sampled graph must not be treated as complete. With `paths` (2 to 16 project folders inside the server root, the first is the main project) the Elasticsearch maps of all projects are merged: artifacts carry `origins`, `elasticsearch.projects` lists the project names, foreign usages are prefixed `<project>:`; everything else stays the main project's."
+        description = "Discover monorepo projects and applications from supported manifests alongside Docker Compose services, local build contexts and service-cycle groups without requiring an import graph. Project kinds distinguish applications, libraries and tooling; shared libraries or identical class names do not prove API connections. Distinguishes configured HTTP endpoints from depends_on startup dependencies; neither proves observed runtime calls. Lists statically configured datastores, which services point at them, and shared datastores: shared table (same database and a table both services' source names: EF Core, JPA, TypeORM, SQLAlchemy entities or SQL migrations), shared database (same datastore and database name; disjoint_tables when every service's tables are known and none repeats) versus shared server only; datastores.tables lists each service's tables with file and line, schema, columns, primary and foreign keys read from SQL DDL (ORM mappings give names only); datastores.objects lists SQL views, indexes, procedures, functions and triggers with their tables; totals.datastore_tables, datastore_objects and datastore_foreign_keys are exact counts. Table names from constants or configuration stay unknown and appear as diagnostics; configuration does not prove runtime use and queries are never analyzed. Includes sanitized source pointers and coverage diagnostics. Large responses contain partial lists with exact totals and truncated=true; the sampled graph must not be treated as complete. With `paths` (2 to 16 project folders inside the server root, the first is the main project) the Elasticsearch maps of all projects are merged: artifacts carry `origins`, `elasticsearch.projects` lists the project names, foreign usages are prefixed `<project>:`; everything else stays the main project's."
     )]
     async fn service_topology(
         &self,
@@ -1125,11 +1125,34 @@ fn drop_es_detail(value: &mut Value) {
     }
 }
 
+/// Exact before any sampling: foreign keys sit inside the (sampled) tables.
+fn foreign_key_total(topology: &archguard_engine::core::ServiceTopology) -> usize {
+    let tables = &topology.datastores.tables;
+    tables.iter().map(|t| t.foreign_keys.len()).sum()
+}
+
+fn shared_datastore_counts(topology: &archguard_engine::core::ServiceTopology) -> Value {
+    use archguard_engine::core::SharedDatastoreScope;
+    let shared = |scope| {
+        topology
+            .datastores
+            .shared
+            .iter()
+            .filter(|s| s.scope == scope)
+            .count()
+    };
+    json!({
+        "database": shared(SharedDatastoreScope::Database),
+        "server": shared(SharedDatastoreScope::Server),
+        "table": shared(SharedDatastoreScope::Table)
+    })
+}
+
 /// Preserve exact totals independently of the bounded evidence samples. A
 /// service graph has several lists, so the common single-list guard alone
 /// cannot bound it. Shrink the largest list first, keeping its stable prefix.
 fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) -> Value {
-    use archguard_engine::core::{ServiceDependencyKind, SharedDatastoreScope};
+    use archguard_engine::core::ServiceDependencyKind;
     let mut value = serde_json::to_value(topology).expect("service topology serializes");
     drop_es_detail(&mut value);
     // (total name, JSON pointer) of every list that may be sampled.
@@ -1144,6 +1167,7 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
         ("datastore_usages", "/datastores/usages"),
         ("shared_datastores", "/datastores/shared"),
         ("datastore_tables", "/datastores/tables"),
+        ("datastore_objects", "/datastores/objects"),
         ("elasticsearch_artifacts", "/elasticsearch/artifacts"),
         ("elasticsearch_usages", "/elasticsearch/usages"),
         ("elasticsearch_findings", "/elasticsearch/findings"),
@@ -1160,19 +1184,8 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
             })
             .collect(),
     );
-    let shared = |scope| {
-        topology
-            .datastores
-            .shared
-            .iter()
-            .filter(|s| s.scope == scope)
-            .count()
-    };
-    value["shared_datastore_counts"] = json!({
-        "database": shared(SharedDatastoreScope::Database),
-        "server": shared(SharedDatastoreScope::Server),
-        "table": shared(SharedDatastoreScope::Table)
-    });
+    value["totals"]["datastore_foreign_keys"] = json!(foreign_key_total(topology));
+    value["shared_datastore_counts"] = shared_datastore_counts(topology);
     let mut es_counts = serde_json::Map::new();
     for finding in &topology.elasticsearch.findings {
         let n = es_counts.entry(finding.kind.clone()).or_insert(json!(0));
@@ -3104,6 +3117,33 @@ links = ["docs/adr/1.md"]
         assert_eq!(value["totals"]["datastore_tables"], 400);
         assert!(value["datastores"]["usages"].as_array().unwrap().len() < 400);
         assert!(!value["datastores"]["note"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn service_topology_counts_sql_objects_and_foreign_keys_within_the_budget() {
+        let evidence = json!([{"file":"a.sql","pointer":"line 1","line":1,"description":"CREATE"}]);
+        let columns: Vec<_> = (0..2000)
+            .map(|i| json!({"name":format!("c{i}"),"data_type":"int","nullable":true}))
+            .collect();
+        let fk = json!({"columns":["c0"],"referred_table":"o","referred_columns":["id"]});
+        let tables = json!([{"service":"app","name":"wide","columns":columns,"foreign_keys":[fk, fk],"evidence":evidence},
+            {"service":"app","name":"t2","foreign_keys":[fk],"evidence":evidence}]);
+        let objects: Vec<_> = (0..5000)
+            .map(|i| json!({"service":"app","kind":"view","name":format!("v{i}"),"evidence":evidence}))
+            .collect();
+        let topology = serde_json::from_value(json!({"schema_version":1,"root":"/project","monorepo":false,"monorepo_reason":"","compose_files":[],"projects":[],"services":[],"dependencies":[],"cycles":[],"diagnostics":[],"complete":true,
+            "datastores":{"nodes":[],"usages":[],"shared":[],"note":"n","tables":tables,"objects":objects}})).unwrap();
+        let value = service_topology_value(&topology);
+        assert!(value.to_string().len() <= tools::MAX_RESPONSE_BYTES);
+        assert_eq!(value["truncated"], true);
+        assert_eq!(value["totals"]["datastore_objects"], 5000);
+        assert_eq!(value["totals"]["datastore_foreign_keys"], 3);
+        assert!(
+            value["datastores"]["objects"]
+                .as_array()
+                .map_or(0, Vec::len)
+                < 5000
+        );
     }
 
     #[test]

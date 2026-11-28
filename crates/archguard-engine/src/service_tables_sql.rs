@@ -20,18 +20,8 @@ use super::objects::{self, Found};
 /// Statements read per file; the file size limit alone would allow far more.
 const MAX_STATEMENTS: usize = 50_000;
 
-/// Engines without tables; their usages never carry a table.
-pub(super) const NO_TABLES: [&str; 9] = [
-    "mongodb",
-    "redis",
-    "cassandra",
-    "elasticsearch",
-    "neo4j",
-    "couchdb",
-    "memcached",
-    "dynamodb",
-    "cosmosdb",
-];
+/// Engines without tables, kept in `archguard-core`.
+pub(super) use archguard_core::ENGINES_WITHOUT_TABLES as NO_TABLES;
 
 /// One table mention in a file; `name` is `None` when it is not a literal.
 pub(super) struct Mention {

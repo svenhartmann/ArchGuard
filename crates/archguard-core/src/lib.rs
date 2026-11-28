@@ -56,6 +56,7 @@ pub use search_quality::{
     RuleKind, SEARCH_RULES, SearchKpi, SearchQuality, SearchQualityConfig, SearchQualityFinding,
     SearchRule, parse_es_duration_ms, search_rule,
 };
+mod datastore_engines;
 mod services;
 mod staged;
 pub use staged::{
@@ -108,6 +109,7 @@ pub use calls::{
     TypeScriptSemanticConfig,
 };
 pub use config::{AccessMeaning, Config};
+pub use datastore_engines::{ENGINES_WITHOUT_TABLES, engine_has_tables};
 pub use graph::GraphBuilder;
 pub use model::{
     ArchguardError, ConfigSource, CycleSampling, Edge, Finding, FindingKind, Graph, ModuleMetrics,
