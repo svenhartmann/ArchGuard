@@ -441,6 +441,47 @@ mod tests {
         );
     }
 
+    fn with_objects(kinds: &[&str]) -> ServiceTopology {
+        let mut t = topology();
+        t.datastores.objects = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                serde_json::from_value(serde_json::json!({"service":"orders","kind":k,
+                    "name":format!("o{i}"),"evidence":[]}))
+                .unwrap()
+            })
+            .collect();
+        t
+    }
+
+    #[test]
+    fn a_datastore_counts_the_sql_objects_by_kind() {
+        let all = diagrams(DocLang::En, &with_objects(&["view", "view", "index"]));
+        let db = all[0].elements.iter().find(|e| e.name == "db").unwrap();
+        assert_eq!(
+            db.detail.as_deref(),
+            Some("shop · Tables: orders, payments · Objects: 2 views, 1 index")
+        );
+        let de = diagrams(DocLang::De, &with_objects(&["trigger"]));
+        let db = de[0].elements.iter().find(|e| e.name == "db").unwrap();
+        assert!(
+            db.detail
+                .as_deref()
+                .unwrap()
+                .ends_with("Objekte: 1 Trigger")
+        );
+    }
+
+    #[test]
+    fn objects_of_a_service_without_tables_belong_to_no_datastore() {
+        let mut t = with_objects(&["view"]);
+        t.datastores.usages[0].tables.clear();
+        let all = diagrams(DocLang::En, &t);
+        let db = all[0].elements.iter().find(|e| e.name == "db").unwrap();
+        assert_eq!(db.detail.as_deref(), Some("shop"));
+    }
+
     #[test]
     fn no_services_no_diagrams() {
         assert!(diagrams(DocLang::De, &ServiceTopology::default()).is_empty());

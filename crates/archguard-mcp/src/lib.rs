@@ -3107,6 +3107,33 @@ links = ["docs/adr/1.md"]
     }
 
     #[test]
+    fn service_topology_counts_sql_objects_and_foreign_keys_within_the_budget() {
+        let evidence = json!([{"file":"a.sql","pointer":"line 1","line":1,"description":"CREATE"}]);
+        let columns: Vec<_> = (0..2000)
+            .map(|i| json!({"name":format!("c{i}"),"data_type":"int","nullable":true}))
+            .collect();
+        let fk = json!({"columns":["c0"],"referred_table":"o","referred_columns":["id"]});
+        let tables = json!([{"service":"app","name":"wide","columns":columns,"foreign_keys":[fk, fk],"evidence":evidence},
+            {"service":"app","name":"t2","foreign_keys":[fk],"evidence":evidence}]);
+        let objects: Vec<_> = (0..5000)
+            .map(|i| json!({"service":"app","kind":"view","name":format!("v{i}"),"evidence":evidence}))
+            .collect();
+        let topology = serde_json::from_value(json!({"schema_version":1,"root":"/project","monorepo":false,"monorepo_reason":"","compose_files":[],"projects":[],"services":[],"dependencies":[],"cycles":[],"diagnostics":[],"complete":true,
+            "datastores":{"nodes":[],"usages":[],"shared":[],"note":"n","tables":tables,"objects":objects}})).unwrap();
+        let value = service_topology_value(&topology);
+        assert!(value.to_string().len() <= tools::MAX_RESPONSE_BYTES);
+        assert_eq!(value["truncated"], true);
+        assert_eq!(value["totals"]["datastore_objects"], 5000);
+        assert_eq!(value["totals"]["datastore_foreign_keys"], 3);
+        assert!(
+            value["datastores"]["objects"]
+                .as_array()
+                .map_or(0, Vec::len)
+                < 5000
+        );
+    }
+
+    #[test]
     fn review_priorities_tool_is_registered() {
         let tools = ArchguardTools::full_router().list_all();
         for name in REVIEW_TOOLS {
