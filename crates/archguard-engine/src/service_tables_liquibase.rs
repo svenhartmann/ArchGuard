@@ -10,6 +10,7 @@ use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 
 const HEAD: u64 = 8192;
 const FLOW_DEPTH: usize = 100;
+const ATTRIBUTES: usize = 2000;
 const OPS: [&str; 3] = ["createTable", "renameTable", "dropTable"];
 /// The keys whose source line is needed: the three operations, then the three name keys.
 const KEYS: [&str; 6] = [
@@ -261,7 +262,20 @@ fn walk(node: &Node, op: Option<(usize, u32)>, w: &mut Walk) {
                 if let (Some((i, _)), false) = (child, matches!(value, Node::Map(_))) {
                     w.found.push(mention(i, 3, &Node::Null, (line, &None)));
                 }
-                walk(value, child, w);
+                if key == "rollback" {
+                    // Read for the line queues only: what a rollback names is no table of the changeSet.
+                    let mut ignored = Vec::new();
+                    let queues = std::mem::take(&mut w.queues);
+                    let mut inner = Walk {
+                        queues,
+                        root: w.root,
+                        found: &mut ignored,
+                    };
+                    walk(value, None, &mut inner);
+                    w.queues = inner.queues;
+                } else {
+                    walk(value, child, w);
+                }
             }
             if let Some((i, line)) = op.filter(|_| w.found.len() == before) {
                 w.found.push(mention(i, 3, &Node::Null, (line, &schema)));
@@ -319,23 +333,89 @@ fn mention_of(
     }
 }
 
-/// The line where `[`/`{` nesting passes `FLOW_DEPTH` (counted over the raw text, quotes
-/// included: unbalanced brackets in strings only cost a diagnostic). libyaml reads nested flow
-/// collections in quadratic time (measured: 32 000 levels 3.7 s, 100 000 levels 14 s).
+/// The line where `[`/`{` nesting passes `FLOW_DEPTH`, in one forward pass. libyaml reads
+/// nested flow collections in quadratic time (measured: 32 000 levels 3.7 s, 100 000 levels 14 s).
+/// Comments (`#` after whitespace) are skipped. A quote after whitespace or `[{,:` opens a
+/// quoted scalar (a plain scalar may in fact continue there; that is treated as a quote too);
+/// brackets inside it never lower the count: they count in `inner`, which an unmatched `]`
+/// cannot take below zero, and the rest of `inner` is kept when the quote ends. A closing
+/// bracket at depth 0 is text. So the count is never below the true nesting.
 fn too_deep(text: &str) -> Option<u32> {
-    let (mut depth, mut line) = (0usize, 1u32);
-    for b in text.bytes() {
-        match b {
-            b'\n' => line += 1,
-            b'[' | b'{' => depth += 1,
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if depth > FLOW_DEPTH {
+    let b = text.as_bytes();
+    let (mut flow, mut line, mut i) = (Flow::default(), 1u32, 0);
+    while i < b.len() {
+        let end = flow.step(b, i).min(b.len() - 1);
+        line += b[i..=end].iter().filter(|c| **c == b'\n').count() as u32;
+        if flow.depth + flow.inner > FLOW_DEPTH {
             return Some(line);
         }
+        i = end + 1;
     }
     None
+}
+
+/// The state of the nesting count: brackets outside quotes, brackets inside the open quote.
+#[derive(Default)]
+struct Flow {
+    depth: usize,
+    inner: usize,
+    quote: Option<u8>,
+}
+
+impl Flow {
+    /// Consumes the byte at `i`; returns the index of the last byte it consumed.
+    fn step(&mut self, b: &[u8], i: usize) -> usize {
+        match self.quote {
+            Some(q) => self.in_quote(b, i, q),
+            None => self.outside(b, i),
+        }
+    }
+
+    fn in_quote(&mut self, b: &[u8], i: usize, q: u8) -> usize {
+        match b[i] {
+            b'\\' if q == b'"' => i + 1,
+            c if c == q && q == b'\'' && b.get(i + 1) == Some(&q) => i + 1,
+            c if c == q => {
+                (self.quote, self.depth, self.inner) = (None, self.depth + self.inner, 0);
+                i
+            }
+            b'[' | b'{' => {
+                self.inner += 1;
+                i
+            }
+            b']' | b'}' => {
+                self.inner = self.inner.saturating_sub(1);
+                i
+            }
+            _ => i,
+        }
+    }
+
+    fn outside(&mut self, b: &[u8], i: usize) -> usize {
+        let space_before = i == 0 || b[i - 1].is_ascii_whitespace();
+        match b[i] {
+            b'#' if space_before => {
+                // A comment runs to the end of the line.
+                b[i..]
+                    .iter()
+                    .position(|c| *c == b'\n')
+                    .map_or(b.len(), |n| i + n - 1)
+            }
+            c @ (b'\'' | b'"') if space_before || matches!(b[i - 1], b'[' | b'{' | b',' | b':') => {
+                self.quote = Some(c);
+                i
+            }
+            b'[' | b'{' => {
+                self.depth += 1;
+                i
+            }
+            b']' | b'}' => {
+                self.depth = self.depth.saturating_sub(1);
+                i
+            }
+            _ => i,
+        }
+    }
 }
 
 /// YAML (first document) or JSON: parse, then walk.
@@ -376,8 +456,51 @@ fn tree(ext: &str, text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, Str
     Ok(())
 }
 
+/// The line of the first element with more than `ATTRIBUTES` attributes (counted by their quoted
+/// values; comments, CDATA and processing instructions are skipped). roxmltree checks the
+/// attributes of one element against each other (measured: 235 KB of attributes 0.7 s, 470 KB 2.7 s).
+fn too_many_attributes(text: &str) -> Option<u32> {
+    let b = text.as_bytes();
+    let (mut i, mut count, mut quote, mut tag) = (0, 0usize, None, false);
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            quote = (c != q).then_some(q);
+        } else if tag {
+            match c {
+                b'"' | b'\'' => (quote, count) = (Some(c), count + 1),
+                b'>' => tag = false,
+                _ => {}
+            }
+        } else if c == b'<' {
+            let rest = &text[i..];
+            let skip = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+                .iter()
+                .find(|(open, _)| rest.starts_with(open));
+            if let Some((open, close)) = skip {
+                i += rest[open.len()..]
+                    .find(close)
+                    .map_or(rest.len(), |n| n + open.len());
+            } else {
+                (tag, count) = (true, 0);
+            }
+        }
+        if count > ATTRIBUTES {
+            return Some(text[..i].matches('\n').count() as u32 + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
 /// XML: every `createTable`, `renameTable`, `dropTable` element below the root.
 fn xml(text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
+    if let Some(line) = too_many_attributes(text) {
+        return Err((
+            line,
+            format!("an element has more than {ATTRIBUTES} attributes"),
+        ));
+    }
     let doc = roxmltree::Document::parse(text).map_err(|e| (e.pos().row, e.to_string()))?;
     if doc.root_element().tag_name().name() != "databaseChangeLog" {
         return Ok(());
@@ -388,6 +511,10 @@ fn xml(text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
         let Some(op) = OPS.iter().position(|o| *o == node.tag_name().name()) else {
             continue;
         };
+        // Nothing inside a rollback names a table of the changeSet (the depth is capped by roxmltree).
+        if node.ancestors().any(|a| a.tag_name().name() == "rollback") {
+            continue;
+        }
         let before = found.len();
         let schema = node.attribute("schemaName").and_then(table);
         for attr in node.attributes() {
