@@ -245,3 +245,52 @@ fn fifty_thousand_classes_grow_linearly() {
     let (small, large) = (timed(12_500), timed(50_000));
     assert!(large < small * 8, "{small} -> {large}");
 }
+
+#[test]
+fn app_is_the_directory_above_the_models_package_also_for_models_py_inside_it() {
+    let text = format!("{HEAD}class Bookmark(models.Model):\n    pass\n");
+    // A package inside the models package still belongs to the app above `models/`
+    // (the app is the one whose `models` package it is; AppConfig.label docs).
+    for file in [
+        "extras/models/models.py",
+        "extras/models/sub/extra.py",
+        "x/models/shop/models.py",
+    ] {
+        let want = if file.starts_with("x/") {
+            "shop_bookmark"
+        } else {
+            "extras_bookmark"
+        };
+        assert_eq!(names(file, &text), [want], "{file}");
+    }
+}
+
+#[test]
+fn models_module_that_is_not_djangos_gives_nothing() {
+    // The word django is in the text, but `models` is a sibling module, not django.db.models.
+    let text = "# serves django views\nfrom django.http import HttpResponse\nfrom . import models\n\nclass X(models.Model):\n    class Meta:\n        db_table = 'x'\n    n = models.CharField()\n";
+    let (found, notes) = run("shop/models.py", text);
+    assert!(found.is_empty() && notes.is_empty(), "{found:?} {notes:?}");
+}
+
+#[test]
+fn only_field_constructors_count_as_model_evidence_for_a_base_from_another_file() {
+    let other = format!(
+        "{HEAD}from core import Base\n\nclass Q(Base):\n    q = models.Q(a=1)\n    f = models.F('x')\n    m = models.Manager()\n    i = models.Index(fields=['a'])\n    c = models.Count('x')\n"
+    );
+    let (found, notes) = run("shop/models.py", &other);
+    assert!(found.is_empty() && notes.is_empty(), "{found:?} {notes:?}");
+    for field in [
+        "models.CharField(max_length=3)",
+        "models.ForeignKey('A', models.CASCADE)",
+        "models.OneToOneField('A', models.CASCADE)",
+        "models.ManyToManyField('A')",
+        "CharField()",
+    ] {
+        let text = format!(
+            "from django.db import models\nfrom django.db.models import CharField\nfrom core import Base\n\nclass M(Base):\n    f = {field}\n"
+        );
+        let (found, notes) = run("shop/models.py", &text);
+        assert!(found.is_empty() && notes.len() == 1, "{field}: {notes:?}");
+    }
+}
