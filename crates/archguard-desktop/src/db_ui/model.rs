@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use archguard_engine::core::{DatastoreUsage, ServiceTopology};
+use archguard_engine::core::{DatastoreUsage, ServiceTopology, engine_has_tables};
 
 /// One sub-item: the raw engine name and what it holds.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,19 +24,6 @@ pub struct Row {
 
 const ES: &str = "elasticsearch";
 const UNKNOWN: &str = "unknown";
-/// Engines without tables (as `archguard-engine`'s service tables); the other named ones are relational.
-/// Kept by hand in step with `NO_TABLES` there (a test names each engine).
-const NOT_RELATIONAL: [&str; 9] = [
-    "mongodb",
-    "redis",
-    "cassandra",
-    ES,
-    "neo4j",
-    "couchdb",
-    "memcached",
-    "dynamodb",
-    "cosmosdb",
-];
 
 pub(super) fn engine_of(engine: &Option<String>) -> &str {
     engine.as_deref().unwrap_or(UNKNOWN)
@@ -52,7 +39,7 @@ fn rank(name: &str) -> u8 {
     match name {
         ES => 0,
         UNKNOWN => 3,
-        n if NOT_RELATIONAL.contains(&n) => 2,
+        n if !engine_has_tables(Some(n)) => 2,
         _ => 1,
     }
 }
@@ -270,7 +257,7 @@ mod tests {
         for e in ["sqlite", "h2", "db2", "snowflake", "clickhouse"] {
             assert!(is_relational(e), "{e}");
         }
-        // The engine's `NO_TABLES` (service_tables_sql.rs), by hand.
+        // The shared core list, named here.
         for e in [
             "mongodb",
             "redis",
