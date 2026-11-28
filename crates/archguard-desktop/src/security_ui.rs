@@ -369,4 +369,17 @@ mod tests {
         s.query = "cve-24".into();
         assert_eq!(model(&s, &Texts::default()).matching, 10);
     }
+
+    /// The whole model carries the configuration section, also without a scan.
+    #[test]
+    fn configuration_section_follows_the_list() {
+        let item = serde_json::from_value(serde_json::json!({"rule":"hardcoded-connection-credentials","severity":"high","file":"db.py","line":2,"key":"userinfo","engine":null})).expect("finding");
+        let mut r = report("not_scanned", Vec::new());
+        r.configuration = vec![item];
+        let m = model(&state(r), &Texts::default());
+        assert_eq!(m.status, "not_scanned");
+        assert_eq!(m.configuration.row_count(), 1);
+        let m = model(&state(report("not_scanned", Vec::new())), &Texts::default());
+        assert_eq!(m.configuration.row_count(), 0);
+    }
 }
