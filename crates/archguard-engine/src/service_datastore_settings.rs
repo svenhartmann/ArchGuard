@@ -15,7 +15,7 @@ enum Role {
     Name,
 }
 
-const STORE_TOKENS: [&str; 17] = [
+const STORE_TOKENS: [&str; 22] = [
     "DB",
     "DATABASE",
     "DATASOURCE",
@@ -33,6 +33,11 @@ const STORE_TOKENS: [&str; 17] = [
     "SQLSERVER",
     "ORACLE",
     "ELASTICSEARCH",
+    "DB2",
+    "SNOWFLAKE",
+    "CLICKHOUSE",
+    "COSMOSDB",
+    "DYNAMODB",
 ];
 const CREDENTIAL_TOKENS: [&str; 10] = [
     "PASSWORD",
@@ -96,6 +101,11 @@ fn engine_of_prefix(prefix: &str) -> Option<&'static str> {
         "MSSQL" | "SQLSERVER" => Some("sqlserver"),
         "ORACLE" => Some("oracle"),
         "ELASTICSEARCH" => Some("elasticsearch"),
+        "DB2" => Some("db2"),
+        "SNOWFLAKE" => Some("snowflake"),
+        "CLICKHOUSE" => Some("clickhouse"),
+        "COSMOSDB" => Some("cosmosdb"),
+        "DYNAMODB" => Some("dynamodb"),
         _ => None,
     })
 }
@@ -152,6 +162,14 @@ fn host_port(authority: &str) -> (Option<String>, Option<u16>, bool) {
 /// JDBC sub-protocols with a `//host` URL; Oracle has its own form.
 const JDBC_URLS: [&str; 5] = ["postgresql", "postgres", "mysql", "mariadb", "sqlserver"];
 
+/// JDBC sub-protocols that have no URL scheme of their own (`clickhouse://` is undocumented).
+const JDBC_ONLY: [(&str, &str); 4] = [
+    ("db2", "db2"),
+    ("snowflake", "snowflake"),
+    ("clickhouse", "clickhouse"),
+    ("ch", "clickhouse"),
+];
+
 /// The engine of a URL scheme or JDBC sub-protocol.
 fn scheme_engine(scheme: &str) -> Option<&'static str> {
     Some(match scheme {
@@ -183,7 +201,16 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
                 _ => return Some(embedded("h2", spec)),
             },
             _ => {
-                let engine = scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub))?;
+                let only = JDBC_ONLY.iter().find(|(name, _)| *name == sub);
+                let engine = only
+                    .map(|(_, e)| *e)
+                    .or_else(|| scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub)))?;
+                // ClickHouse names its protocol: `jdbc:clickhouse:http://host`.
+                let spec = if engine == "clickhouse" {
+                    spec.strip_prefix("http:").unwrap_or(spec)
+                } else {
+                    spec
+                };
                 (engine, spec.strip_prefix("//")?)
             }
         }
@@ -393,6 +420,72 @@ mod tests {
             Some("data/app.db")
         );
         assert_eq!(parsed("jdbc:sqlite:${DB_FILE}").database, None);
+    }
+
+    #[test]
+    fn jdbc_forms_of_db2_snowflake_and_clickhouse_name_engine_and_host() {
+        let parsed = |raw| parse_url(raw).unwrap();
+        let db2 = parsed("jdbc:db2://ibm:50000/BLUDB");
+        assert_eq!(
+            (
+                db2.engine,
+                db2.host.as_deref(),
+                db2.port,
+                db2.database.as_deref()
+            ),
+            (Some("db2"), Some("ibm"), Some(50000), Some("BLUDB"))
+        );
+        let secret = parsed("jdbc:db2://ibm:50000/BLUDB:user=u;password=DUMMYSECRET;");
+        assert!(!format!("{secret:?}").contains("DUMMYSECRET"));
+        let snow =
+            parsed("jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET");
+        assert!(!format!("{snow:?}").contains("DUMMYSECRET"));
+        assert_eq!(snow.engine, Some("snowflake"));
+        assert_eq!(snow.host.as_deref(), Some("acme.snowflakecomputing.com"));
+        for url in [
+            "jdbc:clickhouse://ch:8123/logs",
+            "jdbc:ch://ch:8123/logs",
+            "jdbc:clickhouse:http://ch:8123/logs",
+        ] {
+            let ch = parsed(url);
+            assert_eq!(
+                (ch.engine, ch.host.as_deref(), ch.port),
+                (Some("clickhouse"), Some("ch"), Some(8123)),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn lookalike_urls_of_the_new_engines_do_not_match() {
+        for url in [
+            "https://snowflake.example.org/db",
+            "jdbc:snowflakes://x/db",
+            "jdbc:db2x://x:1/db",
+            "jdbc:clickhouse-exporter://x/db",
+            "clickhouse://x:9000/db",
+            "cosmosdb://x/db",
+            "dynamodb://x/db",
+        ] {
+            assert!(parse_url(url).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn setting_prefixes_of_the_new_engines_name_the_engine_token_only() {
+        for (key, engine) in [
+            ("SNOWFLAKE_HOST", "snowflake"),
+            ("CLICKHOUSE_HOST", "clickhouse"),
+            ("DB2_HOST", "db2"),
+            ("COSMOSDB_URL", "cosmosdb"),
+            ("DYNAMODB_URL", "dynamodb"),
+        ] {
+            let (_, prefix) = role(key).unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(engine_of_prefix(&prefix), Some(engine), "{key}");
+        }
+        assert!(role("SNOWFLAKE_PASSWORD").is_none());
+        assert!(role("COSMOSDB_KEY").is_none());
+        assert!(role("SNOWFLAKES_HOST").is_none());
     }
 
     #[test]

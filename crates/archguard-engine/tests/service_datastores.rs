@@ -479,3 +479,85 @@ fn unreadable_tnsnames_files_and_entries_yield_a_diagnostic() {
         "{text}"
     );
 }
+
+#[test]
+fn images_of_db2_clickhouse_cosmosdb_and_dynamodb_name_the_engine() {
+    let report = analyze_services(
+        compose(
+            "services:\n  ch:\n    image: clickhouse/clickhouse-server:24\n  dy:\n    image: amazon/dynamodb-local:latest\n  co:\n    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest\n  app:\n    image: demo/app\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET\n      CLICKHOUSE_URL: jdbc:clickhouse://olap/logs\n      DYNAMODB_HOST: dyn\n  mon:\n    image: clickhouse-exporter\n  adm:\n    image: aaronshaf/dynamodb-admin\n",
+        )
+        .path(),
+    )
+    .unwrap();
+    let mut engines: Vec<_> = report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.engine.clone().unwrap_or_default(), n.port))
+        .collect();
+    engines.sort();
+    let expect = |id: &str, engine: &str, port| (id.to_owned(), engine.to_owned(), port);
+    assert_eq!(
+        engines,
+        [
+            expect("compose.yaml::ch", "clickhouse", None),
+            expect("compose.yaml::co", "cosmosdb", None),
+            expect("compose.yaml::dy", "dynamodb", None),
+            expect("external:acme.snowflakecomputing.com", "snowflake", None),
+            expect("external:dyn:8000", "dynamodb", Some(8000)),
+            expect("external:olap:8123", "clickhouse", Some(8123)),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("DUMMYSECRET")
+    );
+}
+
+#[test]
+fn sql_datastores_06_compose_fixture_names_engines_and_ignores_lookalikes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/06");
+    let report =
+        analyze_services(compose(&fs::read_to_string(path.join("compose.yaml")).unwrap()).path())
+            .unwrap();
+    let mut nodes: Vec<_> = report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.engine.as_deref().unwrap_or(""), n.port))
+        .collect();
+    nodes.sort();
+    assert_eq!(
+        nodes,
+        [
+            ("compose.yaml::ch", "clickhouse", None),
+            ("compose.yaml::co", "cosmosdb", None),
+            ("compose.yaml::db2", "db2", None),
+            ("compose.yaml::dy", "dynamodb", None),
+            ("external:acme.snowflakecomputing.com", "snowflake", None),
+            ("external:dyn:8000", "dynamodb", Some(8000)),
+            ("external:olap:8123", "clickhouse", Some(8123)),
+        ]
+    );
+    let mut usages: Vec<_> = report
+        .datastores
+        .usages
+        .iter()
+        .map(|u| (u.service.as_str(), u.datastore.as_str()))
+        .collect();
+    usages.sort();
+    assert_eq!(
+        usages,
+        [
+            ("compose.yaml::app", "external:acme.snowflakecomputing.com"),
+            ("compose.yaml::app", "external:dyn:8000"),
+            ("compose.yaml::app", "external:olap:8123"),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("DUMMYSECRET")
+    );
+}
