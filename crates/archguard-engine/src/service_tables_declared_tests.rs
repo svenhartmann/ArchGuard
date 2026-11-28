@@ -1,7 +1,6 @@
 // Unit tests of the declared reader (ticket 11).
 use super::declared::read;
 use super::sql_ddl::{Mention, Note};
-use std::time::Instant;
 
 fn fixture(name: &str) -> String {
     let p = format!(
@@ -135,16 +134,6 @@ fn hostile_input_does_not_panic() {
     run("a.prisma", "model A { @@map(\"x");
 }
 
-fn best(f: impl Fn()) -> f64 {
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            f();
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
-}
-
 #[test]
 fn growth_is_linear() {
     let prisma = |n: usize| {
@@ -165,7 +154,8 @@ fn growth_is_linear() {
     ] {
         let (small, large) = (make(50_000), make(200_000));
         assert_eq!(run(file, &small).0.len(), 50_000);
-        let ratio = best(|| drop(run(file, &large))) / best(|| drop(run(file, &small)));
+        let ratio = crate::test_clock::fastest(3, || drop(run(file, &large)))
+            / crate::test_clock::fastest(3, || drop(run(file, &small)));
         assert!(ratio < 8.0, "{file}: {ratio}");
     }
 }
