@@ -1,0 +1,9 @@
+<databaseChangeLog>
+  <changeSet id="1" author="a">
+    <createTable schemaName="Public" tableName="a" catalogName="cat"/>
+    <createTable tableName="b" catalogName="cat"/>
+    <createTable schemaName="${schema}" tableName="c"/>
+    <renameTable schemaName="sales" oldTableName="d" newTableName="e"/>
+    <dropTable schemaName="sales" tableName="f"/>
+  </changeSet>
+</databaseChangeLog>

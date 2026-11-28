@@ -200,3 +200,52 @@ fn a_changelog_over_the_limit_is_a_diagnostic_and_other_big_files_are_silent() {
         assert_eq!(ours.count(), 0, "{ext}: {other:?}");
     }
 }
+
+/// `name=schema` (`-` without one) per table of service `a`, sorted.
+fn schemas(report: &ServiceTopology) -> Vec<String> {
+    let mut out: Vec<String> = report
+        .datastores
+        .tables
+        .iter()
+        .filter(|t| t.service == "compose.yaml::a")
+        .map(|t| format!("{}={}", t.name, t.schema.as_deref().unwrap_or("-")))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn schema_name_is_the_schema_of_create_rename_and_drop_and_catalog_name_is_not() {
+    for ext in ["xml", "yaml", "json"] {
+        let report = read(ext, &format!("schema.{ext}"));
+        assert_eq!(
+            schemas(&report),
+            ["a=public", "b=-", "c=-", "d=sales", "e=sales", "f=sales"],
+            "{ext}"
+        );
+        // A `${property}` schema leaves the schema unknown, not the table.
+        assert!(
+            report.diagnostics.is_empty(),
+            "{ext}: {:?}",
+            report.diagnostics
+        );
+    }
+}
+
+#[test]
+fn a_sql_definition_decides_the_schema_of_a_changelog_table() {
+    let dir = pg_site(&[("db/x.xml", "../10/changelog.xml")]);
+    put(
+        dir.path(),
+        "a/db/orders.sql",
+        "create table shop.customers (id int);\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let got = schemas(&report);
+    assert!(got.contains(&"customers=shop".to_owned()), "{got:?}");
+    assert_eq!(
+        got.iter().filter(|s| s.starts_with("customers=")).count(),
+        1,
+        "{got:?}"
+    );
+}
