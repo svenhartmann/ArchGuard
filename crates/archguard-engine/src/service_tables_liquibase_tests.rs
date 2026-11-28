@@ -96,6 +96,9 @@ fn a_tables_name_in_a_string_or_comment_does_not_shift_the_lines() {
     assert_eq!(found[0].line, 6);
 }
 
+/// Name, text of N repetitions, N.
+type Shape = (&'static str, fn(usize) -> String, usize);
+
 const HEADER: &str = "databaseChangeLog: ";
 
 /// Best of three of the 4N run over the best of three of the N run (the small one at least 1 ms).
@@ -108,7 +111,7 @@ fn growth(make: impl Fn(usize) -> String, n: usize) -> f64 {
 /// each of these is real flow nesting that libyaml parses in quadratic time.
 #[test]
 fn flow_nesting_hidden_behind_quoted_brackets_and_comments_is_refused_in_linear_time() {
-    let shapes: [(&str, fn(usize) -> String, usize); 3] = [
+    let shapes: [Shape; 3] = [
         (
             "quoted ] and comma",
             |n| format!("{HEADER}{}", "[\"]\",".repeat(n)),
