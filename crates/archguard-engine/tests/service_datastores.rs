@@ -514,3 +514,50 @@ fn images_of_db2_clickhouse_cosmosdb_and_dynamodb_name_the_engine() {
             .contains("DUMMYSECRET")
     );
 }
+
+#[test]
+fn sql_datastores_06_compose_fixture_names_engines_and_ignores_lookalikes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/06");
+    let report =
+        analyze_services(compose(&fs::read_to_string(path.join("compose.yaml")).unwrap()).path())
+            .unwrap();
+    let mut nodes: Vec<_> = report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.engine.as_deref().unwrap_or(""), n.port))
+        .collect();
+    nodes.sort();
+    assert_eq!(
+        nodes,
+        [
+            ("compose.yaml::ch", "clickhouse", None),
+            ("compose.yaml::co", "cosmosdb", None),
+            ("compose.yaml::db2", "db2", None),
+            ("compose.yaml::dy", "dynamodb", None),
+            ("external:acme.snowflakecomputing.com", "snowflake", None),
+            ("external:dyn:8000", "dynamodb", Some(8000)),
+            ("external:olap:8123", "clickhouse", Some(8123)),
+        ]
+    );
+    let mut usages: Vec<_> = report
+        .datastores
+        .usages
+        .iter()
+        .map(|u| (u.service.as_str(), u.datastore.as_str()))
+        .collect();
+    usages.sort();
+    assert_eq!(
+        usages,
+        [
+            ("compose.yaml::app", "external:acme.snowflakecomputing.com"),
+            ("compose.yaml::app", "external:dyn:8000"),
+            ("compose.yaml::app", "external:olap:8123"),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("DUMMYSECRET")
+    );
+}
