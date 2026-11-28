@@ -479,3 +479,36 @@ fn unreadable_tnsnames_files_and_entries_yield_a_diagnostic() {
         "{text}"
     );
 }
+
+#[test]
+fn images_of_db2_clickhouse_cosmosdb_and_dynamodb_name_the_engine() {
+    let report = analyze_services(
+        compose(
+            "services:\n  ch:\n    image: clickhouse/clickhouse-server:24\n  dy:\n    image: amazon/dynamodb-local:latest\n  co:\n    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest\n  app:\n    image: demo/app\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET\n  mon:\n    image: clickhouse-exporter\n  adm:\n    image: aaronshaf/dynamodb-admin\n",
+        )
+        .path(),
+    )
+    .unwrap();
+    let mut engines: Vec<_> = report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.engine.clone().unwrap_or_default(), n.port))
+        .collect();
+    engines.sort();
+    let expect = |id: &str, engine: &str, port| (id.to_owned(), engine.to_owned(), port);
+    assert_eq!(
+        engines,
+        [
+            expect("compose.yaml::ch", "clickhouse", Some(8123)),
+            expect("compose.yaml::co", "cosmosdb", None),
+            expect("compose.yaml::dy", "dynamodb", Some(8000)),
+            expect("external:acme.snowflakecomputing.com", "snowflake", None),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("DUMMYSECRET")
+    );
+}

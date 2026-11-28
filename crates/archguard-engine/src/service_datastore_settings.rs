@@ -396,6 +396,72 @@ mod tests {
     }
 
     #[test]
+    fn jdbc_forms_of_db2_snowflake_and_clickhouse_name_engine_and_host() {
+        let parsed = |raw| parse_url(raw).unwrap();
+        let db2 = parsed("jdbc:db2://ibm:50000/BLUDB");
+        assert_eq!(
+            (
+                db2.engine,
+                db2.host.as_deref(),
+                db2.port,
+                db2.database.as_deref()
+            ),
+            (Some("db2"), Some("ibm"), Some(50000), Some("BLUDB"))
+        );
+        let secret = parsed("jdbc:db2://ibm:50000/BLUDB:user=u;password=DUMMYSECRET;");
+        assert!(!format!("{secret:?}").contains("DUMMYSECRET"));
+        let snow =
+            parsed("jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET");
+        assert!(!format!("{snow:?}").contains("DUMMYSECRET"));
+        assert_eq!(snow.engine, Some("snowflake"));
+        assert_eq!(snow.host.as_deref(), Some("acme.snowflakecomputing.com"));
+        for url in [
+            "jdbc:clickhouse://ch:8123/logs",
+            "jdbc:ch://ch:8123/logs",
+            "jdbc:clickhouse:http://ch:8123/logs",
+        ] {
+            let ch = parsed(url);
+            assert_eq!(
+                (ch.engine, ch.host.as_deref(), ch.port),
+                (Some("clickhouse"), Some("ch"), Some(8123)),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn lookalike_urls_of_the_new_engines_do_not_match() {
+        for url in [
+            "https://snowflake.example.org/db",
+            "jdbc:snowflakes://x/db",
+            "jdbc:db2x://x:1/db",
+            "jdbc:clickhouse-exporter://x/db",
+            "clickhouse://x:9000/db",
+            "cosmosdb://x/db",
+            "dynamodb://x/db",
+        ] {
+            assert!(parse_url(url).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn setting_prefixes_of_the_new_engines_name_the_engine_token_only() {
+        for (key, engine) in [
+            ("SNOWFLAKE_HOST", "snowflake"),
+            ("CLICKHOUSE_HOST", "clickhouse"),
+            ("DB2_HOST", "db2"),
+            ("COSMOSDB_URL", "cosmosdb"),
+            ("DYNAMODB_URL", "dynamodb"),
+        ] {
+            let (_, prefix) = role(key).unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(engine_of_prefix(&prefix), Some(engine), "{key}");
+        }
+        assert!(role("SNOWFLAKE_PASSWORD").is_none());
+        assert!(role("COSMOSDB_KEY").is_none());
+        assert!(role("SNOWFLAKES_HOST").is_none());
+    }
+
+    #[test]
     fn credential_settings_have_no_role() {
         assert!(role("DB_PASSWORD").is_none());
         assert!(role("POSTGRES_USER").is_none());
