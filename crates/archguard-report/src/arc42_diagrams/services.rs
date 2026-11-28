@@ -522,13 +522,47 @@ mod tests {
         );
     }
 
+    /// `with_objects` (orders: view, procedure) plus the given extra datastores used by orders.
+    fn with_stores(engines: &[&str]) -> ServiceTopology {
+        let mut t = with_objects(&["view", "procedure"]);
+        t.datastores.usages.clear();
+        t.datastores.nodes.clear();
+        for (i, e) in engines.iter().enumerate() {
+            let id = format!("d{i}");
+            t.datastores.nodes.push(
+                serde_json::from_value(serde_json::json!({"id":id,"engine":e,
+                    "service":"db","host":null,"port":null,"evidence":[]}))
+                .unwrap(),
+            );
+            t.datastores.usages.push(
+                serde_json::from_value(serde_json::json!({"service":"orders","datastore":id,
+                    "database":null,"evidence":[]}))
+                .unwrap(),
+            );
+        }
+        t
+    }
+
+    fn objects_detail(t: &ServiceTopology, id: &str) -> Option<String> {
+        let g = Builder::new(DocLang::En, t);
+        g.objects(id)
+    }
+
     #[test]
-    fn objects_of_a_service_without_tables_belong_to_no_datastore() {
-        let mut t = with_objects(&["view"]);
-        t.datastores.usages[0].tables.clear();
-        let all = diagrams(DocLang::En, &t);
-        let db = all[0].elements.iter().find(|e| e.name == "db").unwrap();
-        assert_eq!(db.detail.as_deref(), Some("shop"));
+    fn objects_belong_to_the_single_relational_datastore_even_without_tables() {
+        let one = with_stores(&["postgresql"]);
+        assert_eq!(
+            objects_detail(&one, "d0").as_deref(),
+            Some("Objects: 1 view, 1 procedure")
+        );
+        let two = with_stores(&["postgresql", "mysql"]);
+        assert_eq!(objects_detail(&two, "d0"), None);
+        assert_eq!(objects_detail(&two, "d1"), None);
+        let mixed = with_stores(&["postgresql", "redis"]);
+        assert!(objects_detail(&mixed, "d0").is_some());
+        assert_eq!(objects_detail(&mixed, "d1"), None);
+        let only_redis = with_stores(&["redis"]);
+        assert_eq!(objects_detail(&only_redis, "d0"), None);
     }
 
     #[test]
