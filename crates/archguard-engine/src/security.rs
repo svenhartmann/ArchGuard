@@ -45,6 +45,9 @@ pub struct SecurityReport {
     pub targets: Vec<SecurityTarget>,
     pub findings: Vec<SecurityFinding>,
     pub diagnostics: Vec<String>,
+    /// Computed statically at every read; never stored in the snapshot.
+    #[serde(default)]
+    pub configuration: Vec<ConfigurationFinding>,
 }
 
 impl SecurityReport {
@@ -61,15 +64,15 @@ impl SecurityReport {
             targets: Vec::new(),
             findings: Vec::new(),
             diagnostics: Vec::new(),
+            configuration: Vec::new(),
         }
     }
 }
 
 pub(crate) const SNAPSHOT: &str = ".archguard/security.json";
-pub(crate) const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
+pub use crate::security_config::ConfigurationFinding;
+pub(crate) use crate::security_config::{MAX_FILE_BYTES, MAX_FILES, MAX_INPUT_BYTES};
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_FILES: usize = 2048;
 const MAX_WALK_ENTRIES: usize = 100_000;
 const PROCESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(125);
 
@@ -272,6 +275,17 @@ pub fn security_fingerprint(root: &Path, config: &Config) -> Result<String, Arch
 /// Read only the last explicit scan. This function never starts Trivy or network work.
 #[tracing::instrument(skip_all)]
 pub fn read_security(root: &Path, config: &Config) -> SecurityReport {
+    with_configuration(root, read_snapshot(root, config))
+}
+
+fn with_configuration(root: &Path, mut report: SecurityReport) -> SecurityReport {
+    let (findings, diagnostics) = crate::security_config::scan(root);
+    report.configuration = findings;
+    report.diagnostics.extend(diagnostics);
+    report
+}
+
+fn read_snapshot(root: &Path, config: &Config) -> SecurityReport {
     let inputs = match collect_inputs(root, config) {
         Ok(inputs) => inputs,
         Err(err) => {
@@ -396,9 +410,10 @@ pub(crate) fn scan_security_with(
             .diagnostics
             .push("Vulnerability database update time is unknown.".into());
     }
+    report.configuration.clear();
     let json = serde_json::to_vec_pretty(&report).map_err(error)?;
     crate::project_files::write_project_file(root, Path::new("security.json"), &json, true)?;
-    Ok(report)
+    Ok(with_configuration(root, report))
 }
 
 pub(crate) fn clear_trivy_environment(command: &mut std::process::Command) {

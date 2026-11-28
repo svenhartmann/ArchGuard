@@ -26,7 +26,10 @@ fn put(root: &Path, relative: &str, text: &str) {
 #[test]
 fn literal_credentials_in_each_form_are_findings_with_their_own_line() {
     let report = read_security(&fixture(), &Config::default());
-    assert_eq!(found(&report, "appsettings.json"), [(3, "Password".into(), None)]);
+    assert_eq!(
+        found(&report, "appsettings.json"),
+        [(3, "Password".into(), None)]
+    );
     // The wrapped declaration: the finding sits on the line of the literal.
     assert_eq!(
         found(&report, "Wrapped.java"),
@@ -36,8 +39,12 @@ fn literal_credentials_in_each_form_are_findings_with_their_own_line() {
         found(&report, ".env"),
         [(1, "userinfo".into(), Some("postgresql".into()))]
     );
-    assert!(report.configuration.iter().all(|f| f.severity == "high"
-        && f.rule == "hardcoded-connection-credentials"));
+    assert!(
+        report
+            .configuration
+            .iter()
+            .all(|f| f.severity == "high" && f.rule == "hardcoded-connection-credentials")
+    );
 }
 
 #[test]
@@ -105,10 +112,17 @@ fn explicit_scan_returns_findings_but_never_stores_them() {
 #[test]
 fn an_oversized_config_file_is_a_diagnostic_not_a_silent_skip() {
     let root = tempfile::tempdir().unwrap();
-    put(root.path(), "appsettings.json", &" ".repeat(9 * 1024 * 1024));
+    put(
+        root.path(),
+        "appsettings.json",
+        &" ".repeat(9 * 1024 * 1024),
+    );
     let report = read_security(root.path(), &Config::default());
     assert!(
-        report.diagnostics.iter().any(|d| d.contains("appsettings.json")),
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.contains("appsettings.json")),
         "{:?}",
         report.diagnostics
     );

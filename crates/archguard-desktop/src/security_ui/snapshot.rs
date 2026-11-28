@@ -168,6 +168,7 @@ pub(crate) mod tests {
             ],
             findings,
             diagnostics: Vec::new(),
+            configuration: Vec::new(),
         }
     }
 
