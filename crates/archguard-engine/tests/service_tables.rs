@@ -1021,10 +1021,10 @@ fn view_source_merging_grows_linearly_with_joins_and_with_repeated_views() {
     };
     let joins = |n: usize| {
         let mut sql = String::from("CREATE VIEW v AS SELECT * FROM t0");
-        (1..n).for_each(|i| sql.push_str(&format!(" JOIN t{i} ON t{i}.id = t0.id")));
+        (1..n).for_each(|i| sql.push_str(&format!(" JOIN t{i} ON true")));
         sql + ";\n"
     };
-    let (small, large) = (run(joins(3_000)), run(joins(12_000)));
+    let (small, large) = (run(joins(1_200)), run(joins(4_800)));
     assert!(large / small < 8.0, "joins ratio {}", large / small);
     let repeated = |n: usize| {
         (0..n)
@@ -1170,4 +1170,65 @@ fn table_functions_are_no_source_tables() {
         view_tables("SELECT * FROM t, LATERAL generate_series(1, t.n) x"),
         tbl(&["t"])
     );
+}
+
+#[test]
+fn t_sql_table_hints_in_parentheses_keep_the_table_and_lookalikes_are_functions() {
+    assert_eq!(view_tables("SELECT * FROM t1 (NOLOCK)"), tbl(&["t1"]));
+    assert_eq!(
+        view_tables("SELECT * FROM t1 (nolock, ROWLOCK) JOIN t2 (HOLDLOCK) ON true"),
+        tbl(&["t1", "t2"])
+    );
+    for select in [
+        "SELECT * FROM t JOIN nolock(1) n ON true",
+        "SELECT * FROM t JOIN f(NOLOCK, 1) n ON true",
+        "SELECT * FROM t JOIN generate_series(1, 3) n ON true",
+    ] {
+        assert_eq!(view_tables(select), tbl(&["t"]), "{select}");
+    }
+}
+
+fn assert_unread_view(select: &str) {
+    let sql = format!("CREATE VIEW v AS {select};\nCREATE TABLE after (id int, n int);\n");
+    let report = view_report(&sql);
+    let v = object_of(&report, "v");
+    assert_eq!(
+        (v.0.as_str(), v.3),
+        ("view", Vec::<String>::new()),
+        "{}",
+        &select[..40]
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("view query not read")),
+        "{}: {:?}",
+        &select[..40],
+        report.diagnostics
+    );
+    assert_eq!(
+        columns(&table_json(&report, "after")).len(),
+        2,
+        "{}",
+        &select[..40]
+    );
+}
+
+#[test]
+fn chains_just_under_the_token_cap_are_read_and_dropped_on_a_small_stack() {
+    // About 19 000 tokens each; the depth guard breaks the visit, the AST drops normally.
+    assert_unread_view(&format!("SELECT {} FROM t", vec!["1"; 9_400].join("+")));
+    assert_unread_view(&format!(
+        "SELECT 1 FROM t WHERE {}",
+        vec!["a=1"; 4_600].join(" AND ")
+    ));
+}
+
+#[test]
+fn a_view_over_the_token_cap_is_not_parsed_and_stays_listed_with_a_diagnostic() {
+    assert_unread_view(&format!("SELECT {} FROM t", vec!["1"; 50_000].join("+")));
+    // Wide and flat: the price of the cap is an empty source list.
+    let joins: String = (1..7_000).map(|i| format!(" JOIN t{i} ON true")).collect();
+    assert_unread_view(&format!("SELECT * FROM t0{joins}"));
 }
