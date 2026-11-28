@@ -107,9 +107,11 @@ impl Dialect {
 
 impl TableDef {
     pub(super) fn merge(&mut self, other: TableDef) {
-        if self.schema.is_none() {
-            self.schema = other.schema;
-        }
+        // The smallest schema, so the order of the files does not matter.
+        self.schema = match (self.schema.take(), other.schema) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let first = self.columns.len();
         for c in other.columns {
             if self.seen.0.insert(c.name.clone()) {
@@ -437,28 +439,7 @@ pub(super) fn table(raw: &str) -> Option<String> {
         .then(|| name.to_ascii_lowercase())
 }
 
-/// The declared schema in an argument list or dict: the literal after `schema`
-/// (`schema = "s"`, `schema: "s"`, `"schema": "s"`, any case), else with `positional` the
-/// second literal (`ToTable("x", "s")`). A constant or expression stays unknown.
-pub(super) fn schema_arg(args: &str, positional: bool) -> Option<String> {
-    let lower = args.to_ascii_lowercase();
-    let keyed = lower.match_indices("schema").find_map(|(i, _)| {
-        let before = !lower[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
-        let rest = args[i + 6..].trim_start_matches(['"', '\'']).trim_start();
-        before.then_some(())?;
-        rest.strip_prefix('=').or_else(|| rest.strip_prefix(':'))
-    });
-    let value = match keyed {
-        Some(v) => v,
-        None if positional => args.split_once(',')?.1,
-        None => return None,
-    };
-    let raw = value.trim_start();
-    let quote = raw.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    table(raw[1..].split(quote).next()?)
-}
-
-/// Keeps the first declared schema of each (service, table); mentions come in file order.
+/// Keeps the smallest declared schema of each (service, table), so the file order does not matter.
 pub(super) fn remember(
     schemas: &mut BTreeMap<(String, String), String>,
     service: &str,
@@ -466,9 +447,10 @@ pub(super) fn remember(
     schema: Option<String>,
 ) {
     if let (Some(name), Some(schema)) = (name, schema) {
-        schemas
+        let kept = schemas
             .entry((service.into(), name.into()))
-            .or_insert(schema);
+            .or_insert_with(|| schema.clone());
+        *kept = schema.min(kept.clone());
     }
 }
 
