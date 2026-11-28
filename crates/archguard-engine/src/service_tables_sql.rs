@@ -13,19 +13,22 @@ use sqlparser::dialect::{
 use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan, Tokenizer};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Statements read per file; the file size limit alone would allow far more.
 const MAX_STATEMENTS: usize = 50_000;
 
 /// Engines without tables; their usages never carry a table.
-pub(super) const NO_TABLES: [&str; 6] = [
+pub(super) const NO_TABLES: [&str; 9] = [
     "mongodb",
     "redis",
     "cassandra",
     "elasticsearch",
     "neo4j",
     "couchdb",
+    "memcached",
+    "dynamodb",
+    "cosmosdb",
 ];
 
 /// One table mention in a file; `name` is `None` when it is not a literal.
@@ -51,6 +54,8 @@ pub(super) enum Dialect {
 /// What one table's DDL says; merged over all statements and files of a service.
 #[derive(Default)]
 pub(super) struct TableDef {
+    /// Column names and foreign keys already held, so merging stays linear.
+    seen: (HashSet<String>, HashSet<TableForeignKey>),
     pub name: String,
     pub schema: Option<String>,
     pub columns: Vec<TableColumn>,
@@ -110,20 +115,24 @@ impl TableDef {
         if self.schema.is_none() {
             self.schema = other.schema;
         }
+        let first = self.columns.len();
         for c in other.columns {
-            if !self.columns.iter().any(|k| k.name == c.name) {
+            if self.seen.0.insert(c.name.clone()) {
                 self.columns.push(c);
             }
         }
-        if self.primary_key.is_empty() {
+        let keyed = self.primary_key.is_empty() && !other.primary_key.is_empty();
+        if keyed {
             self.primary_key = other.primary_key;
         }
         for fk in other.foreign_keys {
-            if !self.foreign_keys.contains(&fk) {
+            if self.seen.1.insert(fk.clone()) {
                 self.foreign_keys.push(fk);
             }
         }
-        for c in &mut self.columns {
+        // Only columns that are new, or all of them when the key just arrived.
+        let from = if keyed { 0 } else { first };
+        for c in &mut self.columns[from..] {
             c.nullable &= !self.primary_key.contains(&c.name);
         }
     }
@@ -357,6 +366,8 @@ pub(super) fn scan_words(text: &str, base: u32, found: &mut Vec<Mention>) {
         .filter(|w| !w.is_empty())
         .map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w))
         .collect();
+    // Line starts once per scan; each match then binary-searches its line.
+    let breaks: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
     for (i, pair) in words.windows(2).enumerate() {
         let verb = pair[0].1.to_ascii_lowercase();
         if !(matches!(verb.as_str(), "create" | "alter") && pair[1].1.eq_ignore_ascii_case("table"))
@@ -370,7 +381,7 @@ pub(super) fn scan_words(text: &str, base: u32, found: &mut Vec<Mention>) {
         });
         found.push(Mention {
             name: name.and_then(table),
-            line: line(text, pair[0].0) + base,
+            line: breaks.partition_point(|&b| b < pair[0].0) as u32 + 1 + base,
             pointer: if verb == "create" {
                 "CREATE TABLE"
             } else {

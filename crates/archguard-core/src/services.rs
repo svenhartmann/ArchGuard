@@ -491,7 +491,7 @@ pub struct TableColumn {
 }
 
 /// A foreign key read from SQL DDL (table constraint, `ALTER TABLE` or inline `REFERENCES`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TableForeignKey {
     pub columns: Vec<String>,
     /// Lowercase schema of the referred table when the SQL names one.
