@@ -2,8 +2,11 @@
 use super::ruby::read;
 use std::time::Instant;
 
-/// (name, schema, line) of the mentions and the diagnostics of one file.
-fn run(text: &str) -> (Vec<(Option<String>, Option<String>, u32)>, Vec<String>) {
+/// (name, schema, line) of one mention.
+type Seen = (Option<String>, Option<String>, u32);
+
+/// The mentions and the diagnostics of one file.
+fn run(text: &str) -> (Vec<Seen>, Vec<String>) {
     let (mut found, mut notes) = (Vec::new(), Vec::new());
     read("db/migrate/1.rb", text, &mut found, &mut notes);
     let found = found
