@@ -101,7 +101,7 @@ fn engine_of_prefix(prefix: &str) -> Option<&'static str> {
 }
 
 /// A parsed datastore reference. `host` is `None` when it could not be read literally.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Reference {
     pub engine: Option<&'static str>,
     pub host: Option<String>,
@@ -110,9 +110,13 @@ pub(super) struct Reference {
     /// A file or in-memory store of the service itself; `database` is its path or
     /// `memory`, `None` when the path is not literal.
     pub embedded: bool,
+    /// Oracle `thin:@alias`, resolved through a project's `tnsnames.ora`.
+    pub alias: Option<String>,
+    /// Why a reference of a known engine cannot be read (a diagnostic message).
+    pub problem: Option<&'static str>,
 }
 
-fn hostname(value: &str) -> Option<String> {
+pub(super) fn hostname(value: &str) -> Option<String> {
     (!value.is_empty()
         && value.len() <= 253
         && value
@@ -121,7 +125,7 @@ fn hostname(value: &str) -> Option<String> {
     .then(|| value.to_ascii_lowercase())
 }
 
-fn database(value: &str) -> Option<String> {
+pub(super) fn database(value: &str) -> Option<String> {
     (!value.is_empty()
         && value.len() <= 128
         && value
@@ -215,7 +219,7 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
         host: host.filter(|_| valid),
         port,
         database: name,
-        embedded: false,
+        ..Reference::default()
     })
 }
 
@@ -236,12 +240,43 @@ fn embedded(engine: &'static str, spec: &str) -> Reference {
             literal.then(|| path.to_owned())
         },
         embedded: true,
+        ..Reference::default()
     }
+}
+
+/// The reference a connect descriptor names; several addresses leave the host unknown.
+pub(super) fn tns_reference(text: &str) -> Reference {
+    let mut reference = Reference {
+        engine: Some("oracle"),
+        ..Reference::default()
+    };
+    match super::service_datastore_tns::descriptor(text) {
+        Ok(d) => {
+            reference.host = match d.hosts.as_slice() {
+                [host] => hostname(host),
+                _ => None,
+            };
+            reference.port = d.port;
+            reference.database = d.name.as_deref().and_then(database);
+        }
+        Err(problem) => reference.problem = Some(problem),
+    }
+    reference
 }
 
 /// `thin:@//host:port/service`, `thin:@host:port:SID` or `thin:user/pass@host...`.
 fn oracle(rest: &str) -> Reference {
+    if let Some(at) = rest.find("@(") {
+        return tns_reference(&rest[at + 1..]);
+    }
     let server = rest.rsplit('@').next().unwrap_or("");
+    if rest.contains('@') && !server.is_empty() && !server.contains([':', '/', ',']) {
+        return Reference {
+            engine: Some("oracle"),
+            alias: Some(server.to_ascii_lowercase()),
+            ..Reference::default()
+        };
+    }
     let server = server.strip_prefix("//").unwrap_or(server);
     let mut parts = server.splitn(2, [':', '/']);
     let host = parts.next().and_then(hostname);
@@ -259,7 +294,7 @@ fn oracle(rest: &str) -> Reference {
         },
         port,
         database: name,
-        embedded: false,
+        ..Reference::default()
     }
 }
 
@@ -305,7 +340,7 @@ pub(super) fn references(settings: &Settings) -> Vec<(Reference, Vec<String>)> {
                 host: host.filter(|_| valid),
                 port,
                 database: name,
-                embedded: false,
+                ..Reference::default()
             },
             keys,
         ));
@@ -327,7 +362,7 @@ mod tests {
                 host: Some("db".into()),
                 port: Some(5432),
                 database: Some("shop".into()),
-                embedded: false
+                ..Reference::default()
             }
         );
         let server = parsed("jdbc:sqlserver://sql:1433;databaseName=Sales;password=x");

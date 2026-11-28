@@ -377,9 +377,15 @@ fn oracle_descriptors_and_tnsnames_aliases_name_host_port_and_service() {
     };
     let some = |s: &str| Some(s.to_owned());
     assert_eq!(usage("full"), ("external:dbhost:1521".into(), some("svca")));
-    assert_eq!(usage("aliased"), ("external:aliashost:1530".into(), some("prod")));
+    assert_eq!(
+        usage("aliased"),
+        ("external:aliashost:1530".into(), some("prod"))
+    );
     assert_eq!(usage("sid"), ("external:sidhost:1522".into(), some("orcl")));
-    assert_eq!(usage("plain"), ("external:plainhost:1521".into(), some("PLAINSID")));
+    assert_eq!(
+        usage("plain"),
+        ("external:plainhost:1521".into(), some("PLAINSID"))
+    );
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("tiger") && !json.contains("scott"));
 }
@@ -397,7 +403,10 @@ fn unreadable_oracle_references_yield_a_diagnostic() {
         let report = analyze_services(project(&format!("unread/{name}")).path()).unwrap();
         assert!(report.datastores.nodes.is_empty(), "{name}");
         assert!(
-            report.diagnostics.iter().any(|d| d.message.contains(message)),
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains(message)),
             "{name}: {:?}",
             report.diagnostics
         );

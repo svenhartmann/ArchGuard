@@ -19,6 +19,11 @@ mod service_clients;
 mod service_communications;
 #[path = "service_datastore_settings.rs"]
 mod service_datastore_settings;
+#[path = "service_datastore_tns.rs"]
+mod service_datastore_tns;
+#[cfg(test)]
+#[path = "service_datastore_tns_tests.rs"]
+mod service_datastore_tns_tests;
 #[path = "service_datastores.rs"]
 mod service_datastores;
 #[path = "service_deployments.rs"]
@@ -101,7 +106,7 @@ pub(crate) fn analyze_services_with(
     service_communications::augment(&root, &mut report);
     let spring_datasources = service_spring::augment(&root, &mut report);
     service_clients::augment(&root, &mut report, &deployments);
-    service_datastores::augment(&mut report, &deployments, &spring_datasources);
+    service_datastores::augment(&mut report, &deployments, &spring_datasources, &root);
     service_tables::augment(&root, &discovery, &mut report);
     // After the tables: no step above reads `report.elasticsearch` (checked with rg).
     archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report);
