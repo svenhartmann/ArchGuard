@@ -72,6 +72,7 @@ use archguard_flow_clike::handlers::sends_in;
 use archguard_flow_common::domain_finish::{self as finish, finish_model, push_diag};
 use archguard_flow_common::domain_states::{Dialect, Head, Rules, Step};
 use archguard_flow_common::extract_ctx::{ExtractContext, domain_sources, with_root_config};
+use archguard_flow_common::lang_blank::blank_at_markers;
 use archguard_flow_common::lang_guard::{calls_in, capitalize, created, if_at, innermost_open};
 use archguard_flow_common::lang_text::*;
 use members::{Kind, Member, field, param_types};
@@ -1103,7 +1104,7 @@ mod members {
     fn java_member(s: &str, (a, z): Span, block: Option<Span>, class: &str) -> Option<Member> {
         let raw = &s[a..z];
         let annotations = annotation_names(raw);
-        let header = blank_annotations(raw);
+        let header = blank_at_markers(raw);
         let decl = &header[..first_assign(&header).unwrap_or(header.len())];
         let words: Vec<&str> = idents(decl, 0, decl.len())
             .into_iter()
@@ -1153,31 +1154,6 @@ mod members {
                 (!name.is_empty()).then_some(name)
             })
             .collect()
-    }
-
-    /// `raw` with every `@a.B(…)` replaced by spaces; offsets unchanged.
-    fn blank_annotations(raw: &str) -> String {
-        let mut b = raw.as_bytes().to_vec();
-        let mut k = 0;
-        while k < b.len() {
-            if b[k] != b'@' {
-                k += 1;
-                continue;
-            }
-            let mut end = (k + 1..b.len())
-                .find(|&j| !(is_id(b[j]) || b[j] == b'.'))
-                .unwrap_or(b.len());
-            if let Some(o) = next_nonws(&b, end).filter(|&o| b[o] == b'(') {
-                end = matching(&b, o).map_or(end, |c| c + 1);
-            }
-            for c in &mut b[k..end] {
-                if *c != b'\n' {
-                    *c = b' ';
-                }
-            }
-            k = end;
-        }
-        String::from_utf8(b).unwrap_or_default()
     }
 
     pub(super) fn skip_annotations(s: &str) -> &str {
@@ -1368,7 +1344,7 @@ mod members {
     pub(super) fn record_components(s: &str, (a, z): Span) -> Vec<Field> {
         split_top(&s[a..z], ",")
             .into_iter()
-            .filter_map(|p| data(&blank_annotations(p)))
+            .filter_map(|p| data(&blank_at_markers(p)))
             .map(|(ty, n)| field(&ty, &n, false))
             .collect()
     }
@@ -1379,7 +1355,7 @@ mod members {
             .into_iter()
             .filter(|p| !p.trim().is_empty())
             .filter_map(|p| {
-                let p = blank_annotations(p);
+                let p = blank_at_markers(p);
                 if kotlin {
                     let t = p.split_once(':')?.1;
                     Some(simple(t.split('=').next().unwrap_or(t)))
