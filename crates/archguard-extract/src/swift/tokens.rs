@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::lex::{Flavor, tokens};
+use crate::lex::Flavor;
+use crate::tok::merge_operators;
 
 /// Multi-character operators, longest first; the lexer emits single characters.
 const OPERATORS: [&str; 20] = [
@@ -99,80 +100,11 @@ pub(super) const MODIFIERS: [&str; 22] = [
     "distributed",
 ];
 
-pub(super) struct Tok {
-    pub(super) text: String,
-    pub(super) literal: bool,
-    pub(super) line: u32,
-    pub(super) end_line: u32,
-    pub(super) start: usize,
-    pub(super) end: usize,
-}
-
-impl Tok {
-    /// A name; backtick-quoted names count although the lexer marks them literal.
-    pub(super) fn is_name(&self) -> bool {
-        (!self.literal
-            && self
-                .text
-                .starts_with(|c: char| c.is_alphabetic() || c == '_'))
-            || self.text.starts_with('`')
-    }
-}
+pub(super) use crate::tok::{Tok, pairs};
 
 /// Lexer tokens without line breaks, with adjacent operator characters merged.
 pub(super) fn merged(source: &str) -> Vec<Tok> {
-    let raw: Vec<_> = tokens(source, Flavor::Swift)
-        .into_iter()
-        .filter(|token| token.text != "\n")
-        .collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        let width = OPERATORS
-            .iter()
-            .map(|op| op.len())
-            .find(|&n| {
-                let part = &raw[i..(i + n).min(raw.len())];
-                part.len() == n
-                    && part.windows(2).all(|w| w[0].end == w[1].start)
-                    && part.iter().all(|t| !t.literal)
-                    && OPERATORS.contains(
-                        &part
-                            .iter()
-                            .map(|t| t.text.as_str())
-                            .collect::<String>()
-                            .as_str(),
-                    )
-            })
-            .unwrap_or(1);
-        let (first, last) = (&raw[i], &raw[i + width - 1]);
-        out.push(Tok {
-            text: raw[i..i + width].iter().map(|t| t.text.as_str()).collect(),
-            literal: first.literal,
-            line: first.line,
-            end_line: last.end_line,
-            start: first.start,
-            end: last.end,
-        });
-        i += width;
-    }
-    out
-}
-
-/// The index of the closing bracket for every opening one; `None` when unbalanced.
-pub(super) fn pairs(toks: &[Tok]) -> Option<BTreeMap<usize, usize>> {
-    let mut open = Vec::new();
-    let mut out = BTreeMap::new();
-    for (index, token) in toks.iter().enumerate().filter(|(_, t)| !t.literal) {
-        match token.text.as_str() {
-            "(" | "[" | "{" => open.push(index),
-            ")" | "]" | "}" => {
-                out.insert(open.pop()?, index);
-            }
-            _ => {}
-        }
-    }
-    open.is_empty().then_some(out)
+    merge_operators(source, Flavor::Swift, &OPERATORS)
 }
 
 /// Tokens with their bracket pairs, and the lookups the walk needs.

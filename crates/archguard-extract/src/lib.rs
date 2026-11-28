@@ -29,6 +29,7 @@ pub mod ruby;
 pub mod rust;
 pub mod scala;
 pub mod swift;
+mod tok;
 pub mod ts;
 pub mod visibility;
 pub mod walk;
