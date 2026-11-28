@@ -274,6 +274,7 @@ fn oracle(rest: &str) -> Reference {
         return Reference {
             engine: Some("oracle"),
             alias: Some(server.to_ascii_lowercase()),
+            host: hostname(server),
             ..Reference::default()
         };
     }

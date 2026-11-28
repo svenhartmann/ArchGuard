@@ -434,11 +434,11 @@ fn unreadable_oracle_references_yield_a_diagnostic() {
 #[test]
 fn bare_oracle_name_is_a_host_unless_a_tnsnames_ora_defines_it() {
     let report = analyze_services(project("unread/unknown-alias").path()).unwrap();
-    assert_eq!(node_ids(&report), ["external:missing"]);
+    assert_eq!(node_ids(&report), ["external:missing:1521"]);
     assert_eq!(report.datastores.usages.len(), 1);
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     let report = analyze_services(project("unread/unknown-alias-tns").path()).unwrap();
-    assert_eq!(node_ids(&report), ["external:missing"]);
+    assert_eq!(node_ids(&report), ["external:missing:1521"]);
     assert_eq!(report.datastores.usages.len(), 1);
     assert!(
         messages(&report).contains("alias is not defined"),
@@ -450,7 +450,7 @@ fn bare_oracle_name_is_a_host_unless_a_tnsnames_ora_defines_it() {
 #[test]
 fn unreadable_tnsnames_files_and_entries_yield_a_diagnostic() {
     let report = analyze_services(project("unread/oversize-tns").path()).unwrap();
-    assert_eq!(node_ids(&report), ["external:big"]);
+    assert_eq!(node_ids(&report), ["external:big:1521"]);
     let text = messages(&report);
     assert!(
         text.contains("tnsnames.ora") && text.contains("64 KiB"),
@@ -472,7 +472,7 @@ fn unreadable_tnsnames_files_and_entries_yield_a_diagnostic() {
     let dir = project("unread/non-utf8");
     fs::write(dir.path().join("tnsnames.ora"), [0xff, 0xfe, b'=', 0x80]).unwrap();
     let report = analyze_services(dir.path()).unwrap();
-    assert_eq!(node_ids(&report), ["external:bin"]);
+    assert_eq!(node_ids(&report), ["external:bin:1521"]);
     let text = messages(&report);
     assert!(
         text.contains("tnsnames.ora") && text.contains("UTF-8"),

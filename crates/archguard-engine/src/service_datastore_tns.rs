@@ -89,21 +89,35 @@ pub(super) fn descriptor(text: &str) -> Result<Leaves, &'static str> {
     Ok(leaves)
 }
 
-/// Lower-cased alias to descriptor text; `#` lines are comments.
-pub(super) fn entries(text: &str) -> BTreeMap<String, String> {
+/// Lower-cased alias to descriptor text, and the lines of entries that were not read;
+/// `#` lines are comments.
+pub(super) fn entries(text: &str) -> (BTreeMap<String, String>, Vec<usize>) {
     let body: String = text
         .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .flat_map(|l| [l, "\n"])
+        .flat_map(|l| {
+            [
+                if l.trim_start().starts_with('#') {
+                    ""
+                } else {
+                    l
+                },
+                "\n",
+            ]
+        })
         .collect();
-    let mut out = BTreeMap::new();
+    let (mut out, mut broken) = (BTreeMap::new(), Vec::new());
     let mut rest = body.as_str();
+    let (mut seen, mut line) = (0, 1);
     while let Some((names, tail)) = rest.split_once('=') {
+        let start = body.len() - rest.len() + (names.len() - names.trim_start().len());
+        line += body[seen..start].matches('\n').count();
+        seen = start;
         let (value, line_end) = (
             tail.trim_start(),
             tail.find('\n').map_or(tail.len(), |p| p + 1),
         );
         let Ok(end) = group(value, &mut Leaves::default()) else {
+            broken.push(line);
             rest = &tail[line_end..]; // `IFILE=...` or a broken entry: next line
             continue;
         };
@@ -114,28 +128,56 @@ pub(super) fn entries(text: &str) -> BTreeMap<String, String> {
         }
         rest = &value[end..];
     }
-    out
+    (out, broken)
+}
+
+/// The aliases of the `tnsnames.ora` files of a project and what could not be read.
+#[derive(Default)]
+pub(super) struct Tns {
+    pub aliases: BTreeMap<String, String>,
+    /// Number of `tnsnames.ora` files found, readable or not.
+    pub files: usize,
+    /// `(file, message)`; messages never contain descriptor text.
+    pub problems: Vec<(String, String)>,
 }
 
 /// The aliases of every `tnsnames.ora` under `root`.
-pub(super) fn load(root: &Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
+pub(super) fn load(root: &Path) -> Tns {
+    let mut out = Tns::default();
     let files = ignore::WalkBuilder::new(root)
         .max_depth(Some(8))
         .sort_by_file_name(Ord::cmp)
         .build()
         .flatten()
         .filter(|e| e.file_name().eq_ignore_ascii_case("tnsnames.ora"))
-        .filter(|e| {
-            e.metadata()
-                .is_ok_and(|m| m.is_file() && m.len() <= MAX_TNS_BYTES)
-        });
-    for file in files {
-        for (alias, text) in fs::read_to_string(file.path())
-            .map(|t| entries(&t))
-            .unwrap_or_default()
-        {
-            out.entry(alias).or_insert(text);
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()));
+    for entry in files {
+        out.files += 1;
+        let name = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        let file = name.to_string_lossy().into_owned();
+        let text = match entry.metadata() {
+            Ok(m) if m.len() > MAX_TNS_BYTES => {
+                let msg =
+                    "tnsnames.ora is larger than 64 KiB and was not read; its aliases are unknown.";
+                out.problems.push((file, msg.into()));
+                continue;
+            }
+            _ => fs::read_to_string(entry.path()),
+        };
+        let Ok(text) = text else {
+            let msg = "tnsnames.ora could not be read as UTF-8 text; its aliases are unknown.";
+            out.problems.push((file, msg.into()));
+            continue;
+        };
+        let (aliases, broken) = entries(&text);
+        for line in broken {
+            let msg = format!(
+                "tnsnames.ora entry at line {line} is not a readable descriptor and was skipped."
+            );
+            out.problems.push((file.clone(), msg));
+        }
+        for (alias, text) in aliases {
+            out.aliases.entry(alias).or_insert(text);
         }
     }
     out

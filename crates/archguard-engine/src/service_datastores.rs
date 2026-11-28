@@ -90,7 +90,7 @@ struct Collector<'a> {
     nodes: BTreeMap<String, Datastore>,
     usages: BTreeMap<(String, String, Option<String>), BTreeSet<ServiceEvidence>>,
     /// `tnsnames.ora` aliases of the project.
-    tns: BTreeMap<String, String>,
+    tns: super::service_datastore_tns::Tns,
 }
 
 impl Collector<'_> {
@@ -118,15 +118,17 @@ impl Collector<'_> {
         let service = service.rsplit(':').next().unwrap_or(service);
         let mut found = reference.clone();
         if let Some(alias) = &reference.alias {
-            found = match self.tns.get(alias) {
-                Some(text) => super::service_datastore_settings::tns_reference(text),
-                None => Reference {
-                    problem: Some(
-                        "Oracle alias is not defined in a tnsnames.ora of the project; the datastore is unknown.",
-                    ),
-                    ..found
-                },
-            };
+            if let Some(text) = self.tns.aliases.get(alias) {
+                found = super::service_datastore_settings::tns_reference(text);
+            } else if self.tns.files > 0 {
+                // The base reading (host `alias`) stays; the missing definition is reported.
+                diagnostic(
+                    self.report,
+                    file,
+                    Some(service),
+                    "Oracle alias is not defined in a tnsnames.ora of the project; it is read as a host name.",
+                );
+            }
         }
         if let Some(problem) = found.problem {
             diagnostic(self.report, file, Some(service), problem);
@@ -298,6 +300,9 @@ pub(super) fn augment(
         usages: BTreeMap::new(),
         tns: super::service_datastore_tns::load(root),
     };
+    for (file, message) in std::mem::take(&mut collector.tns.problems) {
+        diagnostic(collector.report, &file, None, message);
+    }
     let mut stores = BTreeSet::new();
     for d in deployments {
         if let Some((engine, evidence)) = &d.store {

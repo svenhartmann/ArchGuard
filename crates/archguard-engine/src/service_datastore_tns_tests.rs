@@ -38,8 +38,9 @@ fn broken_nested_and_deep_input_is_an_error_not_a_panic() {
 
 #[test]
 fn entries_are_case_insensitive_and_skip_comments() {
-    let map = entries(
+    let (map, broken) = entries(
         "# c\nA.World, B =\n (DESCRIPTION=(ADDRESS=(HOST=h)(PORT=1)))\n\nC=(DESCRIPTION=(HOST=x))\n",
     );
+    assert!(broken.is_empty());
     assert!(map.contains_key("a.world") && map.contains_key("b") && map.contains_key("c"));
 }
