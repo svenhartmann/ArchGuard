@@ -300,6 +300,7 @@ fn mention_of(op: usize, which: usize, name: Option<String>, line: u32) -> Menti
         line,
         pointer,
         description,
+        ..Default::default()
     }
 }
 
