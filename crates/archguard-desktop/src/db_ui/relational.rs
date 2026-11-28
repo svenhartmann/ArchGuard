@@ -387,4 +387,77 @@ mod tests {
         let l = lines(&objects_topology(), &e, &open);
         assert_eq!(kinds(&l), [0, 1, 2, 6, 7, 7, 8, 2, 9, 10, 9, 10, 10, 9, 10]);
     }
+
+    fn store(id: &str, engine: &str, svc: &str, tables: &[&str]) -> (Datastore, DatastoreUsage) {
+        let node = Datastore {
+            id: id.into(),
+            engine: Some(engine.into()),
+            service: None,
+            host: None,
+            port: None,
+            evidence: vec![],
+        };
+        (node, usage(svc, id, None, tables))
+    }
+
+    /// The object-group lines (kind 9) of the engine's sub-item: (kind, count) per group.
+    fn groups(t: &ServiceTopology, engine: &str) -> Vec<(String, i32)> {
+        let e = Engine {
+            name: engine.into(),
+            count: 1,
+            orphan: engine.is_empty(),
+        };
+        let l = lines(t, &e, &HashSet::new());
+        l.iter()
+            .filter(|l| l.kind == 9)
+            .map(|l| (l.text.clone(), l.flags))
+            .collect()
+    }
+
+    fn with_stores(stores: &[(&str, &str)], tables: bool) -> ServiceTopology {
+        let mut t = objects_topology();
+        t.datastores.nodes.clear();
+        t.datastores.usages.clear();
+        for (id, engine) in stores {
+            let names: &[&str] = if tables { &["orders", "plain"] } else { &[] };
+            let (n, u) = store(id, engine, SVC, names);
+            t.datastores.nodes.push(n);
+            t.datastores.usages.push(u);
+        }
+        if !tables {
+            t.datastores.tables.clear();
+        }
+        t
+    }
+
+    #[test]
+    fn objects_of_a_service_without_tables_stand_under_its_single_datastore() {
+        let t = with_stores(&[("pg", "postgresql")], false);
+        assert_eq!(groups(&t, "postgresql").len(), 3);
+        assert!(sub_item(&t).is_none());
+    }
+
+    #[test]
+    fn objects_of_a_service_on_two_relational_datastores_stand_once_in_the_orphan_sub_item() {
+        let t = with_stores(&[("pg", "postgresql"), ("my", "mysql")], true);
+        assert!(groups(&t, "postgresql").is_empty());
+        assert!(groups(&t, "mysql").is_empty());
+        assert_eq!(groups(&t, "").len(), 3);
+        assert!(sub_item(&t).is_some());
+    }
+
+    #[test]
+    fn objects_never_stand_under_a_non_relational_datastore() {
+        let t = with_stores(&[("pg", "postgresql"), ("kv", "redis")], true);
+        assert_eq!(groups(&t, "postgresql").len(), 3);
+        assert!(groups(&t, "").is_empty());
+    }
+
+    #[test]
+    fn objects_of_a_service_without_datastore_stand_in_the_orphan_sub_item() {
+        let t = with_stores(&[], true);
+        assert_eq!(groups(&t, "").len(), 3);
+        let none = with_stores(&[], false);
+        assert!(sub_item(&none).is_some(), "objects alone give the sub-item");
+    }
 }
