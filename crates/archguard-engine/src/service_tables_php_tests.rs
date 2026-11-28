@@ -1,7 +1,6 @@
 // Unit tests of the php reader (ticket 14).
 use super::php::read;
 use super::sql_ddl::Mention;
-use std::time::Instant;
 
 type Out = (
     Vec<(Option<String>, Option<String>, u32, &'static str)>,
@@ -155,15 +154,11 @@ fn hostile_inputs_neither_panic_nor_hang() {
     run("a.php", &line);
 }
 
-/// Minimum of three runs of the reader over `text`.
+/// Minimum CPU seconds of three runs of the reader over `text`.
 fn best(file: &str, text: &str) -> f64 {
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            run(file, text);
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    crate::test_clock::fastest(3, || {
+        run(file, text);
+    })
 }
 
 fn growth(file: &str, head: &str, item: impl Fn(usize) -> String, n: usize) {
