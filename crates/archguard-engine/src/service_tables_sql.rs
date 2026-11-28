@@ -13,7 +13,7 @@ use sqlparser::dialect::{
 use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan, Tokenizer};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::objects::{self, Found};
 
@@ -23,9 +23,12 @@ const MAX_STATEMENTS: usize = 50_000;
 /// Engines without tables, kept in `archguard-core`.
 pub(super) use archguard_core::ENGINES_WITHOUT_TABLES as NO_TABLES;
 
-/// One table mention in a file; `name` is `None` when it is not a literal.
+/// One table mention in a file; `name` is `None` when it is not a literal, `schema` when
+/// none is declared or it is not a literal.
+#[derive(Default)]
 pub(super) struct Mention {
     pub name: Option<String>,
+    pub schema: Option<String>,
     pub line: u32,
     pub pointer: &'static str,
     pub description: &'static str,
@@ -104,9 +107,11 @@ impl Dialect {
 
 impl TableDef {
     pub(super) fn merge(&mut self, other: TableDef) {
-        if self.schema.is_none() {
-            self.schema = other.schema;
-        }
+        // The smallest schema, so the order of the files does not matter.
+        self.schema = match (self.schema.take(), other.schema) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let first = self.columns.len();
         for c in other.columns {
             if self.seen.0.insert(c.name.clone()) {
@@ -309,6 +314,7 @@ fn statement(s: &Statement, line: u32, found: &mut Vec<Mention>, defs: &mut Vec<
         line,
         pointer,
         description: "SQL statement names the table.",
+        ..Default::default()
     });
     true
 }
@@ -419,6 +425,7 @@ pub(super) fn scan_words(text: &str, base: u32, found: &mut Vec<Mention>) {
                 "ALTER TABLE"
             },
             description: "SQL statement names the table.",
+            ..Default::default()
         });
     }
 }
@@ -430,6 +437,31 @@ pub(super) fn table(raw: &str) -> Option<String> {
     let name = last.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']' | '\''));
     (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
         .then(|| name.to_ascii_lowercase())
+}
+
+/// Keeps the smallest declared schema of each (service, table), so the file order does not matter.
+pub(super) fn remember(
+    schemas: &mut BTreeMap<(String, String), String>,
+    service: &str,
+    name: Option<&str>,
+    schema: Option<String>,
+) {
+    if let (Some(name), Some(schema)) = (name, schema) {
+        let kept = schemas
+            .entry((service.into(), name.into()))
+            .or_insert_with(|| schema.clone());
+        *kept = schema.min(kept.clone());
+    }
+}
+
+/// The schema of a table: its SQL definition's, else the first a mention declared.
+pub(super) fn settle(
+    def: Option<String>,
+    schemas: &mut BTreeMap<(String, String), String>,
+    service: &str,
+    name: &str,
+) -> Option<String> {
+    def.or_else(|| schemas.remove(&(service.to_owned(), name.to_owned())))
 }
 
 pub(super) fn line(text: &str, at: usize) -> u32 {

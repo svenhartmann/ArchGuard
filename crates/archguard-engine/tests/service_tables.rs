@@ -1647,3 +1647,222 @@ fn an_oversized_file_is_silent_as_configuration_and_a_diagnostic_as_source() {
         );
     }
 }
+
+// ---- ticket 26: a mention carries its declared schema ----
+
+/// The schema of table `orders` of service `a` after `files` (path below `a/`, text).
+fn orm_schema(files: &[(&str, &str)]) -> Option<String> {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+    put(dir.path(), "b/readme.txt", "x");
+    for (path, text) in files {
+        put(dir.path(), &format!("a/{path}"), text);
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    let t: Vec<_> = report
+        .datastores
+        .tables
+        .iter()
+        .filter(|t| t.service == "compose.yaml::a" && t.name == "orders")
+        .collect();
+    assert_eq!(t.len(), 1, "{:?}", report.datastores.tables);
+    t[0].schema.clone()
+}
+
+#[test]
+fn orm_readers_deliver_the_declared_schema() {
+    let sales = Some("sales".to_owned());
+    let cases: [(&str, &str); 7] = [
+        (
+            "O.cs",
+            "[Table(\"orders\", Schema = \"sales\")]\npublic class Order {}\n",
+        ),
+        (
+            "C.cs",
+            "class C { void M(ModelBuilder b) { b.Entity<Order>().ToTable(\"orders\", \"sales\"); } }\n",
+        ),
+        (
+            "D.cs",
+            "class C { void M(ModelBuilder b) { b.Entity<Order>().ToTable(\"orders\", schema: \"sales\"); } }\n",
+        ),
+        (
+            "O.java",
+            "@Entity\n@Table(name = \"orders\", schema = \"sales\")\npublic class Order {}\n",
+        ),
+        (
+            "O.kt",
+            "@Entity\n@Table(name = \"orders\", catalog = \"c\", schema = \"sales\")\nclass Order\n",
+        ),
+        (
+            "o.ts",
+            "@Entity({ name: \"orders\", schema: \"sales\" })\nexport class Order {}\n",
+        ),
+        (
+            "o.py",
+            "class Order(Base):\n    __tablename__ = \"orders\"\n    __table_args__ = {\"schema\": \"sales\"}\n",
+        ),
+    ];
+    for (path, text) in cases {
+        assert_eq!(orm_schema(&[(path, text)]), sales, "{path}");
+    }
+}
+
+#[test]
+fn a_schema_that_is_not_a_literal_stays_unknown_and_the_table_is_read() {
+    for (path, text) in [
+        (
+            "L.java",
+            "@Entity\n@Table(name = \"orders\", myschema = \"x\", catalog = \"schema\")\npublic class Order {}\n",
+        ),
+        (
+            "t.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    __table_args__ = ({\"schema\": \"x\"},)\n",
+        ),
+        (
+            "O.java",
+            "@Entity\n@Table(name = \"orders\", schema = SCHEMA)\npublic class Order {}\n",
+        ),
+        (
+            "O.cs",
+            "[Table(\"orders\", Schema = Schemas.Sales)]\npublic class Order {}\n",
+        ),
+        (
+            "o.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    __table_args__ = {\"schema\": SCHEMA}\n",
+        ),
+    ] {
+        assert_eq!(orm_schema(&[(path, text)]), None, "{path}");
+    }
+}
+
+#[test]
+fn an_orm_mention_without_schema_and_sql_with_one_stay_one_table_with_that_schema() {
+    let java = "@Entity\n@Table(name = \"orders\")\npublic class Order {}\n";
+    let sql = "CREATE TABLE sales.orders (id int);\n";
+    assert_eq!(
+        orm_schema(&[("O.java", java), ("m.sql", sql)]),
+        Some("sales".into())
+    );
+    // The ORM names a schema, the SQL none: that schema.
+    let java = "@Entity\n@Table(name = \"orders\", schema = \"sales\")\npublic class Order {}\n";
+    assert_eq!(
+        orm_schema(&[
+            ("O.java", java),
+            ("m.sql", "CREATE TABLE orders (id int);\n")
+        ]),
+        Some("sales".into())
+    );
+    // They disagree: one entry, the SQL definition wins (as for `a.orders` and `b.orders`).
+    assert_eq!(
+        orm_schema(&[
+            ("O.java", java),
+            ("m.sql", "CREATE TABLE crm.orders (id int);\n")
+        ]),
+        Some("crm".into())
+    );
+}
+
+#[test]
+fn an_orm_schema_counts_for_a_shared_table_like_an_sql_schema() {
+    let java = "@Entity\n@Table(name = \"orders\", schema = \"sales\")\npublic class Order {}\n";
+    let share = |b_path: &str, b_text: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        put(dir.path(), "a/O.java", java);
+        put(dir.path(), &format!("b/{b_path}"), b_text);
+        let report = analyze_services(dir.path()).unwrap();
+        shop_share(&report).scope
+    };
+    assert_ne!(
+        share("m.sql", "CREATE TABLE crm.orders (id int);\n"),
+        SharedDatastoreScope::Table
+    );
+    assert_eq!(
+        share("m.sql", "CREATE TABLE sales.orders (id int);\n"),
+        SharedDatastoreScope::Table
+    );
+    assert_eq!(
+        share(
+            "O.java",
+            "@Entity\n@Table(name = \"orders\")\nclass Order {}\n"
+        ),
+        SharedDatastoreScope::Table
+    );
+}
+
+#[test]
+fn a_schema_in_a_comment_or_a_nested_value_is_not_the_tables_schema() {
+    let cases: [(&str, &str); 11] = [
+        (
+            "c.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    # __table_args__ = {\"schema\": \"x\"}\n",
+        ),
+        (
+            "n.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    __table_args__ = {\"comment\": \"c\", \"info\": {\"schema\": \"x\"}}\n",
+        ),
+        (
+            "B.java",
+            "@Entity\n@Table(name = \"orders\" /* schema = \"x\" */)\npublic class Order {}\n",
+        ),
+        (
+            "L.java",
+            "@Entity\n@Table(name = \"orders\",\n  // schema = \"x\"\n  catalog = \"c\")\npublic class Order {}\n",
+        ),
+        (
+            "K.kt",
+            "@Entity\n@Table(name = \"orders\" /* schema = \"x\" */)\nclass Order\n",
+        ),
+        (
+            "L.cs",
+            "// [Table(\"orders\", Schema = \"x\")]\npublic class Order {}\n",
+        ),
+        (
+            "B.cs",
+            "/* [Table(\"orders\", Schema = \"x\")] */\npublic class Order {}\n",
+        ),
+        (
+            "T.cs",
+            "class C { void M(ModelBuilder b) { b.Entity<Order>().ToTable(\"orders\" /* \"x\" */); } }\n",
+        ),
+        (
+            "c.ts",
+            "@Entity({ name: \"orders\",\n  // schema: \"x\"\n})\nexport class Order {}\n",
+        ),
+        (
+            "n.ts",
+            "@Entity({ name: \"orders\", engine: { schema: \"x\" } })\nexport class Order {}\n",
+        ),
+        (
+            "N.java",
+            "@Entity\n@Table(name = \"orders\", indexes = {@Index(columnList = \"a\", schema = \"x\")})\npublic class Order {}\n",
+        ),
+    ];
+    for (path, text) in cases {
+        assert_eq!(orm_schema(&[(path, text)]), None, "{path}");
+    }
+}
+
+#[test]
+fn the_smallest_schema_wins_whatever_the_file_names_or_order() {
+    let java = |s: &str| {
+        format!("@Entity\n@Table(name = \"orders\", schema = \"{s}\")\npublic class Order {{}}\n")
+    };
+    let sql = |s: &str| format!("CREATE TABLE {s}.orders (id int);\n");
+    for (a, z) in [("aaa", "zzz"), ("zzz", "aaa")] {
+        let (ja, jz) = (java(a), java(z));
+        for files in [
+            [("A.java", ja.as_str()), ("Z.java", jz.as_str())],
+            [("Z.java", jz.as_str()), ("A.java", ja.as_str())],
+        ] {
+            assert_eq!(orm_schema(&files), Some("aaa".into()), "{files:?}");
+        }
+        let (sa, sz) = (sql(a), sql(z));
+        for files in [
+            [("a.sql", sa.as_str()), ("z.sql", sz.as_str())],
+            [("z.sql", sz.as_str()), ("a.sql", sa.as_str())],
+        ] {
+            assert_eq!(orm_schema(&files), Some("aaa".into()), "{files:?}");
+        }
+    }
+}
