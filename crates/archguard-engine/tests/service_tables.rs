@@ -1527,3 +1527,57 @@ fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
     assert_eq!(report.datastores.accesses.len(), 5_000);
 }
+
+#[test]
+fn an_xml_file_over_one_mib_is_read_only_when_it_is_a_mapper() {
+    let pad = "<!-- padding -->\n".repeat(70_000);
+    let plain = pg_site(&[]);
+    let base = analyze_services(plain.path()).unwrap();
+    put(
+        plain.path(),
+        "a/big.xml",
+        &format!("<project>\n{pad}</project>\n"),
+    );
+    let report = analyze_services(plain.path()).unwrap();
+    assert!(
+        !report.diagnostics.iter().any(|d| d.file == "a/big.xml"),
+        "{:?}",
+        report.diagnostics
+    );
+    assert_eq!(report.complete, base.complete);
+    let mapper = pg_site(&[]);
+    put(
+        mapper.path(),
+        "a/big.xml",
+        &format!("<mapper>\n{pad}</mapper>\n"),
+    );
+    let report = analyze_services(mapper.path()).unwrap();
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.file == "a/big.xml" && d.message.contains("not read: larger than 1 MiB")),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn java_and_kotlin_wrapper_literals_count_only_with_all_tables_known() {
+    let dir = known_tables_site();
+    put(
+        dir.path(),
+        "a/Repo.java",
+        "class Repo {\n    void m() {\n        db.run(\"select u.id from users u join orders o on o.uid = u.id\");\n        db.run(\"select * from users join not_known on 1 = 1\");\n    }\n}\n",
+    );
+    put(
+        dir.path(),
+        "a/Repo.kt",
+        "class Repo2 {\n    fun m() {\n        db.run(\"delete from history where id = 1\")\n        db.run(\"select * from files join not_known2 on 1 = 1\")\n    }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        accesses_of(&report, "compose.yaml::a"),
+        ["history write @3", "orders read @3", "users read @3"]
+    );
+}

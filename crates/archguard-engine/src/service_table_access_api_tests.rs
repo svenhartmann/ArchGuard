@@ -309,3 +309,11 @@ fn procedure_calls_in_an_sql_position_are_neither_access_nor_diagnostic() {
     assert_eq!(got, ["orders read @13", "orders write @14"]);
     assert!(notes.is_empty(), "{notes:?}");
 }
+
+#[test]
+fn an_assignment_inside_a_call_is_not_a_named_argument_in_csharp() {
+    let (got, notes) = cs("    c.Execute(x, sql = \"UPDATE weird SET a = 1\");");
+    assert!(got.is_empty() && notes.is_empty(), "{got:?} {notes:?}");
+    let (got, _) = cs("    c.Execute(x, sql: \"UPDATE named SET a = 1\");");
+    assert_eq!(got, ["named write @2"]);
+}

@@ -1,5 +1,5 @@
 package shop
-
+import org.springframework.jdbc.core.JdbcTemplate
 class OrderRepository(private val jdbc: JdbcTemplate) {
     private companion object {
         const val COUNT = "SELECT count(*) FROM orders"

@@ -20,13 +20,23 @@ pub(super) fn run(file: &str, text: &str) -> Seen {
     summary(&found, notes)
 }
 
-/// `body` as the body of a Java class; its first line is line 2.
+const SPRING: &str = "import org.springframework.jdbc.core.JdbcTemplate;";
+
+/// `body` as the body of a Java class that imports `JdbcTemplate`; its first line is line 2.
 fn java(body: &str) -> Seen {
-    run("R.java", &format!("class R {{\n{body}\n}}\n"))
+    java_with(SPRING, body)
+}
+
+fn java_with(import: &str, body: &str) -> Seen {
+    run("R.java", &format!("{import} class R {{\n{body}\n}}\n"))
 }
 
 fn kotlin(body: &str) -> Seen {
-    run("R.kt", &format!("class R {{\n{body}\n}}\n"))
+    kotlin_with(SPRING, body)
+}
+
+fn kotlin_with(import: &str, body: &str) -> Seen {
+    run("R.kt", &format!("{import} class R {{\n{body}\n}}\n"))
 }
 
 fn fixture(path: &str) -> Seen {
@@ -108,7 +118,7 @@ fn lookalikes_give_nothing_and_no_diagnostic() {
 
 #[test]
 fn jdbc_spring_jpa_and_jdbi_apis_read_the_first_argument() {
-    let src = "    void f() {\n        c.prepareStatement(\"SELECT * FROM a\");\n        s.execute(\"INSERT INTO b (x) VALUES (1)\");\n        s.executeQuery(\"SELECT * FROM c\");\n        s.executeUpdate(\"DELETE FROM d\");\n        s.addBatch(\"UPDATE e SET x = 1\");\n        jdbc.queryForObject(\"SELECT x FROM f\", Long.class);\n        jdbc.queryForList(\"SELECT x FROM g\");\n        jdbc.queryForMap(\"SELECT x FROM h\");\n        jdbc.queryForRowSet(\"SELECT x FROM i\");\n        jdbc.batchUpdate(\"INSERT INTO j (x) VALUES (?)\", args);\n        named.query(\"SELECT x FROM k WHERE y = :y\", params, m);\n        client.sql(\"SELECT x FROM l WHERE y = :y\");\n        db.sql(\"SELECT x FROM m\");\n        em.createNativeQuery(\"SELECT x FROM n\");\n        handle.createUpdate(\"UPDATE o SET x = :x\");\n        jdbc.update(sql = \"DELETE FROM p\");\n    }";
+    let src = "    void f() {\n        c.prepareStatement(\"SELECT * FROM a\");\n        s.execute(\"INSERT INTO b (x) VALUES (1)\");\n        s.executeQuery(\"SELECT * FROM c\");\n        s.executeUpdate(\"DELETE FROM d\");\n        s.addBatch(\"UPDATE e SET x = 1\");\n        jdbc.queryForObject(\"SELECT x FROM f\", Long.class);\n        jdbc.queryForList(\"SELECT x FROM g\");\n        jdbc.queryForMap(\"SELECT x FROM h\");\n        jdbc.queryForRowSet(\"SELECT x FROM i\");\n        jdbc.batchUpdate(\"INSERT INTO j (x) VALUES (?)\", args);\n        named.query(\"SELECT x FROM k WHERE y = :y\", params, m);\n        client.sql(\"SELECT x FROM l WHERE y = :y\");\n        db.sql(\"SELECT x FROM m\");\n        em.createNativeQuery(\"SELECT x FROM n\");\n        handle.createUpdate(\"UPDATE o SET x = :x\");\n        jdbc.update(\"DELETE FROM p\");\n    }";
     let (got, notes) = java(src);
     let want: Vec<String> = [
         ("a", "read", 3),
@@ -275,6 +285,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
             .collect()
     };
     let (small, large) = (file(6000), file(24_000));
+    let (small, large) = (format!("{SPRING}\n{small}"), format!("{SPRING}\n{large}"));
     let ratio = fastest("R.java", &large) / fastest("R.java", &small);
     eprintln!("growth ratio {ratio}");
     assert!(ratio < 8.0, "ratio {ratio}");
@@ -292,4 +303,118 @@ fn annotations_with_unbalanced_brackets_stay_linear() {
     let ratio = fastest("R.java", &large) / fastest("R.java", &small);
     eprintln!("growth ratio {ratio}");
     assert!(ratio < 8.0, "ratio {ratio}");
+}
+
+fn fixture_text(path: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/19");
+    fs::read_to_string(p.join(path)).unwrap()
+}
+
+#[test]
+fn ten_calls_through_an_imported_jdbc_template_are_ten_accesses() {
+    let (got, notes) = fixture("spring/Repo.java");
+    assert_eq!(got.len(), 10, "{got:?}");
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn messages_passed_to_other_types_without_an_sql_import_give_nothing() {
+    quiet(fixture("spring/Messages.java"), "messages");
+}
+
+#[test]
+fn a_file_that_imports_jdbc_template_still_reads_messages_to_generic_names_as_far_as_they_look_like_statements()
+ {
+    // The known limit (ADR 0012): the import is the only evidence, not the receiver.
+    let messages = fixture_text("spring/Messages.java");
+    let (got, notes) = run("R.java", &format!("{SPRING}\n{messages}"));
+    assert_eq!(
+        got,
+        [
+            "history write @6",
+            "list write @8",
+            "the read @7",
+            "then write @6"
+        ],
+        "{notes:?}"
+    );
+    // Seven more DML-looking messages do not parse: "not read".
+    assert_eq!(notes.len(), 7, "{notes:?}");
+}
+
+#[test]
+fn a_generic_name_needs_an_import_of_its_api_family_in_the_file() {
+    let call = |name: &str| format!("    void f() {{ x.{name}(\"SELECT * FROM t\"); }}");
+    let cases = [
+        ("execute", "import java.sql.Statement;"),
+        ("execute", "import javax.sql.*;"),
+        ("execute", "import org.springframework.jdbc.core.*;"),
+        (
+            "query",
+            "import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;",
+        ),
+        (
+            "update",
+            "import org.springframework.jdbc.core.JdbcTemplate;",
+        ),
+        (
+            "sql",
+            "import org.springframework.jdbc.core.simple.JdbcClient;",
+        ),
+        (
+            "sql",
+            "import org.springframework.r2dbc.core.DatabaseClient;",
+        ),
+        ("sql", "import org.springframework.r2dbc.core.*;"),
+        ("query", "org.springframework.jdbc.core.JdbcTemplate field;"),
+    ];
+    for (name, import) in cases {
+        for lang in ["java", "kt"] {
+            let line = if lang == "kt" {
+                import.trim_end_matches(';')
+            } else {
+                import
+            };
+            let run = |imp: &str| {
+                if lang == "kt" {
+                    kotlin_with(imp, &call(name))
+                } else {
+                    java_with(imp, &call(name))
+                }
+            };
+            assert_eq!(run(line).0, ["t read @2"], "{lang} {name} {import}");
+            quiet(
+                run("import java.util.List;"),
+                &format!("{lang} {name} without import"),
+            );
+        }
+    }
+    // An import of another family does not count.
+    quiet(
+        java_with("import java.sql.Statement;", &call("query")),
+        "query with java.sql only",
+    );
+    quiet(
+        java_with("import org.springframework.r2dbc.core.*;", &call("update")),
+        "update with r2dbc only",
+    );
+}
+
+#[test]
+fn distinctive_names_need_no_import() {
+    let src = "    void f() { c.prepareStatement(\"SELECT * FROM a\"); jdbc.queryForObject(\"SELECT x FROM b\", T.class); em.createNativeQuery(\"SELECT x FROM c\"); }";
+    let (got, notes) = java_with("", src);
+    assert_eq!(got, ["a read @2", "b read @2", "c read @2"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn kotlin_named_sql_argument_is_read_with_the_import() {
+    let (got, notes) = kotlin("    fun f() { jdbc.update(sql = \"UPDATE t SET a = 1\") }");
+    assert_eq!(got, ["t write @2"]);
+    assert!(notes.is_empty(), "{notes:?}");
+    quiet(
+        java("    void f() { c.prepareStatement(x, sql = \"UPDATE weird SET a = 1\"); }"),
+        "java named",
+    );
 }

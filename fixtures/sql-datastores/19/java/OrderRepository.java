@@ -1,7 +1,7 @@
 package shop;
 
 import java.sql.Connection;
-
+import org.springframework.jdbc.core.JdbcTemplate;
 class OrderRepository {
     private static final String INSERT_ITEM =
             "INSERT INTO items (id, order_id) VALUES (?, ?)";
