@@ -21,7 +21,7 @@ serde_yaml_ng = "0.10"
 # ADR 0015: Terraform HCL with byte spans for file:line evidence; parser only.
 hcl-edit = "0.10.0"
 # ADR 0012: .sql DDL per statement; no default features beyond std.
-sqlparser = { version = "0.64", default-features = false, features = ["std"] }
+sqlparser = { version = "0.64", default-features = false, features = ["std", "visitor"] }
 sha2 = "0.10"
 toml = "1.1.8"
 tempfile = "3.27.0"

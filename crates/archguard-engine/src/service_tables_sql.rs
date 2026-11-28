@@ -228,7 +228,16 @@ fn record_object(
     notes: &mut Vec<Note>,
 ) {
     match objects::read(stmt, line, parsing) {
-        Some(Ok(o)) => objs.push(o),
+        Some(Ok(o)) => {
+            if o.unread {
+                let message = format!("line {line}: view query not read; source tables unknown.");
+                notes.push(Note {
+                    message,
+                    gap: false,
+                });
+            }
+            objs.push(o);
+        }
         Some(Err(message)) => notes.push(Note {
             message,
             gap: false,

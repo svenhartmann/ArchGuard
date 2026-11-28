@@ -2,11 +2,12 @@
 //! (`CREATE [OR REPLACE | OR ALTER] .. kind name`) is read from tokens, so a body sqlparser
 //! cannot read (T-SQL `BEGIN .. END`, PL/SQL, MySQL `DELIMITER`) keeps the object.
 use archguard_core::{DbObject, DbObjectKind, ServiceEvidence};
-use sqlparser::ast::{Query, SetExpr, Statement, TableFactor, TableWithJoins};
+use sqlparser::ast::{ObjectName, Query, Statement, Visit, Visitor};
 use sqlparser::dialect::Dialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
 /// Tokens of the head that may stand between `CREATE` and the kind word; the window keeps
 /// `CREATE PACKAGE BODY .. FUNCTION` (and any other lookalike) from matching.
@@ -40,6 +41,8 @@ pub(super) struct Found {
     pub tables: Vec<String>,
     pub line: u32,
     pub pointer: &'static str,
+    /// A view whose query sqlparser did not read: its source tables are unknown.
+    pub unread: bool,
 }
 
 fn is(t: &Token, word: &str) -> bool {
@@ -100,8 +103,12 @@ pub(super) fn read(
         )));
     };
     let name = parts.pop()?;
+    let mut unread = false;
     let tables = match kind {
-        DbObjectKind::View => view_sources(stmt, parsing),
+        DbObjectKind::View => view_sources(stmt, parsing).unwrap_or_else(|| {
+            unread = true;
+            Vec::new()
+        }),
         DbObjectKind::Index | DbObjectKind::Trigger => on_table(&toks).into_iter().collect(),
         _ => Vec::new(),
     };
@@ -112,6 +119,7 @@ pub(super) fn read(
         tables,
         line,
         pointer,
+        unread,
     }))
 }
 
@@ -173,21 +181,19 @@ fn on_table(toks: &[&Token]) -> Option<String> {
     name(toks, i)?.0.pop()
 }
 
-/// Source tables of a view whose statement sqlparser reads; empty otherwise.
-fn view_sources(stmt: &[TokenWithSpan], parsing: &dyn Dialect) -> Vec<String> {
+/// Source tables of a view, from every relation of its query (subqueries in expressions
+/// and joins included, CTE names left out); `None` when sqlparser does not read the query.
+fn view_sources(stmt: &[TokenWithSpan], parsing: &dyn Dialect) -> Option<Vec<String>> {
     let parsed = Parser::new(parsing)
         .with_tokens_with_locations(stmt.to_vec())
-        .parse_statements();
-    let Ok(parsed) = parsed else {
-        return Vec::new();
-    };
+        .parse_statements()
+        .ok()?;
     let [Statement::CreateView(v)] = &parsed[..] else {
-        return Vec::new();
+        return None;
     };
     let mut walk = Walk::default();
-    walk.query(&v.query);
-    // shortcut: tables in expression subqueries (`WHERE x IN (SELECT ..)`) are not listed.
-    walk.tables.difference(&walk.ctes).cloned().collect()
+    let _ = v.query.visit(&mut walk);
+    Some(walk.tables.difference(&walk.ctes).cloned().collect())
 }
 
 #[derive(Default)]
@@ -196,67 +202,43 @@ struct Walk {
     tables: BTreeSet<String>,
 }
 
-impl Walk {
-    fn query(&mut self, q: &Query) {
-        for c in q.with.iter().flat_map(|w| &w.cte_tables) {
-            self.ctes.insert(c.alias.name.value.to_lowercase());
-            self.query(&c.query);
-        }
-        self.set_expr(&q.body);
+impl Visitor for Walk {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, q: &Query) -> ControlFlow<()> {
+        let names = q.with.iter().flat_map(|w| &w.cte_tables);
+        self.ctes
+            .extend(names.map(|c| c.alias.name.value.to_lowercase()));
+        ControlFlow::Continue(())
     }
 
-    fn set_expr(&mut self, s: &SetExpr) {
-        match s {
-            SetExpr::Select(sel) => sel.from.iter().for_each(|t| self.joined(t)),
-            SetExpr::Query(q) => self.query(q),
-            SetExpr::SetOperation { left, right, .. } => {
-                self.set_expr(left);
-                self.set_expr(right);
-            }
-            _ => {}
+    fn pre_visit_relation(&mut self, name: &ObjectName) -> ControlFlow<()> {
+        if let Some(i) = name.0.last().and_then(|p| p.as_ident()) {
+            self.tables.insert(i.value.to_lowercase());
         }
-    }
-
-    fn joined(&mut self, t: &TableWithJoins) {
-        self.factor(&t.relation);
-        t.joins.iter().for_each(|j| self.factor(&j.relation));
-    }
-
-    fn factor(&mut self, f: &TableFactor) {
-        match f {
-            TableFactor::Table { name, .. } => {
-                if let Some(i) = name.0.last().and_then(|p| p.as_ident()) {
-                    self.tables.insert(i.value.to_lowercase());
-                }
-            }
-            TableFactor::Derived { subquery, .. } => self.query(subquery),
-            TableFactor::NestedJoin {
-                table_with_joins, ..
-            } => self.joined(table_with_joins),
-            _ => {}
-        }
+        ControlFlow::Continue(())
     }
 }
 
 /// One `DbObject` per kind, schema and name of a service; its statements are the evidence.
 pub(super) fn merge(service: &str, found: Vec<(String, Found)>) -> Vec<DbObject> {
-    let mut all: BTreeMap<(DbObjectKind, Option<String>, String), DbObject> = BTreeMap::new();
+    type Key = (DbObjectKind, Option<String>, String);
+    let mut all: BTreeMap<Key, (DbObject, BTreeSet<String>)> = BTreeMap::new();
     for (file, f) in found {
-        let o = all
+        let (o, tables) = all
             .entry((f.kind, f.schema.clone(), f.name.clone()))
-            .or_insert_with(|| DbObject {
-                service: service.to_owned(),
-                kind: f.kind,
-                schema: f.schema,
-                name: f.name,
-                tables: Vec::new(),
-                evidence: Vec::new(),
+            .or_insert_with(|| {
+                let o = DbObject {
+                    service: service.to_owned(),
+                    kind: f.kind,
+                    schema: f.schema,
+                    name: f.name,
+                    tables: Vec::new(),
+                    evidence: Vec::new(),
+                };
+                (o, BTreeSet::new())
             });
-        for t in f.tables {
-            if !o.tables.contains(&t) {
-                o.tables.push(t);
-            }
-        }
+        tables.extend(f.tables);
         o.evidence.push(ServiceEvidence {
             file,
             pointer: f.pointer.into(),
@@ -265,8 +247,8 @@ pub(super) fn merge(service: &str, found: Vec<(String, Found)>) -> Vec<DbObject>
         });
     }
     all.into_values()
-        .map(|mut o| {
-            o.tables.sort();
+        .map(|(mut o, tables)| {
+            o.tables = tables.into_iter().collect();
             o
         })
         .collect()
