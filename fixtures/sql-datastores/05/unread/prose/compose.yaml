@@ -1,0 +1,5 @@
+services:
+  app:
+    image: demo/app
+    environment:
+      NOTE: "see (DESCRIPTION=(HOST=h)(PORT=1)) in the docs"

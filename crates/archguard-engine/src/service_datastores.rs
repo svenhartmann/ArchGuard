@@ -8,7 +8,10 @@ use archguard_core::{
     SharedDatastoreScope as Scope,
 };
 use archguard_flow_common::support::diagnostic;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// A Spring connection property of one service.
 pub(super) struct SpringDatasource {
@@ -86,6 +89,8 @@ struct Collector<'a> {
     report: &'a mut ServiceTopology,
     nodes: BTreeMap<String, Datastore>,
     usages: BTreeMap<(String, String, Option<String>), BTreeSet<ServiceEvidence>>,
+    /// `tnsnames.ora` aliases of the project.
+    tns: super::service_datastore_tns::Tns,
 }
 
 impl Collector<'_> {
@@ -105,6 +110,31 @@ impl Collector<'_> {
             node.engine = engine.map(str::to_owned);
         }
         node
+    }
+
+    /// The reference with its Oracle alias expanded; `None` (with a diagnostic) when
+    /// it cannot be read.
+    fn expand(&mut self, service: &str, file: &str, reference: &Reference) -> Option<Reference> {
+        let service = service.rsplit(':').next().unwrap_or(service);
+        let mut found = reference.clone();
+        if let Some(alias) = &reference.alias {
+            if let Some(text) = self.tns.aliases.get(alias) {
+                found = super::service_datastore_settings::tns_reference(text);
+            } else if self.tns.files > 0 {
+                // The base reading (host `alias`) stays; the missing definition is reported.
+                diagnostic(
+                    self.report,
+                    file,
+                    Some(service),
+                    "Oracle alias is not defined in a tnsnames.ora of the project; it is read as a host name.",
+                );
+            }
+        }
+        if let Some(problem) = found.problem {
+            diagnostic(self.report, file, Some(service), problem);
+            return None;
+        }
+        Some(found)
     }
 
     /// The datastore a reference of `service` names: a unique workload in its scope,
@@ -210,6 +240,9 @@ impl Collector<'_> {
         }
         let scope: Vec<&Deployment> = all.iter().filter(|t| t.scope == d.scope).collect();
         for (reference, keys) in references(&d.datastore_env) {
+            let Some(reference) = self.expand(&d.id, &d.file, &reference) else {
+                continue;
+            };
             let Some(datastore) = self.resolve(&d.id, &d.file, &reference, &scope) else {
                 continue;
             };
@@ -235,11 +268,14 @@ impl Collector<'_> {
         let Some(reference) = parse_url(&source.value) else {
             return;
         };
+        let file = source.evidence.file.clone();
+        let Some(reference) = self.expand(&source.service, &file, &reference) else {
+            return;
+        };
         let scope: Vec<&Deployment> = match all.iter().find(|d| d.id == source.service) {
             Some(own) => all.iter().filter(|t| t.scope == own.scope).collect(),
             None => all.iter().collect(),
         };
-        let file = source.evidence.file.clone();
         if let Some(datastore) = self.resolve(&source.service, &file, &reference, &scope) {
             self.usage(
                 &source.service,
@@ -256,12 +292,17 @@ pub(super) fn augment(
     report: &mut ServiceTopology,
     deployments: &[Deployment],
     spring: &[SpringDatasource],
+    root: &Path,
 ) {
     let mut collector = Collector {
         report,
         nodes: BTreeMap::new(),
         usages: BTreeMap::new(),
+        tns: super::service_datastore_tns::load(root),
     };
+    for (file, message) in std::mem::take(&mut collector.tns.problems) {
+        diagnostic(collector.report, &file, None, message);
+    }
     let mut stores = BTreeSet::new();
     for d in deployments {
         if let Some((engine, evidence)) = &d.store {
@@ -295,6 +336,7 @@ pub(super) fn augment(
         report,
         nodes,
         usages,
+        ..
     } = collector;
     report.datastores.usages = merge_unknown_databases(usages);
     report.datastores.nodes = nodes
