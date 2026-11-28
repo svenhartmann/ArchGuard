@@ -423,3 +423,15 @@ pub(super) fn is_procedure_call(text: &str) -> bool {
     }
     !t.is_empty()
 }
+
+/// `\n`, `\"` and the like after a backslash; an escape not known stays as written.
+pub(super) fn escape(c: Option<char>, out: &mut String) {
+    match c {
+        Some('n') => out.push('\n'),
+        Some('r') => out.push('\r'),
+        Some('t') => out.push('\t'),
+        Some(e @ ('"' | '\'' | '\\')) => out.push(e),
+        Some(e) => out.extend(['\\', e]),
+        None => out.push('\\'),
+    }
+}

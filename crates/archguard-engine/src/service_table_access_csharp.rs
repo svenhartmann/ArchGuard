@@ -3,7 +3,7 @@
 //! the shared C# lexer. A literal is read when it sits in an SQL position
 //! ([`super::access_api`]); other literals only become candidates for known tables.
 use super::access::{
-    Accesses, MAX_LITERAL_BYTES, Outcome, Reader, is_procedure_call, starts_like_dml,
+    Accesses, MAX_LITERAL_BYTES, Outcome, Reader, escape, is_procedure_call, starts_like_dml,
 };
 use super::access_api::{CSHARP, Frame, Lead, Positions};
 use super::sql_ddl::{Dialect, Note};
@@ -245,16 +245,4 @@ fn decode(content: &str, form: Form) -> String {
         }
     }
     out
-}
-
-/// `\n`, `\"` and the like after a backslash; an escape not known stays as written.
-fn escape(c: Option<char>, out: &mut String) {
-    match c {
-        Some('n') => out.push('\n'),
-        Some('r') => out.push('\r'),
-        Some('t') => out.push('\t'),
-        Some(e @ ('"' | '\'' | '\\')) => out.push(e),
-        Some(e) => out.extend(['\\', e]),
-        None => out.push('\\'),
-    }
 }

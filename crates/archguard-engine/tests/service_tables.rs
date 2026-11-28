@@ -1435,3 +1435,37 @@ fn the_candidate_limit_is_per_file_with_one_diagnostic_for_the_file() {
     assert_eq!(caps.len(), 1, "{caps:?}");
     assert_eq!(caps[0].file, "a/A.cs");
 }
+
+#[test]
+fn java_kotlin_and_mybatis_statements_are_accesses_and_other_xml_is_not_read() {
+    let dir = pg_site(&[]);
+    let (root, fixtures) = (
+        dir.path(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/19"),
+    );
+    for (to, from) in [
+        ("a/OrderRepository.java", "java/OrderRepository.java"),
+        ("a/Orders.kt", "kotlin/OrderRepository.kt"),
+        ("a/OrderMapper.xml", "mybatis/OrderMapper.xml"),
+    ] {
+        put(root, to, &fs::read_to_string(fixtures.join(from)).unwrap());
+    }
+    put(
+        root,
+        "a/pom.xml",
+        "<project><select>SELECT * FROM never_read</select></project>\n",
+    );
+    let report = analyze_services(root).unwrap();
+    let got = accesses_of(&report, "compose.yaml::a");
+    // The first evidence line per access, files in path order (mapper before sources).
+    assert_eq!(
+        got,
+        [
+            "carts read @7",
+            "carts write @13",
+            "items write @7",
+            "orders read @6",
+            "orders write @9"
+        ]
+    );
+}

@@ -192,10 +192,10 @@ fn kotlin_raw_strings_templates_plus_and_named_arguments() {
         [
             "a read @2",
             "b read @3",
-            "c read @6",
-            "d read @7",
-            "f read @12",
-            "g read @13"
+            "c read @7",
+            "d read @8",
+            "f read @13",
+            "g read @14"
         ]
     );
     assert_eq!(notes.len(), 4, "{notes:?}");

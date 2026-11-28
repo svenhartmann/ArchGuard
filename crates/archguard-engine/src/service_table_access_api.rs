@@ -413,6 +413,13 @@ impl Positions {
         });
     }
 
+    /// A literal in the open [`Frame::Native`] annotation: SQL once it says `nativeQuery = true`.
+    pub fn native(&mut self, line: u32, outcome: Outcome) {
+        if let Some(name) = self.annots.last().cloned() {
+            self.names(name, line, outcome);
+        }
+    }
+
     /// Named literals are SQL when their name was used in an SQL position, candidates else;
     /// annotation strings without `nativeQuery = true` are dropped.
     pub fn finish(self, reader: &mut Reader) {
