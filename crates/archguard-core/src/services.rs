@@ -460,6 +460,37 @@ pub struct ServiceDatastores {
     /// Tables a service's own source maps or migrates (entities, migrations, SQL).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<ServiceTable>,
+    /// Views, indexes, procedures, functions and triggers a service's SQL creates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<DbObject>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DbObjectKind {
+    View,
+    Index,
+    Procedure,
+    Function,
+    Trigger,
+}
+
+/// A database object created in a service's SQL; one entry per service, kind, schema and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbObject {
+    pub service: String,
+    pub kind: DbObjectKind,
+    /// Lowercase schema when the statement names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// Lowercase name without schema or quotes.
+    pub name: String,
+    /// Index and trigger: the table it belongs to; view: its source tables, when the
+    /// query parses. Lowercase, without schema.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<String>,
+    /// The `CREATE` statements (line of the keyword), in file order.
+    pub evidence: Vec<ServiceEvidence>,
 }
 
 /// A table named literally in a service's source; one entry per service and table.

@@ -133,9 +133,9 @@ pub use review_kpi::{
 pub use review_session::{DecisionKind, FindingRef, ReviewDecision, ReviewRegister};
 pub use rules::{DependencyRule, OwnershipRule};
 pub use services::{
-    Datastore, DatastoreUsage, ElasticsearchModel, RouteFailure, RouteStep, SearchAnalysis,
-    SearchArtifact, SearchField, SearchFinding, SearchIndexDetail, SearchIndexUsage,
-    SearchReference, Service, ServiceCycle, ServiceDatastores, ServiceDependency,
+    Datastore, DatastoreUsage, DbObject, DbObjectKind, ElasticsearchModel, RouteFailure, RouteStep,
+    SearchAnalysis, SearchArtifact, SearchField, SearchFinding, SearchIndexDetail,
+    SearchIndexUsage, SearchReference, Service, ServiceCycle, ServiceDatastores, ServiceDependency,
     ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceProject, ServiceResilience,
     ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope,
     TableColumn, TableForeignKey, TraceSequence, TraceStep,

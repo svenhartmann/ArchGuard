@@ -831,3 +831,406 @@ fn min_of_3(mut f: impl FnMut()) -> f64 {
         })
         .fold(f64::MAX, f64::min)
 }
+
+// ---- ticket 09: views, indexes, procedures, functions, triggers ----
+
+/// (kind, schema, name, tables, first evidence line) per object of the service, as listed.
+fn objects(report: &ServiceTopology) -> Vec<(String, String, String, Vec<String>, u64)> {
+    let all = serde_json::to_value(&report.datastores).unwrap();
+    all["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| o["service"] == "compose.yaml::a")
+        .map(|o| {
+            (
+                o["kind"].as_str().unwrap().to_owned(),
+                o["schema"].as_str().unwrap_or("").to_owned(),
+                o["name"].as_str().unwrap().to_owned(),
+                strings(&o["tables"]),
+                o["evidence"][0]["line"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn object_of(report: &ServiceTopology, name: &str) -> (String, String, String, Vec<String>, u64) {
+    objects(report)
+        .into_iter()
+        .find(|o| o.2 == name)
+        .unwrap_or_else(|| panic!("no object {name}: {:?}", objects(report)))
+}
+
+fn tbl(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn postgres_views_indexes_functions_procedures_and_triggers_are_listed() {
+    let dir = pg_site(&[("db/V1.sql", "../09/pg/objects.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    let want = |name: &str, kind: &str, tables: &[&str], line: u64| {
+        let o = object_of(&report, name);
+        assert_eq!(
+            (o.0.as_str(), o.1.as_str(), o.3, o.4),
+            (kind, "app", tbl(tables), line),
+            "{name}"
+        );
+    };
+    want("big_orders", "view", &["customers", "orders"], 2);
+    // A CTE name is no source table; a materialized view counts as a view.
+    want("daily", "view", &["orders"], 3);
+    let idx = object_of(&report, "orders_total_idx");
+    assert_eq!(
+        (idx.0.as_str(), idx.1.as_str(), idx.3, idx.4),
+        ("index", "", tbl(&["orders"]), 4)
+    );
+    let (_, _, _, tables, line) = object_of(&report, "idx2");
+    assert_eq!((tables, line), (tbl(&["orders"]), 5));
+    want("total", "function", &[], 6);
+    want("refresh", "procedure", &[], 7);
+    let trg = object_of(&report, "trg");
+    assert_eq!(
+        (trg.0.as_str(), trg.3, trg.4),
+        ("trigger", tbl(&["orders"]), 8)
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn a_t_sql_procedure_body_keeps_the_object_and_the_table_after_it_its_columns() {
+    let dir = sql_site(
+        "sqlserver://u:p@db:1433/shop",
+        "mcr.microsoft.com/mssql/server:2022",
+        &[("db/V1.sql", "../09/mssql/procs.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let close = object_of(&report, "usp_close");
+    assert_eq!(
+        (close.0.as_str(), close.1.as_str(), close.4),
+        ("procedure", "dbo", 3)
+    );
+    let trg = object_of(&report, "trg_orders");
+    assert_eq!((trg.0.as_str(), trg.3), ("trigger", tbl(&["orders"])));
+    assert_eq!(object_of(&report, "v_orders").3, tbl(&["orders"]));
+    assert_eq!(columns(&table_json(&report, "audit")).len(), 2);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn pl_sql_objects_end_with_a_slash_and_the_next_table_is_read() {
+    let dir = sql_site(
+        "oracle://u:p@db:1521/shop",
+        "gvenzl/oracle-free:23",
+        &[("db/V1.sql", "../09/oracle/plsql.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(object_of(&report, "p1").0, "procedure");
+    assert_eq!(object_of(&report, "f1").0, "function");
+    let t1 = object_of(&report, "t1");
+    assert_eq!((t1.0.as_str(), t1.3), ("trigger", tbl(&["accounts"])));
+    assert_eq!(columns(&table_json(&report, "after_slash")).len(), 2);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn a_mysql_delimiter_procedure_keeps_the_object_and_the_next_table() {
+    let dir = sql_site(
+        "mysql://u:p@db:3306/shop",
+        "mysql:8",
+        &[("db/V1.sql", "../09/mysql/delimiter.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(object_of(&report, "p1").0, "procedure");
+    assert_eq!(columns(&table_json(&report, "t")).len(), 2);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn an_unreadable_head_is_a_diagnostic_and_a_readable_head_keeps_the_object() {
+    for file in ["truncated_view", "unnamed_index"] {
+        let dir = pg_site(&[("db/x.sql", &format!("../09/unread/{file}.sql"))]);
+        let report = analyze_services(dir.path()).unwrap();
+        assert!(
+            objects(&report).is_empty(),
+            "{file}: {:?}",
+            objects(&report)
+        );
+        let d: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.file == "a/db/x.sql")
+            .collect();
+        assert!(
+            d.iter().any(|d| d.message.contains("line 2")),
+            "{file}: {d:?}"
+        );
+    }
+    let dir = pg_site(&[("db/x.sql", "../09/unread/truncated_trigger.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(object_of(&report, "trg").3, Vec::<String>::new());
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let dir = pg_site(&[("db/x.sql", "../09/unread/view_unparsable.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    let v = object_of(&report, "broken_v");
+    assert_eq!((v.0.as_str(), v.3), ("view", Vec::<String>::new()));
+    // The unread query is a diagnostic (spec decision r1), not an empty source list.
+    let d: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.file == "a/db/x.sql")
+        .collect();
+    assert!(
+        d.iter()
+            .any(|d| d.message.contains("line 2") && d.message.contains("view query not read")),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn a_view_lists_every_source_table_including_subqueries_and_excluding_ctes() {
+    let dir = pg_site(&[("db/x.sql", "../09/pg/view_sources.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        object_of(&report, "deep").3,
+        tbl(&[
+            "t1",
+            "t2",
+            "t_cte",
+            "t_derived",
+            "t_exists",
+            "t_in",
+            "t_on",
+            "t_scalar",
+            "t_union"
+        ])
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn view_source_merging_grows_linearly_with_joins_and_with_repeated_views() {
+    let run = |sql: String| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        put(dir.path(), "a/m.sql", &sql);
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let joins = |n: usize| {
+        let mut sql = String::from("CREATE VIEW v AS SELECT * FROM t0");
+        (1..n).for_each(|i| sql.push_str(&format!(" JOIN t{i} ON true")));
+        sql + ";\n"
+    };
+    let (small, large) = (run(joins(1_200)), run(joins(4_800)));
+    assert!(large / small < 8.0, "joins ratio {}", large / small);
+    let repeated = |n: usize| {
+        (0..n)
+            .map(|i| format!("CREATE OR REPLACE VIEW v AS SELECT * FROM t{i};\n"))
+            .collect::<String>()
+    };
+    let (small, large) = (run(repeated(1_500)), run(repeated(6_000)));
+    assert!(large / small < 8.0, "repeated ratio {}", large / small);
+}
+
+#[test]
+fn lookalikes_are_no_objects() {
+    let dir = pg_site(&[("db/x.sql", "../09/unread/lookalikes.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(objects(&report).is_empty(), "{:?}", objects(&report));
+    assert_eq!(tables(&report, "compose.yaml::a"), ["views"]);
+}
+
+#[test]
+fn a_service_without_objects_serializes_without_the_field() {
+    let dir = shop();
+    let report = analyze_services(dir.path()).unwrap();
+    let json = serde_json::to_string(&report.datastores).unwrap();
+    assert!(!json.contains("objects"), "{json}");
+}
+
+#[test]
+fn object_reading_time_grows_roughly_linearly_with_the_input() {
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let sql: String = (0..n)
+            .map(|i| {
+                format!(
+                    "CREATE INDEX i{i} ON s.t (c);\nCREATE VIEW v{i} AS SELECT * FROM s.t JOIN s.u ON s.u.a = s.t.a;\nCREATE TRIGGER g{i} AFTER INSERT ON s.t FOR EACH ROW EXECUTE FUNCTION f();\n"
+                )
+            })
+            .collect();
+        put(dir.path(), "a/m.sql", &sql);
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(500), run(2_000));
+    assert!(large / small < 8.0, "ratio {}", large / small);
+}
+
+fn view_report(sql: &str) -> ServiceTopology {
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/db/x.sql", sql);
+    analyze_services(dir.path()).unwrap()
+}
+
+fn view_tables(select: &str) -> Vec<String> {
+    let report = view_report(&format!("CREATE VIEW v AS {select};\n"));
+    assert!(
+        report.diagnostics.is_empty(),
+        "{select}: {:?}",
+        report.diagnostics
+    );
+    object_of(&report, "v").3
+}
+
+#[test]
+fn deeply_chained_view_queries_are_a_diagnostic_and_the_scan_goes_on() {
+    // A stack overflow aborts the whole test binary; that is the red state.
+    let chain = |item: &str, glue: &str| vec![item; 50_000].join(glue);
+    let shapes = [
+        format!("SELECT {} FROM t", chain("1", "+")),
+        format!("SELECT 1 FROM t WHERE {}", chain("a = 1", " AND ")),
+        format!("SELECT {} FROM t", chain("'a'", "||")),
+        format!(
+            "SELECT 1 FROM t UNION {}",
+            vec!["SELECT 1 FROM t"; 20_000].join(" UNION ")
+        ),
+        format!("SELECT a{} FROM t", "::int".repeat(5_000)),
+    ];
+    for select in shapes {
+        let sql = format!("CREATE VIEW v AS {select};\nCREATE TABLE after (id int, n int);\n");
+        let report = view_report(&sql);
+        let v = object_of(&report, "v");
+        assert_eq!(
+            (v.0.as_str(), v.3),
+            ("view", Vec::<String>::new()),
+            "{}",
+            &select[..40]
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("view query not read")),
+            "{}: {:?}",
+            &select[..40],
+            report.diagnostics
+        );
+        assert_eq!(
+            columns(&table_json(&report, "after")).len(),
+            2,
+            "{}",
+            &select[..40]
+        );
+    }
+}
+
+#[test]
+fn a_cte_hides_a_table_only_where_it_is_visible() {
+    // A CTE reading the table of its own name: the inner name is the table.
+    assert_eq!(
+        view_tables("WITH orders AS (SELECT * FROM orders WHERE active) SELECT * FROM orders"),
+        tbl(&["orders"])
+    );
+    // An earlier sibling does not see a later one; the main body sees both.
+    assert_eq!(
+        view_tables(
+            "WITH a AS (SELECT * FROM b), b AS (SELECT * FROM t) SELECT * FROM a JOIN b ON true"
+        ),
+        tbl(&["b", "t"])
+    );
+    // A CTE inside a subquery does not hide the outer table of that name.
+    assert_eq!(
+        view_tables(
+            "SELECT * FROM orders JOIN (WITH orders AS (SELECT * FROM tinner) SELECT * FROM orders) s ON true"
+        ),
+        tbl(&["orders", "tinner"])
+    );
+    // A recursive CTE sees itself.
+    assert_eq!(
+        view_tables(
+            "WITH RECURSIVE r AS (SELECT 1 FROM t UNION ALL SELECT 1 FROM r) SELECT * FROM r"
+        ),
+        tbl(&["t"])
+    );
+}
+
+#[test]
+fn table_functions_are_no_source_tables() {
+    assert_eq!(
+        view_tables("SELECT * FROM generate_series(1, 3) g JOIN t ON true"),
+        tbl(&["t"])
+    );
+    assert_eq!(
+        view_tables("SELECT * FROM t, LATERAL generate_series(1, t.n) x"),
+        tbl(&["t"])
+    );
+}
+
+#[test]
+fn t_sql_table_hints_in_parentheses_keep_the_table_and_lookalikes_are_functions() {
+    assert_eq!(view_tables("SELECT * FROM t1 (NOLOCK)"), tbl(&["t1"]));
+    assert_eq!(
+        view_tables("SELECT * FROM t1 (nolock, ROWLOCK) JOIN t2 (HOLDLOCK) ON true"),
+        tbl(&["t1", "t2"])
+    );
+    for select in [
+        "SELECT * FROM t JOIN nolock(1) n ON true",
+        "SELECT * FROM t JOIN f(NOLOCK, 1) n ON true",
+        "SELECT * FROM t JOIN generate_series(1, 3) n ON true",
+        "SELECT * FROM dbo.fn_x() x JOIN t ON true",
+        "SELECT * FROM now() n, t",
+    ] {
+        assert_eq!(view_tables(select), tbl(&["t"]), "{select}");
+    }
+}
+
+fn assert_unread_view(select: &str) {
+    let sql = format!("CREATE VIEW v AS {select};\nCREATE TABLE after (id int, n int);\n");
+    let report = view_report(&sql);
+    let v = object_of(&report, "v");
+    assert_eq!(
+        (v.0.as_str(), v.3),
+        ("view", Vec::<String>::new()),
+        "{}",
+        &select[..40]
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("view query not read")),
+        "{}: {:?}",
+        &select[..40],
+        report.diagnostics
+    );
+    assert_eq!(
+        columns(&table_json(&report, "after")).len(),
+        2,
+        "{}",
+        &select[..40]
+    );
+}
+
+#[test]
+fn chains_just_under_the_token_cap_are_read_and_dropped_on_a_small_stack() {
+    // About 19 000 tokens each; the depth guard breaks the visit, the AST drops normally.
+    assert_unread_view(&format!("SELECT {} FROM t", vec!["1"; 9_400].join("+")));
+    assert_unread_view(&format!(
+        "SELECT 1 FROM t WHERE {}",
+        vec!["a=1"; 4_600].join(" AND ")
+    ));
+}
+
+#[test]
+fn a_view_over_the_token_cap_is_not_parsed_and_stays_listed_with_a_diagnostic() {
+    assert_unread_view(&format!("SELECT {} FROM t", vec!["1"; 50_000].join("+")));
+    // Wide and flat: the price of the cap is an empty source list.
+    let joins: String = (1..7_000).map(|i| format!(" JOIN t{i} ON true")).collect();
+    assert_unread_view(&format!("SELECT * FROM t0{joins}"));
+}

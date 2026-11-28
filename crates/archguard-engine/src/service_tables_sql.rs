@@ -15,6 +15,8 @@ use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan, Tokenizer};
 use std::collections::{BTreeSet, HashSet};
 
+use super::objects::{self, Found};
+
 /// Statements read per file; the file size limit alone would allow far more.
 const MAX_STATEMENTS: usize = 50_000;
 
@@ -155,6 +157,7 @@ pub(super) fn read(
     found: &mut Vec<Mention>,
     defs: &mut Vec<TableDef>,
     notes: &mut Vec<Note>,
+    objs: &mut Vec<Found>,
 ) {
     let masked = mask_go(text);
     let parsing = dialect.parsing();
@@ -179,16 +182,16 @@ pub(super) fn read(
             notes.push(Note { message, gap: true });
             return;
         }
-        let Some(first) = stmt
-            .iter()
-            .find(|t| !matches!(t.token, Token::Whitespace(_)))
-        else {
+        // Leading `/`, `//` and `DELIMITER` lines belong to the previous body.
+        let stmt = &stmt[objects::lead(stmt)..];
+        let Some(first) = stmt.first() else {
             continue;
         };
         let line = first.span.start.line as u32;
         let ddl = matches!(&first.token, Token::Word(w) if w.quote_style.is_none() && matches!(w.keyword, Keyword::CREATE | Keyword::ALTER));
         let before = found.len();
-        if ddl {
+        // A view was parsed by the object reader; parsing it again would only repeat that.
+        if ddl && !record_object(stmt, line, &*parsing, objs, notes) {
             match Parser::new(&*parsing)
                 .with_tokens_with_locations(stmt.to_vec())
                 .parse_statements()
@@ -213,6 +216,39 @@ pub(super) fn read(
             }
         }
         scan_statement(stmt, found);
+    }
+}
+
+/// The object a `CREATE` statement makes, or the diagnostic for a head without a name;
+/// true for a view, whose statement the object reader has parsed.
+fn record_object(
+    stmt: &[TokenWithSpan],
+    line: u32,
+    parsing: &dyn Parsing,
+    objs: &mut Vec<Found>,
+    notes: &mut Vec<Note>,
+) -> bool {
+    match objects::read(stmt, line, parsing) {
+        Some(Ok(o)) => {
+            let view = o.pointer == "CREATE VIEW";
+            if o.unread {
+                let message = format!("line {line}: view query not read; source tables unknown.");
+                notes.push(Note {
+                    message,
+                    gap: false,
+                });
+            }
+            objs.push(o);
+            view
+        }
+        Some(Err(message)) => {
+            notes.push(Note {
+                message,
+                gap: false,
+            });
+            false
+        }
+        None => false,
     }
 }
 
