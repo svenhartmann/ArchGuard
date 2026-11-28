@@ -48,7 +48,11 @@ fn an_alias_bomb_neither_stalls_nor_blows_up() {
     let (found, notes) = run("bomb.yaml", &text);
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     assert!(found.is_empty());
-    assert!(notes.len() <= 1);
+    assert_eq!(
+        notes.len(),
+        1,
+        "alias expansion is refused by serde_yaml_ng: repetition limit"
+    );
 }
 
 #[test]
