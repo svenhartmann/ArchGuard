@@ -1,0 +1,5 @@
+model User {
+  id Int @id
+
+  @@map(TABLE_NAME)
+}

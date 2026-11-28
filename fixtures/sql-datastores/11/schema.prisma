@@ -1,0 +1,50 @@
+// Formatted by `prisma format`.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+/// A user of the shop.
+model User {
+  id      Int      @id @default(autoincrement())
+  email   String   @unique @map("mail_address") // column rename, not a table
+  role    Role     @default(USER)
+  orders  Order[]
+  profile Profile?
+}
+
+model Order {
+  id     Int  @id
+  userId Int  @map("user_id")
+  user   User @relation(fields: [userId], references: [id])
+
+  @@map(name: "shop_orders")
+}
+
+model Profile {
+  id     Int  @id
+  userId Int  @unique
+  user   User @relation(fields: [userId], references: [id])
+  note   String @default("model Fake { } @@map(\"nope\")")
+
+  @@map("profiles")
+  @@schema("Sales")
+}
+
+view OrderTotals {
+  userId Int @unique
+  total  Int
+}
+
+type Address {
+  street String
+}
