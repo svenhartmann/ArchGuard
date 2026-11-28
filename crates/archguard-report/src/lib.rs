@@ -33,6 +33,8 @@ mod pr_comment;
 mod render;
 mod share_report;
 mod structurizr;
+#[cfg(test)]
+mod test_graphs;
 mod text;
 
 pub use arc42::{

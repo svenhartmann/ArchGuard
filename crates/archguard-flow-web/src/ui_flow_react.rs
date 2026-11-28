@@ -98,9 +98,10 @@
 //! `<Link to={Route.x}>` (unresolved). Not followed: descendant `<Routes>` in other components, calls
 //! through helper functions or services (`request({ url })`), links to catch-all
 //! routes (`*` matches no literal segment), `<a href>`.
+use crate::scan::{Scanned, element_text, fetch_call, method_opens, page_screen, read_sources};
 use archguard_core::{
     ANY_METHOD, AccessMeaning, AccessState, Action, Call, Condition, EndpointAccess, Origin,
-    Screen, ScreenKind, Target, Transition, UiFlow, UiFlowDiagnostic, best_route,
+    Screen, Target, Transition, UiFlow, UiFlowDiagnostic, best_route,
 };
 use archguard_flow_common::extract_ctx::{
     ExtractContext, dir_name as app_name, finish, gap as diag, read_source as read, walk,
@@ -123,7 +124,6 @@ enum Tri {
     No,
     Maybe,
 }
-const MAX_FILES: usize = 5_000;
 /// Nesting bound for parsed literals and route trees.
 const MAX_DEPTH: usize = 32;
 const ROUTER_DEPS: [&str; 4] = [
@@ -239,7 +239,7 @@ fn applications(root: &Path, files: Vec<String>, out: &mut Vec<UiFlowDiagnostic>
                 .extend(tsconfig_aliases(&rel, &|p| read(root, p).ok()));
         }
     }
-    read_sources(root, &mut apps, sources, out);
+    read_sources("React", root, &mut apps, sources, out);
     apps.into_values().collect()
 }
 
@@ -269,40 +269,12 @@ fn manifest_app(root: &Path, dir: &str, rel: &str) -> Option<App> {
     })
 }
 
-/// Reads each source into the deepest application holding it.
-fn read_sources(
-    root: &Path,
-    apps: &mut BTreeMap<String, App>,
-    sources: Vec<String>,
-    out: &mut Vec<UiFlowDiagnostic>,
-) {
-    let mut capped = BTreeSet::new();
-    for rel in sources {
-        let Some(dir) = apps
-            .keys()
-            .filter(|d| d.is_empty() || rel.starts_with(&format!("{d}/")))
-            .max_by_key(|d| d.len())
-            .cloned()
-        else {
-            continue;
-        };
-        let app = apps.get_mut(&dir).expect("key from the map");
-        if app.files.len() >= MAX_FILES {
-            if capped.insert(dir) {
-                let message = format!(
-                    "React scan of {} stopped after {MAX_FILES} source files; later files are unknown.",
-                    app.name
-                );
-                diag(out, &rel, 0, message);
-            }
-            continue;
-        }
-        match read(root, &rel) {
-            Ok(text) => {
-                app.files.insert(rel, text);
-            }
-            Err(message) => diag(out, &rel, 0, message),
-        }
+impl Scanned for App {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn files_mut(&mut self) -> &mut BTreeMap<String, String> {
+        &mut self.files
     }
 }
 
@@ -357,18 +329,7 @@ impl App {
     }
 
     fn screen(&self, route: String, name: String, file: &str, line: u32) -> Screen {
-        Screen {
-            weak: false,
-            id: format!("{}:{route}", self.name),
-            name,
-            kind: ScreenKind::Page,
-            route: Some(route),
-            application: Some(self.name.clone()),
-            file: file.into(),
-            line,
-            access: archguard_core::AccessState::Undeclared,
-            source: SOURCE.into(),
-        }
+        page_screen(&self.name, route, name, file, line, SOURCE)
     }
 
     /// An import resolved to a scanned file: relative, or through a tsconfig `paths` entry.
@@ -2727,23 +2688,7 @@ mod nav {
         if tag.self_closing {
             return None;
         }
-        let inner = text.get(tag.end..)?;
-        let inner = &inner[..inner.find("</").unwrap_or(inner.len())];
-        let mut label = String::new();
-        // Nested tags and `{expression}` text are no label.
-        let (mut in_tag, mut braces) = (false, 0usize);
-        for c in inner.chars() {
-            match c {
-                '<' => in_tag = true,
-                '>' => in_tag = false,
-                '{' => braces += 1,
-                '}' => braces = braces.saturating_sub(1),
-                c if !in_tag && braces == 0 => label.push(c),
-                _ => {}
-            }
-        }
-        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-        (!label.is_empty()).then_some(label)
+        element_text(text.get(tag.end..)?)
     }
 
     fn links(text: &str, names: &BTreeSet<String>) -> Vec<Nav> {
@@ -2791,21 +2736,7 @@ mod nav {
                 }
             }
         }
-        for o in &objs {
-            for pos in words(text, o) {
-                let rest = &text[pos + o.len()..];
-                let Some(m) = [".push", ".replace"]
-                    .into_iter()
-                    .find(|m| rest.starts_with(m))
-                else {
-                    continue;
-                };
-                let j = skip_ws(b, pos + o.len() + m.len());
-                if b.get(j) == Some(&b'(') {
-                    opens.push((pos, j));
-                }
-            }
-        }
+        opens.extend(method_opens(text, &objs));
         opens
             .into_iter()
             .map(|(pos, open)| {
@@ -4479,17 +4410,7 @@ mod http {
             if b.get(open) != Some(&b'(') || !global_call(text, pos) {
                 continue;
             }
-            let mut p = Parser {
-                s: text,
-                i: open + 1,
-            };
-            let url = p.value(0);
-            p.ws();
-            let init = (p.peek() == b',').then(|| {
-                p.i += 1;
-                p.value(0)
-            });
-            let found = http_call(fetch_method(text, init.as_ref()), url.value.literal(), None);
+            let (url, found) = fetch_call(text, open);
             calls.push(record(
                 found,
                 url.source(text),

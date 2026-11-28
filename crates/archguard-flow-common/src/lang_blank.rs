@@ -1,5 +1,6 @@
 //! Blanking of comments and literal contents for the language readers of
 //! ADR 0021/0022: offsets and lines stay those of the source.
+use crate::lang_text::{is_id, matching, next_nonws};
 
 /// `src` with every region `region_at` finds replaced by spaces (line breaks
 /// kept), so offsets and lines stay those of the source. `region_at(b, i)`
@@ -50,4 +51,26 @@ pub fn line_end(b: &[u8], i: usize) -> usize {
         .iter()
         .position(|&c| c == b'\n')
         .map_or(b.len(), |p| i + p)
+}
+
+/// `raw` with every `@a.B(…)` (Java annotation, TypeScript decorator) replaced
+/// by spaces; offsets unchanged.
+pub fn blank_at_markers(raw: &str) -> String {
+    let mut b = raw.as_bytes().to_vec();
+    let mut k = 0;
+    while k < b.len() {
+        if b[k] != b'@' {
+            k += 1;
+            continue;
+        }
+        let mut end = (k + 1..b.len())
+            .find(|&j| !(is_id(b[j]) || b[j] == b'.'))
+            .unwrap_or(b.len());
+        if let Some(o) = next_nonws(&b, end).filter(|&o| b[o] == b'(') {
+            end = matching(&b, o).map_or(end, |c| c + 1);
+        }
+        blank(&mut b, k, end);
+        k = end;
+    }
+    String::from_utf8(b).unwrap_or_default()
 }

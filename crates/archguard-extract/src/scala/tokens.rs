@@ -76,25 +76,7 @@ const MODIFIERS: [&str; 14] = [
     "infix",
 ];
 
-pub(super) struct Tok {
-    pub(super) text: String,
-    pub(super) literal: bool,
-    pub(super) line: u32,
-    pub(super) end_line: u32,
-    pub(super) start: usize,
-    pub(super) end: usize,
-}
-
-impl Tok {
-    /// A name; backtick-quoted names count although the lexer marks them literal.
-    pub(super) fn is_name(&self) -> bool {
-        (!self.literal
-            && self
-                .text
-                .starts_with(|c: char| c.is_alphabetic() || c == '_'))
-            || self.text.starts_with('`')
-    }
-}
+pub(super) use crate::tok::{Tok, pairs};
 
 /// Lexer tokens without line breaks, adjacent operator characters merged
 /// and an interpolator (`s"…"`) joined to its string literal.
@@ -146,22 +128,6 @@ fn width(raw: &[crate::lex::Token]) -> usize {
         .map(|op| op.chars().count())
         .find(|&n| touching(n).is_some_and(operator))
         .unwrap_or(1)
-}
-
-/// The index of the closing bracket for every opening one; `None` when unbalanced.
-pub(super) fn pairs(toks: &[Tok]) -> Option<BTreeMap<usize, usize>> {
-    let mut open = Vec::new();
-    let mut out = BTreeMap::new();
-    for (index, token) in toks.iter().enumerate().filter(|(_, t)| !t.literal) {
-        match token.text.as_str() {
-            "(" | "[" | "{" => open.push(index),
-            ")" | "]" | "}" => {
-                out.insert(open.pop()?, index);
-            }
-            _ => {}
-        }
-    }
-    open.is_empty().then_some(out)
 }
 
 /// Tokens with their bracket pairs and line indentation.

@@ -6,8 +6,8 @@ use std::path::Path;
 
 use archguard_engine::core::{
     ArchguardError, Assignment, AtomKind, Condition, MatrixKind, PermissionMatrix, UiFlow,
-    canonical, evaluate_access, merge_ui_flows, permission_matrix, resolve_assignment,
-    screen_reaches, ui_flow_findings, ui_flow_summary,
+    canonical, merge_ui_flows, permission_matrix, simulate_roles, ui_flow_findings,
+    ui_flow_summary,
 };
 use archguard_engine::extract_ctx::{ExtractContext, with_root_config};
 use serde_json::{Value, json};
@@ -118,8 +118,8 @@ fn defined_names(flow: &UiFlow, roles: &[String]) -> Vec<String> {
 
 fn simulate(flow: &UiFlow, roles: &[String]) -> Value {
     let chosen = assignment(roles);
-    let assignment = resolve_assignment(flow, &chosen);
-    let reaches = screen_reaches(flow, &assignment);
+    let sim = simulate_roles(flow, &chosen);
+    let reaches = &sim.reaches;
     let screens: Vec<Value> = (flow.screens.iter())
         .map(|s| {
             let mut row = json!({"id": s.id, "route": s.route, "application": s.application});
@@ -131,20 +131,20 @@ fn simulate(flow: &UiFlow, roles: &[String]) -> Value {
         })
         .collect();
     let endpoints: Vec<Value> = (flow.endpoints.iter())
-        .map(|e| {
+        .zip(&sim.outcomes)
+        .map(|(e, outcome)| {
             json!({
                 "method": e.method, "path": e.path, "application": e.application,
                 "file": e.file, "line": e.line,
-                "outcome": evaluate_access(&e.access, assignment.in_app(e.application.as_deref())),
+                "outcome": outcome,
             })
         })
         .collect();
-    let implied: Vec<&String> = assignment.roles.difference(&chosen.roles).collect();
     json!({
         "anonymous": roles.is_empty(),
         "roles": chosen.roles,
-        "implied_roles": implied,
-        "policies": assignment.policies,
+        "implied_roles": sim.implied_roles,
+        "policies": sim.resolved.policies,
         "screens": screens,
         "endpoints": endpoints,
     })

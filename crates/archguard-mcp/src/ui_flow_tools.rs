@@ -3,9 +3,8 @@
 use crate::engineering_tools::EngineeringParams;
 use crate::server::ArchguardTools;
 use archguard_engine::core::{
-    Assignment, EndpointAccess, MatrixKind, Origin, Outcome, ScreenReach, UiFlow, evaluate_access,
-    permission_matrix, resolve_assignment, screen_reaches, start_screen_ids, ui_flow_findings,
-    ui_flow_summary,
+    Assignment, EndpointAccess, MatrixKind, Origin, Outcome, RoleSimulation, UiFlow,
+    permission_matrix, simulate_roles, start_screen_ids, ui_flow_findings, ui_flow_summary,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ErrorData, schemars, tool, tool_router};
@@ -96,14 +95,6 @@ fn application_of<'a>(flow: &'a UiFlow, origin: &'a Origin) -> &'a str {
     }
 }
 
-/// What the simulated user may do at an endpoint, under its application's convention.
-fn simulated_endpoint(e: &EndpointAccess, a: &Assignment) -> &'static str {
-    outcome(evaluate_access(
-        &e.access,
-        a.in_app(e.application.as_deref()),
-    ))
-}
-
 /// The chosen role as an assignment; none without roles or anonymous.
 pub(crate) fn assignment(roles: Option<&[String]>, anonymous: Option<bool>) -> Option<Assignment> {
     (roles.is_some() || anonymous.is_some()).then(|| Assignment {
@@ -113,20 +104,15 @@ pub(crate) fn assignment(roles: Option<&[String]>, anonymous: Option<bool>) -> O
     })
 }
 
-/// The start screens in scope and the reach of every screen.
-fn simulate(
-    flow: &UiFlow,
-    app: Option<&str>,
-    a: &Assignment,
-) -> (Vec<String>, BTreeMap<String, ScreenReach>) {
+/// The start screens in scope.
+fn start_screens(flow: &UiFlow, app: Option<&str>) -> Vec<String> {
     let in_app = |id: &&str| {
         let screen = flow.screens.iter().find(|s| s.id == *id);
         app.is_none_or(|app| screen.is_some_and(|s| s.application.as_deref() == Some(app)))
     };
-    let starts = (start_screen_ids(flow).into_iter().filter(in_app))
+    (start_screen_ids(flow).into_iter().filter(in_app))
         .map(String::from)
-        .collect();
-    (starts, screen_reaches(flow, a))
+        .collect()
 }
 
 fn outcome(o: Outcome) -> &'static str {
@@ -154,9 +140,8 @@ fn catalog(flow: &UiFlow) -> (Vec<Value>, Value) {
     )
 }
 
-fn simulation_metadata(starts: &[String], resolved: &Assignment, chosen: &Assignment) -> Value {
-    let implied: Vec<&String> = resolved.roles.difference(&chosen.roles).collect();
-    json!({"anonymous":!chosen.authenticated,"roles":chosen.roles,"implied_roles":implied,"policies":resolved.policies,"start_screens":starts,"custom_and_undefined_policies":"unknown"})
+fn simulation_metadata(starts: &[String], sim: &RoleSimulation, chosen: &Assignment) -> Value {
+    json!({"anonymous":!chosen.authenticated,"roles":chosen.roles,"implied_roles":sim.implied_roles,"policies":sim.resolved.policies,"start_screens":starts,"custom_and_undefined_policies":"unknown"})
 }
 
 /// `view: "matrix"`: the permission matrix rows, filtered by `query`, paginated.
@@ -217,7 +202,7 @@ fn flow_value(flow: &UiFlow, p: &UiFlowParams) -> Result<Value, ErrorData> {
     let rev = revision(&(flow, &p.application, &p.roles, &p.anonymous));
     check_revision(&rev, p.expected_revision.as_deref())?;
     let sim = assignment(p.roles.as_deref(), p.anonymous)
-        .map(|c| (simulate(flow, app, &c), resolve_assignment(flow, &c), c));
+        .map(|c| (simulate_roles(flow, &c), start_screens(flow, app), c));
     let in_app = |origin: &Origin| app.is_none_or(|a| application_of(flow, origin) == a);
     let mut rows: Vec<Value> = (ui_flow_findings(flow).into_iter())
         .map(|f| json!({"kind":"finding","finding":f}))
@@ -228,8 +213,8 @@ fn flow_value(flow: &UiFlow, p: &UiFlowParams) -> Result<Value, ErrorData> {
         .filter(|s| app.is_none_or(|a| s.application.as_deref() == Some(a)))
     {
         let mut row = json!({"kind":"screen","id":s.id,"name":s.name,"route":s.route,"application":s.application,"access":s.access,"file":s.file,"line":s.line});
-        if let Some(((_, reached), ..)) = &sim {
-            let reach = json!(reached[&s.id]);
+        if let Some((sim, ..)) = &sim {
+            let reach = json!(sim.reaches[&s.id]);
             for (key, value) in reach.as_object().into_iter().flatten() {
                 row[key] = value.clone();
             }
@@ -248,11 +233,11 @@ fn flow_value(flow: &UiFlow, p: &UiFlowParams) -> Result<Value, ErrorData> {
             .filter(|a| in_app(&a.screen))
             .map(|a| json!({"kind":"action","action":a})),
     );
-    for e in &flow.endpoints {
+    for (i, e) in flow.endpoints.iter().enumerate() {
         let mut row = json!({"kind":"endpoint","endpoint":e});
         add_service_layers(&mut row, flow, e);
-        if let Some((_, a, _)) = &sim {
-            row["simulated"] = json!(simulated_endpoint(e, a));
+        if let Some((sim, ..)) = &sim {
+            row["simulated"] = json!(outcome(sim.outcomes[i]));
         }
         rows.push(row);
     }
@@ -264,8 +249,8 @@ fn flow_value(flow: &UiFlow, p: &UiFlowParams) -> Result<Value, ErrorData> {
             .map(|d| json!({"kind":"diagnostic","diagnostic":d})),
     );
     let q = p.page.query.as_deref().unwrap_or("").trim().to_lowercase();
-    let simulation = (sim.as_ref())
-        .map(|((starts, _), resolved, chosen)| simulation_metadata(starts, resolved, chosen));
+    let simulation =
+        (sim.as_ref()).map(|(sim, starts, chosen)| simulation_metadata(starts, sim, chosen));
     crate::engineering_tools::page(
         if flow.complete {
             "complete"

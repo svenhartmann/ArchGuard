@@ -74,7 +74,9 @@ use archguard_core::domain_model::{
     DomainDiagnostic, DomainEvent, DomainModel, Entity, EntityKind, Field, Relation, RelationKind,
     StateMachine, StateTransition, UseCase, UseCaseKind,
 };
+use archguard_flow_common::domain_finish::{finish_model, push_diag};
 use archguard_flow_common::extract_ctx::{ExtractContext, domain_sources, with_root_config};
+use archguard_flow_common::lang_blank::blank_at_markers;
 use archguard_flow_common::lang_guard::{
     calls_in, capitalize, created, exits, if_at, innermost_open, open_blocks,
 };
@@ -272,12 +274,7 @@ impl Extractor {
     }
 
     fn push_diag(&mut self, file: &str, message: String) {
-        self.model.diagnostics.push(DomainDiagnostic {
-            file: file.into(),
-            line: 0,
-            message,
-        });
-        self.model.complete = false;
+        push_diag(&mut self.model, file, message);
     }
 
     fn declarations(&mut self, f: usize) {
@@ -677,26 +674,10 @@ impl Extractor {
         })
     }
 
-    fn finish(mut self) -> DomainModel {
-        for (f, pos, message, drops) in std::mem::take(&mut self.pending) {
-            let src = &self.files[f];
-            self.model.diagnostics.push(DomainDiagnostic {
-                file: src.rel.clone(),
-                line: line(&src.text, pos),
-                message,
-            });
-            self.model.complete &= !drops;
-        }
-        let m = &mut self.model;
-        m.entities.sort();
-        m.relations.sort();
-        m.relations.dedup();
-        m.state_machines.sort();
-        m.use_cases.sort();
-        m.events.sort();
-        m.diagnostics.sort();
-        m.diagnostics.dedup();
-        self.model
+    fn finish(self) -> DomainModel {
+        let files = self.files;
+        let file = |f: usize| (files[f].rel.as_str(), files[f].text.as_str());
+        finish_model(self.model, self.pending, file)
     }
 }
 
@@ -1050,7 +1031,7 @@ mod members {
                 b')' | b']' => depth -= 1,
                 b'{' if depth == 0 => {
                     let end = matching(b, i).unwrap_or(close);
-                    let header = blank_decorators(&s[start..i]);
+                    let header = blank_at_markers(&s[start..i]);
                     let paren = find_top(&header, "(");
                     let method = paren.is_some_and(|p| first_assign(&header).is_none_or(|e| e > p));
                     if method {
@@ -1081,7 +1062,7 @@ mod members {
     /// does not continue it.
     fn property_ends(s: &str, start: usize, i: usize) -> bool {
         let b = s.as_bytes();
-        let header = blank_decorators(&s[start..i]);
+        let header = blank_at_markers(&s[start..i]);
         let Some(&last) = header.trim_end().as_bytes().last() else {
             return false;
         };
@@ -1093,7 +1074,7 @@ mod members {
     }
 
     fn member(s: &str, (a, z): Span, block: Option<Span>) -> Option<Member> {
-        let header = blank_decorators(&s[a..z]);
+        let header = blank_at_markers(&s[a..z]);
         if header.trim().is_empty() || header.trim_start().starts_with('[') {
             return None;
         }
@@ -1179,31 +1160,6 @@ mod members {
                 (!name.is_empty()).then_some(Deco { name, args })
             })
             .collect()
-    }
-
-    /// `raw` with every `@a.B(…)` replaced by spaces; offsets unchanged.
-    fn blank_decorators(raw: &str) -> String {
-        let mut b = raw.as_bytes().to_vec();
-        let mut k = 0;
-        while k < b.len() {
-            if b[k] != b'@' {
-                k += 1;
-                continue;
-            }
-            let mut end = (k + 1..b.len())
-                .find(|&j| !(is_id(b[j]) || b[j] == b'.'))
-                .unwrap_or(b.len());
-            if let Some(o) = next_nonws(&b, end).filter(|&o| b[o] == b'(') {
-                end = matching(&b, o).map_or(end, |c| c + 1);
-            }
-            for c in &mut b[k..end] {
-                if *c != b'\n' {
-                    *c = b' ';
-                }
-            }
-            k = end;
-        }
-        String::from_utf8(b).unwrap_or_default()
     }
 
     /// Fields of a Prisma model: `name Type[?|[]] @attr…` per line, `@@…`

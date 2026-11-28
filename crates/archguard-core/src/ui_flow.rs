@@ -1215,7 +1215,8 @@ mod roles {
     /// the roles it `includes` (transitively, cycle-safe) and the permission
     /// defs it covers, and every defined policy the assignment does not switch
     /// explicitly is set from what it requires, when that is known. Several
-    /// defs of one name that disagree leave the policy unknown. Idempotent;
+    /// defs of one name that disagree leave the policy unknown. Not idempotent
+    /// when applications have their own convention: resolve once;
     /// [`reachable_screens`], [`screen_reaches`] and the findings apply it,
     /// [`evaluate_condition`] and [`evaluate_access`] take it as given.
     pub fn resolve_assignment_for(

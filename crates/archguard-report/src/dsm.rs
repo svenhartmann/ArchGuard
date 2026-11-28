@@ -232,71 +232,9 @@ fn pretty_json(names: &[&str], cells: &[(usize, usize, u64, bool)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{to_dsm_json, to_dsm_text};
-    use archguard_core::{Edge, Graph, Node, NodeId, NodeKind, Ref};
+    use crate::test_graphs::{cyclic_edges, edge, edge_with, file, sample_graph};
+    use archguard_core::{Edge, Graph, NodeId, Ref};
     use std::collections::HashSet;
-
-    fn file(id: u32, name: &str) -> Node {
-        Node {
-            id: NodeId(id),
-            name: name.to_string(),
-            kind: NodeKind::File,
-            parent: None,
-            lang: Some("ts".to_string()),
-        }
-    }
-
-    /// Edge with `n` distinct import sites — its weight contribution.
-    fn edge_with(from: u32, to: u32, n: usize) -> Edge {
-        Edge {
-            from: NodeId(from),
-            to: NodeId(to),
-            refs: (0..n)
-                .map(|k| Ref {
-                    file: format!("{from}.ts"),
-                    line: k as u32 + 1,
-                    raw: "import …".to_string(),
-                })
-                .collect(),
-            // Builder-shaped: the total equals the (complete) sample.
-            count: Some(n as u64),
-        }
-    }
-
-    fn edge(from: u32, to: u32) -> Edge {
-        edge_with(from, to, 1)
-    }
-
-    /// Five file nodes with one 2-cycle `a.ts ↔ b.ts` plus one-way
-    /// tails `a → c`, `c → d`, `b → e`, `d → e`. Ids: a=0 … e=4.
-    fn sample_graph() -> Graph {
-        Graph {
-            review_kpis: None,
-            semantic: None,
-            schema_version: 1,
-            root: "/abs/projekt".to_string(),
-            nodes: vec![
-                file(0, "a"),
-                file(1, "b"),
-                file(2, "c"),
-                file(3, "d"),
-                file(4, "e"),
-            ],
-            edges: vec![
-                edge_with(0, 1, 2),
-                edge(1, 0),
-                edge(0, 2),
-                edge_with(2, 3, 3),
-                edge(1, 4),
-                edge(3, 4),
-            ],
-        }
-    }
-
-    fn cyclic_edges() -> HashSet<(NodeId, NodeId)> {
-        [(NodeId(0), NodeId(1)), (NodeId(1), NodeId(0))]
-            .into_iter()
-            .collect()
-    }
 
     /// Hand-computed reverse topological order of the condensation
     /// ({a,b}, {c}, {d}, {e}): sinks first, cycle group adjacent.

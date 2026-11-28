@@ -2,6 +2,8 @@
 //! (ADR 0021, 0022) share: the extract context, file discovery, no-follow
 //! reads and the text lexers over masked sources.
 
+pub mod domain_finish;
+pub mod domain_states;
 pub mod extract_ctx;
 #[cfg(test)]
 mod extract_ctx_tests;
