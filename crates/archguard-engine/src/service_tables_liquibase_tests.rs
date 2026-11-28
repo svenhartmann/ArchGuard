@@ -197,3 +197,25 @@ fn nothing_inside_an_xml_rollback_is_read_whatever_its_prefix() {
         (vec!["a".to_owned(), "c".to_owned()], 0)
     );
 }
+
+#[test]
+fn an_xml_element_with_very_many_attributes_is_refused_in_linear_time() {
+    let make = |n: usize| {
+        let attrs: String = (0..n).map(|i| format!("a{i:05}=\"1\" ")).collect();
+        format!("<databaseChangeLog><x {attrs}/></databaseChangeLog>")
+    };
+    let ratio = best_of_three("g.xml", &make(60_000)) as f64
+        / best_of_three("g.xml", &make(15_000)).max(1_000) as f64;
+    eprintln!("xml attributes ratio: {ratio:.1}");
+    assert!(ratio < 8.0, "ratio {ratio}");
+    assert_eq!(run("g.xml", &make(60_000)).1.len(), 1);
+}
+
+#[test]
+fn many_quotes_and_equals_signs_in_text_and_cdata_are_no_attributes() {
+    let sql = "x = 'a' ".repeat(5_000);
+    let text = format!(
+        "<databaseChangeLog><changeSet id=\"1\"><sql><![CDATA[ a<b {sql} ]]></sql><!-- <c {sql} --><createTable tableName=\"t\"/></changeSet></databaseChangeLog>"
+    );
+    assert_eq!(names("g.xml", &text), (vec!["t".to_owned()], 0));
+}
