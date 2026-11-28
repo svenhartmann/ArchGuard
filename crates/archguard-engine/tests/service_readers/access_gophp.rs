@@ -93,3 +93,106 @@ fn php_calls_read_mysql_quoting_on_a_mysql_site_and_known_tables_count_elsewhere
     );
     assert_eq!(count_diagnostics(&report, "SQL string"), 0);
 }
+
+#[test]
+fn a_literal_in_a_wrapper_counts_only_when_all_its_tables_are_known_go_php() {
+    for (file, text) in [
+        (
+            "a/r.go",
+            "package r\n\nfunc F() {\n\twrap(\"select a from orders join items on 1 = 1\")\n\twrap(\"select a from orders join unknown_t on 1 = 1\")\n}\n",
+        ),
+        (
+            "a/r.php",
+            "<?php\nfunction f() {\n    wrap('select a from orders join items on 1 = 1');\n    wrap('select a from orders join unknown_t on 1 = 1');\n}\n",
+        ),
+    ] {
+        let dir = pg_site(&[]);
+        put(
+            dir.path(),
+            "a/V1.sql",
+            "create table orders (id int);\ncreate table items (id int);\n",
+        );
+        put(dir.path(), file, text);
+        let report = analyze_services(dir.path()).unwrap();
+        let line = if file.ends_with(".go") { 4 } else { 3 };
+        assert_eq!(
+            accesses_of(&report, SERVICE),
+            [
+                format!("items read @{line}"),
+                format!("orders read @{line}")
+            ],
+            "{file}"
+        );
+        assert_eq!(count_diagnostics(&report, "SQL string"), 0, "{file}");
+    }
+}
+
+#[test]
+fn the_candidate_cap_needs_a_candidate_that_parsed_with_a_table_go_php() {
+    let words = [
+        "\"update\"",
+        "\"delete\"",
+        "\"select-all\"",
+        "\"insert coin\"",
+    ];
+    for (file, text) in [
+        (
+            "a/r.go",
+            (0..250)
+                .map(|i| format!("var s{i} = {}\n", words[i % 4]))
+                .collect::<String>(),
+        ),
+        (
+            "a/r.php",
+            (0..250)
+                .map(|i| format!("$s{i} = {};\n", words[i % 4]))
+                .collect::<String>(),
+        ),
+    ] {
+        let dir = pg_site(&[]);
+        put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+        put(
+            dir.path(),
+            file,
+            &format!(
+                "{}{text}",
+                if file.ends_with("go") {
+                    "package r\n"
+                } else {
+                    "<?php\n"
+                }
+            ),
+        );
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(count_diagnostics(&report, "SQL string"), 0, "{file}");
+        assert_eq!(count_diagnostics(&report, "limit of 200"), 0, "{file}");
+    }
+    for (file, text) in [
+        (
+            "a/r.go",
+            format!(
+                "package r\n{}",
+                (0..250)
+                    .map(|i| format!("var s{i} = \"select * from orders where id = {i}\"\n"))
+                    .collect::<String>()
+            ),
+        ),
+        (
+            "a/r.php",
+            format!(
+                "<?php\n{}",
+                (0..250)
+                    .map(|i| format!("$s{i} = 'select * from orders where id = {i}';\n"))
+                    .collect::<String>()
+            ),
+        ),
+    ] {
+        let dir = pg_site(&[]);
+        put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+        put(dir.path(), file, &text);
+        let report = analyze_services(dir.path()).unwrap();
+        let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+        assert_eq!(json[0]["evidence"].as_array().unwrap().len(), 200, "{file}");
+        assert_eq!(count_diagnostics(&report, "limit of 200"), 1, "{file}");
+    }
+}

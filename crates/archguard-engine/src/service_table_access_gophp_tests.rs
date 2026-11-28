@@ -559,7 +559,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
         ("r.go", &go_file as &dyn Fn(usize) -> String),
         ("r.php", &php_file),
     ] {
-        let ratio = fastest(name, &make(24_000)) / fastest(name, &make(6000));
+        let ratio = fastest(name, &make(210_000)) / fastest(name, &make(6000));
         eprintln!("{name} growth ratio {ratio}");
         assert!(ratio < 8.0, "{name}: ratio {ratio}");
     }
@@ -590,5 +590,30 @@ fn deep_brackets_unterminated_strings_and_one_huge_line_stay_linear() {
         let ratio = fastest(name, &make(400_000)) / fastest(name, &make(100_000));
         eprintln!("{name} growth ratio {ratio}");
         assert!(ratio < 8.0, "{name}: ratio {ratio}");
+    }
+}
+
+#[test]
+fn one_long_line_of_literals_grows_linearly_with_the_gate_open_and_closed() {
+    let go = |head: &str, n: usize| {
+        format!(
+            "package r\n{head}var x = []string{{{}}}\n",
+            "\"\", ".repeat(n)
+        )
+    };
+    let php = |head: &str, n: usize| format!("<?php\n{head}$x = [{}];\n", "'', ".repeat(n));
+    for (file, what, make) in [
+        (
+            "r.go",
+            "open",
+            Box::new(|n| go("import \"database/sql\"\n", n)) as Box<dyn Fn(usize) -> String>,
+        ),
+        ("r.go", "closed", Box::new(|n| go("", n))),
+        ("r.php", "open", Box::new(|n| php("use PDO;\n", n))),
+        ("r.php", "closed", Box::new(|n| php("", n))),
+    ] {
+        let ratio = fastest(file, &make(40_000)) / fastest(file, &make(10_000));
+        eprintln!("{file} one line {what} ratio {ratio}");
+        assert!(ratio < 8.0, "{file} {what}: ratio {ratio}");
     }
 }

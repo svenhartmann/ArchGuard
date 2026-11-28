@@ -681,7 +681,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
         ("m.py", &py_file as &dyn Fn(usize) -> String),
         ("m.ts", &ts_file),
     ] {
-        let ratio = fastest(name, &make(24_000)) / fastest(name, &make(6000));
+        let ratio = fastest(name, &make(210_000)) / fastest(name, &make(6000));
         eprintln!("{name} growth ratio {ratio}");
         assert!(ratio < 8.0, "{name}: ratio {ratio}");
     }
@@ -711,4 +711,67 @@ fn deep_brackets_unterminated_strings_and_one_huge_line_stay_linear() {
     let ratio = fastest("m.ts", &ts_file(400_000)) / fastest("m.ts", &ts_file(100_000));
     eprintln!("growth ratio {ratio}");
     assert!(ratio < 8.0, "ratio {ratio}");
+}
+
+#[test]
+fn one_long_line_of_literals_grows_linearly_with_the_gate_open_and_closed() {
+    let line = |file: &str, head: &str, n: usize| -> String {
+        let items = if file.ends_with(".py") {
+            "\"\",".repeat(n)
+        } else {
+            "\"\", ".repeat(n)
+        };
+        format!("{head}x = [{items}]\n")
+    };
+    for (file, open, closed) in [
+        ("m.py", "import sqlite3\n", ""),
+        ("m.ts", "import pg from 'pg';\n", ""),
+        ("m.js", "const pg = require('pg');\n", "// bundle\n"),
+    ] {
+        for (what, head) in [("open", open), ("closed", closed)] {
+            let ratio =
+                fastest(file, &line(file, head, 40_000)) / fastest(file, &line(file, head, 10_000));
+            eprintln!("{file} one line {what} ratio {ratio}");
+            assert!(ratio < 8.0, "{file} {what}: ratio {ratio}");
+        }
+    }
+}
+
+/// `body` as a Kotlin, Java or C# file through the real readers.
+fn jvm(file: &str, text: &str) -> Seen {
+    let (mut found, mut notes) = (Accesses::default(), Vec::new());
+    if file.ends_with(".cs") {
+        super::access_csharp::read(file, text, Dialect::Generic, &mut found, &mut notes);
+    } else {
+        super::access_jvm::read(file, text, Dialect::Generic, &mut found, &mut notes);
+    }
+    summary(&found, notes)
+}
+
+#[test]
+fn a_declaration_with_its_type_on_its_own_line_is_still_a_constant_where_the_language_allows_it() {
+    let imp = "import org.springframework.jdbc.core.JdbcTemplate\n";
+    let kt = format!(
+        "{imp}class R {{\n    private val other:\n        String = \"SELECT * FROM kt_a\"\n    companion object {{ const val C:\n        String = \"SELECT * FROM kt_b\" }}\n    fun f() {{\n        val local:\n            String = \"SELECT * FROM kt_c\"\n        jdbc.queryForList(other); jdbc.queryForList(C); jdbc.queryForList(local)\n    }}\n}}\n"
+    );
+    assert_eq!(
+        jvm("R.kt", &kt).0,
+        ["kt_a read @4", "kt_b read @5", "kt_c read @8"]
+    );
+    let java = "import org.springframework.jdbc.core.JdbcTemplate;\nclass R {\n    private static final String\n        Q = \"SELECT * FROM j_a\";\n    void f() { jdbc.queryForList(Q); }\n}\n";
+    assert_eq!(jvm("R.java", java).0, ["j_a read @4"]);
+    let cs = "class R {\n    private const string\n        Q = \"SELECT * FROM c_a\";\n    void F() { conn.Query(Q); }\n}\n";
+    assert_eq!(jvm("R.cs", cs).0, ["c_a read @3"]);
+}
+
+#[test]
+fn python_block_colons_are_no_type_annotations_but_annotated_constants_still_count() {
+    let (got, notes) = py(concat!(
+        "class K:\n    S = \"UPDATE c SET a = 1\"\n",
+        "def f(cur):\n    Q = \"SELECT * FROM q\"\n    cur.execute(Q)\n    cur.execute(K.S)\n",
+        "T: str = \"SELECT * FROM t\"\n",
+        "def g(cur):\n    cur.execute(T)\n",
+    ));
+    assert_eq!(got, ["c write @3", "q read @5", "t read @8"]);
+    assert!(notes.is_empty(), "{notes:?}");
 }

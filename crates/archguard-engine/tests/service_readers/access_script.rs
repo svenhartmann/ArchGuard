@@ -83,3 +83,96 @@ fn typescript_calls_read_mysql_quoting_and_tagged_templates_on_a_mysql_site() {
     assert_eq!(accesses_of(&report, SERVICE), ["items write @3"]);
     assert_eq!(count_diagnostics(&report, "SQL string"), 0);
 }
+
+fn tables_site(dialect_mysql: bool) -> tempfile::TempDir {
+    let dir = if dialect_mysql {
+        mysql_site()
+    } else {
+        pg_site(&[])
+    };
+    put(
+        dir.path(),
+        "a/V1.sql",
+        "create table orders (id int);\ncreate table items (id int);\n",
+    );
+    dir
+}
+
+/// Custom wrapper `wrap(...)` (no known API): counts only when every table is known.
+#[test]
+fn a_literal_in_a_wrapper_counts_only_when_all_its_tables_are_known_python_ts_js() {
+    for (file, text) in [
+        (
+            "a/r.py",
+            "def f():\n    wrap(\"select a from orders join items on 1 = 1\")\n    wrap(\"select a from orders join unknown_t on 1 = 1\")\n",
+        ),
+        (
+            "a/r.ts",
+            "export function f() {\n  wrap(\"select a from orders join items on 1 = 1\");\n  wrap(\"select a from orders join unknown_t on 1 = 1\");\n}\n",
+        ),
+        (
+            "a/r.js",
+            "function f() {\n  wrap(`select a from orders join items on 1 = 1`);\n  wrap('select a from orders join unknown_t on 1 = 1');\n}\n",
+        ),
+    ] {
+        let dir = tables_site(false);
+        put(dir.path(), file, text);
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(
+            accesses_of(&report, SERVICE),
+            ["items read @2", "orders read @2"],
+            "{file}"
+        );
+        assert_eq!(count_diagnostics(&report, "SQL string"), 0, "{file}");
+    }
+}
+
+#[test]
+fn the_candidate_cap_needs_a_candidate_that_parsed_with_a_table() {
+    let prose = |decl: &str| -> String {
+        (0..250)
+            .map(|i| {
+                format!(
+                    "{decl}{i} = {};\n",
+                    [
+                        "\"update\"",
+                        "\"delete\"",
+                        "\"select-all\"",
+                        "\"insert coin\""
+                    ][i % 4]
+                )
+            })
+            .collect()
+    };
+    for (file, text) in [
+        ("a/r.js", prose("const s")),
+        ("a/r.py", prose("s").replace(';', "")),
+    ] {
+        let dir = tables_site(false);
+        put(dir.path(), file, &text);
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(count_diagnostics(&report, "SQL string"), 0, "{file}");
+        assert_eq!(count_diagnostics(&report, "limit of 200"), 0, "{file}");
+    }
+    for (file, text) in [
+        (
+            "a/r.js",
+            (0..250)
+                .map(|i| format!("const s{i} = \"select * from orders where id = {i}\";\n"))
+                .collect::<String>(),
+        ),
+        (
+            "a/r.py",
+            (0..250)
+                .map(|i| format!("s{i} = \"select * from orders where id = {i}\"\n"))
+                .collect::<String>(),
+        ),
+    ] {
+        let dir = tables_site(false);
+        put(dir.path(), file, &text);
+        let report = analyze_services(dir.path()).unwrap();
+        let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+        assert_eq!(json[0]["evidence"].as_array().unwrap().len(), 200, "{file}");
+        assert_eq!(count_diagnostics(&report, "limit of 200"), 1, "{file}");
+    }
+}
