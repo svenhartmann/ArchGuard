@@ -1,1 +1,95 @@
-// Tests of the access_gophp reader (see its ticket).
+// Tests of the access_gophp reader (ticket 20): Go and PHP SQL literals through the public
+// API, on a PostgreSQL and a MySQL site (dialect per E10).
+use super::support::*;
+use archguard_engine::analyze_services;
+
+const SERVICE: &str = "compose.yaml::a";
+
+fn mysql_site() -> tempfile::TempDir {
+    sql_site("mysql://u:p@db:3306/shop", "mysql:8", &[])
+}
+
+#[test]
+fn go_calls_become_accesses_of_the_owning_service_on_postgres() {
+    let dir = pg_site(&[]);
+    put(
+        dir.path(),
+        "a/repo.go",
+        "package repo\n\nimport \"database/sql\"\n\nfunc F(ctx Ctx, db *sql.DB, t string) {\n\tdb.QueryContext(\n\t\tctx,\n\t\t`SELECT * FROM shop.orders WHERE id = $1`, 1)\n\tdb.Exec(\"DELETE FROM \" + t)\n\tdb.Exec(\"SELECT * FROM `items`\")\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 1, "{json}");
+    assert_eq!(json[0]["service"], SERVICE);
+    assert_eq!(json[0]["schema"], "shop");
+    assert_eq!(json[0]["table"], "orders");
+    assert_eq!(json[0]["mode"], "read");
+    assert_eq!(json[0]["evidence"][0]["line"], 8);
+    assert_eq!(
+        count_diagnostics(&report, "line 9: SQL string is built at run time"),
+        1
+    );
+    assert_eq!(
+        count_diagnostics(&report, "line 10: SQL string not read"),
+        1
+    );
+}
+
+#[test]
+fn go_calls_read_mysql_quoting_on_a_mysql_site_and_known_tables_count_elsewhere() {
+    let dir = mysql_site();
+    put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+    put(
+        dir.path(),
+        "a/repo.go",
+        "package repo\n\nimport \"database/sql\"\n\nfunc F(db *sql.DB) {\n\tdb.Exec(\"UPDATE `items` SET a = ? WHERE id = ?\", 1, 2)\n\trun(\"select id from orders where x = 1\")\n\trun(\"select id from nothing_known where x = 1\")\n\tmsg := \"Select the best from the rest\"\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        accesses_of(&report, SERVICE),
+        ["items write @6", "orders read @7"]
+    );
+    assert_eq!(count_diagnostics(&report, "SQL string"), 0);
+}
+
+#[test]
+fn php_calls_become_accesses_of_the_owning_service_on_postgres() {
+    let dir = pg_site(&[]);
+    put(
+        dir.path(),
+        "a/Repo.php",
+        "<?php\nuse PDO;\n\nclass Repo {\n    function f(PDO $pdo, $t) {\n        $pdo->query(\n            \"SELECT * FROM shop.orders WHERE id = :id\"\n        );\n        $pdo->query(\"DELETE FROM $t\");\n        $pdo->query('SELECT * FROM `items`');\n    }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let json = serde_json::to_value(&report.datastores.accesses).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 1, "{json}");
+    assert_eq!(json[0]["service"], SERVICE);
+    assert_eq!(json[0]["schema"], "shop");
+    assert_eq!(json[0]["table"], "orders");
+    assert_eq!(json[0]["evidence"][0]["line"], 7);
+    assert_eq!(
+        count_diagnostics(&report, "line 9: SQL string is built at run time"),
+        1
+    );
+    assert_eq!(
+        count_diagnostics(&report, "line 10: SQL string not read"),
+        1
+    );
+}
+
+#[test]
+fn php_calls_read_mysql_quoting_on_a_mysql_site_and_known_tables_count_elsewhere() {
+    let dir = mysql_site();
+    put(dir.path(), "a/V1.sql", "create table orders (id int);\n");
+    put(
+        dir.path(),
+        "a/Repo.php",
+        "<?php\nfunction f($mysqli) {\n    mysqli_query($mysqli, 'UPDATE `items` SET a = 1');\n    run('select id from orders where x = 1');\n    $m = 'Select the best from the rest';\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        accesses_of(&report, SERVICE),
+        ["items write @3", "orders read @4"]
+    );
+    assert_eq!(count_diagnostics(&report, "SQL string"), 0);
+}
