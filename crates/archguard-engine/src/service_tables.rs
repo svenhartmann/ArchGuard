@@ -682,6 +682,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn merging_definitions_takes_the_smallest_schema_in_either_order() {
+        let def = |schema: &str| {
+            let mut d = TableDef::default();
+            d.name = "orders".into();
+            d.schema = Some(schema.into());
+            d
+        };
+        for (first, second) in [("b", "a"), ("a", "b")] {
+            let mut d = def(first);
+            d.merge(def(second));
+            assert_eq!(d.schema.as_deref(), Some("a"));
+        }
+    }
+
+    #[test]
     fn names() {
         assert_eq!(snake("LineItem"), "line_item");
         assert_eq!(snake("HTTPLog"), "httplog");

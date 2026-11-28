@@ -1789,3 +1789,80 @@ fn an_orm_schema_counts_for_a_shared_table_like_an_sql_schema() {
         SharedDatastoreScope::Table
     );
 }
+
+#[test]
+fn a_schema_in_a_comment_or_a_nested_value_is_not_the_tables_schema() {
+    let cases: [(&str, &str); 11] = [
+        (
+            "c.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    # __table_args__ = {\"schema\": \"x\"}\n",
+        ),
+        (
+            "n.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    __table_args__ = {\"comment\": \"c\", \"info\": {\"schema\": \"x\"}}\n",
+        ),
+        (
+            "B.java",
+            "@Entity\n@Table(name = \"orders\" /* schema = \"x\" */)\npublic class Order {}\n",
+        ),
+        (
+            "L.java",
+            "@Entity\n@Table(name = \"orders\",\n  // schema = \"x\"\n  catalog = \"c\")\npublic class Order {}\n",
+        ),
+        (
+            "K.kt",
+            "@Entity\n@Table(name = \"orders\" /* schema = \"x\" */)\nclass Order\n",
+        ),
+        (
+            "L.cs",
+            "// [Table(\"orders\", Schema = \"x\")]\npublic class Order {}\n",
+        ),
+        (
+            "B.cs",
+            "/* [Table(\"orders\", Schema = \"x\")] */\npublic class Order {}\n",
+        ),
+        (
+            "T.cs",
+            "class C { void M(ModelBuilder b) { b.Entity<Order>().ToTable(\"orders\" /* \"x\" */); } }\n",
+        ),
+        (
+            "c.ts",
+            "@Entity({ name: \"orders\",\n  // schema: \"x\"\n})\nexport class Order {}\n",
+        ),
+        (
+            "n.ts",
+            "@Entity({ name: \"orders\", engine: { schema: \"x\" } })\nexport class Order {}\n",
+        ),
+        (
+            "N.java",
+            "@Entity\n@Table(name = \"orders\", indexes = {@Index(columnList = \"a\", schema = \"x\")})\npublic class Order {}\n",
+        ),
+    ];
+    for (path, text) in cases {
+        assert_eq!(orm_schema(&[(path, text)]), None, "{path}");
+    }
+}
+
+#[test]
+fn the_smallest_schema_wins_whatever_the_file_names_or_order() {
+    let java = |s: &str| {
+        format!("@Entity\n@Table(name = \"orders\", schema = \"{s}\")\npublic class Order {{}}\n")
+    };
+    let sql = |s: &str| format!("CREATE TABLE {s}.orders (id int);\n");
+    for (a, z) in [("aaa", "zzz"), ("zzz", "aaa")] {
+        let (ja, jz) = (java(a), java(z));
+        for files in [
+            [("A.java", ja.as_str()), ("Z.java", jz.as_str())],
+            [("Z.java", jz.as_str()), ("A.java", ja.as_str())],
+        ] {
+            assert_eq!(orm_schema(&files), Some("aaa".into()), "{files:?}");
+        }
+        let (sa, sz) = (sql(a), sql(z));
+        for files in [
+            [("a.sql", sa.as_str()), ("z.sql", sz.as_str())],
+            [("z.sql", sz.as_str()), ("a.sql", sa.as_str())],
+        ] {
+            assert_eq!(orm_schema(&files), Some("aaa".into()), "{files:?}");
+        }
+    }
+}
