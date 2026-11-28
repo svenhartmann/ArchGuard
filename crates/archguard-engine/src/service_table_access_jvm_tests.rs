@@ -5,7 +5,8 @@ use super::access_jvm::read;
 use super::access_mapper;
 use super::service_table_access_tests::summary;
 use super::sql_ddl::Dialect;
-use std::{fs, path::Path, time::Instant};
+use crate::test_clock;
+use std::{fs, path::Path};
 
 type Seen = (Vec<String>, Vec<String>);
 
@@ -266,15 +267,11 @@ fn huge_literals_return_on_a_small_stack() {
     assert_eq!(notes.len(), 2, "{notes:?}");
 }
 
-/// Seconds of the fastest of three runs.
+/// CPU seconds of the fastest of three runs.
 fn fastest(file: &str, text: &str) -> f64 {
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            run(file, text);
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    test_clock::fastest(3, || {
+        run(file, text);
+    })
 }
 
 #[test]

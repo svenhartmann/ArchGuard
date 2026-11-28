@@ -53,10 +53,10 @@ mod tests {
 
     #[test]
     fn busy_work_counts_in_proportion_and_sleeping_does_not() {
-        let small = fastest(5, || {
+        let small = fastest(3, || {
             spin(20_000_000);
         });
-        let large = fastest(5, || {
+        let large = fastest(3, || {
             spin(40_000_000);
         });
         let ratio = large / small;

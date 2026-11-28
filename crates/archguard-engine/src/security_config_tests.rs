@@ -1,8 +1,9 @@
 use crate::security::*;
+use crate::test_clock;
 use archguard_core::Config;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/01")
@@ -135,9 +136,9 @@ fn timed(lines: usize) -> Duration {
     put(root.path(), "appsettings.json", &text);
     (0..3)
         .map(|_| {
-            let start = Instant::now();
-            read_security(root.path(), &Config::default());
-            start.elapsed()
+            test_clock::cpu(|| {
+                read_security(root.path(), &Config::default());
+            })
         })
         .min()
         .unwrap()
@@ -171,9 +172,9 @@ fn timed_unterminated(bytes: usize) -> Duration {
     put(root.path(), "appsettings.json", &text);
     (0..3)
         .map(|_| {
-            let start = Instant::now();
-            read_security(root.path(), &Config::default());
-            start.elapsed()
+            test_clock::cpu(|| {
+                read_security(root.path(), &Config::default());
+            })
         })
         .min()
         .unwrap()

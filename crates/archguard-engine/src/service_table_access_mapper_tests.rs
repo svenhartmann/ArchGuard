@@ -1,6 +1,6 @@
 //! MyBatis mapper XML (ticket 19): statements, parameters, dynamic SQL, lookalikes.
 use super::service_table_access_jvm_tests::run;
-use std::time::Instant;
+use crate::test_clock;
 
 fn mapper(body: &str) -> (Vec<String>, Vec<String>) {
     run(
@@ -88,13 +88,9 @@ fn reading_grows_linearly_with_the_number_of_statements() {
         format!("<mapper namespace=\"a\">\n{body}</mapper>\n")
     };
     let fastest = |text: &str| -> f64 {
-        (0..3)
-            .map(|_| {
-                let t = Instant::now();
-                run("M.xml", text);
-                t.elapsed().as_secs_f64()
-            })
-            .fold(f64::MAX, f64::min)
+        test_clock::fastest(3, || {
+            run("M.xml", text);
+        })
     };
     let (small, large) = (file(3000), file(12_000));
     let ratio = fastest(&large) / fastest(&small);

@@ -3,8 +3,8 @@
 use super::access::Accesses;
 use super::access_csharp::read;
 use super::sql_ddl::{Dialect, Note};
+use crate::test_clock;
 use archguard_core::{AccessMode, ServiceDatastores, ServiceEvidence, TableAccess};
-use std::time::Instant;
 
 /// `schema.table mode @lines` of every access and the SQL diagnostics of one file.
 pub(super) fn run(text: &str, dialect: Dialect) -> (Vec<String>, Vec<String>) {
@@ -281,15 +281,11 @@ fn without_accesses_the_json_has_no_accesses_key() {
     assert!(json["accesses"][0].get("schema").is_none());
 }
 
-/// Seconds of the fastest of three runs.
+/// CPU seconds of the fastest of three runs.
 fn fastest(text: &str) -> f64 {
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            run(text, Dialect::Generic);
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    test_clock::fastest(3, || {
+        run(text, Dialect::Generic);
+    })
 }
 
 #[test]
