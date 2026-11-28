@@ -250,20 +250,21 @@ fn walk(node: &Node, op: Option<(usize, u32)>, w: &mut Walk) {
         Node::Seq(items) => items.iter().for_each(|n| walk(n, None, w)),
         Node::Map(entries) => {
             let before = w.found.len();
+            let schema = schema_of(entries);
             for (key, value) in entries {
                 let at = KEYS.iter().position(|k| k == key);
                 let line = at.and_then(|i| w.queues[i].pop_front()).unwrap_or(w.root);
                 if let Some((op, at)) = op.zip(at).filter(|(_, at)| *at >= OPS.len()) {
-                    w.found.push(mention(op.0, at, value, line));
+                    w.found.push(mention(op.0, at, value, (line, &schema)));
                 }
                 let child = at.filter(|i| *i < OPS.len()).map(|i| (i, line));
                 if let (Some((i, _)), false) = (child, matches!(value, Node::Map(_))) {
-                    w.found.push(mention(i, 3, &Node::Null, line));
+                    w.found.push(mention(i, 3, &Node::Null, (line, &None)));
                 }
                 walk(value, child, w);
             }
             if let Some((i, line)) = op.filter(|_| w.found.len() == before) {
-                w.found.push(mention(i, 3, &Node::Null, line));
+                w.found.push(mention(i, 3, &Node::Null, (line, &schema)));
             }
         }
         _ => {}
@@ -271,15 +272,29 @@ fn walk(node: &Node, op: Option<(usize, u32)>, w: &mut Walk) {
 }
 
 /// The mention of one name (`which`: index into `KEYS`) of operation `op`.
-fn mention(op: usize, which: usize, value: &Node, line: u32) -> Mention {
+/// The lowercase `schemaName` of an operation map; `None` when absent or not a literal
+/// (`catalogName` is not a schema).
+fn schema_of(entries: &[(String, Node)]) -> Option<String> {
+    entries.iter().find_map(|(k, v)| match (k.as_str(), v) {
+        ("schemaName", Node::Scalar(s)) => table(s),
+        _ => None,
+    })
+}
+
+fn mention(op: usize, which: usize, value: &Node, at: (u32, &Option<String>)) -> Mention {
     let name = match value {
         Node::Scalar(s) => table(s),
         _ => None,
     };
-    mention_of(op, which, name, line)
+    mention_of(op, which, name, at)
 }
 
-fn mention_of(op: usize, which: usize, name: Option<String>, line: u32) -> Mention {
+fn mention_of(
+    op: usize,
+    which: usize,
+    name: Option<String>,
+    (line, schema): (u32, &Option<String>),
+) -> Mention {
     let (pointer, description) = match (op, which) {
         (0, _) => ("createTable", "Liquibase changeSet creates the table."),
         (1, 4) => (
@@ -297,10 +312,10 @@ fn mention_of(op: usize, which: usize, name: Option<String>, line: u32) -> Menti
     };
     Mention {
         name,
+        schema: schema.clone(),
         line,
         pointer,
         description,
-        ..Default::default()
     }
 }
 
@@ -374,15 +389,26 @@ fn xml(text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
             continue;
         };
         let before = found.len();
+        let schema = node.attribute("schemaName").and_then(table);
         for attr in node.attributes() {
             let which = KEYS[3..].iter().position(|k| *k == attr.name());
             if let Some(which) = which {
                 let name = table(attr.value());
-                found.push(mention_of(op, which + 3, name, line_of(attr.range().start)));
+                found.push(mention_of(
+                    op,
+                    which + 3,
+                    name,
+                    (line_of(attr.range().start), &schema),
+                ));
             }
         }
         if found.len() == before {
-            found.push(mention_of(op, 3, None, line_of(node.range().start)));
+            found.push(mention_of(
+                op,
+                3,
+                None,
+                (line_of(node.range().start), &schema),
+            ));
         }
     }
     Ok(())

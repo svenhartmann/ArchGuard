@@ -34,6 +34,7 @@ fn a_full_megabyte_of_createtable_entries_reads_linearly() {
     assert_eq!(run("a.yaml", &large).0.len(), 20_000);
     let ratio =
         best_of_three("a.yaml", &large) as f64 / best_of_three("a.yaml", &small).max(1) as f64;
+    eprintln!("growth ratio (4x input): {ratio:.2}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
 
