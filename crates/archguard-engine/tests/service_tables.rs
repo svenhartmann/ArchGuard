@@ -1375,7 +1375,7 @@ fn xml_files_do_not_use_the_budget_of_the_source_files() {
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
-    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
 }
 
 #[test]
@@ -1391,7 +1391,7 @@ fn the_source_file_limit_counts_as_before_without_xml() {
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a").len(), 5_000);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 1);
-    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
 }
 
 #[test]
@@ -1410,7 +1410,7 @@ fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
     put(dir.path(), "a/early.sql", "create table early (id int);\n");
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
-    assert_eq!(count_diagnostics(&report, "configuration files"), 1);
+    assert_eq!(count_diagnostics(&report, "XML files"), 1);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
     assert_eq!(report.datastores.accesses.len(), 5_000);
 }
@@ -1470,7 +1470,7 @@ fn java_and_kotlin_wrapper_literals_count_only_with_all_tables_known() {
     );
 }
 
-// ---- ticket 25: configuration files share one budget, more source extensions ----
+// ---- ticket 25: one file budget per extension class ----
 
 #[test]
 fn yaml_and_json_files_do_not_use_the_budget_of_the_source_files() {
@@ -1483,36 +1483,126 @@ fn yaml_and_json_files_do_not_use_the_budget_of_the_source_files() {
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
-    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
 }
 
-#[test]
-fn xml_yaml_yml_and_json_share_one_configuration_budget() {
-    let dir = pg_site(&[]);
-    for (i, ext) in ["xml", "yaml", "yml", "json"].iter().enumerate() {
-        for n in 0..1_251 {
-            put(dir.path(), &format!("a/f{i}_{n}.{ext}"), "x\n");
-        }
-    }
-    let report = analyze_services(dir.path()).unwrap();
-    assert_eq!(count_diagnostics(&report, "configuration files"), 1);
-    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
-}
+const MAPPER: &str =
+    "<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM mt</select></mapper>\n";
 
-#[test]
-fn the_new_source_extensions_count_in_the_source_budget() {
-    let dir = pg_site(&[]);
-    for (i, ext) in ["go", "php", "rb", "rs", "prisma", "js", "mjs", "tsx", "jsx"]
+/// Messages of the diagnostics of service `a` that contain `text`.
+fn diagnostic_texts(report: &ServiceTopology, text: &str) -> Vec<String> {
+    report
+        .diagnostics
         .iter()
-        .enumerate()
-    {
-        for n in 0..556 {
-            put(dir.path(), &format!("a/s{i}_{n}.{ext}"), "x\n");
+        .filter(|d| d.service.as_deref() == Some("a") && d.message.contains(text))
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+#[test]
+fn script_files_do_not_use_the_budget_of_the_entities_and_sql_tables() {
+    for (java, web) in [
+        ("a", "a"),
+        ("a/src/main/java", "a/frontend/src"),
+        ("a/src/main/java", "a/src/main/webapp"),
+    ] {
+        let dir = pg_site(&[]);
+        for i in 0..100 {
+            put(
+                dir.path(),
+                &format!("{java}/E{i}.java"),
+                &format!("@Entity\n@Table(name = \"e{i}\")\npublic class E{i} {{}}\n"),
+            );
         }
+        put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+        for i in 0..6_000 {
+            put(dir.path(), &format!("{web}/x{i}.tsx"), "x\n");
+        }
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(
+            tables(&report, "compose.yaml::a").len(),
+            101,
+            "{java} {web}"
+        );
+        assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+        assert_eq!(
+            count_diagnostics(&report, "JavaScript and TypeScript files"),
+            1
+        );
+    }
+}
+
+#[test]
+fn yaml_files_do_not_use_the_budget_of_the_mappers() {
+    let dir = pg_site(&[]);
+    for i in 0..20 {
+        put(dir.path(), &format!("a/conf/m{i}.xml"), MAPPER);
+    }
+    for i in 0..5_500 {
+        put(dir.path(), &format!("a/zz/c{i}.yaml"), "k: 1\n");
     }
     let report = analyze_services(dir.path()).unwrap();
-    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 1);
-    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
+    assert_eq!(report.datastores.accesses.len(), 20);
+    assert_eq!(count_diagnostics(&report, "YAML and JSON files"), 1);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+#[test]
+fn a_full_class_takes_nothing_from_any_other_class() {
+    for (ext, text) in [
+        ("tsx", "x\n"),
+        ("go", "x\n"),
+        ("php", "x\n"),
+        ("rb", "x\n"),
+        ("rs", "x\n"),
+        ("prisma", "x\n"),
+        ("yaml", "k: 1\n"),
+        ("xml", "<project/>\n"),
+    ] {
+        let dir = pg_site(&[]);
+        for i in 0..5_001 {
+            put(dir.path(), &format!("a/flood/f{i}.{ext}"), text);
+        }
+        put(
+            dir.path(),
+            "a/E.java",
+            "@Entity\n@Table(name = \"ent\")\npublic class E {}\n",
+        );
+        put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+        put(dir.path(), "a/conf/m.xml", MAPPER);
+        let report = analyze_services(dir.path()).unwrap();
+        let found = tables(&report, "compose.yaml::a");
+        assert_eq!(found, ["ent", "late"], "{ext}");
+        let expected = usize::from(ext != "xml");
+        assert_eq!(report.datastores.accesses.len(), expected, "{ext}");
+        assert_eq!(
+            count_diagnostics(&report, "stopped after 5000 files"),
+            0,
+            "{ext}"
+        );
+    }
+}
+
+#[test]
+fn the_source_and_xml_budget_diagnostics_keep_their_text() {
+    let dir = pg_site(&[]);
+    for i in 0..5_001 {
+        put(
+            dir.path(),
+            &format!("a/t{i}.sql"),
+            "create table t (id int);\n",
+        );
+        put(dir.path(), &format!("a/x{i}.xml"), "<project/>\n");
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        diagnostic_texts(&report, "stopped after"),
+        ["Table scan of the service stopped after 5000 files; tables in later files are unknown."]
+    );
+    assert_eq!(
+        diagnostic_texts(&report, "XML files"),
+        ["Service a has more than 5000 XML files; later ones are not checked for MyBatis mappers."]
+    );
 }
 
 #[test]
