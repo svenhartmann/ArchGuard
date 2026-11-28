@@ -3,12 +3,15 @@ use archguard_engine::{
     analyze_services,
     core::{ServiceTopology, SharedDatastore, SharedDatastoreScope},
 };
+#[path = "support/service_support.rs"]
+mod support;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     fs,
     path::Path,
 };
+use support::*;
 
 thread_local! {
     /// Growths of one block to 4 MiB or more on this thread (the file read stops below) (see `sql_scan_never_regrows_large_blocks`).
@@ -35,24 +38,6 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
-
-fn put(root: &Path, path: &str, text: &str) {
-    let p = root.join(path);
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(p, text).unwrap();
-}
-
-fn tables(report: &ServiceTopology, service: &str) -> Vec<String> {
-    let mut out: Vec<String> = report
-        .datastores
-        .tables
-        .iter()
-        .filter(|t| t.service == service)
-        .map(|t| t.name.clone())
-        .collect();
-    out.sort();
-    out
-}
 
 const COMPOSE: &str = "services:
   orders:
@@ -475,37 +460,6 @@ fn a_local_dbset_variable_is_no_table() {
 
 // ---- ticket 08: sqlparser reads `.sql` per statement ----
 
-fn fixture(name: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/sql-datastores/08")
-        .join(name)
-}
-
-/// One service `a` on one database; `url` names the engine, `image` the server.
-fn sql_site(url: &str, image: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    put(
-        root,
-        "compose.yaml",
-        &format!(
-            "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: {url}\n  db:\n    image: {image}\n"
-        ),
-    );
-    for (to, from) in files {
-        put(
-            root,
-            &format!("a/{to}"),
-            &fs::read_to_string(fixture(from)).unwrap(),
-        );
-    }
-    dir
-}
-
-fn pg_site(files: &[(&str, &str)]) -> tempfile::TempDir {
-    sql_site("postgres://u:p@db:5432/shop", "postgres:16", files)
-}
-
 fn table_json(report: &ServiceTopology, name: &str) -> serde_json::Value {
     let t = report
         .datastores
@@ -514,16 +468,6 @@ fn table_json(report: &ServiceTopology, name: &str) -> serde_json::Value {
         .find(|t| t.service == "compose.yaml::a" && t.name == name)
         .unwrap_or_else(|| panic!("no table {name}: {:?}", report.datastores.tables));
     serde_json::to_value(t).unwrap()
-}
-
-fn strings(v: &serde_json::Value) -> Vec<String> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|s| s.as_str().unwrap().to_lowercase())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// (name, lowercase type, nullable) per column.
@@ -864,34 +808,6 @@ fn min_of_3(mut f: impl FnMut()) -> f64 {
 }
 
 // ---- ticket 09: views, indexes, procedures, functions, triggers ----
-
-/// (kind, schema, name, tables, first evidence line) per object of the service, as listed.
-fn objects(report: &ServiceTopology) -> Vec<(String, String, String, Vec<String>, u64)> {
-    let all = serde_json::to_value(&report.datastores).unwrap();
-    all["objects"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .filter(|o| o["service"] == "compose.yaml::a")
-        .map(|o| {
-            (
-                o["kind"].as_str().unwrap().to_owned(),
-                o["schema"].as_str().unwrap_or("").to_owned(),
-                o["name"].as_str().unwrap().to_owned(),
-                strings(&o["tables"]),
-                o["evidence"][0]["line"].as_u64().unwrap(),
-            )
-        })
-        .collect()
-}
-
-fn object_of(report: &ServiceTopology, name: &str) -> (String, String, String, Vec<String>, u64) {
-    objects(report)
-        .into_iter()
-        .find(|o| o.2 == name)
-        .unwrap_or_else(|| panic!("no object {name}: {:?}", objects(report)))
-}
 
 fn tbl(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
@@ -1285,27 +1201,6 @@ fn sql_scan_never_regrows_large_blocks() {
 
 // ---- ticket 18: SQL string literals as table accesses ----
 
-/// `table mode @line` of the accesses of one service.
-fn accesses_of(report: &ServiceTopology, service: &str) -> Vec<String> {
-    let mut out: Vec<String> = report
-        .datastores
-        .accesses
-        .iter()
-        .filter(|a| a.service == service)
-        .map(|a| {
-            let json = serde_json::to_value(a).unwrap();
-            format!(
-                "{} {} @{}",
-                a.table,
-                json["mode"].as_str().unwrap(),
-                json["evidence"][0]["line"]
-            )
-        })
-        .collect();
-    out.sort();
-    out
-}
-
 #[test]
 fn csharp_sql_literals_in_a_call_become_accesses_of_the_owning_service() {
     let dir = pg_site(&[]);
@@ -1470,14 +1365,6 @@ fn java_kotlin_and_mybatis_statements_are_accesses_and_other_xml_is_not_read() {
     );
 }
 
-fn count_diagnostics(report: &ServiceTopology, text: &str) -> usize {
-    report
-        .diagnostics
-        .iter()
-        .filter(|d| d.service.as_deref() == Some("a") && d.message.contains(text))
-        .count()
-}
-
 #[test]
 fn xml_files_do_not_use_the_budget_of_the_source_files() {
     let dir = pg_site(&[]);
@@ -1581,4 +1468,182 @@ fn java_and_kotlin_wrapper_literals_count_only_with_all_tables_known() {
         accesses_of(&report, "compose.yaml::a"),
         ["history write @3", "orders read @3", "users read @3"]
     );
+}
+
+// ---- ticket 25: one file budget per extension class ----
+
+#[test]
+fn yaml_and_json_files_do_not_use_the_budget_of_the_source_files() {
+    let dir = pg_site(&[]);
+    for i in 0..2_500 {
+        put(dir.path(), &format!("a/c{i}.yaml"), "key: 1\n");
+        put(dir.path(), &format!("a/d{i}.json"), "{}\n");
+    }
+    put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
+    assert_eq!(
+        count_diagnostics(
+            &report,
+            "Table scan of the service stopped after 5000 files"
+        ),
+        0
+    );
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+fn mapper(table: &str) -> String {
+    format!("<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM {table}</select></mapper>\n")
+}
+
+/// Messages of the diagnostics of service `a` that contain `text`.
+fn diagnostic_texts(report: &ServiceTopology, text: &str) -> Vec<String> {
+    report
+        .diagnostics
+        .iter()
+        .filter(|d| d.service.as_deref() == Some("a") && d.message.contains(text))
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+#[test]
+fn script_files_do_not_use_the_budget_of_the_entities_and_sql_tables() {
+    for (java, web) in [
+        ("a", "a"),
+        ("a/src/main/java", "a/frontend/src"),
+        ("a/src/main/java", "a/src/main/webapp"),
+    ] {
+        let dir = pg_site(&[]);
+        for i in 0..100 {
+            put(
+                dir.path(),
+                &format!("{java}/E{i}.java"),
+                &format!("@Entity\n@Table(name = \"e{i}\")\npublic class E{i} {{}}\n"),
+            );
+        }
+        put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+        for i in 0..6_000 {
+            put(dir.path(), &format!("{web}/x{i}.tsx"), "x\n");
+        }
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(
+            tables(&report, "compose.yaml::a").len(),
+            101,
+            "{java} {web}"
+        );
+        assert_eq!(
+            count_diagnostics(
+                &report,
+                "Table scan of the service stopped after 5000 files"
+            ),
+            0
+        );
+        assert_eq!(
+            count_diagnostics(&report, "JavaScript and TypeScript files"),
+            1
+        );
+    }
+}
+
+#[test]
+fn yaml_files_do_not_use_the_budget_of_the_mappers() {
+    let dir = pg_site(&[]);
+    for i in 0..20 {
+        put(
+            dir.path(),
+            &format!("a/conf/m{i}.xml"),
+            &mapper(&format!("mt{i}")),
+        );
+    }
+    for i in 0..5_500 {
+        put(dir.path(), &format!("a/zz/c{i}.yaml"), "k: 1\n");
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(report.datastores.accesses.len(), 20);
+    assert_eq!(count_diagnostics(&report, "YAML and JSON files"), 1);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+#[test]
+fn a_full_class_takes_nothing_from_any_other_class() {
+    for (ext, text) in [
+        ("tsx", "x\n"),
+        ("go", "x\n"),
+        ("php", "x\n"),
+        ("rb", "x\n"),
+        ("rs", "x\n"),
+        ("yaml", "k: 1\n"),
+        ("xml", "<project/>\n"),
+    ] {
+        let dir = pg_site(&[]);
+        for i in 0..5_001 {
+            put(dir.path(), &format!("a/flood/f{i}.{ext}"), text);
+        }
+        put(
+            dir.path(),
+            "a/E.java",
+            "@Entity\n@Table(name = \"ent\")\npublic class E {}\n",
+        );
+        put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+        put(dir.path(), "a/conf/m.xml", &mapper("mt"));
+        let report = analyze_services(dir.path()).unwrap();
+        let found = tables(&report, "compose.yaml::a");
+        assert_eq!(found, ["ent", "late"], "{ext}");
+        let expected = usize::from(ext != "xml");
+        assert_eq!(report.datastores.accesses.len(), expected, "{ext}");
+        assert_eq!(
+            count_diagnostics(
+                &report,
+                "Table scan of the service stopped after 5000 files"
+            ),
+            0,
+            "{ext}"
+        );
+    }
+}
+
+#[test]
+fn the_source_and_xml_budget_diagnostics_keep_their_text() {
+    let dir = pg_site(&[]);
+    for i in 0..5_001 {
+        put(
+            dir.path(),
+            &format!("a/t{i}.sql"),
+            "create table t (id int);\n",
+        );
+        put(dir.path(), &format!("a/x{i}.xml"), "<project/>\n");
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        diagnostic_texts(&report, "stopped after"),
+        ["Table scan of the service stopped after 5000 files; tables in later files are unknown."]
+    );
+    assert_eq!(
+        diagnostic_texts(&report, "XML files"),
+        ["Service a has more than 5000 XML files; later ones are not checked for MyBatis mappers."]
+    );
+}
+
+#[test]
+fn an_oversized_file_is_silent_as_configuration_and_a_diagnostic_as_source() {
+    let big = "# padding\n".repeat(120_000);
+    for (ext, expected) in [
+        ("yaml", 0),
+        ("yml", 0),
+        ("json", 0),
+        ("go", 1),
+        ("prisma", 1),
+        ("rb", 1),
+        ("php", 1),
+        ("rs", 1),
+    ] {
+        let dir = pg_site(&[]);
+        put(dir.path(), &format!("a/big.{ext}"), &big);
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(
+            count_diagnostics(&report, "larger than 1 MiB"),
+            expected,
+            "{ext}"
+        );
+    }
 }

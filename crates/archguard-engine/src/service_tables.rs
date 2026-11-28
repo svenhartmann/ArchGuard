@@ -15,12 +15,30 @@ mod access;
 mod access_api;
 #[path = "service_table_access_csharp.rs"]
 mod access_csharp;
+#[path = "service_table_access_gophp.rs"]
+mod access_gophp;
 #[path = "service_table_access_jvm.rs"]
 mod access_jvm;
 #[path = "service_table_access_mapper.rs"]
 mod access_mapper;
+#[path = "service_table_access_script.rs"]
+mod access_script;
+#[path = "service_tables_declared.rs"]
+mod declared;
+#[path = "service_tables_dispatch.rs"]
+mod dispatch;
+#[path = "service_tables_django.rs"]
+mod django;
+#[path = "service_tables_gorm.rs"]
+mod gorm;
+#[path = "service_tables_liquibase.rs"]
+mod liquibase;
 #[path = "service_tables_objects.rs"]
 mod objects;
+#[path = "service_tables_php.rs"]
+mod php;
+#[path = "service_tables_ruby.rs"]
+mod ruby;
 #[cfg(test)]
 #[path = "service_table_access_api_tests.rs"]
 mod service_table_access_api_tests;
@@ -28,21 +46,49 @@ mod service_table_access_api_tests;
 #[path = "service_table_access_csharp_tests.rs"]
 mod service_table_access_csharp_tests;
 #[cfg(test)]
+#[path = "service_table_access_gophp_tests.rs"]
+mod service_table_access_gophp_tests;
+#[cfg(test)]
 #[path = "service_table_access_jvm_tests.rs"]
 mod service_table_access_jvm_tests;
 #[cfg(test)]
 #[path = "service_table_access_mapper_tests.rs"]
 mod service_table_access_mapper_tests;
 #[cfg(test)]
+#[path = "service_table_access_script_tests.rs"]
+mod service_table_access_script_tests;
+#[cfg(test)]
 #[path = "service_table_access_tests.rs"]
 mod service_table_access_tests;
+#[cfg(test)]
+#[path = "service_tables_declared_tests.rs"]
+mod service_tables_declared_tests;
+#[cfg(test)]
+#[path = "service_tables_django_tests.rs"]
+mod service_tables_django_tests;
+#[cfg(test)]
+#[path = "service_tables_gorm_tests.rs"]
+mod service_tables_gorm_tests;
+#[cfg(test)]
+#[path = "service_tables_liquibase_tests.rs"]
+mod service_tables_liquibase_tests;
+#[cfg(test)]
+#[path = "service_tables_php_tests.rs"]
+mod service_tables_php_tests;
+#[cfg(test)]
+#[path = "service_tables_ruby_tests.rs"]
+mod service_tables_ruby_tests;
 #[path = "service_tables_sql.rs"]
 mod sql_ddl;
 use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
-const SOURCES: [&str; 7] = ["cs", "java", "kt", "py", "ts", "sql", "xml"];
+/// Every file extension the walk reads.
+const SOURCES: [&str; 19] = [
+    "cs", "java", "kt", "py", "ts", "sql", "go", "php", "rb", "rs", "prisma", "js", "mjs", "tsx",
+    "jsx", "xml", "yaml", "yml", "json",
+];
 const SAME_DIR: &str = "Several services build from the same source directory; tables named in this file are attributed to none of them.";
 const GAP: &str =
     "Table name is not a literal (constant, variable or placeholder); the table stays unknown.";
@@ -57,10 +103,8 @@ struct Scan {
     overrides: BTreeMap<String, Option<String>>,
     /// EF Core `DbSet<T> Name`: (file, line, T, Name).
     sets: Vec<(String, u32, String, String)>,
-    /// Source files counted for the file limit.
-    files: usize,
-    /// XML files, counted apart so they never use the budget of the sources.
-    xml_files: usize,
+    /// Files counted for the file limit, one budget per extension class (`dispatch::class`).
+    counts: [usize; dispatch::CLASSES],
     /// Table definitions read from SQL files (schema, columns, keys).
     defs: Vec<TableDef>,
     /// SQL diagnostics: (file, note).
@@ -170,9 +214,15 @@ fn walk(
             continue;
         }
         let owners = owners(report, &rel);
-        let below = count(&mut scans, &mut skipped, &owners, &rel, ext);
+        let below = count(
+            &mut scans,
+            &mut skipped,
+            &owners,
+            &rel,
+            dispatch::class(ext),
+        );
         let dialect = match (ext, owners.as_slice()) {
-            ("sql" | "cs" | "java" | "kt" | "xml", [one]) => *dialects
+            (_, [one]) => *dialects
                 .entry(one.clone())
                 .or_insert_with(|| sql_ddl::dialect_of(&report.datastores, one)),
             _ => Dialect::Generic,
@@ -185,7 +235,7 @@ fn walk(
         if !below || (owners.len() > 1 && unflagged.is_empty()) {
             continue;
         }
-        let text = match access_mapper::read_source(root, &rel, ext, MAX_BYTES) {
+        let text = match liquibase::read_source(root, &rel, ext, MAX_BYTES) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(_) => {
                 let message = "Source file not read: larger than 1 MiB, not a regular file or not readable; its tables are unknown.";
@@ -221,29 +271,14 @@ fn count(
     skipped: &mut Skipped,
     owners: &[String],
     rel: &str,
-    ext: &str,
+    class: usize,
 ) -> bool {
-    let xml = ext == "xml";
     let mut below = false;
     for owner in owners {
-        let scan = scans.entry(owner.clone()).or_default();
-        let counter = if xml {
-            &mut scan.xml_files
-        } else {
-            &mut scan.files
-        };
+        let counter = &mut scans.entry(owner.clone()).or_default().counts[class];
         *counter += 1;
         if *counter == MAX_FILES + 1 {
-            let message = if xml {
-                format!(
-                    "Service {} has more than {MAX_FILES} XML files; later ones are not checked for MyBatis mappers.",
-                    short(owner)
-                )
-            } else {
-                format!(
-                    "Table scan of the service stopped after {MAX_FILES} files; tables in later files are unknown."
-                )
-            };
+            let message = dispatch::limit_message(class, short(owner), MAX_FILES);
             skipped.push((owner.clone(), rel.to_owned(), message));
         }
         below |= *counter <= MAX_FILES;
@@ -401,8 +436,17 @@ impl Scan {
                 entities(text, &mut found);
             }
             "xml" => access_mapper::read(file, text, dialect, &mut self.accesses, &mut self.notes),
-            _ => entities(text, &mut found),
+            "ts" => entities(text, &mut found),
+            _ => {}
         }
+        dispatch::more(
+            file,
+            text,
+            dialect,
+            &mut found,
+            &mut self.accesses,
+            &mut self.notes,
+        );
         self.mentions
             .extend(found.into_iter().map(|m| (file.to_owned(), m)));
     }
