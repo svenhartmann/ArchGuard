@@ -794,8 +794,7 @@ fn junk_candidates_do_not_use_up_the_limit_of_real_ones_in_c_and_java() {
     let java = |n: usize, m: usize| {
         let body = junk_then_real(n, m)
             .replace("    j", "    String j")
-            .replace("    r", "    String r")
-            .replace(" = \"", " = \"");
+            .replace("    r", "    String r");
         let body = body.replace("\"\n", "\";\n");
         jvm("R.java", &body)
     };
