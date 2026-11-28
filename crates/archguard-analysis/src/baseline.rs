@@ -95,47 +95,9 @@ pub fn diff(current: &[Scc], g: &Graph, baseline: &Baseline) -> BaselineDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use archguard_core::{Edge, Node, NodeId, NodeKind};
-
-    /// Hand-assembled graph: `nodes` gives names in *insertion* order
-    /// (id = position), `edges` references nodes by name. Same shape as
-    /// the `scc.rs` test helper.
-    fn graph(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
-        let id_of = |name: &str| -> NodeId {
-            NodeId(
-                nodes
-                    .iter()
-                    .position(|n| *n == name)
-                    .expect("test: edge endpoint must be a listed node") as u32,
-            )
-        };
-        Graph {
-            review_kpis: None,
-            semantic: None,
-            schema_version: 1,
-            root: "/abs".to_string(),
-            nodes: nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| Node {
-                    id: NodeId(i as u32),
-                    name: (*n).to_string(),
-                    kind: NodeKind::File,
-                    parent: None,
-                    lang: None,
-                })
-                .collect(),
-            edges: edges
-                .iter()
-                .map(|(from, to)| Edge {
-                    from: id_of(from),
-                    to: id_of(to),
-                    refs: Vec::new(),
-                    count: None,
-                })
-                .collect(),
-        }
-    }
+    // Test scaffolding shared via one #[cfg(test)] module instead of per-file copies.
+    use crate::tests_helpers::graph;
+    use archguard_core::NodeId;
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_string()).collect()
