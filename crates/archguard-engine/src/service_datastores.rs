@@ -43,7 +43,7 @@ fn image_engine(image: &str) -> Option<&'static str> {
 }
 
 /// Repository names of well-known datastore images and their engines.
-const IMAGES: [(&str, &str); 23] = [
+const IMAGES: [(&str, &str); 24] = [
     ("postgres", "postgresql"),
     ("postgresql", "postgresql"),
     ("postgis", "postgresql"),
@@ -64,6 +64,7 @@ const IMAGES: [(&str, &str); 23] = [
     ("neo4j", "neo4j"),
     ("couchdb", "couchdb"),
     ("cockroach", "cockroachdb"),
+    ("db2", "db2"),
     ("clickhouse-server", "clickhouse"),
     ("dynamodb-local", "dynamodb"),
     ("azure-cosmos-emulator", "cosmosdb"),
@@ -79,6 +80,7 @@ fn default_port(engine: &str) -> Option<u16> {
         "oracle" => 1521,
         "cassandra" => 9042,
         "h2" => 9092,
+        "db2" => 50000,
         "clickhouse" => 8123,
         "dynamodb" => 8000,
         _ => return None,
