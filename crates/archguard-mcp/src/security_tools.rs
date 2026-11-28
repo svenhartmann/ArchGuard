@@ -500,6 +500,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn security_oversized_configuration_row_is_explicit_and_advances_the_cursor() {
+        for limit in [1, 200] {
+            let mut source = fixture();
+            source["configuration"] = config_rows(3);
+            source["configuration"][1]["file"] = "deep/".repeat(800).into();
+            let mut offset = 0;
+            let mut received = Vec::new();
+            for call in 0.. {
+                assert!(call < 10, "cursor does not advance");
+                let value = reply(
+                    source.clone(),
+                    SecurityFindingsParams {
+                        configuration_offset: Some(offset),
+                        limit: Some(limit),
+                        ..Default::default()
+                    },
+                );
+                assert!(value.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+                received.extend(value["configuration"].as_array().unwrap().iter().cloned());
+                match value["configuration_next_offset"].as_u64() {
+                    Some(next) => {
+                        assert!(next as usize > offset, "limit {limit}: stuck at {offset}");
+                        offset = next as usize;
+                    }
+                    None => break,
+                }
+            }
+            assert_eq!(received.len(), 3, "limit {limit}");
+            assert_eq!(received[0], source["configuration"][0]);
+            assert_eq!(received[1]["omitted"], true);
+            assert_eq!(received[1]["index"], 1);
+            assert_eq!(received[1]["reason"], "finding_exceeds_response_limit");
+            assert_eq!(received[2], source["configuration"][2]);
+        }
+    }
+
     #[tokio::test]
     async fn security_handler_reads_saved_snapshot_without_creating_analysis_artifacts() {
         let root = tempfile::tempdir().unwrap();
