@@ -101,7 +101,7 @@ fn acronyms_digits_and_lower_case_names_are_diagnostics() {
         "HTTPRequest",
         "OAuth2Token",
         "UserID",
-        "A",
+        "AB",
         "orderRow",
         "Order2",
     ] {
@@ -168,7 +168,7 @@ fn table_name_that_is_no_single_literal_is_an_unknown_name() {
 #[test]
 fn table_name_with_another_signature_is_a_diagnostic_for_a_model_and_nothing_else() {
     let model = format!(
-        "{HEAD}type A struct {{\n\tgorm.Model\n}}\n\nfunc (A) TableName(n Namer) string {{\n\treturn n.Table(\"a\")\n}}\n"
+        "{HEAD}type A struct {{\n\tgorm.Model\n}}\n\nfunc (A) TableName(n Namer) string {{\n\treturn n.Name()\n}}\n"
     );
     let (found, notes) = run(&model);
     assert!(found.is_empty() && notes.len() == 1, "{found:?} {notes:?}");
@@ -294,6 +294,8 @@ fn best(src: &str) -> f64 {
 #[test]
 fn growth_with_four_times_the_structs_stays_below_eight() {
     let (small, big) = (many(5_000), many(20_000));
-    let ratio = best(&big) / best(&small).max(1e-6);
+    let (t_small, t_big) = (best(&small).max(1e-6), best(&big));
+    let ratio = t_big / t_small;
+    eprintln!("gorm growth: small {t_small:.4}s big {t_big:.4}s ratio {ratio:.2}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
