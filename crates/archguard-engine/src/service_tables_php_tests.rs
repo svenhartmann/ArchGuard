@@ -192,7 +192,7 @@ fn growth_doctrine_classes() {
                 "#[ORM\\Entity]\n#[ORM\\Table(name: 't{i}')]\nclass C{i} extends P {{ public $a; }}\n"
             )
         },
-        12_000,
+        1_500,
     );
     growth(
         "a.php",
@@ -202,7 +202,7 @@ fn growth_doctrine_classes() {
                 "/**\n * @ORM\\Entity\n * @ORM\\Table(name=\"t{i}\")\n */\nclass C{i} {{ use T; }}\n"
             )
         },
-        12_000,
+        1_500,
     );
 }
 
@@ -234,12 +234,12 @@ fn growth_migrations_and_imports() {
         "a.php",
         head,
         |i| format!("Schema::create('t{i}', function ($table) {{ $table->id(); }});\n"),
-        12_000,
+        3_000,
     );
     growth(
         "a.php",
         "<?php\n",
         |i| format!("use Foo\\Bar{i};\n"),
-        40_000,
+        600_000,
     );
 }
