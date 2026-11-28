@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Licence: Apache-2.0 -->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+  <include file="more.xml"/>
+  <changeSet id="1" author="a">
+    <createTable
+        schemaName="public"
+        tableName="Customers">
+      <column name="id" type="int"/>
+    </createTable>
+    <createView viewName="v_not_a_table">
+      <![CDATA[select 1]]>
+    </createView>
+    <addColumn tableName="never_named_here"><column name="x" type="int"/></addColumn>
+    <createIndex tableName="never_indexed" indexName="i"/>
+  </changeSet>
+  <changeSet id="2" author="a">
+    <renameTable oldTableName="Customers" newTableName="clients"/>
+    <dropTable tableName="legacy"/>
+    <sql>CREATE TABLE raw_sql_table (id int)</sql>
+  </changeSet>
+</databaseChangeLog>

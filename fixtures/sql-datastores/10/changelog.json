@@ -1,0 +1,24 @@
+{
+  "databaseChangeLog": [
+    {"include": {"file": "more.json"}},
+    {
+      "changeSet": {
+        "id": "1",
+        "author": "a",
+        "changes": [
+          {
+            "createTable": {
+              "schemaName": "public",
+              "tableName": "Customers",
+              "columns": [{"column": {"name": "id", "type": "int"}}]
+            }
+          },
+          {"addColumn": {"tableName": "never_named_here"}},
+          {"createTable": {"tableName": "invoices"}},
+          {"renameTable": {"oldTableName": "Customers", "newTableName": "clients"}},
+          {"dropTable": {"tableName": "legacy"}}
+        ]
+      }
+    }
+  ]
+}

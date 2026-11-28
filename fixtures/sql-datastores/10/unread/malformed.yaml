@@ -1,0 +1,5 @@
+databaseChangeLog:
+  - changeSet:
+      changes:
+        - createTable:
+            tableName: [unterminated

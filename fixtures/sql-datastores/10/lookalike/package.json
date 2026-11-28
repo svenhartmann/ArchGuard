@@ -1,0 +1,1 @@
+{"name": "x", "scripts": {"createTable": "node t.js", "tableName": "x"}}

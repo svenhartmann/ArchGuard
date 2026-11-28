@@ -1,0 +1,8 @@
+---
+kind: Other
+---
+databaseChangeLog:
+  - changeSet:
+      changes:
+        - createTable:
+            tableName: second_document

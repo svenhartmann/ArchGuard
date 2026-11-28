@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+data:
+  createTable: |
+    tableName: not_a_table
+createTable:
+  tableName: also_not
