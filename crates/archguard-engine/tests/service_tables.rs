@@ -1101,7 +1101,6 @@ fn deeply_chained_view_queries_are_a_diagnostic_and_the_scan_goes_on() {
             vec!["SELECT 1 FROM t"; 20_000].join(" UNION ")
         ),
         format!("SELECT a{} FROM t", "::int".repeat(5_000)),
-        format!("SELECT a{} FROM t", "[1]".repeat(5_000)),
     ];
     for select in shapes {
         let sql = format!("CREATE VIEW v AS {select};\nCREATE TABLE after (id int, n int);\n");

@@ -2,7 +2,7 @@
 //! (`CREATE [OR REPLACE | OR ALTER] .. kind name`) is read from tokens, so a body sqlparser
 //! cannot read (T-SQL `BEGIN .. END`, PL/SQL, MySQL `DELIMITER`) keeps the object.
 use archguard_core::{DbObject, DbObjectKind, ServiceEvidence};
-use sqlparser::ast::{ObjectName, Query, Statement, Visit, Visitor};
+use sqlparser::ast::{Expr, ObjectName, Query, Statement, TableFactor, Visit, Visitor};
 use sqlparser::dialect::Dialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan};
@@ -181,9 +181,22 @@ fn on_table(toks: &[&Token]) -> Option<String> {
     name(toks, i)?.0.pop()
 }
 
+/// Nesting the visit follows: expressions chained deeper (`1+1+..`) or more set operations
+/// than this would overflow the stack, so the view's query counts as not read.
+const MAX_EXPR_DEPTH: usize = 200;
+const MAX_SET_OPS: usize = 500;
+
 /// Source tables of a view, from every relation of its query (subqueries in expressions
-/// and joins included, CTE names left out); `None` when sqlparser does not read the query.
+/// and joins included, CTE references and table functions left out); `None` when
+/// sqlparser does not read the query or it nests too deep.
 fn view_sources(stmt: &[TokenWithSpan], parsing: &dyn Dialect) -> Option<Vec<String>> {
+    let set_ops = stmt
+        .iter()
+        .filter(|t| any(&t.token, &["union", "except", "intersect", "minus"]))
+        .count();
+    if set_ops > MAX_SET_OPS {
+        return None;
+    }
     let parsed = Parser::new(parsing)
         .with_tokens_with_locations(stmt.to_vec())
         .parse_statements()
@@ -192,31 +205,116 @@ fn view_sources(stmt: &[TokenWithSpan], parsing: &dyn Dialect) -> Option<Vec<Str
         return None;
     };
     let mut walk = Walk::default();
-    let _ = v.query.visit(&mut walk);
-    Some(walk.tables.difference(&walk.ctes).cloned().collect())
+    // shortcut: a table read with arguments (`FROM t (NOLOCK)`, T-SQL) is taken for a
+    // table function and not listed.
+    let broke = v.query.visit(&mut walk).is_break();
+    if broke {
+        // shortcut: dropping an AST nested this deep would overflow the stack, so it leaks
+        // (bounded by the file size limit); upgrade with an iterative drop.
+        std::mem::forget(parsed);
+        return None;
+    }
+    Some(walk.tables.into_iter().collect())
+}
+
+/// The CTEs of one `WITH`: names, the bodies (by address) and how many are visible now.
+struct Frame {
+    names: Vec<String>,
+    bodies: Vec<usize>,
+    recursive: bool,
+    visible: usize,
 }
 
 #[derive(Default)]
 struct Walk {
-    ctes: BTreeSet<String>,
+    frames: Vec<Frame>,
     tables: BTreeSet<String>,
+    depth: usize,
+}
+
+fn address(q: &Query) -> usize {
+    q as *const Query as usize
 }
 
 impl Visitor for Walk {
     type Break = ();
 
+    /// A body sees the CTEs before it (and itself with `RECURSIVE`); the main query all.
     fn pre_visit_query(&mut self, q: &Query) -> ControlFlow<()> {
-        let names = q.with.iter().flat_map(|w| &w.cte_tables);
-        self.ctes
-            .extend(names.map(|c| c.alias.name.value.to_lowercase()));
+        if let Some((f, i)) = self.frames.last_mut().and_then(|f| {
+            let i = f.bodies.iter().position(|b| *b == address(q))?;
+            Some((f, i))
+        }) {
+            f.visible = i + usize::from(f.recursive);
+        }
+        if let Some(w) = &q.with {
+            let names: Vec<String> = w
+                .cte_tables
+                .iter()
+                .map(|c| c.alias.name.value.to_lowercase())
+                .collect();
+            self.frames.push(Frame {
+                visible: names.len(),
+                names,
+                bodies: w.cte_tables.iter().map(|c| address(&c.query)).collect(),
+                recursive: w.recursive,
+            });
+        }
         ControlFlow::Continue(())
     }
 
-    fn pre_visit_relation(&mut self, name: &ObjectName) -> ControlFlow<()> {
-        if let Some(i) = name.0.last().and_then(|p| p.as_ident()) {
-            self.tables.insert(i.value.to_lowercase());
+    fn post_visit_query(&mut self, q: &Query) -> ControlFlow<()> {
+        if q.with.is_some() {
+            self.frames.pop();
+        }
+        if let Some(f) = self
+            .frames
+            .last_mut()
+            .filter(|f| f.bodies.contains(&address(q)))
+        {
+            f.visible = f.names.len();
         }
         ControlFlow::Continue(())
+    }
+
+    fn pre_visit_table_factor(&mut self, f: &TableFactor) -> ControlFlow<()> {
+        if let TableFactor::Table {
+            name, args: None, ..
+        } = f
+        {
+            self.relation(name);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, _: &Expr) -> ControlFlow<()> {
+        self.depth += 1;
+        if self.depth > MAX_EXPR_DEPTH {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_expr(&mut self, _: &Expr) -> ControlFlow<()> {
+        self.depth -= 1;
+        ControlFlow::Continue(())
+    }
+}
+
+impl Walk {
+    fn relation(&mut self, name: &ObjectName) {
+        let Some(last) = name.0.last().and_then(|p| p.as_ident()) else {
+            return;
+        };
+        let last = last.value.to_lowercase();
+        let cte = name.0.len() == 1
+            && self
+                .frames
+                .iter()
+                .any(|f| f.names[..f.visible].contains(&last));
+        if !cte {
+            self.tables.insert(last);
+        }
     }
 }
 

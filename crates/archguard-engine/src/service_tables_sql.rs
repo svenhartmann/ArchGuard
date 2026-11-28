@@ -190,8 +190,8 @@ pub(super) fn read(
         let line = first.span.start.line as u32;
         let ddl = matches!(&first.token, Token::Word(w) if w.quote_style.is_none() && matches!(w.keyword, Keyword::CREATE | Keyword::ALTER));
         let before = found.len();
-        if ddl {
-            record_object(stmt, line, &*parsing, objs, notes);
+        // A view was parsed by the object reader; parsing it again would only repeat that.
+        if ddl && !record_object(stmt, line, &*parsing, objs, notes) {
             match Parser::new(&*parsing)
                 .with_tokens_with_locations(stmt.to_vec())
                 .parse_statements()
@@ -219,16 +219,18 @@ pub(super) fn read(
     }
 }
 
-/// The object a `CREATE` statement makes, or the diagnostic for a head without a name.
+/// The object a `CREATE` statement makes, or the diagnostic for a head without a name;
+/// true for a view, whose statement the object reader has parsed.
 fn record_object(
     stmt: &[TokenWithSpan],
     line: u32,
     parsing: &dyn Parsing,
     objs: &mut Vec<Found>,
     notes: &mut Vec<Note>,
-) {
+) -> bool {
     match objects::read(stmt, line, parsing) {
         Some(Ok(o)) => {
+            let view = o.pointer == "CREATE VIEW";
             if o.unread {
                 let message = format!("line {line}: view query not read; source tables unknown.");
                 notes.push(Note {
@@ -237,12 +239,16 @@ fn record_object(
                 });
             }
             objs.push(o);
+            view
         }
-        Some(Err(message)) => notes.push(Note {
-            message,
-            gap: false,
-        }),
-        None => {}
+        Some(Err(message)) => {
+            notes.push(Note {
+                message,
+                gap: false,
+            });
+            false
+        }
+        None => false,
     }
 }
 
