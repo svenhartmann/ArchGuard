@@ -276,4 +276,46 @@ mod tests {
             "{md}"
         );
     }
+
+    fn with_configuration(mut r: SecurityReport) -> SecurityReport {
+        let item = |file: &str, line: u32, key: &str, engine: Option<&str>| {
+            serde_json::from_value(json!({"rule":"hardcoded-connection-credentials","severity":"high","file":file,"line":line,"key":key,"engine":engine})).expect("finding")
+        };
+        r.configuration = vec![
+            item("appsettings|Prod.json", 7, "Password", Some("sqlserver")),
+            item("src/db.py", 12, "userinfo", None),
+        ];
+        r
+    }
+
+    #[test]
+    fn security_json_lists_configuration_findings() {
+        let v = security_snapshot("demo", &with_configuration(report()), &Default::default()).0;
+        let c = v["configuration"].as_array().expect("configuration");
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0]["file"], "appsettings|Prod.json");
+        assert_eq!(c[0]["line"], 7);
+        assert_eq!(c[0]["key"], "Password");
+        assert_eq!(c[0]["engine"], "sqlserver");
+        assert_eq!(c[0]["severity"], "high");
+        let none = security_snapshot("demo", &report(), &Default::default()).0;
+        assert_eq!(none["configuration"], json!([]));
+    }
+
+    #[test]
+    fn security_markdown_has_a_configuration_section_only_when_listed() {
+        let md = security_snapshot("demo", &with_configuration(report()), &Default::default())
+            .markdown();
+        assert!(md.contains("## Credentials in configuration"), "{md}");
+        assert!(
+            md.contains("| appsettings&#124;Prod.json | 7 | hardcoded-connection-credentials | Password | sqlserver |"),
+            "{md}"
+        );
+        assert!(
+            md.contains("| src/db.py | 12 | hardcoded-connection-credentials | userinfo |"),
+            "{md}"
+        );
+        let md = security_snapshot("demo", &report(), &Default::default()).markdown();
+        assert!(!md.contains("Credentials in configuration"), "{md}");
+    }
 }
