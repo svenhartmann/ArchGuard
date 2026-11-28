@@ -162,9 +162,9 @@ fn a_constant_that_does_not_parse_is_a_diagnostic_only_where_its_name_is_used_in
 
 #[test]
 fn a_wrapped_literal_has_the_line_where_it_starts() {
-    let (got, _) = cs(&format!(
-        "    var r = conn.Query(\n        @\"SELECT *\n           FROM orders\n           WHERE id = 1\");"
-    ));
+    let (got, _) = cs(
+        "    var r = conn.Query(\n        @\"SELECT *\n           FROM orders\n           WHERE id = 1\");",
+    );
     assert_eq!(got, ["orders read @3"]);
     let (got, _) = cs(&format!(
         "    var r =\n        conn.Query(\n            \"{SQL}\",\n            new {{ id }});"

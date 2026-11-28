@@ -12,6 +12,8 @@ use std::path::Path;
 
 #[path = "service_table_access.rs"]
 mod access;
+#[path = "service_table_access_api.rs"]
+mod access_api;
 #[path = "service_table_access_csharp.rs"]
 mod access_csharp;
 #[path = "service_tables_objects.rs"]
@@ -67,6 +69,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
         gaps.insert(service);
     }
     let mut defs: BTreeMap<(String, String), TableDef> = BTreeMap::new();
+    let mut access_found = Vec::new();
     for (service, mut scan) in scans {
         for (file, note) in std::mem::take(&mut scan.notes) {
             diagnostic(report, &file, Some(short(&service)), note.message);
@@ -79,11 +82,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
             .datastores
             .objects
             .extend(objects::merge(&service, found));
-        let found = std::mem::take(&mut scan.accesses);
-        report
-            .datastores
-            .accesses
-            .extend(access::merge(&service, found));
+        access_found.push((service.clone(), std::mem::take(&mut scan.accesses)));
         for def in std::mem::take(&mut scan.defs) {
             let key = (service.clone(), def.name.clone());
             defs.entry(key).or_default().merge(def);
@@ -126,6 +125,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
             }
         })
         .collect();
+    report.datastores.accesses = access::finish(access_found, &report.datastores.tables);
     attribute(report);
     refine(report, &gaps);
 }

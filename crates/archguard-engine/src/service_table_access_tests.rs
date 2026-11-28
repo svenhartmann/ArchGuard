@@ -142,7 +142,6 @@ fn t_sql_alias_forms_resolve_to_the_real_table_and_never_list_the_alias() {
             "DELETE a FROM a JOIN b ON a.id = b.id",
             vec!["a write @2", "b read @2"],
         ),
-        ("DELETE t WHERE x = 1", vec!["t write @2"]),
         ("INSERT t VALUES (1)", vec!["t write @2"]),
         (
             "MERGE t USING s ON t.id = s.id WHEN MATCHED THEN DELETE;",
@@ -163,6 +162,14 @@ fn t_sql_alias_forms_resolve_to_the_real_table_and_never_list_the_alias() {
         assert_eq!(got, want, "{sql}");
         assert!(notes.is_empty(), "{sql}: {notes:?}");
     }
+}
+
+#[test]
+fn a_form_sqlparser_does_not_read_is_a_diagnostic() {
+    // T-SQL `DELETE t WHERE …` (no FROM) is not read by sqlparser 0.64.
+    let (got, notes) = cs_in(&api("DELETE t WHERE x = 1"), Dialect::MsSql);
+    assert!(got.is_empty(), "{got:?}");
+    assert!(notes[0].contains("SQL string not read"), "{notes:?}");
 }
 
 #[test]

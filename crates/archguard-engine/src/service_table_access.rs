@@ -1,33 +1,84 @@
-//! SQL string literals as table accesses (ADR 0012): what a literal must look like to
-//! count as SQL, which tables it reads or writes, and the diagnostics for the rest.
-//! A language reader finds the literals and calls [`Reader::literal`] or [`Reader::built`].
+//! SQL string literals as table accesses (ADR 0012). A language reader decides which
+//! literals sit in an SQL position (a known SQL API, or a constant used there) and hands
+//! their text to [`Reader`]; the tables and modes come from the parsed statement.
+//! Literals elsewhere become candidates that count only when they name a table the
+//! project is known to have ([`finish`]). Nothing here looks at the shape of a sentence.
 use super::objects::relations;
 use super::sql_ddl::{Dialect, Note};
-use archguard_core::{AccessMode, ServiceEvidence, TableAccess};
-use sqlparser::ast::{FromTable, ObjectName, Statement, TableFactor, TableObject};
+use archguard_core::{AccessMode, ServiceEvidence, ServiceTable, TableAccess};
+use sqlparser::ast::{
+    Expr, FromTable, ObjectName, SetExpr, Statement, TableFactor, TableObject, TableWithJoins,
+    UpdateTableFromKind,
+};
 use sqlparser::parser::Parser;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// A literal over this many bytes is not parsed: its token count (and so the depth of its
 /// syntax tree) stays below what the visit and dropping the tree survive on a 2 MB stack.
 pub(super) const MAX_LITERAL_BYTES: usize = 16 * 1024;
 /// Diagnostics one file may add; the next one says that more were left out.
 const MAX_NOTES: usize = 20;
+/// Literals per file kept until the tables of all services are known.
+pub(super) const MAX_CANDIDATES: usize = 200;
 const BUILT: &str = "SQL string is built at run time; the tables it names are unknown.";
 const NOT_READ: &str = "SQL string not read: it does not parse as one statement, or it is too large or nested; the tables it names are unknown.";
 const MORE: &str =
     "Further SQL strings in this file were not read or are built at run time; they are not listed.";
 
-/// (schema, table, mode) → the literals that read or write it, in file order.
-pub(super) type Accesses = BTreeMap<(Option<String>, String, AccessMode), Vec<ServiceEvidence>>;
+/// (schema, table, mode) of one statement.
+pub(super) type Touch = (Option<String>, String, AccessMode);
+
+/// A literal outside an SQL position that parsed: only its tables, never its text.
+struct Candidate {
+    file: String,
+    line: u32,
+    touches: Vec<Touch>,
+}
+
+/// What reading one literal gave.
+pub(super) enum Outcome {
+    Tables(Vec<Touch>),
+    NotRead,
+    Built,
+    Nothing,
+}
+
+/// The accesses of a service's files, and the candidates waiting for known tables.
+#[derive(Default)]
+pub(super) struct Accesses {
+    map: BTreeMap<Touch, Vec<ServiceEvidence>>,
+    candidates: Vec<Candidate>,
+}
+
+impl Accesses {
+    #[cfg(test)]
+    pub fn iter(&self) -> impl Iterator<Item = (&Touch, &Vec<ServiceEvidence>)> {
+        self.map.iter()
+    }
+
+    fn add(&mut self, file: &str, line: u32, touches: Vec<Touch>) {
+        for touch in touches {
+            let evidence = ServiceEvidence {
+                file: file.to_owned(),
+                pointer: "SqlLiteral".into(),
+                line: Some(line),
+                description: "SQL string literal names the table.".into(),
+            };
+            let list = self.map.entry(touch).or_default();
+            if list.last() != Some(&evidence) {
+                list.push(evidence);
+            }
+        }
+    }
+}
 
 /// Reads the literals of one file into a service's accesses and diagnostics.
 pub(super) struct Reader<'a> {
-    pub file: &'a str,
-    pub dialect: Dialect,
-    pub found: &'a mut Accesses,
-    pub notes: &'a mut Vec<(String, Note)>,
-    pub budget: usize,
+    file: &'a str,
+    dialect: Dialect,
+    found: &'a mut Accesses,
+    notes: &'a mut Vec<(String, Note)>,
+    budget: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -60,57 +111,60 @@ impl<'a> Reader<'a> {
         self.notes.push((self.file.to_owned(), note));
     }
 
-    /// A string assembled at run time (hole, `+`, format, builder): a diagnostic when the
-    /// part at the literal looks like SQL.
-    pub fn built(&mut self, text: &str, line: u32) {
-        if starts_like_dml(text) && looks_like_sql(text) {
-            self.note(line, BUILT);
-        }
-    }
-
-    /// A complete string literal; `assembled` when a format or builder call takes it, so a
-    /// fragment that does not parse is a run-time string and no unreadable one.
-    pub fn literal(&mut self, text: &str, line: u32, assembled: bool) {
-        if !starts_like_dml(text) {
-            return;
-        }
-        if text.len() > MAX_LITERAL_BYTES {
-            return self.note(line, NOT_READ);
-        }
-        if !looks_like_sql(text) {
-            return;
+    /// Parses `sql`; the statement kinds and tables come from the syntax tree.
+    pub fn outcome(&self, sql: &str) -> Outcome {
+        if sql.len() > MAX_LITERAL_BYTES {
+            return Outcome::NotRead;
         }
         let parsing = self.dialect.parsing();
         let parsed = Parser::new(&*parsing)
-            .try_with_sql(text)
+            .try_with_sql(sql)
             .and_then(|mut p| p.parse_statements());
         let Ok(statements) = parsed else {
-            return self.note(line, if assembled { BUILT } else { NOT_READ });
+            return Outcome::NotRead;
         };
-        let mut tables = Vec::new();
+        let mut tables = BTreeSet::new();
         for statement in &statements {
             match touched(statement) {
                 Some(found) => tables.extend(found),
-                None => return self.note(line, NOT_READ),
+                None => return Outcome::NotRead,
             }
         }
-        for (schema, table, mode) in tables {
-            let evidence = ServiceEvidence {
-                file: self.file.to_owned(),
-                pointer: "SqlLiteral".into(),
-                line: Some(line),
-                description: "SQL string literal names the table.".into(),
-            };
-            let list = self.found.entry((schema, table, mode)).or_default();
-            if list.last() != Some(&evidence) {
-                list.push(evidence);
-            }
+        if tables.is_empty() {
+            Outcome::Nothing
+        } else {
+            Outcome::Tables(tables.into_iter().collect())
+        }
+    }
+
+    /// A literal in an SQL position: tables, or the diagnostic for what cannot be read.
+    pub fn apply(&mut self, outcome: Outcome, line: u32) {
+        match outcome {
+            Outcome::Tables(touches) => self.found.add(self.file, line, touches),
+            Outcome::NotRead => self.note(line, NOT_READ),
+            Outcome::Built => self.note(line, BUILT),
+            Outcome::Nothing => {}
+        }
+    }
+
+    /// A literal outside an SQL position: kept (tables only) until [`finish`].
+    pub fn candidate(&mut self, outcome: Outcome, line: u32) {
+        if let Outcome::Tables(touches) = outcome
+            && self.found.candidates.len() < MAX_CANDIDATES
+        {
+            let file = self.file.to_owned();
+            self.found.candidates.push(Candidate {
+                file,
+                line,
+                touches,
+            });
         }
     }
 }
 
-/// The first three words of `text` after whitespace and SQL comments.
-fn words(text: &str) -> [&str; 3] {
+/// The first word of `text` after whitespace and SQL comments starts a statement:
+/// the cheap filter for literals outside an SQL position (no parse of every string).
+pub(super) fn starts_like_dml(text: &str) -> bool {
     let mut rest = text;
     loop {
         rest = rest.trim_start();
@@ -122,57 +176,18 @@ fn words(text: &str) -> [&str; 3] {
             break;
         }
     }
-    let mut it = rest
+    let word = rest
         .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|w| !w.is_empty());
-    [(); 3].map(|()| it.next().unwrap_or(""))
+        .next()
+        .unwrap_or("");
+    ["select", "update", "insert", "delete", "merge", "with"]
+        .iter()
+        .any(|k| word.eq_ignore_ascii_case(k))
 }
 
-/// `select`, `update`, `insert into`, `delete from` or `merge into` first; the lookalike
-/// "Update available" has no `set`, but is excluded by [`looks_like_sql`] and the parse.
-pub(super) fn starts_like_dml(text: &str) -> bool {
-    let [first, second, third] = words(text);
-    let second = second.to_ascii_lowercase();
-    match first.to_ascii_lowercase().as_str() {
-        "select" | "update" => true,
-        // `WITH name AS (` or `WITH RECURSIVE`: a CTE, not "With love".
-        "with" => second == "recursive" || third.eq_ignore_ascii_case("as"),
-        "insert" | "merge" => second == "into",
-        "delete" => second == "from",
-        _ => false,
-    }
-}
+type Key = (Option<String>, String);
 
-/// The rule that tells a statement from a sentence that starts with a SQL word (spec E13):
-/// the first word is written in capitals (`SELECT`), or the text has SQL punctuation
-/// (`* = , (` `[` a backtick, `@p` `:p` `$1` parameters, a qualified `a.b`), or a clause
-/// word other than `from`/`into` (`where`, `join`, `set`, `values`, `group`, `order`, ...).
-pub(super) fn looks_like_sql(text: &str) -> bool {
-    const CLAUSES: [&str; 9] = [
-        "where", "join", "set", "values", "group", "order", "having", "union", "limit",
-    ];
-    let [first, ..] = words(text);
-    if first.chars().all(|c| c.is_ascii_uppercase()) {
-        return true;
-    }
-    let b = text.as_bytes();
-    let punctuation = b.iter().enumerate().any(|(i, &c)| match c {
-        b'*' | b'=' | b',' | b'(' | b'[' | b'`' => true,
-        b'@' | b':' | b'$' => b.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric()),
-        b'.' => {
-            i > 0
-                && b[i - 1].is_ascii_alphanumeric()
-                && b.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic())
-        }
-        _ => false,
-    });
-    punctuation
-        || text
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|w| CLAUSES.iter().any(|k| w.eq_ignore_ascii_case(k)))
-}
-
-fn key(name: &ObjectName) -> Option<(Option<String>, String)> {
+fn key(name: &ObjectName) -> Option<Key> {
     let parts: Vec<String> = name
         .0
         .iter()
@@ -182,57 +197,185 @@ fn key(name: &ObjectName) -> Option<(Option<String>, String)> {
     Some((rest.last().cloned(), table.clone()))
 }
 
-fn factor(f: &TableFactor) -> Option<(Option<String>, String)> {
+fn factor(f: &TableFactor) -> Option<&ObjectName> {
     match f {
-        TableFactor::Table { name, .. } => key(name),
+        TableFactor::Table { name, .. } => Some(name),
         _ => None,
     }
 }
 
-/// (schema, table, mode) of one statement; empty for a statement that is no
-/// SELECT/INSERT/UPDATE/DELETE/MERGE or names no table; `None` when the visit gave up. A
-/// table both written and read by the statement counts as written only.
-fn touched(s: &Statement) -> Option<Vec<(Option<String>, String, AccessMode)>> {
-    let mut writes = Vec::new();
-    match s {
-        Statement::Query(_) => {}
-        Statement::Insert(i) => {
-            if let TableObject::TableName(n) = &i.table {
-                writes.extend(key(n));
+/// Real table behind each alias (and each unaliased table name) of a FROM clause.
+fn aliases<'a>(from: impl IntoIterator<Item = &'a TableWithJoins>) -> BTreeMap<String, Key> {
+    let mut map = BTreeMap::new();
+    for t in from {
+        for f in std::iter::once(&t.relation).chain(t.joins.iter().map(|j| &j.relation)) {
+            if let TableFactor::Table { name, alias, .. } = f
+                && let Some(real) = key(name)
+            {
+                map.insert(real.1.clone(), real.clone());
+                if let Some(a) = alias {
+                    map.insert(a.name.value.to_lowercase(), real);
+                }
             }
         }
-        Statement::Update(u) => writes.extend(factor(&u.table.relation)),
+    }
+    map
+}
+
+/// A name written after `UPDATE` / `DELETE` resolved through the FROM clause; an alias
+/// that stood for a table goes to `shadows` (it is no table).
+fn resolve(name: &ObjectName, map: &BTreeMap<String, Key>, shadows: &mut Vec<Key>) -> Option<Key> {
+    let k = key(name)?;
+    if name.0.len() == 1
+        && let Some(real) = map.get(&k.1)
+    {
+        if *real != k {
+            shadows.push(k);
+        }
+        return Some(real.clone());
+    }
+    Some(k)
+}
+
+/// The DML statement (inside a `WITH` it hangs below the query) and the CTE names.
+fn dml(s: &Statement) -> Option<(&Statement, Vec<String>)> {
+    match s {
+        Statement::Query(q) => {
+            let names = q
+                .with
+                .iter()
+                .flat_map(|w| &w.cte_tables)
+                .map(|c| c.alias.name.value.to_lowercase())
+                .collect();
+            match &*q.body {
+                SetExpr::Insert(d)
+                | SetExpr::Update(d)
+                | SetExpr::Delete(d)
+                | SetExpr::Merge(d) => Some((d, names)),
+                _ => Some((s, names)),
+            }
+        }
+        Statement::Insert(_)
+        | Statement::Update(_)
+        | Statement::Delete(_)
+        | Statement::Merge(_) => Some((s, Vec::new())),
+        _ => None,
+    }
+}
+
+/// Tables a statement writes, and alias names that are not tables.
+fn write_targets(s: &Statement) -> (Vec<Key>, Vec<Key>) {
+    let mut shadows = Vec::new();
+    let writes = match s {
+        Statement::Insert(i) => match &i.table {
+            TableObject::TableName(n) => key(n).into_iter().collect(),
+            _ => Vec::new(),
+        },
+        Statement::Update(u) => {
+            let from: &[TableWithJoins] = match &u.from {
+                Some(UpdateTableFromKind::BeforeSet(f) | UpdateTableFromKind::AfterSet(f)) => f,
+                None => &[],
+            };
+            let map = aliases(from);
+            factor(&u.table.relation)
+                .and_then(|n| resolve(n, &map, &mut shadows))
+                .into_iter()
+                .collect()
+        }
         Statement::Delete(d) => {
             let (FromTable::WithFromKeyword(from) | FromTable::WithoutKeyword(from)) = &d.from;
-            writes.extend(from.iter().filter_map(|t| factor(&t.relation)));
+            let map = aliases(from.iter().chain(d.using.iter().flatten()));
+            if d.tables.is_empty() {
+                from.iter()
+                    .filter_map(|t| factor(&t.relation))
+                    .filter_map(key)
+                    .collect()
+            } else {
+                d.tables
+                    .iter()
+                    .filter_map(|n| resolve(n, &map, &mut shadows))
+                    .collect()
+            }
         }
-        Statement::Merge(m) => writes.extend(factor(&m.table)),
-        _ => return Some(Vec::new()),
-    }
+        Statement::Merge(m) => factor(&m.table).and_then(key).into_iter().collect(),
+        Statement::Query(q) => select_into(&q.body),
+        _ => Vec::new(),
+    };
+    (writes, shadows)
+}
+
+/// T-SQL / PostgreSQL `SELECT … INTO new FROM …`: `new` is written.
+fn select_into(body: &SetExpr) -> Vec<Key> {
+    let SetExpr::Select(select) = body else {
+        return Vec::new();
+    };
+    let Some(into) = &select.into else {
+        return Vec::new();
+    };
+    into.targets
+        .iter()
+        .filter_map(|e| match e {
+            Expr::Identifier(i) => Some((None, i.value.to_lowercase())),
+            Expr::CompoundIdentifier(p) if p.len() >= 2 => Some((
+                Some(p[p.len() - 2].value.to_lowercase()),
+                p[p.len() - 1].value.to_lowercase(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Tables of one statement with their mode; empty for a statement that is no
+/// SELECT/INSERT/UPDATE/DELETE/MERGE; `None` when the visit gave up. A table both written
+/// and read by the statement counts as written only; `#temp` and `@variable` are no tables.
+fn touched(s: &Statement) -> Option<Vec<Touch>> {
+    let Some((statement, ctes)) = dml(s) else {
+        return Some(Vec::new());
+    };
+    let (mut writes, shadows) = write_targets(statement);
+    writes.retain(|(schema, name)| schema.is_some() || !ctes.contains(name));
     let reads = relations(s)?;
-    let mut out: Vec<_> = writes
+    let mut out: Vec<Touch> = writes
         .iter()
         .map(|(s, t)| (s.clone(), t.clone(), AccessMode::Write))
         .collect();
     out.extend(
         reads
             .into_iter()
-            .filter(|r| !writes.contains(r))
+            .filter(|r| !writes.contains(r) && !shadows.contains(r))
             .map(|(s, t)| (s, t, AccessMode::Read)),
     );
+    out.retain(|(_, t, _)| !t.starts_with(['#', '@']));
     Some(out)
 }
 
-/// One `TableAccess` per schema, table and mode of a service.
-pub(super) fn merge(service: &str, found: Accesses) -> Vec<TableAccess> {
-    found
-        .into_iter()
-        .map(|((schema, table, mode), evidence)| TableAccess {
-            service: service.to_owned(),
-            table,
-            schema,
-            mode,
-            evidence,
-        })
-        .collect()
+/// One `TableAccess` per service, schema, table and mode: the accesses of SQL positions,
+/// and the candidates that name a table any service is known to have.
+pub(super) fn finish(found: Vec<(String, Accesses)>, tables: &[ServiceTable]) -> Vec<TableAccess> {
+    let known: HashSet<&str> = tables.iter().map(|t| t.name.as_str()).collect();
+    let mut out = Vec::new();
+    for (service, mut accesses) in found {
+        for c in std::mem::take(&mut accesses.candidates) {
+            if c.touches.iter().any(|(_, t, _)| known.contains(t.as_str())) {
+                accesses.add(&c.file, c.line, c.touches);
+            }
+        }
+        out.extend(
+            accesses
+                .map
+                .into_iter()
+                .map(|((schema, table, mode), mut evidence)| {
+                    evidence.sort();
+                    evidence.dedup();
+                    TableAccess {
+                        service: service.clone(),
+                        table,
+                        schema,
+                        mode,
+                        evidence,
+                    }
+                }),
+        );
+    }
+    out
 }
