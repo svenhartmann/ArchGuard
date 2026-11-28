@@ -1,0 +1,103 @@
+//! MyBatis mapper XML (ticket 19): statements, parameters, dynamic SQL, lookalikes.
+use super::service_table_access_jvm_tests::run;
+use std::time::Instant;
+
+fn mapper(body: &str) -> (Vec<String>, Vec<String>) {
+    run(
+        "M.xml",
+        &format!("<mapper namespace=\"a\">\n{body}\n</mapper>\n"),
+    )
+}
+
+#[test]
+fn the_four_statement_elements_are_sql_with_parameters_and_cdata() {
+    let src = "<select id=\"a\">SELECT * FROM a WHERE x = #{x,jdbcType=INTEGER}</select>\n<insert id=\"b\"><![CDATA[INSERT INTO b (x) VALUES (#{x}) -- 1 < 2]]></insert>\n<update id=\"c\">UPDATE c SET y = 1</update>\n<delete id=\"d\">DELETE FROM d WHERE x = #{x}</delete>\n<sql id=\"frag\">e.id, e.name</sql>";
+    let (got, notes) = mapper(src);
+    assert_eq!(got, ["a read @2", "b write @3", "c write @4", "d write @5"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn dynamic_tags_and_text_substitution_are_one_diagnostic_per_statement() {
+    let src = "<select id=\"a\">SELECT * FROM a <where><if test=\"x\">x = #{x}</if></where></select>\n<select id=\"b\">SELECT * FROM ${t}</select>\n<update id=\"c\">UPDATE c <set><trim>x = 1</trim></set> WHERE id IN <foreach item=\"i\" collection=\"l\">#{i}</foreach></update>\n<select id=\"d\"><include refid=\"frag\"/></select>\n<select id=\"e\"><bind name=\"p\" value=\"x\"/>SELECT * FROM e</select>\n<select id=\"f\"><choose><when test=\"x\">SELECT * FROM f</when></choose></select>";
+    let (got, notes) = mapper(src);
+    assert!(got.is_empty(), "{got:?}");
+    assert_eq!(notes.len(), 6, "{notes:?}");
+    assert!(
+        notes.iter().all(|n| n.contains("built at run time")),
+        "{notes:?}"
+    );
+    assert!(
+        notes[0].starts_with("line 2:") && notes[1].starts_with("line 3:"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_select_key_child_and_a_callable_statement_stay_quiet() {
+    let src = "<insert id=\"a\"><selectKey keyProperty=\"id\" resultType=\"long\" order=\"BEFORE\">SELECT nextval('s')</selectKey>INSERT INTO a (id) VALUES (#{id})</insert>\n<select id=\"b\" statementType=\"CALLABLE\">{call p(#{x, mode=IN})}</select>";
+    let (got, notes) = mapper(src);
+    assert_eq!(got, ["a write @2"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn the_root_decides_not_the_file_name() {
+    for text in [
+        "<project><select>SELECT * FROM a</select></project>",
+        "<beans><update>UPDATE a SET x = 1</update></beans>",
+        "<configuration><select>SELECT * FROM a</select></configuration>",
+        "<mappers><select>SELECT * FROM a</select></mappers>",
+        "<!-- <mapper> --><project><select>SELECT * FROM a</select></project>",
+    ] {
+        let got = run("mapper.xml", text);
+        assert!(got.0.is_empty() && got.1.is_empty(), "{text}: {got:?}");
+    }
+    let doctype = "<?xml version=\"1.0\"?>\n<!-- c -->\n<!DOCTYPE mapper [ <!ENTITY e \"x\"> ]>\n<mapper><select>SELECT * FROM a</select></mapper>";
+    assert_eq!(run("pom.xml", doctype).0, ["a read @4"]);
+}
+
+#[test]
+fn an_external_entity_is_not_resolved_and_a_broken_mapper_is_one_diagnostic() {
+    let xxe = "<!DOCTYPE mapper [ <!ENTITY x SYSTEM \"file:///etc/passwd\"> ]>\n<mapper><select>SELECT * FROM a WHERE n = '&x;'</select></mapper>";
+    let (got, notes) = run("M.xml", xxe);
+    assert!(got.is_empty() && notes.len() == 1, "{got:?} {notes:?}");
+    let (got, notes) = run("M.xml", "<mapper><select>SELECT * FROM a</mapper>");
+    assert!(got.is_empty() && notes.len() == 1, "{got:?} {notes:?}");
+}
+
+#[test]
+fn many_statements_give_a_bounded_number_of_diagnostics() {
+    let body: String = (0..2000)
+        .map(|i| format!("<select id=\"s{i}\">SELECT * FROM ${{t{i}}}</select>\n"))
+        .collect();
+    let (_, notes) = mapper(&body);
+    assert!(notes.len() <= 25, "{}", notes.len());
+    assert!(
+        notes.last().unwrap().contains("Further SQL strings"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn reading_grows_linearly_with_the_number_of_statements() {
+    let file = |n: usize| -> String {
+        let body: String = (0..n)
+            .map(|i| format!("  <select id=\"s{i}\">\n    SELECT a, b FROM t{} WHERE id = #{{id}}\n  </select>\n", i % 50))
+            .collect();
+        format!("<mapper namespace=\"a\">\n{body}</mapper>\n")
+    };
+    let fastest = |text: &str| -> f64 {
+        (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                run("M.xml", text);
+                t.elapsed().as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let (small, large) = (file(3000), file(12_000));
+    let ratio = fastest(&large) / fastest(&small);
+    eprintln!("growth ratio {ratio}");
+    assert!(ratio < 8.0, "ratio {ratio}");
+}

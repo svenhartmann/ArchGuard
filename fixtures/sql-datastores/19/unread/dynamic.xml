@@ -1,0 +1,6 @@
+<mapper namespace="a">
+  <select id="s">
+    SELECT * FROM a
+    <if test="x != null">WHERE x = #{x}</if>
+  </select>
+</mapper>

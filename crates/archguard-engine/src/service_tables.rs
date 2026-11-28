@@ -29,6 +29,12 @@ mod service_table_access_api_tests;
 #[path = "service_table_access_csharp_tests.rs"]
 mod service_table_access_csharp_tests;
 #[cfg(test)]
+#[path = "service_table_access_jvm_tests.rs"]
+mod service_table_access_jvm_tests;
+#[cfg(test)]
+#[path = "service_table_access_mapper_tests.rs"]
+mod service_table_access_mapper_tests;
+#[cfg(test)]
 #[path = "service_table_access_tests.rs"]
 mod service_table_access_tests;
 #[path = "service_tables_sql.rs"]
