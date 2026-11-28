@@ -1071,3 +1071,104 @@ fn object_reading_time_grows_roughly_linearly_with_the_input() {
     let (small, large) = (run(500), run(2_000));
     assert!(large / small < 8.0, "ratio {}", large / small);
 }
+
+fn view_report(sql: &str) -> ServiceTopology {
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/db/x.sql", sql);
+    analyze_services(dir.path()).unwrap()
+}
+
+fn view_tables(select: &str) -> Vec<String> {
+    let report = view_report(&format!("CREATE VIEW v AS {select};\n"));
+    assert!(
+        report.diagnostics.is_empty(),
+        "{select}: {:?}",
+        report.diagnostics
+    );
+    object_of(&report, "v").3
+}
+
+#[test]
+fn deeply_chained_view_queries_are_a_diagnostic_and_the_scan_goes_on() {
+    // A stack overflow aborts the whole test binary; that is the red state.
+    let chain = |item: &str, glue: &str| vec![item; 50_000].join(glue);
+    let shapes = [
+        format!("SELECT {} FROM t", chain("1", "+")),
+        format!("SELECT 1 FROM t WHERE {}", chain("a = 1", " AND ")),
+        format!("SELECT {} FROM t", chain("'a'", "||")),
+        format!(
+            "SELECT 1 FROM t UNION {}",
+            vec!["SELECT 1 FROM t"; 20_000].join(" UNION ")
+        ),
+        format!("SELECT a{} FROM t", "::int".repeat(5_000)),
+        format!("SELECT a{} FROM t", "[1]".repeat(5_000)),
+    ];
+    for select in shapes {
+        let sql = format!("CREATE VIEW v AS {select};\nCREATE TABLE after (id int, n int);\n");
+        let report = view_report(&sql);
+        let v = object_of(&report, "v");
+        assert_eq!(
+            (v.0.as_str(), v.3),
+            ("view", Vec::<String>::new()),
+            "{}",
+            &select[..40]
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("view query not read")),
+            "{}: {:?}",
+            &select[..40],
+            report.diagnostics
+        );
+        assert_eq!(
+            columns(&table_json(&report, "after")).len(),
+            2,
+            "{}",
+            &select[..40]
+        );
+    }
+}
+
+#[test]
+fn a_cte_hides_a_table_only_where_it_is_visible() {
+    // A CTE reading the table of its own name: the inner name is the table.
+    assert_eq!(
+        view_tables("WITH orders AS (SELECT * FROM orders WHERE active) SELECT * FROM orders"),
+        tbl(&["orders"])
+    );
+    // An earlier sibling does not see a later one; the main body sees both.
+    assert_eq!(
+        view_tables(
+            "WITH a AS (SELECT * FROM b), b AS (SELECT * FROM t) SELECT * FROM a JOIN b ON true"
+        ),
+        tbl(&["b", "t"])
+    );
+    // A CTE inside a subquery does not hide the outer table of that name.
+    assert_eq!(
+        view_tables(
+            "SELECT * FROM orders JOIN (WITH orders AS (SELECT * FROM tinner) SELECT * FROM orders) s ON true"
+        ),
+        tbl(&["orders", "tinner"])
+    );
+    // A recursive CTE sees itself.
+    assert_eq!(
+        view_tables(
+            "WITH RECURSIVE r AS (SELECT 1 FROM t UNION ALL SELECT 1 FROM r) SELECT * FROM r"
+        ),
+        tbl(&["t"])
+    );
+}
+
+#[test]
+fn table_functions_are_no_source_tables() {
+    assert_eq!(
+        view_tables("SELECT * FROM generate_series(1, 3) g JOIN t ON true"),
+        tbl(&["t"])
+    );
+    assert_eq!(
+        view_tables("SELECT * FROM t, LATERAL generate_series(1, t.n) x"),
+        tbl(&["t"])
+    );
+}
