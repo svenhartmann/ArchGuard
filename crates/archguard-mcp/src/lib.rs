@@ -60,6 +60,7 @@ mod review_tools;
 mod runtime_tools;
 mod sbom_tools;
 mod security_tools;
+mod security_tools_config;
 mod semantic_tools;
 #[cfg(test)]
 mod service_set_tool_tests;
@@ -483,7 +484,7 @@ impl ArchguardTools {
     }
 
     #[tool(
-        description = "Read saved dependency advisory findings from .archguard/security.json; never runs a scanner or network request. Refresh explicitly with archguard security <path>. Returns scan/database timestamps, scanner, whole-report severity counts and target coverage, plus paginated findings filtered by severity or a package/advisory-ID query. No findings does not prove security: not_scanned, partial, stale and error must never be treated as clean. Exact IDs and versions are preserved; oversized findings are explicitly omitted with an advancing cursor."
+        description = "Read saved dependency advisory findings from .archguard/security.json; never runs a scanner or network request. Refresh explicitly with archguard security <path>. Returns scan/database timestamps, scanner, whole-report severity counts and target coverage, plus paginated findings filtered by severity or a package/advisory-ID query. No findings does not prove security: not_scanned, partial, stale and error must never be treated as clean. Also lists configuration findings (connection strings with literal credentials: rule, file, line, key, engine; never the value) from a static read, paged with configuration_offset; they count even when the dependency scan is not_scanned. Exact IDs and versions are preserved; oversized findings are explicitly omitted with an advancing cursor."
     )]
     async fn security_findings(
         &self,
