@@ -1,0 +1,3 @@
+<mapper namespace="a">
+  <select id="s">SELECT * FROM ${table}</select>
+</mapper>

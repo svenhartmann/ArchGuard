@@ -3,12 +3,11 @@
 //! the shared C# lexer. A literal is read when it sits in an SQL position
 //! ([`super::access_api`]); other literals only become candidates for known tables.
 use super::access::{
-    Accesses, MAX_LITERAL_BYTES, Outcome, Reader, is_procedure_call, starts_like_dml,
+    Accesses, MAX_LITERAL_BYTES, Outcome, Reader, escape, is_procedure_call, starts_like_dml,
 };
-use super::access_api::{Frame, Lead, assigns_command_text, call_frame, lead, used_name};
+use super::access_api::{CSHARP, Frame, Lead, Positions};
 use super::sql_ddl::{Dialect, Note};
 use archguard_flow_common::lang_csharp::{Token, token_at};
-use std::collections::HashSet;
 
 /// Prefix and delimiters of a string literal.
 #[derive(Clone, Copy)]
@@ -28,20 +27,10 @@ impl Form {
     }
 }
 
-/// A literal assigned to a name: an SQL position once the name is used in one.
-struct Pending {
-    name: String,
-    line: u32,
-    outcome: Outcome,
-}
-
 /// State of one pass over a file.
 struct Pass<'a> {
     reader: Reader<'a>,
-    /// What each open bracket belongs to.
-    stack: Vec<Frame>,
-    pending: Vec<Pending>,
-    used: HashSet<String>,
+    pos: Positions,
 }
 
 /// The accesses and diagnostics of the string literals of one C# file.
@@ -55,9 +44,7 @@ pub(super) fn read(
     let b = text.as_bytes();
     let mut pass = Pass {
         reader: Reader::new(file, dialect, found, notes),
-        stack: Vec::new(),
-        pending: Vec::new(),
-        used: HashSet::new(),
+        pos: Positions::new(&CSHARP, ""),
     };
     let (mut i, mut line, mut counted) = (0, 1u32, 0);
     // Only whitespace since the last line break: `#` starts a preprocessor line.
@@ -70,7 +57,7 @@ pub(super) fn read(
             _ => None,
         };
         let Some((kind, from, to, next)) = token else {
-            pass.punctuation(b, i);
+            pass.pos.punctuation(b, i);
             blank = c == b'\n' || (blank && c.is_ascii_whitespace());
             i += 1;
             continue;
@@ -85,36 +72,10 @@ pub(super) fn read(
         }
         i = next.max(i + 1);
     }
-    pass.finish();
+    pass.pos.finish(&mut pass.reader);
 }
 
 impl Pass<'_> {
-    /// Brackets keep the call stack; `(` of an SQL call and `CommandText =` name the
-    /// constant that is passed on.
-    fn punctuation(&mut self, b: &[u8], i: usize) {
-        match b[i] {
-            b'(' => {
-                let frame = call_frame(b, i);
-                if frame != Frame::Other
-                    && let Some(name) = used_name(b, i + 1)
-                {
-                    self.used.insert(name.to_owned());
-                }
-                self.stack.push(frame);
-            }
-            b'{' | b'[' => self.stack.push(Frame::Other),
-            b')' | b'}' | b']' => {
-                self.stack.pop();
-            }
-            b'=' if assigns_command_text(b, i) => {
-                if let Some(name) = used_name(b, i + 1) {
-                    self.used.insert(name.to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn literal(&mut self, b: &[u8], at: usize, content: &str, line: u32) {
         let quotes = b[at..].iter().take_while(|&&c| c == b'"').count();
         let prefix = b[..at]
@@ -135,8 +96,7 @@ impl Pass<'_> {
             concat: b[end..].trim_ascii_start().starts_with(b"+"),
             hole: dollars > 0 && has_hole(content, dollars, raw),
         };
-        let top = self.stack.last().copied();
-        self.place(lead(b, start, top), content, form, line);
+        self.place(self.pos.lead(b, start), content, form, line);
     }
 
     /// Where the literal sits decides what happens to it.
@@ -159,11 +119,7 @@ impl Pass<'_> {
             Lead::Named(name) if starts_like_dml(content) => {
                 if self.reader.room(line) {
                     let outcome = self.parse(content, form, form.built());
-                    self.pending.push(Pending {
-                        name,
-                        line,
-                        outcome,
-                    });
+                    self.pos.names(name, line, outcome);
                 }
             }
             Lead::Other if starts_like_dml(content) && !form.built() && self.reader.room(line) => {
@@ -187,17 +143,6 @@ impl Pass<'_> {
             return Outcome::Nothing;
         }
         self.reader.outcome(&numbered_to_params(&text))
-    }
-
-    /// Named literals are SQL when their name was used in an SQL position, candidates else.
-    fn finish(mut self) {
-        for p in std::mem::take(&mut self.pending) {
-            if self.used.contains(&p.name) {
-                self.reader.apply(p.outcome, p.line);
-            } else {
-                self.reader.candidate(p.outcome, p.line);
-            }
-        }
     }
 }
 
@@ -300,16 +245,4 @@ fn decode(content: &str, form: Form) -> String {
         }
     }
     out
-}
-
-/// `\n`, `\"` and the like after a backslash; an escape not known stays as written.
-fn escape(c: Option<char>, out: &mut String) {
-    match c {
-        Some('n') => out.push('\n'),
-        Some('r') => out.push('\r'),
-        Some('t') => out.push('\t'),
-        Some(e @ ('"' | '\'' | '\\')) => out.push(e),
-        Some(e) => out.extend(['\\', e]),
-        None => out.push('\\'),
-    }
 }

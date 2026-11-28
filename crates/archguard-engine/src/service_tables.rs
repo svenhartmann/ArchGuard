@@ -2,7 +2,6 @@
 //! `ToTable`, `CreateTable`), JPA and TypeORM entities, SQLAlchemy `__tablename__`
 //! and `CREATE/ALTER TABLE` in SQL files. Names that are not literals stay unknown
 //! and are reported as gaps; nothing is guessed from configuration.
-use crate::project_files::read_repo_file;
 use archguard_core::{
     ServiceDatastores, ServiceEvidence, ServiceTable, ServiceTopology, SharedDatastoreScope,
 };
@@ -16,6 +15,10 @@ mod access;
 mod access_api;
 #[path = "service_table_access_csharp.rs"]
 mod access_csharp;
+#[path = "service_table_access_jvm.rs"]
+mod access_jvm;
+#[path = "service_table_access_mapper.rs"]
+mod access_mapper;
 #[path = "service_tables_objects.rs"]
 mod objects;
 #[cfg(test)]
@@ -25,6 +28,12 @@ mod service_table_access_api_tests;
 #[path = "service_table_access_csharp_tests.rs"]
 mod service_table_access_csharp_tests;
 #[cfg(test)]
+#[path = "service_table_access_jvm_tests.rs"]
+mod service_table_access_jvm_tests;
+#[cfg(test)]
+#[path = "service_table_access_mapper_tests.rs"]
+mod service_table_access_mapper_tests;
+#[cfg(test)]
 #[path = "service_table_access_tests.rs"]
 mod service_table_access_tests;
 #[path = "service_tables_sql.rs"]
@@ -33,7 +42,7 @@ use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
-const SOURCES: [&str; 6] = ["cs", "java", "kt", "py", "ts", "sql"];
+const SOURCES: [&str; 7] = ["cs", "java", "kt", "py", "ts", "sql", "xml"];
 const SAME_DIR: &str = "Several services build from the same source directory; tables named in this file are attributed to none of them.";
 const GAP: &str =
     "Table name is not a literal (constant, variable or placeholder); the table stays unknown.";
@@ -50,6 +59,8 @@ struct Scan {
     sets: Vec<(String, u32, String, String)>,
     /// Source files counted for the file limit.
     files: usize,
+    /// XML files, counted apart so they never use the budget of the sources.
+    xml_files: usize,
     /// Table definitions read from SQL files (schema, columns, keys).
     defs: Vec<TableDef>,
     /// SQL diagnostics: (file, note).
@@ -159,9 +170,9 @@ fn walk(
             continue;
         }
         let owners = owners(report, &rel);
-        let below = count(&mut scans, &mut skipped, &owners, &rel);
+        let below = count(&mut scans, &mut skipped, &owners, &rel, ext);
         let dialect = match (ext, owners.as_slice()) {
-            ("sql" | "cs", [one]) => *dialects
+            ("sql" | "cs" | "java" | "kt" | "xml", [one]) => *dialects
                 .entry(one.clone())
                 .or_insert_with(|| sql_ddl::dialect_of(&report.datastores, one)),
             _ => Dialect::Generic,
@@ -174,7 +185,7 @@ fn walk(
         if !below || (owners.len() > 1 && unflagged.is_empty()) {
             continue;
         }
-        let text = match read_repo_file(root, Path::new(&rel), MAX_BYTES) {
+        let text = match access_mapper::read_source(root, &rel, ext, MAX_BYTES) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(_) => {
                 let message = "Source file not read: larger than 1 MiB, not a regular file or not readable; its tables are unknown.";
@@ -210,18 +221,32 @@ fn count(
     skipped: &mut Skipped,
     owners: &[String],
     rel: &str,
+    ext: &str,
 ) -> bool {
+    let xml = ext == "xml";
     let mut below = false;
     for owner in owners {
         let scan = scans.entry(owner.clone()).or_default();
-        scan.files += 1;
-        if scan.files == MAX_FILES + 1 {
-            let message = format!(
-                "Table scan of the service stopped after {MAX_FILES} files; tables in later files are unknown."
-            );
+        let counter = if xml {
+            &mut scan.xml_files
+        } else {
+            &mut scan.files
+        };
+        *counter += 1;
+        if *counter == MAX_FILES + 1 {
+            let message = if xml {
+                format!(
+                    "Service {} has more than {MAX_FILES} XML files; later ones are not checked for MyBatis mappers.",
+                    short(owner)
+                )
+            } else {
+                format!(
+                    "Table scan of the service stopped after {MAX_FILES} files; tables in later files are unknown."
+                )
+            };
             skipped.push((owner.clone(), rel.to_owned(), message));
         }
-        below |= scan.files <= MAX_FILES;
+        below |= *counter <= MAX_FILES;
     }
     below
 }
@@ -371,6 +396,11 @@ impl Scan {
                 self.ef_core(file, text, &mut found);
                 ef_tables(text, &mut found, &mut self.overrides);
             }
+            "java" | "kt" => {
+                access_jvm::read(file, text, dialect, &mut self.accesses, &mut self.notes);
+                entities(text, &mut found);
+            }
+            "xml" => access_mapper::read(file, text, dialect, &mut self.accesses, &mut self.notes),
             _ => entities(text, &mut found),
         }
         self.mentions

@@ -155,3 +155,67 @@ analyzed".
   strings outside (A) and (B) are silently not counted. Known false positive of (B):
   prose that is a complete statement over known tables only ("Delete from list" with a
   table `list`) counts as an access.
+- **2026-11-28 (ticket 19):** Java, Kotlin and MyBatis mapper XML are read the same way.
+  One name-position implementation serves C# and the JVM (a per-language table of API
+  names). Literal forms: `"…"` and text blocks (escapes, `\` line continuation), Kotlin
+  `"…"` and raw strings (`.trimIndent()` and `.trimMargin()` keep a literal constant);
+  `+`, `.formatted(…)`, Kotlin `.format(…)`, `String.format(…)` / `MessageFormat.format(…)`
+  as an argument of an SQL API and Kotlin templates (`$x`, `${…}`) are "built at run
+  time"; `${…}` in any SQL text is text substitution (built at run time), `#{…}` and JDBC
+  `?` are parameters; `{call …}` is no statement. Generic names (`query`, `update`,
+  `execute`, `sql`) count only when the literal starts like a statement, so
+  `map.update("key")` stays quiet. Known SQL APIs (each confirmed in the vendor docs):
+  JDBC `Connection.prepareStatement`, `prepareCall` (a call, silent) and `Statement.execute`,
+  `executeQuery`, `executeUpdate`, `addBatch`
+  (https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html,
+  https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Statement.html);
+  Spring `JdbcOperations` / `NamedParameterJdbcOperations` (`query`, `queryForObject`,
+  `queryForList`, `queryForMap`, `queryForRowSet`, `queryForStream`, `update`, `batchUpdate`,
+  `execute`; `queryForStream` is listed on the named-parameter page only)
+  (https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/JdbcOperations.html,
+  https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/namedparam/NamedParameterJdbcOperations.html);
+  Spring `JdbcClient.sql(String)`
+  (https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/simple/JdbcClient.html);
+  R2DBC `DatabaseClient.sql(String)`
+  (https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/r2dbc/core/DatabaseClient.html);
+  JPA `EntityManager.createNativeQuery`
+  (https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html);
+  Spring Data JPA `@Query(…, nativeQuery = true)` and `@NativeQuery` (the reference lists
+  it as a composed annotation; the release that introduced it is not stated there)
+  (https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html); MyBatis
+  `@Select`, `@Insert`, `@Update`, `@Delete`, a string or a string array joined by single
+  spaces (https://mybatis.org/mybatis-3/java-api.html); JDBI `@SqlQuery`, `@SqlUpdate` and
+  `Handle.createUpdate` (https://jdbi.org/). JPQL is not SQL: `EntityManager.createQuery` and
+  `@Query` without `nativeQuery = true` are not read, not even as candidates for (B). JDBI's
+  `Handle.createQuery` is not read because the name is the JPQL method's. Not read: jOOQ and
+  Exposed (DSL, no literals), `@Query` of Spring Data JDBC / R2DBC (SQL by definition, but the
+  annotation is the same name as the JPA one; no import check yet).
+  MyBatis mapper XML: a file is read when its root element is `mapper` (prolog, comments and
+  DOCTYPE are skipped; the file name does not matter); the text of `<select>`, `<insert>`,
+  `<update>` and `<delete>` is SQL by definition, evidence is the line of the element,
+  CDATA is text, `<sql>` fragments are not statements, `statementType="CALLABLE"` is
+  silent. Dynamic SQL is not evaluated: any child element (`<if>`, `<choose>`, `<foreach>`,
+  `<where>`, `<set>`, `<trim>`, `<include>`, `<bind>`) except `<selectKey>`, and `${…}`,
+  make the statement "built at run time" (one diagnostic per statement). A mapper that
+  does not parse is one diagnostic. `xml` is now a scanned extension with its own budget: XML files are counted apart from
+  the sources, at most 5 000 per service, with its own diagnostic ("more than 5000 XML
+  files; later ones are not checked for MyBatis mappers"); the source limit counts as
+  before. A file that is no mapper costs one look at its prolog and gives no diagnostic; an
+  XML file over 1 MiB is a diagnostic ("not read: larger than 1 MiB") only if its first 8 KiB
+  show a `mapper` root, otherwise nothing and `complete` stays untouched.
+  Review r1 (same day): names. DISTINCTIVE names exist only on SQL APIs and need nothing
+  else: `prepareStatement`, `prepareCall`, `executeQuery`, `executeUpdate`, `addBatch`,
+  `createNativeQuery`, `createUpdate`, `queryForObject`, `queryForList`, `queryForMap`,
+  `queryForRowSet`, `queryForStream`, `batchUpdate`, and the annotations. GENERIC names are
+  carried by ordinary non-SQL types too and are an SQL position only in a file that names a
+  type of the API family (an `import` line, also `.*`, or a fully qualified use anywhere in
+  the file; one search per file, no receiver names): `execute` with `org.springframework.jdbc.`,
+  `java.sql.` or `javax.sql.`; `query` and `update` with `org.springframework.jdbc.`; `sql`
+  with `org.springframework.jdbc.` (`JdbcClient`) or `org.springframework.r2dbc.`
+  (`DatabaseClient`). Without it such a call is only a candidate for (B), never a diagnostic.
+  With it the rules above apply, including that the literal starts like a statement. Known
+  remaining noise: a class that imports `JdbcTemplate` and also passes messages to another
+  type's `execute`/`query`/`update` (`bus.query("Select all orders from the queue")` reads a
+  table `the`; a message that starts like DML and does not parse is "not read"). `name =
+  value` is a named argument only in Kotlin calls and in annotation members; in C# only
+  `name:` is.

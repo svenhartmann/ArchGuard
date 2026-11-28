@@ -1,0 +1,3 @@
+<mapper namespace="a">
+  <select id="s">SELECT id, FROM WHERE (</select>
+</mapper>

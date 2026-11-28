@@ -1435,3 +1435,150 @@ fn the_candidate_limit_is_per_file_with_one_diagnostic_for_the_file() {
     assert_eq!(caps.len(), 1, "{caps:?}");
     assert_eq!(caps[0].file, "a/A.cs");
 }
+
+#[test]
+fn java_kotlin_and_mybatis_statements_are_accesses_and_other_xml_is_not_read() {
+    let dir = pg_site(&[]);
+    let (root, fixtures) = (
+        dir.path(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/19"),
+    );
+    for (to, from) in [
+        ("a/OrderRepository.java", "java/OrderRepository.java"),
+        ("a/Orders.kt", "kotlin/OrderRepository.kt"),
+        ("a/OrderMapper.xml", "mybatis/OrderMapper.xml"),
+    ] {
+        put(root, to, &fs::read_to_string(fixtures.join(from)).unwrap());
+    }
+    put(
+        root,
+        "a/pom.xml",
+        "<project><select>SELECT * FROM never_read</select></project>\n",
+    );
+    let report = analyze_services(root).unwrap();
+    let got = accesses_of(&report, "compose.yaml::a");
+    // The first evidence line per access, files in path order (mapper before sources).
+    assert_eq!(
+        got,
+        [
+            "carts read @7",
+            "carts write @13",
+            "items write @7",
+            "orders read @6",
+            "orders write @9"
+        ]
+    );
+}
+
+fn count_diagnostics(report: &ServiceTopology, text: &str) -> usize {
+    report
+        .diagnostics
+        .iter()
+        .filter(|d| d.service.as_deref() == Some("a") && d.message.contains(text))
+        .count()
+}
+
+#[test]
+fn xml_files_do_not_use_the_budget_of_the_source_files() {
+    let dir = pg_site(&[]);
+    for i in 0..5_000 {
+        put(dir.path(), &format!("a/b{i}.xml"), "<project/>\n");
+    }
+    put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+#[test]
+fn the_source_file_limit_counts_as_before_without_xml() {
+    let dir = pg_site(&[]);
+    for i in 0..5_001 {
+        put(
+            dir.path(),
+            &format!("a/t{i}.sql"),
+            &format!("create table t{i} (id int);\n"),
+        );
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a").len(), 5_000);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 1);
+    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+}
+
+#[test]
+fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
+    // The walk order is not fixed: every file is a mapper, so exactly the budget is read.
+    let dir = pg_site(&[]);
+    for i in 0..5_001 {
+        put(
+            dir.path(),
+            &format!("a/x{i}.xml"),
+            &format!(
+                "<mapper namespace=\"a\"><select id=\"s\">SELECT * FROM t{i}</select></mapper>\n"
+            ),
+        );
+    }
+    put(dir.path(), "a/early.sql", "create table early (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
+    assert_eq!(count_diagnostics(&report, "XML files"), 1);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+    assert_eq!(report.datastores.accesses.len(), 5_000);
+}
+
+#[test]
+fn an_xml_file_over_one_mib_is_read_only_when_it_is_a_mapper() {
+    let pad = "<!-- padding -->\n".repeat(70_000);
+    let plain = pg_site(&[]);
+    put(plain.path(), "a/small.xml", "<project/>\n");
+    let base = analyze_services(plain.path()).unwrap();
+    put(
+        plain.path(),
+        "a/big.xml",
+        &format!("<project>\n{pad}</project>\n"),
+    );
+    let report = analyze_services(plain.path()).unwrap();
+    assert!(
+        !report.diagnostics.iter().any(|d| d.file == "a/big.xml"),
+        "{:?}",
+        report.diagnostics
+    );
+    assert_eq!(report.complete, base.complete);
+    let mapper = pg_site(&[]);
+    put(
+        mapper.path(),
+        "a/big.xml",
+        &format!("<mapper>\n{pad}</mapper>\n"),
+    );
+    let report = analyze_services(mapper.path()).unwrap();
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.file == "a/big.xml" && d.message.contains("not read: larger than 1 MiB")),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn java_and_kotlin_wrapper_literals_count_only_with_all_tables_known() {
+    let dir = known_tables_site();
+    put(
+        dir.path(),
+        "a/Repo.java",
+        "class Repo {\n    void m() {\n        db.run(\"select u.id from users u join orders o on o.uid = u.id\");\n        db.run(\"select * from users join not_known on 1 = 1\");\n    }\n}\n",
+    );
+    put(
+        dir.path(),
+        "a/Repo.kt",
+        "class Repo2 {\n    fun m() {\n        db.run(\"delete from history where id = 1\")\n        db.run(\"select * from files join not_known2 on 1 = 1\")\n    }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        accesses_of(&report, "compose.yaml::a"),
+        ["history write @3", "orders read @3", "users read @3"]
+    );
+}
