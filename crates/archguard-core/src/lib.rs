@@ -66,6 +66,7 @@ pub mod domain_model;
 mod ui_flow;
 mod ui_flow_conventions;
 mod ui_flow_matrix;
+mod ui_flow_simulation;
 pub use access_layers::{
     ChainFrom, ChainRow, ChainScreen, EnforcedAt, access_chain, enforced_at, layer_text, state_text,
 };
@@ -77,6 +78,8 @@ pub use ui_flow_matrix::{
 mod ui_flow_role_tests;
 #[cfg(test)]
 mod ui_flow_service_tests;
+#[cfg(test)]
+mod ui_flow_simulation_tests;
 pub use ui_flow::{
     ANY_METHOD, AccessState, Action, Assignment, AtomKind, Call, Condition, ConventionOrigin,
     DiagnosticSeverity, EndpointAccess, EndpointCounts, HandlerSite, NameCase, Origin, Outcome,
