@@ -247,3 +247,65 @@ fn strings_in_the_parameters_of_an_sql_call_are_not_sql() {
     assert_eq!(got, ["orders write @2"]);
     assert!(notes.is_empty(), "{notes:?}");
 }
+
+#[test]
+fn only_the_listed_ado_net_command_types_read_their_first_argument() {
+    for ty in [
+        "SqlCommand",
+        "OleDbCommand",
+        "OdbcCommand",
+        "NpgsqlCommand",
+        "MySqlCommand",
+        "SqliteCommand",
+    ] {
+        let (got, notes) = cs(&format!("    var c = new {ty}(\"{SQL}\", conn);"));
+        assert_eq!(got, ["orders read @2"], "{ty}");
+        assert!(notes.is_empty(), "{ty}: {notes:?}");
+    }
+    for call in [
+        "new RoutedUICommand(\"Delete from history, then refresh\", \"Delete\", typeof(Page))",
+        "new RoutedUICommand(\"Select a file from the list\", \"Pick\", typeof(Page))",
+        "new RoutedUICommand(\"Select All\", \"SelectAll\", typeof(Page))",
+        "new UICommand(\"Delete from cart?\")",
+        "new Command(\"select\", \"Select rows\")",
+        "new RelayCommand(\"Update available\")",
+        "new DelegateCommand(\"Select a file from the list\")",
+        "ReactiveCommand.Create(\"Select All\")",
+        "new MyCustomCommand(\"Delete from history, then refresh\")",
+    ] {
+        let (got, notes) = cs(&format!("    var c = {call};"));
+        assert!(
+            got.is_empty() && notes.is_empty(),
+            "{call}: {got:?} {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn command_text_counts_only_as_a_member_or_initializer_assignment() {
+    for body in [
+        "    cmd.CommandText = \"UPDATE orders SET a = 1\";",
+        "    var c = new SqlCommand { CommandText = \"UPDATE orders SET a = 1\" };",
+        "    var c = new SqlCommand { Connection = conn, CommandText = \"UPDATE orders SET a = 1\" };",
+    ] {
+        assert_eq!(cs(body).0, ["orders write @2"], "{body}");
+    }
+    for body in [
+        "    var CommandText = \"UPDATE orders SET a = 1\";",
+        "    string CommandText = \"UPDATE orders SET a = 1\";",
+    ] {
+        let (got, notes) = cs(body);
+        assert!(
+            got.is_empty() && notes.is_empty(),
+            "{body}: {got:?} {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn procedure_calls_in_an_sql_position_are_neither_access_nor_diagnostic() {
+    let body = "    void M() {\n        var a = new SqlCommand(\"usp_One\", conn);\n        var b = new SqlCommand(\"dbo.usp_Two\", conn);\n        var c = new SqlCommand(\"[dbo].[usp Three]\", conn);\n        var d = new SqlCommand(\"\\\"dbo\\\".\\\"usp_Four\\\"\", conn);\n        var e = new SqlCommand(\"usp_Five\", conn);\n        conn.Execute(\"usp_Run\", commandType: CommandType.StoredProcedure);\n        conn.Execute(\"EXEC usp_Run @id\", new { id });\n        conn.Execute(\"execute dbo.usp_Run\");\n        conn.Execute(\"  CALL refresh_totals()\");\n        conn.Execute(\"orders\");\n        var f = new SqlCommand(\"SELECT * FROM orders WHERE id = 1\", conn);\n        conn.Execute(\"DELETE orders\");\n    }";
+    let (got, notes) = cs(body);
+    assert_eq!(got, ["orders read @13", "orders write @14"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}

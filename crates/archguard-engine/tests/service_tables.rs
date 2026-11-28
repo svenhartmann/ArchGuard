@@ -1373,3 +1373,65 @@ fn a_table_known_from_another_service_makes_a_wrapper_literal_an_access() {
     let report = analyze_services(root).unwrap();
     assert_eq!(accesses_of(&report, "compose.yaml::a"), ["orders write @1"]);
 }
+
+/// A site whose service `a` knows the tables users, orders, history, list, files and late.
+fn known_tables_site() -> tempfile::TempDir {
+    let dir = pg_site(&[]);
+    put(
+        dir.path(),
+        "a/V1.sql",
+        "create table users (id int);\ncreate table orders (id int, uid int);\ncreate table history (id int);\ncreate table list (id int);\ncreate table files (id int);\ncreate table late (id int);\n",
+    );
+    dir
+}
+
+#[test]
+fn a_candidate_needs_all_of_its_tables_known() {
+    let dir = known_tables_site();
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        "class Repo {\n    void M() {\n        var a = \"Delete from history, then refresh\";\n        var b = \"Delete files from the server\";\n        _db.Run(\"select u.id from users u join orders o on o.uid = u.id\");\n        _db.Run(\"select * from users join not_known on 1 = 1\");\n    }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        accesses_of(&report, "compose.yaml::a"),
+        ["orders read @5", "users read @5"]
+    );
+}
+
+#[test]
+fn delete_from_list_is_the_accepted_narrow_overlap_with_a_known_table() {
+    // Prose that is a complete statement over known tables only cannot be told from SQL.
+    let dir = known_tables_site();
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        "class Repo { string s = \"Delete from list\"; }\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["list write @1"]);
+}
+
+#[test]
+fn the_candidate_limit_is_per_file_with_one_diagnostic_for_the_file() {
+    let dir = known_tables_site();
+    let many: String = (0..250)
+        .map(|i| format!("    string s{i} = \"select id from unknown_{i} where x = 1\";\n"))
+        .collect();
+    put(dir.path(), "a/A.cs", &format!("class A {{\n{many}}}\n"));
+    put(
+        dir.path(),
+        "a/B.cs",
+        "class B {\n    void M() { _db.Run(\"DELETE FROM late WHERE id = 1\"); }\n}\n",
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(accesses_of(&report, "compose.yaml::a"), ["late write @2"]);
+    let caps: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("more SQL-like strings than the limit"))
+        .collect();
+    assert_eq!(caps.len(), 1, "{caps:?}");
+    assert_eq!(caps[0].file, "a/A.cs");
+}
