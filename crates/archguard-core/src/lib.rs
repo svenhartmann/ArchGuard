@@ -73,6 +73,7 @@ pub use access_layers::{
 pub use ui_flow_matrix::{
     MatrixKind, MatrixRow, MatrixRowKind, PermissionMatrix, permission_matrix,
 };
+pub use ui_flow_simulation::{RoleSimulation, simulate_roles};
 // Declared here, not in `ui_flow`: a test file importing its parent closes a file cycle.
 #[cfg(test)]
 mod ui_flow_role_tests;
