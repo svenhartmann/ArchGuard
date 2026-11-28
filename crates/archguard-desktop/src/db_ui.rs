@@ -153,13 +153,19 @@ pub fn show(ui: &AppWindow, data: &Loaded) {
     });
 }
 
-/// `ARCHGUARD_DESKTOP_DB_ENGINE=redis` opens that sub-item (snapshot runs).
+/// `ARCHGUARD_DESKTOP_DB_ENGINE=redis` opens that sub-item, `ARCHGUARD_DESKTOP_DB_OPEN=<table>`
+/// opens that table's detail (snapshot runs).
 #[cfg(feature = "snapshot")]
 fn snapshot_overrides(s: &mut DbState) {
     if let Ok(name) = std::env::var("ARCHGUARD_DESKTOP_DB_ENGINE")
         && let Some(i) = s.engines.iter().position(|e| e.name == name)
     {
         s.active = i;
+    }
+    if let (Ok(table), Ok(t)) = (std::env::var("ARCHGUARD_DESKTOP_DB_OPEN"), &*s.topology) {
+        let keys = t.datastores.tables.iter().filter(|x| x.name == table);
+        s.open
+            .extend(keys.map(|x| objects::key(&x.service, &x.name)));
     }
 }
 
