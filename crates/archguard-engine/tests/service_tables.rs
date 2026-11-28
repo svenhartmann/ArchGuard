@@ -1524,7 +1524,9 @@ fn an_oversized_file_is_silent_as_configuration_and_a_diagnostic_as_source() {
         ("json", 0),
         ("go", 1),
         ("prisma", 1),
-        ("tsx", 1),
+        ("rb", 1),
+        ("php", 1),
+        ("rs", 1),
     ] {
         let dir = pg_site(&[]);
         put(dir.path(), &format!("a/big.{ext}"), &big);
