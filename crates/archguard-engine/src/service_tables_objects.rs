@@ -297,7 +297,9 @@ impl Visitor for Walk {
 
     fn pre_visit_table_factor(&mut self, f: &TableFactor) -> ControlFlow<()> {
         if let TableFactor::Table { name, args, .. } = f
-            && args.as_ref().is_none_or(|a| a.args.iter().all(hint))
+            && args
+                .as_ref()
+                .is_none_or(|a| !a.args.is_empty() && a.args.iter().all(hint))
         {
             self.relation(name);
         }
