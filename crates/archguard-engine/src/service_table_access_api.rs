@@ -4,7 +4,9 @@
 //! or a constant of the same file whose name is used in such a position. One
 //! implementation for every language; each language hands it an [`Api`] table. Sources
 //! of the names: see the ADR.
-use super::access::{Outcome, Reader};
+use super::access::{
+    MAX_LITERAL_BYTES, Outcome, Reader, escape, is_procedure_call, starts_like_dml,
+};
 use std::collections::HashSet;
 
 /// What an open bracket belongs to.
@@ -130,6 +132,24 @@ pub(super) const CSHARP: Api = Api {
     typed: false,
     named_eq: false,
 };
+
+/// A function whose call counts by its name alone, with or without a receiver
+/// (`text("…")`, `sa.text("…")`, `pg_query($c, "…")`): `Raw` for a distinctive name, `Weak`
+/// for a generic one; `imports` gate it like [`Api::weak`] (empty: none needed).
+pub(super) struct Bare {
+    pub name: &'static str,
+    pub frame: Frame,
+    pub imports: &'static [&'static str],
+}
+
+fn bare_frame(bare: &[(&'static str, Frame)], b: &[u8], open: usize) -> Frame {
+    let name = prev(b, open)
+        .filter(|&l| is_word(b[l]))
+        .map_or("", |l| word_ending(b, l).0);
+    bare.iter()
+        .find(|(n, _)| *n == name)
+        .map_or(Frame::Other, |(_, f)| *f)
+}
 
 fn is_word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
@@ -268,7 +288,8 @@ fn assigned(api: &Api, b: &[u8], eq: usize) -> Lead {
     };
     let (mut name, mut start) = word_ending(b, last);
     if api.typed
-        && let Some(colon) = prev(b, start).filter(|&c| b[c] == b':')
+        && let Some(colon) =
+            prev(b, start).filter(|&c| b[c] == b':' && !b[c..start].contains(&b'\n'))
         && let Some(l) = prev(b, colon).filter(|&l| is_word(b[l]))
     {
         // Kotlin `val sql: String = …`: the declared name, not its type.
@@ -350,6 +371,12 @@ pub(super) struct Positions {
     made: usize,
     /// Generic names that count in this file.
     weak_on: Vec<&'static str>,
+    /// Bare calls (`text(…)`, `pg_query(…)`) that count in this file, with their frame.
+    bare_on: Vec<(&'static str, Frame)>,
+    /// Arguments seen so far in each open bracket (a comma counts one).
+    commas: Vec<u8>,
+    /// The SQL may also be the second or third argument (`QueryContext(ctx, "…")`).
+    later: bool,
 }
 
 impl Positions {
@@ -367,7 +394,47 @@ impl Positions {
             annots: Vec::new(),
             made: 0,
             weak_on,
+            bare_on: Vec::new(),
+            commas: Vec::new(),
+            later: false,
         }
+    }
+
+    /// The language also has bare calls (`bare`, each gated by `text` like a generic name)
+    /// and takes the SQL as argument 2 or 3 of an SQL call when it starts like a statement.
+    pub fn extended(mut self, bare: &'static [Bare], text: &str, later: bool) -> Self {
+        self.bare_on = (bare.iter())
+            .filter(|b| b.imports.is_empty() || b.imports.iter().any(|p| text.contains(p)))
+            .map(|b| (b.name, b.frame))
+            .collect();
+        self.later = later;
+        self
+    }
+
+    /// One more argument in the open bracket; `QueryContext(ctx, query)`: the constant passed
+    /// as argument 2 or 3 of an SQL call is used there.
+    fn comma(&mut self, b: &[u8], i: usize) {
+        if let Some(n) = self.commas.last_mut() {
+            *n = n.saturating_add(1);
+        }
+        let sql = self.stack.last().is_some_and(|f| f.takes_sql());
+        if self.later
+            && sql
+            && matches!(self.commas.last(), Some(1 | 2))
+            && let Some(name) = used_name(self.api, b, i + 1)
+        {
+            self.used.insert(name.to_owned());
+        }
+    }
+
+    fn push(&mut self, frame: Frame) {
+        self.stack.push(frame);
+        self.commas.push(0);
+    }
+
+    fn pop(&mut self) -> Option<Frame> {
+        self.commas.pop();
+        self.stack.pop()
     }
 
     /// Brackets keep the call stack; `(` of an SQL call and `CommandText =` name the
@@ -378,12 +445,12 @@ impl Positions {
             b'{' => {
                 let array = self.stack.last() == Some(&Frame::Annot)
                     && prev(b, i).is_some_and(|p| matches!(b[p], b'(' | b'='));
-                self.stack
-                    .push(if array { Frame::Array } else { Frame::Other });
+                self.push(if array { Frame::Array } else { Frame::Other });
             }
-            b'[' => self.stack.push(Frame::Other),
+            b'[' => self.push(Frame::Other),
+            b',' => self.comma(b, i),
             b')' | b'}' | b']' => {
-                let closed = self.stack.pop();
+                let closed = self.pop();
                 if closed == Some(Frame::Native) {
                     self.annots.pop();
                 }
@@ -404,6 +471,9 @@ impl Positions {
 
     fn open_call(&mut self, b: &[u8], i: usize) {
         let mut frame = call_frame(self.api, b, i, &self.weak_on);
+        if frame == Frame::Other {
+            frame = bare_frame(&self.bare_on, b, i);
+        }
         if frame == Frame::Built && !self.stack.last().is_some_and(|f| f.takes_sql()) {
             frame = Frame::Other;
         }
@@ -416,11 +486,21 @@ impl Positions {
             self.made += 1;
             self.annots.push(format!("@{}", self.made));
         }
-        self.stack.push(frame);
+        self.push(frame);
     }
 
     pub fn lead(&self, b: &[u8], start: usize) -> Lead {
-        lead(self.api, b, start, self.stack.last().copied())
+        let top = self.stack.last().copied();
+        let later = matches!(self.commas.last(), Some(1 | 2));
+        if self.later
+            && later
+            && top.is_some_and(Frame::takes_sql)
+            && prev(b, start).is_some_and(|p| b[p] == b',')
+        {
+            // Argument 2 or 3: only a statement-like literal counts (see `Frame::Weak`).
+            return Lead::Direct(Frame::Weak);
+        }
+        lead(self.api, b, start, top)
     }
 
     pub fn names(&mut self, name: String, line: u32, outcome: Outcome) {
@@ -449,4 +529,306 @@ impl Positions {
             }
         }
     }
+}
+
+/// A string literal of a masked file: where it starts (first prefix byte), its content in
+/// the source, and where the next token begins.
+#[derive(Clone, Copy)]
+pub(super) struct Lit {
+    pub start: usize,
+    pub from: usize,
+    pub to: usize,
+    pub end: usize,
+}
+
+/// What a literal denotes. `built`: joined or formatted at run time. A `\u{1}` stands for an
+/// interpolation hole (a template literal's `${…}`).
+pub(super) struct Text {
+    pub s: String,
+    pub built: bool,
+}
+
+/// The lexical side of one language: the literal at a position and its text.
+pub(super) trait Lang {
+    /// The literal that starts at `i` of the masked file.
+    fn literal(&self, b: &[u8], i: usize) -> Option<Lit>;
+    fn text(&self, raw: &str, b: &[u8], lit: Lit) -> Text;
+    /// Where the literal sits; a language may know more than the brackets (tagged templates).
+    fn lead(&self, pos: &Positions, _raw: &str, b: &[u8], lit: Lit) -> Lead {
+        pos.lead(b, lit.start)
+    }
+}
+
+/// One pass over a masked file: brackets and literals, as [`Positions`] and [`Reader`] take them.
+pub(super) fn walk(lang: &impl Lang, raw: &str, b: &[u8], mut pos: Positions, rd: &mut Reader) {
+    let (mut i, mut line, mut counted) = (0, 1u32, 0);
+    while i < b.len() {
+        let Some(lit) = lang.literal(b, i) else {
+            pos.punctuation(b, i);
+            i += 1;
+            continue;
+        };
+        let start = lit.start.max(counted);
+        line += raw.as_bytes()[counted..start]
+            .iter()
+            .filter(|&&c| c == b'\n')
+            .count() as u32;
+        counted = start;
+        Pass {
+            lang,
+            raw,
+            b,
+            rd,
+            pos: &mut pos,
+        }
+        .literal(lit, line);
+        i = lit.end.max(i + 1);
+    }
+    pos.finish(rd);
+}
+
+struct Pass<'p, 'a, L: Lang> {
+    lang: &'p L,
+    raw: &'p str,
+    b: &'p [u8],
+    rd: &'p mut Reader<'a>,
+    pos: &'p mut Positions,
+}
+
+impl<L: Lang> Pass<'_, '_, L> {
+    fn literal(&mut self, lit: Lit, line: u32) {
+        let content = self.raw.get(lit.from..lit.to).unwrap_or("");
+        match self.lang.lead(self.pos, self.raw, self.b, lit) {
+            Lead::Direct(frame) => self.direct(frame, lit, content, line),
+            Lead::Named(name) if starts_like_dml(content) => {
+                if self.rd.room(line) {
+                    let outcome = self.outcome(lit, Frame::Other);
+                    self.pos.names(name, line, outcome);
+                }
+            }
+            Lead::Other if starts_like_dml(content) => {
+                let built = self.lang.text(self.raw, self.b, lit).built;
+                if !built && self.rd.room(line) {
+                    let outcome = self.outcome(lit, Frame::Other);
+                    self.rd.candidate(outcome, line);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A literal at the argument of an SQL call: generic names and `format` calls only count
+    /// for text that starts like a statement.
+    fn direct(&mut self, frame: Frame, lit: Lit, content: &str, line: u32) {
+        let generic = matches!(frame, Frame::Weak | Frame::Built);
+        if frame == Frame::Skip || generic && !starts_like_dml(content) {
+            return;
+        }
+        let outcome = if frame == Frame::Built {
+            Outcome::Built
+        } else {
+            self.outcome(lit, frame)
+        };
+        self.rd.apply(outcome, line);
+    }
+
+    /// Decodes the literal and parses it; run-time built text is `Built`. The holes of a
+    /// `Param` literal are parameters when each stands where a value stands.
+    fn outcome(&self, lit: Lit, frame: Frame) -> Outcome {
+        if lit.to.saturating_sub(lit.from) > MAX_LITERAL_BYTES {
+            return Outcome::NotRead;
+        }
+        let Text { s, built } = self.lang.text(self.raw, self.b, lit);
+        if built {
+            return Outcome::Built;
+        }
+        let s = if s.contains('\u{1}') {
+            match value_holes(&s).filter(|_| frame == Frame::Param) {
+                Some(s) => s,
+                None => return Outcome::Built,
+            }
+        } else {
+            s
+        };
+        let s = s.trim();
+        if s.len() > MAX_LITERAL_BYTES {
+            Outcome::NotRead
+        } else if is_procedure_call(s) {
+            Outcome::Nothing
+        } else {
+            self.rd.outcome(&params(s))
+        }
+    }
+}
+
+/// The text with each hole (`\u{1}`) as a parameter marker; `None` when a hole stands where an
+/// identifier or keyword would (after `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE`, `BY`, a dot...).
+fn value_holes(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    for (n, part) in s.split('\u{1}').enumerate() {
+        if n > 0 {
+            let before = out.trim_end();
+            let last = before.chars().next_back()?;
+            let word = before
+                .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            let operator = "=<>(,+-*/%".contains(last);
+            let keyword = [
+                "values", "limit", "offset", "in", "like", "ilike", "between", "any", "all",
+            ]
+            .iter()
+            .any(|k| word.eq_ignore_ascii_case(k));
+            if !(operator || keyword) {
+                return None;
+            }
+            // `IN ${ids}` is a list (postgres.js): a bare marker would not parse.
+            out.push_str(if word.eq_ignore_ascii_case("in") {
+                "(:p)"
+            } else {
+                ":p"
+            });
+        }
+        out.push_str(part);
+    }
+    Some(out)
+}
+
+/// Placeholders of the drivers as `:p`, which every dialect reads: `?` and `??`, `%s`, `%d`,
+/// `%f` and `%(name)s`, `$1`, `@p1` and `@name`.
+pub(super) fn params(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut kept) = (0, 0);
+    while i < b.len() {
+        let skip = placeholder(b, i);
+        if skip > 0 {
+            out.push_str(&text[kept..i]);
+            out.push_str(":p");
+            i += skip;
+            kept = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&text[kept..]);
+    out
+}
+
+/// The length of the placeholder that starts at `i`; 0 for none.
+fn placeholder(b: &[u8], i: usize) -> usize {
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let word = |from: usize| b[from..].iter().take_while(|&&c| is_word(c)).count();
+    let at = |k: usize| b.get(i + k).copied();
+    match b[i] {
+        b'?' => 1 + usize::from(at(1) == Some(b'?')),
+        b'%' if matches!(at(1), Some(b's' | b'd' | b'f')) => 2,
+        b'%' if at(1) == Some(b'(') => b[i + 2..]
+            .iter()
+            .take(64)
+            .position(|&c| c == b')')
+            .filter(|&n| at(n + 3) == Some(b's'))
+            .map_or(0, |n| n + 4),
+        b'$' if at(1).is_some_and(|c| c.is_ascii_digit()) => 1 + digits(i + 1),
+        b'@' if at(1).is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+            && (i == 0 || !is_word(b[i - 1]) && b[i - 1] != b'@') =>
+        {
+            1 + word(i + 1)
+        }
+        _ => 0,
+    }
+}
+
+/// How the backslashes of a literal read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Esc {
+    /// No escapes (raw strings, Go backticks, PHP nowdoc).
+    None,
+    /// `\n`, `\"`, `\\`, a backslash before a line break, `\$`, `` \` `` (Python, Go, JS, PHP `"`).
+    Common,
+    /// Only `\\` and `\'` (PHP `'`).
+    Single,
+}
+
+pub(super) fn unescape(content: &str, esc: Esc) -> String {
+    if esc == Esc::None || !content.contains('\\') {
+        return content.to_owned();
+    }
+    let mut out = String::with_capacity(content.len());
+    let mut chars = content.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+        } else if esc == Esc::Single {
+            match chars.peek() {
+                Some(&e @ ('\\' | '\'')) => {
+                    out.push(e);
+                    chars.next();
+                }
+                _ => out.push('\\'),
+            }
+        } else {
+            match chars.next() {
+                Some('\n') => {}
+                Some('\r') if chars.peek() == Some(&'\n') => {
+                    chars.next();
+                }
+                Some(e @ ('$' | '`')) => out.push(e),
+                e => escape(e, &mut out),
+            }
+        }
+    }
+    out
+}
+
+/// The literal at `i` of a masked file whose quotes delimit empty (blanked) contents:
+/// `"` and `'` end on their line, the `multi` quotes anywhere; `triple` also reads `"""`.
+pub(super) fn quoted(b: &[u8], i: usize, multi: &[u8], triple: bool) -> Option<Lit> {
+    let q = *b.get(i)?;
+    if !matches!(q, b'\'' | b'"' | b'`') {
+        return None;
+    }
+    let open = if triple && b[i..].starts_with(&[q, q, q]) {
+        3
+    } else {
+        1
+    };
+    let from = i + open;
+    let rest = b.get(from..)?;
+    let rest = if multi.contains(&q) || open == 3 {
+        rest
+    } else {
+        &rest[..rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len())]
+    };
+    let at = if open == 3 {
+        rest.windows(3).position(|w| w == [q, q, q])?
+    } else {
+        rest.iter().position(|&c| c == q)?
+    };
+    Some(Lit {
+        start: i,
+        from,
+        to: from + at,
+        end: from + at + open,
+    })
+}
+
+/// An `op` next to the literal (after it, or before it when `before`) that is no longer
+/// operator (`++`, `+=`, `..`): the literal is a piece of a run-time string.
+pub(super) fn infix(b: &[u8], lit: Lit, op: u8, before: bool) -> bool {
+    let doubled = |at: usize| matches!(b.get(at), Some(&c) if c == op || c == b'=');
+    if before {
+        prev(b, lit.start).is_some_and(|p| b[p] == op && !(p > 0 && b[p - 1] == op))
+    } else {
+        let p = b
+            .get(lit.end..)
+            .and_then(|r| r.iter().position(|c| !c.is_ascii_whitespace()));
+        p.is_some_and(|p| b[lit.end + p] == op && !doubled(lit.end + p + 1))
+    }
+}
+
+/// The text after the literal (blanks skipped) starts with `pat`.
+pub(super) fn followed_by(b: &[u8], lit: Lit, pat: &[u8]) -> bool {
+    b.get(lit.end..)
+        .is_some_and(|r| r.trim_ascii_start().starts_with(pat))
 }

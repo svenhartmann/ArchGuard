@@ -219,3 +219,68 @@ analyzed".
   table `the`; a message that starts like DML and does not parse is "not read"). `name =
   value` is a named argument only in Kotlin calls and in annotation members; in C# only
   `name:` is.
+
+- 2026-11-28, ticket 20 (Python, TypeScript/JavaScript, Go, PHP): same rule as C# and the
+  JVM (a literal is an access only in the SQL position of a known API, also through a
+  constant of the file used there once, or when all its tables are known). The files are
+  masked by the shared lexers (`lang_python::mask`, `lang_ts_decl::mask` for TS/JS and Go,
+  `lang_php::mask`; comments and string contents blanked, same offsets) and the literals
+  are found between the remaining quotes. Hand-written: the triple-quote and adjacent-literal
+  chain of Python, PHP heredoc/nowdoc, `${}` holes of template literals. Known limits of the
+  shared lexers: regex literals in TS are not recognised; a Go raw string ending in a
+  backslash and nested templates inside `${…}` shift the masking.
+  Distinctive names (no import needed): Python `executescript`, `exec_driver_sql`,
+  `read_sql`, `read_sql_query`, `RawSQL`; TS `$queryRawUnsafe`, `$executeRawUnsafe`,
+  tags `$queryRaw`, `$executeRaw`; Go `NamedExec`, `NamedQuery`, `MustExec`, `Queryx`,
+  `QueryRowx`, `Preparex` (and `…Context`); PHP `pg_query`, `pg_query_params`, `pg_prepare`,
+  `mysqli_query`, `mysqli_real_query`, `mysqli_multi_query`, `mysqli_prepare`, `real_query`,
+  `multi_query`, `executeQuery`, `executeStatement`, `fetchAllAssociative`,
+  `fetchAssociative`, `fetchOne`, `createNativeQuery` (not `createQuery`: DQL), `get_results`,
+  `get_row`, `get_var`. Generic names, an SQL position only when the file names the family
+  (module line, matched as a line prefix; for PHP the text of the code): Python `execute`,
+  `executemany` (`sqlite3`, `psycopg*`, `pymysql`, `MySQLdb`, `mysql.connector`, `pyodbc`,
+  `oracledb`, `aiosqlite`, `databases`, `asyncpg`, `sqlalchemy`, `django.db`), `fetch`,
+  `fetchrow`, `fetchval` (`asyncpg`), `raw` (`django.db`), `text` (`sqlalchemy`); TS `query`
+  (`pg`, `mysql2`, `typeorm`, `sequelize`), `execute` (`mysql2`), `prepare`/`exec`
+  (`better-sqlite3`, `sqlite3`), `run`/`all`/`get`/`each` (`sqlite3`), `raw` (`knex`),
+  `unsafe` (`postgres`), tag `sql` (`postgres`, `@neondatabase/serverless`,
+  `@prisma/client`); `import type` and `await import()` count as evidence, `import type`
+  although it does not prove runtime use; Go `Query*`, `Exec*`, `Prepare*` (`database/sql`,
+  `sqlx`, `pgx`; `Exec*` also `gorm.io/gorm`), `Get*`/`Select*` (`sqlx`), `Raw` (`gorm`);
+  PHP `query`, `prepare` (text names `PDO`, `mysqli` or `wpdb`), `exec` (`PDO`), `select`,
+  `insert`, `update`, `delete`, `statement`, `unprepared`, `raw` (`Support\Facades\DB`,
+  `\DB::`, `use DB;`). The PHP gate is weak: a file that mentions `PDO`/`mysqli`/`wpdb`
+  anywhere in code counts for every `->query(` in it. A generic name reads a literal only
+  when it starts like a statement; a prose message that starts like DML and does not parse
+  is "not read" (known limit, pinned by the realistic file of each language: 4 of 8 non-SQL
+  calls with the same names give a diagnostic with the import, none without it).
+  SQL after the context: for Go and PHP a literal that is argument 2 or 3 of an SQL call
+  counts when it starts like a statement (`QueryContext(ctx, "…")`, pgx, sqlx `Get(&dest, "…")`,
+  `mysqli_query($link, "…")`); a constant passed there counts too. `fmt.Sprintf` and
+  `sprintf` around the SQL argument are run-time building, as are `+` / `.` / `%` /
+  `.format(` / f-string holes / `$var` / `{$x}` / heredoc holes / `${}` in a plain template.
+  Tagged templates (`sql`…``, `$queryRaw`…``) take `${}` as parameters when each hole
+  stands where a value stands (after `= < > ( , + - * / %`, `VALUES`, `LIMIT`, `OFFSET`,
+  `IN` (read as `IN (:p)`), `LIKE`, `BETWEEN`, `ANY`, `ALL`); a hole after `FROM`/`JOIN`/
+  `INTO`/`UPDATE`, inside quotes or glued to a name is "built at run time". A tagged
+  template that does not start like a statement is silent (Drizzle/Prisma fragments).
+  Placeholders `?`, `??`, `%s`, `%d`, `%f`, `%(name)s`, `$1`, `@name` become `:p` before parsing
+  (`params()`, shared). Not read: ORM query builders, SQLAlchemy expressions, DQL/JPQL-like
+  languages, object arguments (`query({ text, values })`, `{ query: gql… }`), data flow
+  beyond one constant of the same file, other files, `entityManager.query` of TypeORM and
+  `cx_Oracle`/`@vercel/postgres` (not confirmed in documentation).
+  Sources: sqlite3 docs.python.org/3/library/sqlite3.html; psycopg www.psycopg.org/docs/cursor.html;
+  PyMySQL pymysql.readthedocs.io; mysql-connector dev.mysql.com/doc/connector-python;
+  pyodbc github.com/mkleehammer/pyodbc/wiki/Cursor; python-oracledb python-oracledb.readthedocs.io;
+  asyncpg magicstack.github.io/asyncpg; aiosqlite aiosqlite.omnilib.dev; databases
+  github.com/encode/databases; SQLAlchemy docs.sqlalchemy.org/en/20/core/connections.html;
+  Django docs.djangoproject.com/en/5.1/topics/db/sql/; pandas pandas.pydata.org read_sql;
+  node-postgres node-postgres.com/apis/client; mysql2 sidorares.github.io/node-mysql2;
+  better-sqlite3 github.com/WiseLibs/better-sqlite3/blob/master/docs/api.md; node-sqlite3
+  github.com/TryGhost/node-sqlite3/wiki/API; knex knexjs.org/guide/raw.html; TypeORM
+  typeorm.io/docs/data-source/data-source-api; Sequelize sequelize.org/docs/v6/core-concepts/raw-queries;
+  postgres.js github.com/porsager/postgres; Neon github.com/neondatabase/serverless; Prisma
+  prisma.io/docs/orm/prisma-client/using-raw-sql/raw-queries; database/sql pkg.go.dev/database/sql;
+  sqlx pkg.go.dev/github.com/jmoiron/sqlx; pgx pkg.go.dev/github.com/jackc/pgx/v5; GORM
+  gorm.io/docs/sql_builder.html; PDO, mysqli, pg_* php.net/manual; Doctrine DBAL and ORM
+  doctrine-project.org; Laravel laravel.com/docs/12.x/database; wpdb developer.wordpress.org/reference/classes/wpdb.
