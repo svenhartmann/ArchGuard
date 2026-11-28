@@ -138,3 +138,73 @@ fn scanner_specific_options_and_unsupported_formats_fail_before_scanning() {
         assert!(!root.path().join(".archguard/security.json").exists());
     }
 }
+fn with_credentials() -> (TempDir, TempDir) {
+    let (root, bin) = fixture();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/01");
+    for name in ["appsettings.json", ".env", "Wrapped.java"] {
+        fs::copy(source.join(name), root.path().join(name)).unwrap();
+    }
+    (root, bin)
+}
+fn all_output(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+#[test]
+fn text_lists_configuration_findings_without_credentials() {
+    let (root, bin) = with_credentials();
+    let result = run(root.path(), bin.path(), &[], false);
+    assert_eq!(result.status.code(), Some(0), "{}", all_output(&result));
+    let text = all_output(&result);
+    assert!(text.contains("Configuration findings: "), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("appsettings.json:")
+                && line.contains("hardcoded-connection-credentials")
+                && line.contains("Password")),
+        "{text}"
+    );
+    assert!(
+        !text.contains("DUMMYPW") && !text.contains("DUMMYUSER"),
+        "{text}"
+    );
+}
+#[test]
+fn json_and_cached_reads_carry_configuration_findings_without_credentials() {
+    let (root, bin) = with_credentials();
+    for args in [
+        &["--format", "json"][..],
+        &["--cached", "--format", "json"][..],
+    ] {
+        let result = run(root.path(), bin.path(), args, false);
+        let text = all_output(&result);
+        assert!(
+            !text.contains("DUMMYPW") && !text.contains("DUMMYUSER"),
+            "{text}"
+        );
+        let report = data(&result);
+        let rows = report["configuration"].as_array().unwrap();
+        assert!(rows.len() >= 3, "{text}");
+        assert_eq!(rows[0]["rule"], "hardcoded-connection-credentials");
+        assert_eq!(rows[0]["severity"], "high");
+    }
+    // Not scanned stays an error exit even with configuration findings.
+    let _ = fs::remove_file(root.path().join(".archguard/security.json"));
+    let result = run(
+        root.path(),
+        bin.path(),
+        &["--cached", "--format", "json"],
+        false,
+    );
+    assert_eq!(result.status.code(), Some(3));
+    assert_eq!(data(&result)["status"], "not_scanned");
+    assert!(
+        !data(&result)["configuration"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

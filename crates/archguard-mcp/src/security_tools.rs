@@ -377,6 +377,62 @@ mod tests {
         assert_eq!(next["findings"], json!([source["findings"][1]]));
     }
 
+    fn config_rows(count: usize) -> Value {
+        (0..count)
+            .map(|index| {
+                json!({"rule":"hardcoded-connection-credentials","severity":"high",
+                    "file":format!("config/app{index}.json"),"line":index + 1,
+                    "key":"Password","engine":"postgresql"})
+            })
+            .collect()
+    }
+
+    #[test]
+    fn security_reports_configuration_rows_and_totals() {
+        let mut source = fixture();
+        source["configuration"] = config_rows(3);
+        let value = reply(source.clone(), SecurityFindingsParams::default());
+        assert_eq!(value["configuration_total"], 3);
+        assert_eq!(value["configuration"], source["configuration"]);
+        assert_eq!(value["findings_total"], 3, "advisory totals stay separate");
+        let none = reply(fixture(), SecurityFindingsParams::default());
+        assert_eq!(none["configuration_total"], 0);
+        assert_eq!(none["configuration"], json!([]));
+    }
+
+    #[test]
+    fn security_not_scanned_with_configuration_rows_is_never_clean() {
+        let mut source = fixture();
+        source["status"] = "not_scanned".into();
+        source["findings"] = json!([]);
+        source["configuration"] = config_rows(2);
+        let value = reply(source, SecurityFindingsParams::default());
+        assert_eq!(value["status"], "not_scanned");
+        assert_eq!(value["total"], 0);
+        assert_eq!(value["configuration_total"], 2);
+        assert_eq!(value["configuration"].as_array().unwrap().len(), 2);
+        assert!(value.get("clean").is_none());
+    }
+
+    #[test]
+    fn security_configuration_rows_respect_the_response_budget() {
+        let mut source = fixture();
+        source["configuration"] = config_rows(200);
+        let value = reply(
+            source,
+            SecurityFindingsParams {
+                limit: Some(200),
+                ..Default::default()
+            },
+        );
+        assert!(value.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+        let returned = value["configuration"].as_array().unwrap().len();
+        assert!(returned > 0 && returned < 200);
+        assert_eq!(value["configuration_total"], 200);
+        assert_eq!(value["configuration_next_offset"], returned);
+        assert_eq!(value["truncated"], true);
+    }
+
     #[tokio::test]
     async fn security_handler_reads_saved_snapshot_without_creating_analysis_artifacts() {
         let root = tempfile::tempdir().unwrap();
