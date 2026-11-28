@@ -596,7 +596,7 @@ fn mysql_backticks_and_oracle_ddl_are_read() {
     let accounts = table_json(&report, "accounts");
     assert_eq!(accounts["schema"], "app");
     assert_eq!(strings(&accounts["primary_key"]), ["id"]);
-    assert_eq!(columns(&accounts)[0].2, false);
+    assert!(!columns(&accounts)[0].2);
 }
 
 #[test]
@@ -695,12 +695,17 @@ fn sql_reading_time_grows_roughly_linearly_with_the_input() {
 }
 
 #[test]
-fn json_without_sql_details_has_no_new_fields() {
+fn tables_without_sql_details_serialize_without_the_new_fields() {
     let dir = shop();
     let report = analyze_services(dir.path()).unwrap();
-    let json = serde_json::to_string(&report.datastores.tables).unwrap();
-    assert!(
-        !json.contains("\"schema\"") && !json.contains("columns"),
-        "{json}"
-    );
+    let t = report
+        .datastores
+        .tables
+        .iter()
+        .find(|t| t.service == "compose.yaml::billing" && t.name == "orders")
+        .unwrap();
+    let json = serde_json::to_string(t).unwrap();
+    for key in ["schema", "columns", "primary_key", "foreign_keys"] {
+        assert!(!json.contains(key), "{json}");
+    }
 }

@@ -10,6 +10,10 @@ use archguard_flow_common::support::{Discovery, diagnostic, owners, relative, te
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+#[path = "service_tables_sql.rs"]
+mod sql_ddl;
+use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
+
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
 const SOURCES: [&str; 6] = ["cs", "java", "kt", "py", "ts", "sql"];
@@ -18,23 +22,6 @@ const GAP: &str =
     "Table name is not a literal (constant, variable or placeholder); the table stays unknown.";
 const SEVERAL: &str =
     "Service uses several relational datastores; its tables are not attributed to one of them.";
-/// Engines without tables; their usages never carry a table.
-const NO_TABLES: [&str; 6] = [
-    "mongodb",
-    "redis",
-    "cassandra",
-    "elasticsearch",
-    "neo4j",
-    "couchdb",
-];
-
-/// One table mention in a file; `name` is `None` when it is not a literal.
-struct Mention {
-    name: Option<String>,
-    line: u32,
-    pointer: &'static str,
-    description: &'static str,
-}
 
 /// What the files of one service name.
 #[derive(Default)]
@@ -46,6 +33,10 @@ struct Scan {
     sets: Vec<(String, u32, String, String)>,
     /// Source files counted for the file limit.
     files: usize,
+    /// Table definitions read from SQL files (schema, columns, keys).
+    defs: Vec<TableDef>,
+    /// SQL diagnostics: (file, note).
+    notes: Vec<(String, sql_ddl::Note)>,
 }
 
 pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTopology) {
@@ -56,7 +47,18 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
         diagnostic(report, &file, Some(short(&service)), message);
         gaps.insert(service);
     }
-    for (service, scan) in scans {
+    let mut defs: BTreeMap<(String, String), TableDef> = BTreeMap::new();
+    for (service, mut scan) in scans {
+        for (file, note) in std::mem::take(&mut scan.notes) {
+            diagnostic(report, &file, Some(short(&service)), note.message);
+            if note.gap {
+                gaps.insert(service.clone());
+            }
+        }
+        for def in std::mem::take(&mut scan.defs) {
+            let key = (service.clone(), def.name.clone());
+            defs.entry(key).or_default().merge(def);
+        }
         for (file, m) in scan.finish() {
             let evidence = ServiceEvidence {
                 file: file.clone(),
@@ -81,9 +83,16 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
         .map(|((service, name), mut evidence)| {
             evidence.sort();
             evidence.dedup();
+            let d = defs
+                .remove(&(service.clone(), name.clone()))
+                .unwrap_or_default();
             ServiceTable {
                 service,
                 name,
+                schema: d.schema,
+                columns: d.columns,
+                primary_key: d.primary_key,
+                foreign_keys: d.foreign_keys,
                 evidence,
             }
         })
@@ -108,6 +117,7 @@ fn walk(
 ) -> (BTreeMap<String, Scan>, Skipped) {
     let mut scans: BTreeMap<String, Scan> = BTreeMap::new();
     let mut skipped = Skipped::new();
+    let mut dialects: BTreeMap<String, Dialect> = BTreeMap::new();
     // Services already told that tables in their shared directory are not attributed.
     let mut same_dir: BTreeSet<String> = BTreeSet::new();
     for entry in discovery.walk(root).flatten() {
@@ -121,6 +131,12 @@ fn walk(
         }
         let owners = owners(report, &rel);
         let below = count(&mut scans, &mut skipped, &owners, &rel);
+        let dialect = match (ext, owners.as_slice()) {
+            ("sql", [one]) => *dialects
+                .entry(one.clone())
+                .or_insert_with(|| sql_ddl::dialect_of(&report.datastores, one)),
+            _ => Dialect::Generic,
+        };
         let unflagged: Vec<String> = owners
             .iter()
             .filter(|s| !same_dir.contains(*s))
@@ -142,7 +158,10 @@ fn walk(
             }
         };
         match owners.as_slice() {
-            [one] => scans.entry(one.clone()).or_default().file(&rel, &text),
+            [one] => scans
+                .entry(one.clone())
+                .or_default()
+                .file(&rel, &text, dialect),
             _ if Scan::names_tables(&rel, &text) => {
                 for owner in unflagged {
                     skipped.push((owner.clone(), rel.clone(), SAME_DIR.into()));
@@ -224,11 +243,17 @@ fn attribute(report: &mut ServiceTopology) {
 /// are marked disjoint when every service's tables are known and none repeats.
 fn refine(report: &mut ServiceTopology, gaps: &BTreeSet<String>) {
     let usages = &report.datastores.usages;
+    let schemas: BTreeMap<(&str, &str), Option<&str>> = report
+        .datastores
+        .tables
+        .iter()
+        .map(|t| ((t.service.as_str(), t.name.as_str()), t.schema.as_deref()))
+        .collect();
     for shared in &mut report.datastores.shared {
         if shared.scope != SharedDatastoreScope::Database {
             continue;
         }
-        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut named: BTreeMap<&str, Vec<Option<&str>>> = BTreeMap::new();
         let mut all_known = true;
         for service in &shared.services {
             let tables = usages
@@ -241,12 +266,13 @@ fn refine(report: &mut ServiceTopology, gaps: &BTreeSet<String>) {
                 .map_or(&[][..], |u| &u.tables[..]);
             all_known &= !tables.is_empty() && !gaps.contains(service);
             for name in tables {
-                *counts.entry(name).or_default() += 1;
+                let schema = schemas.get(&(service.as_str(), name.as_str())).copied();
+                named.entry(name).or_default().push(schema.flatten());
             }
         }
-        let common: Vec<String> = counts
+        let common: Vec<String> = named
             .into_iter()
-            .filter(|(_, n)| *n >= 2)
+            .filter(|(_, s)| sql_ddl::share_schema(s))
             .map(|(t, _)| t.to_owned())
             .collect();
         shared.disjoint_tables = all_known && common.is_empty();
@@ -269,7 +295,7 @@ impl Scan {
     /// Whether a file names any table, without attributing it.
     fn names_tables(file: &str, text: &str) -> bool {
         let mut probe = Scan::default();
-        probe.file(file, text);
+        probe.file(file, text, Dialect::Generic);
         !probe.mentions.is_empty() || !probe.sets.is_empty()
     }
 
@@ -290,11 +316,16 @@ impl Scan {
         self.mentions
     }
 
-    fn file(&mut self, file: &str, text: &str) {
+    fn file(&mut self, file: &str, text: &str, dialect: Dialect) {
         let ext = file.rsplit('.').next().unwrap_or("");
         let mut found = Vec::new();
         match ext {
-            "sql" => sql(text, &mut found),
+            "sql" => {
+                let mut notes = Vec::new();
+                sql_ddl::read(text, dialect, &mut found, &mut self.defs, &mut notes);
+                self.notes
+                    .extend(notes.into_iter().map(|n| (file.to_owned(), n)));
+            }
             "py" => python(text, &mut found),
             "cs" => {
                 self.ef_core(file, text, &mut found);
@@ -444,37 +475,6 @@ fn python(text: &str, found: &mut Vec<Mention>) {
     }
 }
 
-/// `CREATE TABLE` and `ALTER TABLE` statements, e.g. Flyway or Liquibase SQL migrations.
-fn sql(text: &str, found: &mut Vec<Mention>) {
-    let words: Vec<(usize, &str)> = text
-        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ';' | ','))
-        .filter(|w| !w.is_empty())
-        .map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w))
-        .collect();
-    for (i, pair) in words.windows(2).enumerate() {
-        let verb = pair[0].1.to_ascii_lowercase();
-        if !(matches!(verb.as_str(), "create" | "alter") && pair[1].1.eq_ignore_ascii_case("table"))
-        {
-            continue;
-        }
-        let name = words[i + 2..].iter().map(|(_, w)| *w).find(|w| {
-            !["if", "not", "exists", "only"]
-                .iter()
-                .any(|k| w.eq_ignore_ascii_case(k))
-        });
-        found.push(Mention {
-            name: name.and_then(table),
-            line: line(text, pair[0].0),
-            pointer: if verb == "create" {
-                "CREATE TABLE"
-            } else {
-                "ALTER TABLE"
-            },
-            description: "SQL statement names the table.",
-        });
-    }
-}
-
 /// The text inside the parentheses that open `s`, or "" without any.
 fn args(s: &str) -> &str {
     let Some(rest) = s.trim_start().strip_prefix('(') else {
@@ -522,16 +522,6 @@ fn literal(s: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
-/// A table name without schema, quotes or brackets, lowercased; `None` unless it is
-/// a plain identifier (placeholders such as `${table}` stay unknown).
-// shortcut: schemas are dropped, so `a.orders` and `b.orders` match; keep them once a user needs schema-separated tables.
-fn table(raw: &str) -> Option<String> {
-    let last = raw.rsplit('.').next()?;
-    let name = last.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']' | '\''));
-    (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
-        .then(|| name.to_ascii_lowercase())
-}
-
 fn ident(s: &str) -> &str {
     let end = s
         .find(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -553,10 +543,6 @@ fn snake(class: &str) -> String {
         out.extend(c.to_lowercase());
     }
     out
-}
-
-fn line(text: &str, at: usize) -> u32 {
-    text[..at].matches('\n').count() as u32 + 1
 }
 
 #[cfg(test)]

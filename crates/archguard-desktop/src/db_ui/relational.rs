@@ -238,6 +238,7 @@ mod tests {
             service: service.into(),
             name: name.into(),
             evidence: vec![ev(file, line)],
+            ..Default::default()
         }
     }
 

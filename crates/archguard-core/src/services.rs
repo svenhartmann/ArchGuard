@@ -463,12 +463,43 @@ pub struct ServiceDatastores {
 }
 
 /// A table named literally in a service's source; one entry per service and table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceTable {
     pub service: String,
     /// Lowercase table name without schema or quotes.
     pub name: String,
+    /// Lowercase schema when the SQL names one (ADR 0012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// Columns from `CREATE TABLE` / `ALTER TABLE .. ADD`, in source order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<TableColumn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub primary_key: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_keys: Vec<TableForeignKey>,
     pub evidence: Vec<ServiceEvidence>,
+}
+
+/// A column read from SQL DDL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableColumn {
+    pub name: String,
+    pub data_type: String,
+    /// False for `NOT NULL` and primary-key columns.
+    pub nullable: bool,
+}
+
+/// A foreign key read from SQL DDL (table constraint, `ALTER TABLE` or inline `REFERENCES`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableForeignKey {
+    pub columns: Vec<String>,
+    /// Lowercase schema of the referred table when the SQL names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referred_schema: Option<String>,
+    /// Lowercase name of the referred table.
+    pub referred_table: String,
+    pub referred_columns: Vec<String>,
 }
 
 /// A database server, cache or broker used as a store.
