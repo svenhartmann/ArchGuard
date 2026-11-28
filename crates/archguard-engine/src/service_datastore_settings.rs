@@ -15,7 +15,7 @@ enum Role {
     Name,
 }
 
-const STORE_TOKENS: [&str; 17] = [
+const STORE_TOKENS: [&str; 22] = [
     "DB",
     "DATABASE",
     "DATASOURCE",
@@ -33,6 +33,11 @@ const STORE_TOKENS: [&str; 17] = [
     "SQLSERVER",
     "ORACLE",
     "ELASTICSEARCH",
+    "DB2",
+    "SNOWFLAKE",
+    "CLICKHOUSE",
+    "COSMOSDB",
+    "DYNAMODB",
 ];
 const CREDENTIAL_TOKENS: [&str; 10] = [
     "PASSWORD",
@@ -96,6 +101,11 @@ fn engine_of_prefix(prefix: &str) -> Option<&'static str> {
         "MSSQL" | "SQLSERVER" => Some("sqlserver"),
         "ORACLE" => Some("oracle"),
         "ELASTICSEARCH" => Some("elasticsearch"),
+        "DB2" => Some("db2"),
+        "SNOWFLAKE" => Some("snowflake"),
+        "CLICKHOUSE" => Some("clickhouse"),
+        "COSMOSDB" => Some("cosmosdb"),
+        "DYNAMODB" => Some("dynamodb"),
         _ => None,
     })
 }
@@ -152,6 +162,14 @@ fn host_port(authority: &str) -> (Option<String>, Option<u16>, bool) {
 /// JDBC sub-protocols with a `//host` URL; Oracle has its own form.
 const JDBC_URLS: [&str; 5] = ["postgresql", "postgres", "mysql", "mariadb", "sqlserver"];
 
+/// JDBC sub-protocols that have no URL scheme of their own (`clickhouse://` is undocumented).
+const JDBC_ONLY: [(&str, &str); 4] = [
+    ("db2", "db2"),
+    ("snowflake", "snowflake"),
+    ("clickhouse", "clickhouse"),
+    ("ch", "clickhouse"),
+];
+
 /// The engine of a URL scheme or JDBC sub-protocol.
 fn scheme_engine(scheme: &str) -> Option<&'static str> {
     Some(match scheme {
@@ -183,7 +201,16 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
                 _ => return Some(embedded("h2", spec)),
             },
             _ => {
-                let engine = scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub))?;
+                let only = JDBC_ONLY.iter().find(|(name, _)| *name == sub);
+                let engine = only
+                    .map(|(_, e)| *e)
+                    .or_else(|| scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub)))?;
+                // ClickHouse names its protocol: `jdbc:clickhouse:http://host`.
+                let spec = if engine == "clickhouse" {
+                    spec.strip_prefix("http:").unwrap_or(spec)
+                } else {
+                    spec
+                };
                 (engine, spec.strip_prefix("//")?)
             }
         }

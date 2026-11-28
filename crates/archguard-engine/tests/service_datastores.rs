@@ -484,7 +484,7 @@ fn unreadable_tnsnames_files_and_entries_yield_a_diagnostic() {
 fn images_of_db2_clickhouse_cosmosdb_and_dynamodb_name_the_engine() {
     let report = analyze_services(
         compose(
-            "services:\n  ch:\n    image: clickhouse/clickhouse-server:24\n  dy:\n    image: amazon/dynamodb-local:latest\n  co:\n    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest\n  app:\n    image: demo/app\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET\n  mon:\n    image: clickhouse-exporter\n  adm:\n    image: aaronshaf/dynamodb-admin\n",
+            "services:\n  ch:\n    image: clickhouse/clickhouse-server:24\n  dy:\n    image: amazon/dynamodb-local:latest\n  co:\n    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest\n  app:\n    image: demo/app\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET\n      CLICKHOUSE_URL: jdbc:clickhouse://olap/logs\n      DYNAMODB_HOST: dyn\n  mon:\n    image: clickhouse-exporter\n  adm:\n    image: aaronshaf/dynamodb-admin\n",
         )
         .path(),
     )
@@ -500,10 +500,12 @@ fn images_of_db2_clickhouse_cosmosdb_and_dynamodb_name_the_engine() {
     assert_eq!(
         engines,
         [
-            expect("compose.yaml::ch", "clickhouse", Some(8123)),
+            expect("compose.yaml::ch", "clickhouse", None),
             expect("compose.yaml::co", "cosmosdb", None),
-            expect("compose.yaml::dy", "dynamodb", Some(8000)),
+            expect("compose.yaml::dy", "dynamodb", None),
             expect("external:acme.snowflakecomputing.com", "snowflake", None),
+            expect("external:dyn:8000", "dynamodb", Some(8000)),
+            expect("external:olap:8123", "clickhouse", Some(8123)),
         ]
     );
     assert!(
