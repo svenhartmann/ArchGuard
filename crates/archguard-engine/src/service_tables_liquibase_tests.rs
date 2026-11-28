@@ -17,15 +17,12 @@ fn yaml_entries(n: usize) -> String {
     text
 }
 
+/// CPU microseconds of the fastest of three runs.
 fn best_of_three(file: &str, text: &str) -> u128 {
-    (0..3)
-        .map(|_| {
-            let start = Instant::now();
-            run(file, text);
-            start.elapsed().as_micros()
-        })
-        .min()
-        .unwrap()
+    let seconds = crate::test_clock::fastest(3, || {
+        run(file, text);
+    });
+    (seconds * 1e6) as u128
 }
 
 #[test]
@@ -34,7 +31,7 @@ fn a_full_megabyte_of_createtable_entries_reads_linearly() {
     assert_eq!(run("a.yaml", &large).0.len(), 20_000);
     let ratio =
         best_of_three("a.yaml", &large) as f64 / best_of_three("a.yaml", &small).max(1) as f64;
-    eprintln!("growth ratio (4x input): {ratio:.2}");
+    eprintln!("RATIO yaml-1MiB {ratio:.2}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
 
@@ -131,7 +128,7 @@ fn flow_nesting_hidden_behind_quoted_brackets_and_comments_is_refused_in_linear_
     let mut bad = Vec::new();
     for (name, make, n) in shapes {
         let ratio = growth(make, n);
-        eprintln!("{name}: ratio {ratio:.1}");
+        eprintln!("RATIO {name} {ratio:.2}");
         let notes = run("g.yaml", &make(4 * n)).1;
         bad.extend((ratio >= 8.0 || notes.len() != 1).then(|| format!("{name}: ratio {ratio}")));
     }
@@ -209,7 +206,7 @@ fn an_xml_element_with_very_many_attributes_is_refused_in_linear_time() {
     };
     let ratio = best_of_three("g.xml", &make(60_000)) as f64
         / best_of_three("g.xml", &make(15_000)).max(1_000) as f64;
-    eprintln!("xml attributes ratio: {ratio:.1}");
+    eprintln!("RATIO xml-attrs {ratio:.2}");
     assert!(ratio < 8.0, "ratio {ratio}");
     assert_eq!(run("g.xml", &make(60_000)).1.len(), 1);
 }
