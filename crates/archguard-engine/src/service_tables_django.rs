@@ -19,6 +19,8 @@ struct Orm {
     mods: Vec<String>,
     model: Vec<String>,
     m2m: Vec<String>,
+    /// Bare names bound to a field class of `django.db.models`.
+    fields: Vec<String>,
     evidence: bool,
 }
 
@@ -30,7 +32,12 @@ impl Orm {
                 ("django.db", Some("models")) => orm.mods.push(im.local),
                 ("django.db.models", Some(n)) => match n {
                     "Model" => orm.model.push(im.local),
-                    "ManyToManyField" => orm.m2m.push(im.local),
+                    _ if field_name(n) => {
+                        if n == "ManyToManyField" {
+                            orm.m2m.push(im.local.clone());
+                        }
+                        orm.fields.push(im.local);
+                    }
                     _ => {}
                 },
                 ("django.db.models", None) => orm.mods.push(match im.local.as_str() {
@@ -58,14 +65,18 @@ impl Orm {
                 .is_some_and(|m| self.mods.iter().any(|x| x == m))
     }
 
-    /// `models.CharField(...)`: a field of the ORM module.
+    /// `models.CharField(...)` or an imported `CharField(...)`: a field constructor.
     fn is_field(&self, callee: &str) -> bool {
-        callee.rsplit_once('.').is_some_and(|(m, f)| {
-            !f.is_empty()
-                && f.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                && self.mods.iter().any(|x| x == m)
-        })
+        match callee.rsplit_once('.') {
+            Some((m, f)) => field_name(f) && self.mods.iter().any(|x| x == m),
+            None => self.fields.iter().any(|x| x == callee),
+        }
     }
+}
+
+/// Field classes: `CharField`, `JSONField`, ... and the relations; not `Q`, `F`, `Manager`, `Index`.
+fn field_name(n: &str) -> bool {
+    n.ends_with("Field") || n == "ForeignKey"
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -412,8 +423,10 @@ fn callee(value: &str) -> Option<(&str, usize)> {
 fn app_of_path(file: &str) -> Option<&str> {
     let parts: Vec<&str> = file.split(['/', '\\']).collect();
     let (name, dirs) = parts.split_last()?;
-    let i = match *name {
-        "models.py" => dirs.len(),
+    // `<app>/models.py` (also inside a directory named models above it), else the
+    // `models/` package, whose sub-packages and `models.py` belong to the app above it.
+    let i = match dirs.last() {
+        Some(d) if *name == "models.py" && *d != "models" => dirs.len(),
         _ => dirs.iter().rposition(|d| *d == "models")?,
     };
     i.checked_sub(1).map(|j| dirs[j]).filter(|d| !d.is_empty())
