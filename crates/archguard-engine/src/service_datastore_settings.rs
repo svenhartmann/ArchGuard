@@ -107,6 +107,9 @@ pub(super) struct Reference {
     pub host: Option<String>,
     pub port: Option<u16>,
     pub database: Option<String>,
+    /// A file or in-memory store of the service itself; `database` is its path or
+    /// `memory`, `None` when the path is not literal.
+    pub embedded: bool,
 }
 
 fn hostname(value: &str) -> Option<String> {
@@ -168,11 +171,25 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
         if sub == "oracle" {
             return Some(oracle(&value[offset..]));
         }
-        let engine = scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub))?;
-        (engine, value[offset..].strip_prefix("//")?)
+        let spec = &value[offset..];
+        match sub {
+            "sqlite" => return Some(embedded("sqlite", spec)),
+            "h2" => match spec.get(..6).map(str::to_ascii_lowercase).as_deref() {
+                Some("tcp://" | "ssl://") => ("h2", &spec[6..]),
+                _ => return Some(embedded("h2", spec)),
+            },
+            _ => {
+                let engine = scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub))?;
+                (engine, spec.strip_prefix("//")?)
+            }
+        }
     } else {
         let start = if lower.starts_with("r2dbc:") { 6 } else { 0 };
         let (scheme, _) = lower[start..].split_once("://")?;
+        if scheme == "sqlite" {
+            let path = &value[start + 9..];
+            return Some(embedded("sqlite", path.strip_prefix('/').unwrap_or(path)));
+        }
         (scheme_engine(scheme)?, &value[start + scheme.len() + 3..])
     };
     // Only the part after the last `@` names the server; user information is dropped.
@@ -198,7 +215,28 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
         host: host.filter(|_| valid),
         port,
         database: name,
+        embedded: false,
     })
+}
+
+/// The path (or `memory`) of a SQLite or H2 store from the part after the engine name.
+fn embedded(engine: &'static str, spec: &str) -> Reference {
+    let lower = spec.to_ascii_lowercase();
+    let spec = spec.split([';', '?']).next().unwrap_or("");
+    let memory = lower.starts_with("mem:") || spec.is_empty() && engine == "sqlite";
+    let path = spec.strip_prefix("file:").unwrap_or(spec);
+    let literal = !path.is_empty() && path.len() <= 512 && !path.contains(['$', '{', '%']);
+    Reference {
+        engine: Some(engine),
+        host: None,
+        port: None,
+        database: if memory || path == ":memory:" {
+            Some("memory".into())
+        } else {
+            literal.then(|| path.to_owned())
+        },
+        embedded: true,
+    }
 }
 
 /// `thin:@//host:port/service`, `thin:@host:port:SID` or `thin:user/pass@host...`.
@@ -221,6 +259,7 @@ fn oracle(rest: &str) -> Reference {
         },
         port,
         database: name,
+        embedded: false,
     }
 }
 
@@ -266,6 +305,7 @@ pub(super) fn references(settings: &Settings) -> Vec<(Reference, Vec<String>)> {
                 host: host.filter(|_| valid),
                 port,
                 database: name,
+                embedded: false,
             },
             keys,
         ));
@@ -286,7 +326,8 @@ mod tests {
                 engine: Some("postgresql"),
                 host: Some("db".into()),
                 port: Some(5432),
-                database: Some("shop".into())
+                database: Some("shop".into()),
+                embedded: false
             }
         );
         let server = parsed("jdbc:sqlserver://sql:1433;databaseName=Sales;password=x");

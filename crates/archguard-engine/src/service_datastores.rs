@@ -72,6 +72,7 @@ fn default_port(engine: &str) -> Option<u16> {
         "sqlserver" => 1433,
         "oracle" => 1521,
         "cassandra" => 9042,
+        "h2" => 9092,
         _ => return None,
     })
 }
@@ -116,6 +117,20 @@ impl Collector<'_> {
         candidates: &[&Deployment],
     ) -> Option<String> {
         let name = service.rsplit([':']).next().unwrap_or(service);
+        if reference.embedded {
+            let Some(path) = &reference.database else {
+                diagnostic(
+                    self.report,
+                    file,
+                    Some(name),
+                    "Embedded datastore path is not a literal; the datastore is unknown.",
+                );
+                return None;
+            };
+            let id = format!("embedded:{service}:{path}");
+            self.node(&id, reference.engine);
+            return Some(id);
+        }
         let Some(host) = &reference.host else {
             diagnostic(
                 self.report,
