@@ -320,13 +320,14 @@ fn read_all_attributes(methods: u32) -> std::time::Duration {
     )]);
     let scanned = HashSet::from(["Svc.cs".to_string()]);
     let mut world = World::new(&analysis, &sources, &scanned);
-    let start = std::time::Instant::now();
-    let found: usize = analysis
-        .methods
-        .iter()
-        .map(|m| world.attributes(&class, m, "Other", "Docs.M").len())
-        .sum();
-    let took = start.elapsed();
+    let mut found = 0;
+    let took = crate::test_clock::cpu(|| {
+        found = analysis
+            .methods
+            .iter()
+            .map(|m| world.attributes(&class, m, "Other", "Docs.M").len())
+            .sum::<usize>();
+    });
     assert_eq!(found, methods as usize);
     took
 }

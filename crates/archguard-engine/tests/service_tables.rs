@@ -5,6 +5,8 @@ use archguard_engine::{
 };
 #[path = "support/service_support.rs"]
 mod support;
+#[path = "support/test_clock.rs"]
+mod test_clock;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -644,13 +646,9 @@ fn sql_reading_time_grows_roughly_linearly_with_the_input() {
             })
             .collect();
         put(dir.path(), "a/m.sql", &sql);
-        (0..3)
-            .map(|_| {
-                let t = std::time::Instant::now();
-                analyze_services(dir.path()).unwrap();
-                t.elapsed().as_secs_f64()
-            })
-            .fold(f64::MAX, f64::min)
+        test_clock::fastest(3, || {
+            analyze_services(dir.path()).unwrap();
+        })
     };
     let (small, large) = (run(1_000), run(8_000));
     // 8x the input must stay far below the 64x of a quadratic reader.
@@ -797,14 +795,8 @@ fn the_word_scan_fallback_is_read_in_linear_time() {
     assert!(large / small < 12.0, "ratio {}", large / small);
 }
 
-fn min_of_3(mut f: impl FnMut()) -> f64 {
-    (0..3)
-        .map(|_| {
-            let t = std::time::Instant::now();
-            f();
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+fn min_of_3(f: impl FnMut()) -> f64 {
+    test_clock::fastest(3, f)
 }
 
 // ---- ticket 09: views, indexes, procedures, functions, triggers ----

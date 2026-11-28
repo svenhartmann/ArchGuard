@@ -1,4 +1,5 @@
 //! Project sets: `analyze_service_set` merges the Elasticsearch model of several projects (ADR 0024).
+use crate::test_clock;
 use archguard_engine::{
     analyze_service_set, analyze_services,
     core::{SearchArtifact, ServiceTopology},
@@ -7,7 +8,6 @@ use archguard_engine::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 fn dir(name: &str) -> PathBuf {
@@ -230,14 +230,10 @@ fn best_of_three(n: usize) -> f64 {
     many(&tmp.path().join("a"), n);
     many(&tmp.path().join("b"), n);
     let roots = [tmp.path().join("a"), tmp.path().join("b")];
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            let r = analyze_service_set(&roots).unwrap();
-            assert_eq!(r.elasticsearch.artifacts.len(), n);
-            t.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    test_clock::fastest(3, || {
+        let r = analyze_service_set(&roots).unwrap();
+        assert_eq!(r.elasticsearch.artifacts.len(), n);
+    })
 }
 
 #[test]
