@@ -1,6 +1,5 @@
 // Unit tests of the ruby reader (ticket 15).
 use super::ruby::read;
-use std::time::Instant;
 
 /// (name, schema, line) of one mention.
 type Seen = (Option<String>, Option<String>, u32);
@@ -153,15 +152,13 @@ fn timed(n: usize) -> f64 {
         "ActiveRecord::Schema.define do\n{}end\n",
         "  create_table \"t\", force: :cascade do |t|\n    t.string \"a\"\n  end\n".repeat(n)
     );
-    (0..3)
-        .map(|_| {
-            let (mut f, mut n) = (Vec::new(), Vec::new());
-            let start = Instant::now();
-            read("db/schema.rb", &text, &mut f, &mut n);
-            assert_eq!(f.len(), n_of(&text));
-            start.elapsed().as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min)
+    let (mut f, mut n) = (Vec::new(), Vec::new());
+    read("db/schema.rb", &text, &mut f, &mut n);
+    assert_eq!(f.len(), n_of(&text));
+    crate::test_clock::fastest(3, || {
+        let (mut f, mut n) = (Vec::new(), Vec::new());
+        read("db/schema.rb", &text, &mut f, &mut n);
+    })
 }
 
 fn n_of(text: &str) -> usize {
@@ -171,9 +168,5 @@ fn n_of(text: &str) -> usize {
 #[test]
 fn reading_grows_linearly_with_the_blocks() {
     let (small, large) = (timed(50_000), timed(200_000));
-    println!(
-        "ruby growth: small {small:.4}s large {large:.4}s ratio {:.2}",
-        large / small
-    );
     assert!(large / small < 8.0, "ratio {}", large / small);
 }
