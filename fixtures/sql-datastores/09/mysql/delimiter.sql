@@ -1,0 +1,7 @@
+DELIMITER //
+CREATE PROCEDURE shop.p1()
+BEGIN
+  SELECT 1;
+END //
+DELIMITER ;
+CREATE TABLE shop.t (id int PRIMARY KEY, name varchar(10));

@@ -1,0 +1,2 @@
+CREATE TABLE t (id int);
+CREATE VIEW broken_v AS SELEKT 1 FROM t;

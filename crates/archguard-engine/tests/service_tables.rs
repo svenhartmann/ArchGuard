@@ -831,3 +831,181 @@ fn min_of_3(mut f: impl FnMut()) -> f64 {
         })
         .fold(f64::MAX, f64::min)
 }
+
+// ---- ticket 09: views, indexes, procedures, functions, triggers ----
+
+/// (kind, schema, name, tables, first evidence line) per object of the service, as listed.
+fn objects(report: &ServiceTopology) -> Vec<(String, String, String, Vec<String>, u64)> {
+    let all = serde_json::to_value(&report.datastores).unwrap();
+    all["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| o["service"] == "compose.yaml::a")
+        .map(|o| {
+            (
+                o["kind"].as_str().unwrap().to_owned(),
+                o["schema"].as_str().unwrap_or("").to_owned(),
+                o["name"].as_str().unwrap().to_owned(),
+                strings(&o["tables"]),
+                o["evidence"][0]["line"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn object_of(report: &ServiceTopology, name: &str) -> (String, String, String, Vec<String>, u64) {
+    objects(report)
+        .into_iter()
+        .find(|o| o.2 == name)
+        .unwrap_or_else(|| panic!("no object {name}: {:?}", objects(report)))
+}
+
+fn tbl(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn postgres_views_indexes_functions_procedures_and_triggers_are_listed() {
+    let dir = pg_site(&[("db/V1.sql", "../09/pg/objects.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    let want = |name: &str, kind: &str, tables: &[&str], line: u64| {
+        let o = object_of(&report, name);
+        assert_eq!(
+            (o.0.as_str(), o.1.as_str(), o.3, o.4),
+            (kind, "app", tbl(tables), line),
+            "{name}"
+        );
+    };
+    want("big_orders", "view", &["customers", "orders"], 2);
+    // A CTE name is no source table; a materialized view counts as a view.
+    want("daily", "view", &["orders"], 3);
+    want("orders_total_idx", "index", &["orders"], 4);
+    let (_, _, _, tables, line) = object_of(&report, "idx2");
+    assert_eq!((tables, line), (tbl(&["orders"]), 5));
+    want("total", "function", &[], 6);
+    want("refresh", "procedure", &[], 7);
+    let trg = object_of(&report, "trg");
+    assert_eq!(
+        (trg.0.as_str(), trg.3, trg.4),
+        ("trigger", tbl(&["orders"]), 8)
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn a_t_sql_procedure_body_keeps_the_object_and_the_table_after_it_its_columns() {
+    let dir = sql_site(
+        "sqlserver://u:p@db:1433/shop",
+        "mcr.microsoft.com/mssql/server:2022",
+        &[("db/V1.sql", "../09/mssql/procs.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let close = object_of(&report, "usp_close");
+    assert_eq!(
+        (close.0.as_str(), close.1.as_str(), close.4),
+        ("procedure", "dbo", 3)
+    );
+    let trg = object_of(&report, "trg_orders");
+    assert_eq!((trg.0.as_str(), trg.3), ("trigger", tbl(&["orders"])));
+    assert_eq!(object_of(&report, "v_orders").3, tbl(&["orders"]));
+    assert_eq!(columns(&table_json(&report, "audit")).len(), 2);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn pl_sql_objects_end_with_a_slash_and_the_next_table_is_read() {
+    let dir = sql_site(
+        "oracle://u:p@db:1521/shop",
+        "gvenzl/oracle-free:23",
+        &[("db/V1.sql", "../09/oracle/plsql.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(object_of(&report, "p1").0, "procedure");
+    assert_eq!(object_of(&report, "f1").0, "function");
+    let t1 = object_of(&report, "t1");
+    assert_eq!((t1.0.as_str(), t1.3), ("trigger", tbl(&["accounts"])));
+    assert_eq!(columns(&table_json(&report, "after_slash")).len(), 2);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn a_mysql_delimiter_procedure_keeps_the_object_and_the_next_table() {
+    let dir = sql_site(
+        "mysql://u:p@db:3306/shop",
+        "mysql:8",
+        &[("db/V1.sql", "../09/mysql/delimiter.sql")],
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(object_of(&report, "p1").0, "procedure");
+    assert_eq!(columns(&table_json(&report, "t")).len(), 2);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn an_unreadable_head_is_a_diagnostic_and_a_readable_head_keeps_the_object() {
+    for file in ["truncated_view", "unnamed_index"] {
+        let dir = pg_site(&[("db/x.sql", &format!("../09/unread/{file}.sql"))]);
+        let report = analyze_services(dir.path()).unwrap();
+        assert!(
+            objects(&report).is_empty(),
+            "{file}: {:?}",
+            objects(&report)
+        );
+        let d: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.file == "a/db/x.sql")
+            .collect();
+        assert!(
+            d.iter().any(|d| d.message.contains("line 2")),
+            "{file}: {d:?}"
+        );
+    }
+    let dir = pg_site(&[("db/x.sql", "../09/unread/truncated_trigger.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(object_of(&report, "trg").3, Vec::<String>::new());
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let dir = pg_site(&[("db/x.sql", "../09/unread/view_unparsable.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    let v = object_of(&report, "broken_v");
+    assert_eq!((v.0.as_str(), v.3), ("view", Vec::<String>::new()));
+}
+
+#[test]
+fn lookalikes_are_no_objects() {
+    let dir = pg_site(&[("db/x.sql", "../09/unread/lookalikes.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(objects(&report).is_empty(), "{:?}", objects(&report));
+    assert_eq!(tables(&report, "compose.yaml::a"), ["views"]);
+}
+
+#[test]
+fn a_service_without_objects_serializes_without_the_field() {
+    let dir = shop();
+    let report = analyze_services(dir.path()).unwrap();
+    let json = serde_json::to_string(&report.datastores).unwrap();
+    assert!(!json.contains("objects"), "{json}");
+}
+
+#[test]
+fn object_reading_time_grows_roughly_linearly_with_the_input() {
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let sql: String = (0..n)
+            .map(|i| {
+                format!(
+                    "CREATE INDEX i{i} ON s.t (c);\nCREATE VIEW v{i} AS SELECT * FROM s.t JOIN s.u ON s.u.a = s.t.a;\nCREATE TRIGGER g{i} AFTER INSERT ON s.t FOR EACH ROW EXECUTE FUNCTION f();\n"
+                )
+            })
+            .collect();
+        put(dir.path(), "a/m.sql", &sql);
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(500), run(2_000));
+    assert!(large / small < 8.0, "ratio {}", large / small);
+}
