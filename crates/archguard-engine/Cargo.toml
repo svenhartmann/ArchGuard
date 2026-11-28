@@ -53,7 +53,7 @@ protobuf = "=3.7.2"
 # F03: descriptor-relative, no-follow cache writes (mkdirat/openat/
 # renameat with O_NOFOLLOW). Already vendored via tempfile, no new
 # transitive closure.
-rustix = { version = "1.1.5", features = ["fs"] }
+rustix = { version = "1.1.5", features = ["fs", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 # ADR 0007: the archguard-confine starter (AppContainer, ACLs, job object).
