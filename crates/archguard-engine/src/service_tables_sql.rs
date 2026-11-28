@@ -100,7 +100,7 @@ pub(super) fn dialect_of(d: &ServiceDatastores, service: &str) -> Dialect {
 }
 
 impl Dialect {
-    fn parsing(self) -> Box<dyn Parsing> {
+    pub(super) fn parsing(self) -> Box<dyn Parsing> {
         match self {
             Dialect::Generic => Box::new(GenericDialect {}),
             Dialect::MsSql => Box::new(MsSqlDialect {}),

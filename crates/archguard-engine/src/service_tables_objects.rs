@@ -230,9 +230,16 @@ fn view_sources(
     let [Statement::CreateView(v)] = &parsed[..] else {
         return None;
     };
+    let tables: BTreeSet<String> = relations(&*v.query)?.into_iter().map(|(_, t)| t).collect();
+    Some(tables.into_iter().collect())
+}
+
+/// Every table a parsed statement or query reads, with schema (CTE references and table
+/// functions left out); `None` when it nests deeper than the visit can follow.
+pub(super) fn relations(node: &impl Visit) -> Option<BTreeSet<(Option<String>, String)>> {
     let mut walk = Walk::default();
-    v.query.visit(&mut walk).is_continue().then_some(())?;
-    Some(walk.tables.into_iter().collect())
+    node.visit(&mut walk).is_continue().then_some(())?;
+    Some(walk.tables)
 }
 
 /// The CTEs of one `WITH`: names, the bodies (by address) and how many are visible now.
@@ -246,7 +253,7 @@ struct Frame {
 #[derive(Default)]
 struct Walk {
     frames: Vec<Frame>,
-    tables: BTreeSet<String>,
+    tables: BTreeSet<(Option<String>, String)>,
     depth: usize,
 }
 
@@ -340,7 +347,13 @@ impl Walk {
                 .iter()
                 .any(|f| f.names[..f.visible].contains(&last));
         if !cte {
-            self.tables.insert(last);
+            let schema = name
+                .0
+                .len()
+                .checked_sub(2)
+                .and_then(|i| name.0[i].as_ident())
+                .map(|i| i.value.to_lowercase());
+            self.tables.insert((schema, last));
         }
     }
 }
