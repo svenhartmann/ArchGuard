@@ -117,7 +117,7 @@ pub(super) fn read(
 ) {
     let mut reader = Reader::new(file, dialect, found, notes);
     if file.ends_with(".py") {
-        let masked = lang_python::mask(text);
+        let masked = py_view(lang_python::mask(text));
         let gate = gate(modules_py(&masked));
         let pos = Positions::new(&PYTHON, &gate).extended(PY_BARE, &gate, false);
         walk(&Py, text, masked.as_bytes(), pos, &mut reader);
@@ -132,6 +132,24 @@ pub(super) fn read(
         let pos = Positions::new(&TS, &gate);
         walk(&Ts { tags }, text, masked.as_bytes(), pos, &mut reader);
     }
+}
+
+/// The masked Python file with the `:` that ends a line (`class K:`, `def f():`) blanked, so
+/// that the first assignment of a block is no `name: Type = …` annotation of the line above.
+fn py_view(masked: String) -> String {
+    let mut b = masked.into_bytes();
+    for i in 0..b.len() {
+        let rest = &b[i + 1..];
+        if b[i] == b':'
+            && rest
+                .iter()
+                .find(|c| !matches!(c, b' ' | b'\t' | b'\r'))
+                .is_none_or(|&c| c == b'\n')
+        {
+            b[i] = b' ';
+        }
+    }
+    String::from_utf8(b).unwrap_or_default()
 }
 
 /// The imported modules as lines, for the prefixes of the import gates.
@@ -203,6 +221,7 @@ impl Py {
     /// The prefix letters before the quote at `i`: where the literal starts.
     fn prefix(b: &[u8], i: usize) -> usize {
         let n = (b[..i].iter().rev())
+            .take(3)
             .take_while(|c| matches!(c.to_ascii_lowercase(), b'r' | b'b' | b'u' | b'f'))
             .count();
         let start = i - n.min(2);

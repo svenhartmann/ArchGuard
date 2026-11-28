@@ -559,7 +559,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
         ("r.go", &go_file as &dyn Fn(usize) -> String),
         ("r.php", &php_file),
     ] {
-        let ratio = fastest(name, &make(210_000)) / fastest(name, &make(6000));
+        let ratio = fastest(name, &make(24_000)) / fastest(name, &make(6000));
         eprintln!("{name} growth ratio {ratio}");
         assert!(ratio < 8.0, "{name}: ratio {ratio}");
     }

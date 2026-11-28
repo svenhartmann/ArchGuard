@@ -288,8 +288,7 @@ fn assigned(api: &Api, b: &[u8], eq: usize) -> Lead {
     };
     let (mut name, mut start) = word_ending(b, last);
     if api.typed
-        && let Some(colon) =
-            prev(b, start).filter(|&c| b[c] == b':' && !b[c..start].contains(&b'\n'))
+        && let Some(colon) = prev(b, start).filter(|&c| b[c] == b':')
         && let Some(l) = prev(b, colon).filter(|&l| is_word(b[l]))
     {
         // Kotlin `val sql: String = …`: the declared name, not its type.
@@ -795,15 +794,14 @@ pub(super) fn quoted(b: &[u8], i: usize, multi: &[u8], triple: bool) -> Option<L
     };
     let from = i + open;
     let rest = b.get(from..)?;
-    let rest = if multi.contains(&q) || open == 3 {
-        rest
-    } else {
-        &rest[..rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len())]
-    };
     let at = if open == 3 {
         rest.windows(3).position(|w| w == [q, q, q])?
     } else {
-        rest.iter().position(|&c| c == q)?
+        // One pass: the closing quote, or the end of the line for a single-line quote.
+        let one_line = !multi.contains(&q);
+        rest.iter()
+            .position(|&c| c == q || one_line && c == b'\n')
+            .filter(|&p| rest[p] == q)?
     };
     Some(Lit {
         start: i,

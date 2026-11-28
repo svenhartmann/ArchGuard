@@ -83,6 +83,10 @@ pub(super) struct Reader<'a> {
     budget: usize,
     /// Candidates and named literals kept for this file (at most [`MAX_CANDIDATES`]).
     kept: usize,
+    /// The line of the first candidate over the limit.
+    over: Option<u32>,
+    /// A candidate of this file parsed fully as DML with a table.
+    tabled: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -99,6 +103,8 @@ impl<'a> Reader<'a> {
             notes,
             budget: MAX_NOTES,
             kept: 0,
+            over: None,
+            tabled: false,
         }
     }
 
@@ -160,7 +166,7 @@ impl<'a> Reader<'a> {
         }
         if self.kept == MAX_CANDIDATES {
             self.kept += 1;
-            self.note(line, OVER);
+            self.over = Some(line);
         }
         false
     }
@@ -168,12 +174,23 @@ impl<'a> Reader<'a> {
     /// A literal outside an SQL position: kept (tables only) until [`finish`].
     pub fn candidate(&mut self, outcome: Outcome, line: u32) {
         if let Outcome::Tables(touches) = outcome {
+            self.tabled = true;
             let file = self.file.to_owned();
             self.found.candidates.push(Candidate {
                 file,
                 line,
                 touches,
             });
+        }
+    }
+}
+
+/// The limit is reported only for a file in which a candidate did parse as DML with a
+/// table; strings like `"update"` alone give no diagnostic (text shape is no evidence).
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if let (Some(line), true) = (self.over, self.tabled) {
+            self.note(line, OVER);
         }
     }
 }

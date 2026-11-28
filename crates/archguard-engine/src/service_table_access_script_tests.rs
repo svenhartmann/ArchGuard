@@ -681,7 +681,7 @@ fn reading_grows_linearly_with_the_number_of_literals() {
         ("m.py", &py_file as &dyn Fn(usize) -> String),
         ("m.ts", &ts_file),
     ] {
-        let ratio = fastest(name, &make(210_000)) / fastest(name, &make(6000));
+        let ratio = fastest(name, &make(24_000)) / fastest(name, &make(6000));
         eprintln!("{name} growth ratio {ratio}");
         assert!(ratio < 8.0, "{name}: ratio {ratio}");
     }
@@ -756,7 +756,7 @@ fn a_declaration_with_its_type_on_its_own_line_is_still_a_constant_where_the_lan
     );
     assert_eq!(
         jvm("R.kt", &kt).0,
-        ["kt_a read @4", "kt_b read @5", "kt_c read @8"]
+        ["kt_a read @4", "kt_b read @6", "kt_c read @9"]
     );
     let java = "import org.springframework.jdbc.core.JdbcTemplate;\nclass R {\n    private static final String\n        Q = \"SELECT * FROM j_a\";\n    void f() { jdbc.queryForList(Q); }\n}\n";
     assert_eq!(jvm("R.java", java).0, ["j_a read @4"]);

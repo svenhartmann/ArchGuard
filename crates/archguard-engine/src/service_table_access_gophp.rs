@@ -219,8 +219,12 @@ fn php_view(masked: String) -> String {
 fn modules_go(raw: &str, masked: &str) -> Vec<String> {
     let b = masked.as_bytes();
     let mut out = Vec::new();
+    let mut resume = 0;
     for (at, _) in masked.match_indices("import") {
         let after = at + 6;
+        if at < resume {
+            continue;
+        }
         if at > 0 && (b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_')
             || b.get(after).is_some_and(|c| c.is_ascii_alphanumeric())
         {
@@ -236,6 +240,7 @@ fn modules_go(raw: &str, masked: &str) -> Vec<String> {
         } else {
             after + rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len())
         };
+        resume = end;
         let mut i = after;
         while i < end {
             let q = b[i];
