@@ -29,6 +29,8 @@ export struct SecurityModel {
     command: string,
     targets: [SecurityLine],
     diagnostics: [SecurityLine],
+    // Static findings of the project files: `file:line · rule · key · engine`.
+    configuration: [SecurityLine],
     query: string,
     // 0 all, then critical, high, medium, low, unknown.
     severity: int,
@@ -251,6 +253,24 @@ export component SecurityView inherits Rectangle {
                     text: @tr("Security" => "Show scan command");
                     compact: true;
                     clicked => { root.scan-open = true; }
+                }
+            }
+            // Static check of the project files: independent of the scan.
+            if root.model.configuration.length > 0: VerticalLayout {
+                padding-top: 16px;
+                spacing: 4px;
+                Text {
+                    text: @tr("Security" => "Credentials in configuration") + " (" + Fmt.int(root.model.configuration.length) + ")";
+                    color: Theme.text;
+                    font-size: Theme.font-section;
+                    font-weight: Theme.weight-title;
+                    wrap: word-wrap;
+                }
+                for c in root.model.configuration: Text {
+                    text: c.text;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
                 }
             }
             if root.model.status == "not_scanned": VerticalLayout {

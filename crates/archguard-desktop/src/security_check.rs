@@ -236,3 +236,21 @@ fn the_page_fits_a_narrow_pane() {
     click(&window, 60, (top + bottom) / 2);
     fits(&frame(&window), "scan panel open");
 }
+
+/// Configuration findings with a long path wrap inside the page.
+#[test]
+fn long_configuration_rows_wrap_in_a_narrow_pane() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    window.set_size(PhysicalSize::new(W as u32, H as u32));
+    slint::platform::set_platform(Box::new(Pixels(window.clone()))).expect("platform");
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    page.global::<SecurityData>().set_model(SecurityModel {
+        configuration: rows(vec![
+            line("services/billing-api/src/main/resources/config/application-production.properties:128 · hardcoded-connection-credentials · password · postgresql"),
+            line("db.py:2 · hardcoded-connection-credentials · userinfo"),
+        ]),
+        ..scan()
+    });
+    fits(&frame(&window), "configuration rows");
+}
