@@ -181,8 +181,6 @@ export component DbView inherits Rectangle {
     property <DbModel> m: DatabaseData.model;
     // The list is shown: not Elasticsearch, and there is a sub-item.
     out property <bool> listed: !m.es && !m.relational && m.engines.length > 0;
-    // The narrowest the relational list can be; the pane must not scroll sideways below it.
-    out property <length> rel-min-width: rel-col.min-width;
     background: Theme.bg;
     min-width: 360px;
     preferred-width: 1480px;
@@ -209,24 +207,19 @@ export component DbView inherits Rectangle {
         }
         if m.es: EsClassView { vertical-stretch: 1; }
         if m.problem != "": Mono { text: m.problem; color: Theme.warning; }
-        // Hidden, not `if`: the check reads its layout.
-        Rectangle {
-            visible: m.relational;
-            vertical-stretch: m.relational ? 1 : 0;
-            max-height: m.relational ? 100000px : 0px;
-            ScrollView {
-                rel-col := VerticalLayout {
+        if m.relational: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                padding: 8px;
+                for r in m.rel: RelLine { r: r; toggle(k) => { DatabaseData.toggle(k); } }
+                if m.more > 0: HorizontalLayout {
                     alignment: start;
-                    padding: 8px;
-                    for r in m.rel: RelLine { r: r; toggle(k) => { DatabaseData.toggle(k); } }
-                    if m.more > 0: HorizontalLayout {
-                        alignment: start;
-                        padding-top: 4px;
-                        Button {
-                            compact: true;
-                            text: @tr("Show more ({})", Fmt.int(m.more));
-                            clicked => { DatabaseData.more(); }
-                        }
+                    padding-top: 4px;
+                    Button {
+                        compact: true;
+                        text: @tr("Show more ({})", Fmt.int(m.more));
+                        clicked => { DatabaseData.more(); }
                     }
                 }
             }

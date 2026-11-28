@@ -116,12 +116,10 @@ fn service_lines(t: &ServiceTopology, s: &Svc, open: &HashSet<String>, out: &mut
 pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Vec<Line> {
     let mut out = Vec::new();
     if engine.orphan {
-        let orphans = orphans(t);
-        orphans
+        orphans(t)
             .iter()
             .for_each(|s| service_lines(t, s, open, &mut out));
-        let ids: Vec<&str> = orphans.iter().map(|s| s.id.as_str()).collect();
-        objects::object_rows(t, &ids, &mut out);
+        objects::object_rows(t, &objects::orphan_services(t), &mut out);
         return out;
     }
     for b in blocks(t, &engine.name) {
@@ -130,7 +128,7 @@ pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Ve
             .iter()
             .for_each(|s| service_lines(t, s, open, &mut out));
         let ids: Vec<&str> = b.services.iter().map(|s| s.id.as_str()).collect();
-        objects::object_rows(t, &ids, &mut out);
+        objects::object_rows(t, &objects::single_store(t, &ids), &mut out);
         out.extend(b.warnings.iter().map(|w| match w {
             Warn::Table { tables, services } => line(3, tables, services),
             Warn::Database { database, services } => line(4, database, services),
@@ -142,7 +140,13 @@ pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Ve
 
 /// The sub-item "tables without datastore", when there are such tables.
 pub fn sub_item(t: &ServiceTopology) -> Option<Engine> {
-    let count = orphans(t).iter().map(|s| s.tables.len()).sum();
+    let services = objects::orphan_services(t);
+    let objects = t
+        .datastores
+        .objects
+        .iter()
+        .filter(|o| services.contains(&o.service.as_str()));
+    let count = orphans(t).iter().map(|s| s.tables.len()).sum::<usize>() + objects.count();
     (count > 0).then(|| Engine {
         name: String::new(),
         count,

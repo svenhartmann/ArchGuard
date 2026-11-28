@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use archguard_engine::core::{DbObject, DbObjectKind, ServiceTopology};
 
+use super::model::{engine_of, is_relational};
+
 /// A table with its evidence; a file carrying a `<project>:` prefix is not clickable.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Table {
@@ -119,6 +121,39 @@ const KINDS: [(DbObjectKind, &str); 5] = [
     (DbObjectKind::Function, "function"),
     (DbObjectKind::Trigger, "trigger"),
 ];
+
+/// The relational datastores `service` uses (distinct ids).
+fn relational_stores<'a>(t: &'a ServiceTopology, service: &str) -> Vec<&'a str> {
+    let mut ids: Vec<&str> = Vec::new();
+    for u in t.datastores.usages.iter().filter(|u| u.service == service) {
+        let engine = t.datastores.nodes.iter().find(|n| n.id == u.datastore);
+        if engine.is_some_and(|n| is_relational(engine_of(&n.engine)))
+            && !ids.contains(&u.datastore.as_str())
+        {
+            ids.push(&u.datastore);
+        }
+    }
+    ids
+}
+
+/// Of `services`, those with exactly one relational datastore: their objects stand under it.
+pub fn single_store<'a>(t: &ServiceTopology, services: &[&'a str]) -> Vec<&'a str> {
+    let one = |s: &&str| relational_stores(t, s).len() == 1;
+    services.iter().copied().filter(one).collect()
+}
+
+/// Services with objects and no single relational datastore: their objects stand once in the
+/// sub-item "tables without datastore".
+pub fn orphan_services(t: &ServiceTopology) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for o in &t.datastores.objects {
+        let s = o.service.as_str();
+        if !out.contains(&s) && relational_stores(t, s).len() != 1 {
+            out.push(s);
+        }
+    }
+    out
+}
 
 /// The objects of `services` grouped by kind; empty groups are left out.
 pub fn object_rows(t: &ServiceTopology, services: &[&str], out: &mut Vec<Line>) {

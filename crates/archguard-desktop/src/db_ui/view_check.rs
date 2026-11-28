@@ -13,7 +13,6 @@ slint::slint! {
     export { DatabaseData, DbModel, DbEngine, DbRow, DbRel, EsClassData, EsClassModel }
     export component Page inherits Window {
         out property <bool> listed: view.listed;
-        out property <length> rel-min-width: view.rel-min-width;
         view := DbView {}
     }
 }
