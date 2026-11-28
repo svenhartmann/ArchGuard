@@ -1,0 +1,17 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:sqlite:data/app.db
+  billing:
+    image: demo/billing
+    environment:
+      DATABASE_URL: sqlite:///data/app.db
+  reports:
+    image: demo/reports
+    environment:
+      H2_URL: jdbc:h2:mem:test;DB_CLOSE_DELAY=-1
+  legacy:
+    image: demo/legacy
+    environment:
+      LEGACY_URL: jdbc:h2:tcp://h2host/legacy
