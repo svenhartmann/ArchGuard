@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 use archguard_core::{Graph, NodeId};
 
-use crate::render::{focus_subset, unique_ids};
+use crate::render::{unique_ids, visible_nodes};
 
 /// DOT attribute suffix that makes an edge inside an SCC stand out.
 const CYCLE_ATTRS: &str = " [color=red, penwidth=2.0]";
@@ -36,12 +36,7 @@ pub fn to_dot(
     depth: u32,
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
-    let keep = focus_subset(g, focus, depth);
-    let visible: Vec<&_> = g
-        .nodes
-        .iter()
-        .filter(|n| keep.as_ref().is_none_or(|set| set.contains(&n.id)))
-        .collect();
+    let visible = visible_nodes(g, focus, depth);
     let ids = unique_ids(visible.iter().copied());
 
     let mut out = String::from("digraph {\n");
@@ -79,61 +74,10 @@ fn escape_label(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{CYCLE_ATTRS, to_dot};
-    use archguard_core::{Edge, Graph, Node, NodeId, NodeKind, Ref};
-
-    fn file(id: u32, name: &str) -> Node {
-        Node {
-            id: NodeId(id),
-            name: name.to_string(),
-            kind: NodeKind::File,
-            parent: None,
-            lang: Some("ts".to_string()),
-        }
-    }
-
-    fn edge(from: u32, to: u32) -> Edge {
-        Edge {
-            from: NodeId(from),
-            to: NodeId(to),
-            refs: vec![Ref {
-                file: format!("{from}.ts"),
-                line: 1,
-                raw: "import …".to_string(),
-            }],
-            // Builder-shaped: the total equals the (complete) sample.
-            count: Some(1),
-        }
-    }
-
-    /// The golden shape of T20: five file nodes with exactly one cycle
-    /// `a.ts → b.ts → c.ts → a.ts` plus the tail `c.ts → d.ts → e.ts`.
-    /// Edges are in canonical `(from, to)` order.
-    fn sample_graph() -> Graph {
-        Graph {
-            review_kpis: None,
-            semantic: None,
-            schema_version: 1,
-            root: "/abs/projekt".to_string(),
-            nodes: vec![
-                file(0, "a.ts"),
-                file(1, "b.ts"),
-                file(2, "c.ts"),
-                file(3, "d.ts"),
-                file(4, "e.ts"),
-            ],
-            edges: vec![edge(0, 1), edge(1, 2), edge(2, 0), edge(2, 3), edge(3, 4)],
-        }
-    }
-
-    fn cyclic_edges() -> std::collections::HashSet<(NodeId, NodeId)> {
-        [
-            (NodeId(0), NodeId(1)),
-            (NodeId(1), NodeId(2)),
-            (NodeId(2), NodeId(0)),
-        ]
-        .into_iter()
-        .collect()
-    }
+    use crate::test_graphs::{
+        cycle_graph as sample_graph, cycle_graph_edges as cyclic_edges, file,
+    };
+    use archguard_core::Graph;
 
     #[test]
     fn to_dot_full_graph_matches_golden() {

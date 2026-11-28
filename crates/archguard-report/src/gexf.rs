@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 use archguard_core::{Graph, NodeId};
 
-use crate::render::{escape_xml, focus_subset, nodes_in_cycles};
+use crate::render::{escape_xml, nodes_in_cycles, visible_nodes};
 
 /// Render `g` as a GEXF 1.3 document.
 ///
@@ -34,12 +34,7 @@ pub fn to_gexf(
     depth: u32,
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
-    let keep = focus_subset(g, focus, depth);
-    let visible: Vec<&_> = g
-        .nodes
-        .iter()
-        .filter(|n| keep.as_ref().is_none_or(|set| set.contains(&n.id)))
-        .collect();
+    let visible = visible_nodes(g, focus, depth);
     let in_cycle = nodes_in_cycles(cyclic_edges);
 
     let mut out = String::from(
@@ -107,72 +102,7 @@ pub fn to_gexf(
 #[cfg(test)]
 mod tests {
     use super::to_gexf;
-    use archguard_core::{Edge, Graph, Node, NodeId, NodeKind, Ref};
-    use std::collections::HashSet;
-
-    fn file(id: u32, name: &str) -> Node {
-        Node {
-            id: NodeId(id),
-            name: name.to_string(),
-            kind: NodeKind::File,
-            parent: None,
-            lang: Some("ts".to_string()),
-        }
-    }
-
-    /// Edge with `n` distinct import sites — its `ref_count`.
-    fn edge_with(from: u32, to: u32, n: usize) -> Edge {
-        Edge {
-            from: NodeId(from),
-            to: NodeId(to),
-            refs: (0..n)
-                .map(|k| Ref {
-                    file: format!("{from}.ts"),
-                    line: k as u32 + 1,
-                    raw: "import …".to_string(),
-                })
-                .collect(),
-            // Builder-shaped: the total equals the (complete) sample.
-            count: Some(n as u64),
-        }
-    }
-
-    fn edge(from: u32, to: u32) -> Edge {
-        edge_with(from, to, 1)
-    }
-
-    /// The shared 5-node fixture (same shape as the dsm tests): one
-    /// 2-cycle `a ↔ b` plus one-way tails `a → c`, `c → d`, `b → e`,
-    /// `d → e`; `a → b` carries 2 refs, `c → d` 3. Ids: a=0 … e=4.
-    fn sample_graph() -> Graph {
-        Graph {
-            review_kpis: None,
-            semantic: None,
-            schema_version: 1,
-            root: "/abs/projekt".to_string(),
-            nodes: vec![
-                file(0, "a"),
-                file(1, "b"),
-                file(2, "c"),
-                file(3, "d"),
-                file(4, "e"),
-            ],
-            edges: vec![
-                edge_with(0, 1, 2),
-                edge(1, 0),
-                edge(0, 2),
-                edge_with(2, 3, 3),
-                edge(1, 4),
-                edge(3, 4),
-            ],
-        }
-    }
-
-    fn cyclic_edges() -> HashSet<(NodeId, NodeId)> {
-        [(NodeId(0), NodeId(1)), (NodeId(1), NodeId(0))]
-            .into_iter()
-            .collect()
-    }
+    use crate::test_graphs::{cyclic_edges, sample_graph};
 
     #[test]
     fn to_gexf_full_graph_matches_golden() {
