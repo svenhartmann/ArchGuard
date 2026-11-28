@@ -4,8 +4,8 @@
 //! measured traffic.
 
 use archguard_core::{
-    Diagram, DiagramElement, DiagramKind, DiagramRelation, DocLang, ElementKind, RelationKind,
-    Service, ServiceDependencyKind, ServiceTopology,
+    DbObjectKind, Diagram, DiagramElement, DiagramKind, DiagramRelation, DocLang, ElementKind,
+    RelationKind, Service, ServiceDependencyKind, ServiceTopology,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,6 +86,7 @@ impl<'a> Builder<'a> {
             .chain(&s.profiles)
             .cloned()
             .chain(store.and_then(|d| self.tables(&d.id)))
+            .chain(store.and_then(|d| self.objects(&d.id)))
             .collect::<Vec<_>>()
             .join(" · ");
         self.push(
@@ -122,10 +123,14 @@ impl<'a> Builder<'a> {
                     name,
                     kind: ElementKind::Database,
                     technology: d.engine.clone(),
-                    detail: [d.port.map(|p| format!("Port {p}")), self.tables(id)]
-                        .into_iter()
-                        .flatten()
-                        .reduce(|a, b| format!("{a} · {b}")),
+                    detail: [
+                        d.port.map(|p| format!("Port {p}")),
+                        self.tables(id),
+                        self.objects(id),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|a, b| format!("{a} · {b}")),
                     group: None,
                     cycle: false,
                 },
@@ -147,6 +152,50 @@ impl<'a> Builder<'a> {
             let names = names.into_iter().collect::<Vec<_>>().join(", ");
             format!("{}: {names}", self.l.pick("Tables", "Tabellen"))
         })
+    }
+
+    /// SQL objects by kind; a service's objects count only where its tables are placed
+    /// (`DatastoreUsage.tables` is filled for its single datastore with tables).
+    fn objects(&self, id: &str) -> Option<String> {
+        let services: BTreeSet<&str> = self
+            .t
+            .datastores
+            .usages
+            .iter()
+            .filter(|u| u.datastore == id && !u.tables.is_empty())
+            .map(|u| u.service.as_str())
+            .collect();
+        let mut counts: BTreeMap<DbObjectKind, usize> = BTreeMap::new();
+        for o in &self.t.datastores.objects {
+            if services.contains(o.service.as_str()) {
+                *counts.entry(o.kind).or_default() += 1;
+            }
+        }
+        let parts: Vec<String> = counts
+            .into_iter()
+            .map(|(k, n)| format!("{n} {}", self.kind_label(k, n)))
+            .collect();
+        (!parts.is_empty()).then(|| {
+            format!(
+                "{}: {}",
+                self.l.pick("Objects", "Objekte"),
+                parts.join(", ")
+            )
+        })
+    }
+
+    fn kind_label(&self, kind: DbObjectKind, n: usize) -> &'static str {
+        let (one, many, eins, viele) = match kind {
+            DbObjectKind::View => ("view", "views", "View", "Views"),
+            DbObjectKind::Index => ("index", "indexes", "Index", "Indizes"),
+            DbObjectKind::Procedure => ("procedure", "procedures", "Prozedur", "Prozeduren"),
+            DbObjectKind::Function => ("function", "functions", "Funktion", "Funktionen"),
+            DbObjectKind::Trigger => ("trigger", "triggers", "Trigger", "Trigger"),
+        };
+        self.l.pick(
+            if n == 1 { one } else { many },
+            if n == 1 { eins } else { viele },
+        )
     }
 
     fn push(&mut self, key: &str, mut e: DiagramElement) -> String {

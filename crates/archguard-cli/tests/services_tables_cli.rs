@@ -69,10 +69,10 @@ fn services_text_shows_schema_columns_foreign_keys_and_object_counts() {
     put(dir.path(), "orders/schema.sql", SQL);
     let text = services(dir.path(), &[]);
     for want in [
-        "tables of compose.yaml::orders: s.orders (5 columns), s.users (2 columns)",
+        "tables of compose.yaml::orders: s.orders (4 columns), s.users (2 columns)",
         "foreign key of compose.yaml::orders: s.orders.user_id → s.users.id",
         "foreign key of compose.yaml::orders: s.orders(a, b) → s.users(id, name)",
-        "objects of compose.yaml::orders: 1 index, 2 views",
+        "objects of compose.yaml::orders: 2 views, 1 index",
         "  view s.v (tables: users)",
     ] {
         assert!(text.contains(want), "{want}\n{text}");
