@@ -398,6 +398,7 @@ impl Scan {
                     line,
                     pointer: "DbSet",
                     description: "EF Core DbSet property; the table is named after it by convention.",
+                    ..Default::default()
                 };
                 self.mentions.push((file, mention));
             }
@@ -484,6 +485,7 @@ impl Scan {
                 line: line(text, at),
                 pointer: "ToTable",
                 description: "EF Core ToTable mapping.",
+                ..Default::default()
             });
         }
         for (at, _) in text.match_indices("CreateTable(") {
@@ -493,6 +495,7 @@ impl Scan {
                 line: line(text, at),
                 pointer: "CreateTable",
                 description: "EF Core migration creates the table.",
+                ..Default::default()
             });
         }
     }
@@ -535,6 +538,7 @@ fn ef_tables(
             line: line(text, at),
             pointer: "[Table]",
             description: "EF Core [Table] attribute.",
+            ..Default::default()
         });
     }
 }
@@ -570,6 +574,7 @@ fn entities(text: &str, found: &mut Vec<Mention>) {
             line: line(text, at),
             pointer,
             description,
+            ..Default::default()
         });
     }
 }
@@ -585,6 +590,7 @@ fn python(text: &str, found: &mut Vec<Mention>) {
             line: line(text, at),
             pointer: "__tablename__",
             description: "SQLAlchemy table name.",
+            ..Default::default()
         });
     }
 }

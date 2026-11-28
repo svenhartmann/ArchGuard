@@ -23,9 +23,12 @@ const MAX_STATEMENTS: usize = 50_000;
 /// Engines without tables, kept in `archguard-core`.
 pub(super) use archguard_core::ENGINES_WITHOUT_TABLES as NO_TABLES;
 
-/// One table mention in a file; `name` is `None` when it is not a literal.
+/// One table mention in a file; `name` is `None` when it is not a literal, `schema` when
+/// none is declared or it is not a literal.
+#[derive(Default)]
 pub(super) struct Mention {
     pub name: Option<String>,
+    pub schema: Option<String>,
     pub line: u32,
     pub pointer: &'static str,
     pub description: &'static str,
@@ -309,6 +312,7 @@ fn statement(s: &Statement, line: u32, found: &mut Vec<Mention>, defs: &mut Vec<
         line,
         pointer,
         description: "SQL statement names the table.",
+        ..Default::default()
     });
     true
 }
@@ -419,6 +423,7 @@ pub(super) fn scan_words(text: &str, base: u32, found: &mut Vec<Mention>) {
                 "ALTER TABLE"
             },
             description: "SQL statement names the table.",
+            ..Default::default()
         });
     }
 }
