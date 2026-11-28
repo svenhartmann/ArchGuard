@@ -18,8 +18,14 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub(super) const MAX_LITERAL_BYTES: usize = 16 * 1024;
 /// Diagnostics one file may add; the next one says that more were left out.
 const MAX_NOTES: usize = 20;
-/// Literals per file kept until the tables of all services are known.
+/// Literals per file kept until the tables of all services are known: only those that
+/// parsed fully as DML with a table count.
 pub(super) const MAX_CANDIDATES: usize = 200;
+/// Literals per file whose parse is attempted; junk (`"update"`) does not use up the
+/// [`MAX_CANDIDATES`], but real SQL may follow it, so reaching this is always a diagnostic.
+pub(super) const MAX_ATTEMPTS: usize = 2000;
+const TOO_MANY: &str =
+    "More SQL-like strings than can be checked in this file; later ones are not read.";
 const BUILT: &str = "SQL string is built at run time; the tables it names are unknown.";
 const NOT_READ: &str = "SQL string not read: it does not parse as one statement, or it is too large or nested; the tables it names are unknown.";
 const OVER: &str =
@@ -81,8 +87,12 @@ pub(super) struct Reader<'a> {
     found: &'a mut Accesses,
     notes: &'a mut Vec<(String, Note)>,
     budget: usize,
-    /// Candidates and named literals kept for this file (at most [`MAX_CANDIDATES`]).
+    /// Candidates kept for this file (at most [`MAX_CANDIDATES`]).
     kept: usize,
+    /// Parse attempts of this file (at most [`MAX_ATTEMPTS`]).
+    attempts: usize,
+    /// The limit of kept candidates was reported.
+    over: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -99,6 +109,8 @@ impl<'a> Reader<'a> {
             notes,
             budget: MAX_NOTES,
             kept: 0,
+            attempts: 0,
+            over: false,
         }
     }
 
@@ -152,29 +164,40 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Room for one more candidate of this file; the first refusal is a diagnostic.
+    /// Room for one more parse attempt on a literal outside an SQL position; the first
+    /// refusal is a diagnostic.
     pub fn room(&mut self, line: u32) -> bool {
-        if self.kept < MAX_CANDIDATES {
-            self.kept += 1;
+        if self.attempts < MAX_ATTEMPTS {
+            self.attempts += 1;
             return true;
         }
-        if self.kept == MAX_CANDIDATES {
-            self.kept += 1;
-            self.note(line, OVER);
+        if self.attempts == MAX_ATTEMPTS {
+            self.attempts += 1;
+            self.note(line, TOO_MANY);
         }
         false
     }
 
-    /// A literal outside an SQL position: kept (tables only) until [`finish`].
+    /// A literal outside an SQL position: kept (tables only) until [`finish`]; the first
+    /// one over the limit is a diagnostic.
     pub fn candidate(&mut self, outcome: Outcome, line: u32) {
-        if let Outcome::Tables(touches) = outcome {
-            let file = self.file.to_owned();
-            self.found.candidates.push(Candidate {
-                file,
-                line,
-                touches,
-            });
+        let Outcome::Tables(touches) = outcome else {
+            return;
+        };
+        if self.kept == MAX_CANDIDATES {
+            if !self.over {
+                self.over = true;
+                self.note(line, OVER);
+            }
+            return;
         }
+        self.kept += 1;
+        let file = self.file.to_owned();
+        self.found.candidates.push(Candidate {
+            file,
+            line,
+            touches,
+        });
     }
 }
 
