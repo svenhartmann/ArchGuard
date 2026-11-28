@@ -1375,7 +1375,7 @@ fn xml_files_do_not_use_the_budget_of_the_source_files() {
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
-    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
 }
 
 #[test]
@@ -1391,7 +1391,7 @@ fn the_source_file_limit_counts_as_before_without_xml() {
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a").len(), 5_000);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 1);
-    assert_eq!(count_diagnostics(&report, "XML files"), 0);
+    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
 }
 
 #[test]
@@ -1410,7 +1410,7 @@ fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
     put(dir.path(), "a/early.sql", "create table early (id int);\n");
     let report = analyze_services(dir.path()).unwrap();
     assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
-    assert_eq!(count_diagnostics(&report, "XML files"), 1);
+    assert_eq!(count_diagnostics(&report, "configuration files"), 1);
     assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
     assert_eq!(report.datastores.accesses.len(), 5_000);
 }
@@ -1468,4 +1468,71 @@ fn java_and_kotlin_wrapper_literals_count_only_with_all_tables_known() {
         accesses_of(&report, "compose.yaml::a"),
         ["history write @3", "orders read @3", "users read @3"]
     );
+}
+
+// ---- ticket 25: configuration files share one budget, more source extensions ----
+
+#[test]
+fn yaml_and_json_files_do_not_use_the_budget_of_the_source_files() {
+    let dir = pg_site(&[]);
+    for i in 0..2_500 {
+        put(dir.path(), &format!("a/c{i}.yaml"), "key: 1\n");
+        put(dir.path(), &format!("a/d{i}.json"), "{}\n");
+    }
+    put(dir.path(), "a/zz.sql", "create table late (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["late"]);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
+}
+
+#[test]
+fn xml_yaml_yml_and_json_share_one_configuration_budget() {
+    let dir = pg_site(&[]);
+    for (i, ext) in ["xml", "yaml", "yml", "json"].iter().enumerate() {
+        for n in 0..1_251 {
+            put(dir.path(), &format!("a/f{i}_{n}.{ext}"), "x\n");
+        }
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(count_diagnostics(&report, "configuration files"), 1);
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 0);
+}
+
+#[test]
+fn the_new_source_extensions_count_in_the_source_budget() {
+    let dir = pg_site(&[]);
+    for (i, ext) in ["go", "php", "rb", "rs", "prisma", "js", "mjs", "tsx", "jsx"]
+        .iter()
+        .enumerate()
+    {
+        for n in 0..556 {
+            put(dir.path(), &format!("a/s{i}_{n}.{ext}"), "x\n");
+        }
+    }
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(count_diagnostics(&report, "stopped after 5000 files"), 1);
+    assert_eq!(count_diagnostics(&report, "configuration files"), 0);
+}
+
+#[test]
+fn an_oversized_file_is_silent_as_configuration_and_a_diagnostic_as_source() {
+    let big = "# padding\n".repeat(120_000);
+    for (ext, expected) in [
+        ("yaml", 0),
+        ("yml", 0),
+        ("json", 0),
+        ("go", 1),
+        ("prisma", 1),
+        ("tsx", 1),
+    ] {
+        let dir = pg_site(&[]);
+        put(dir.path(), &format!("a/big.{ext}"), &big);
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(
+            count_diagnostics(&report, "larger than 1 MiB"),
+            expected,
+            "{ext}"
+        );
+    }
 }
