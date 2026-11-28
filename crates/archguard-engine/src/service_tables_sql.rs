@@ -13,7 +13,7 @@ use sqlparser::dialect::{
 use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, TokenWithSpan, Tokenizer};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::objects::{self, Found};
 
@@ -435,6 +435,51 @@ pub(super) fn table(raw: &str) -> Option<String> {
     let name = last.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']' | '\''));
     (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
         .then(|| name.to_ascii_lowercase())
+}
+
+/// The declared schema in an argument list or dict: the literal after `schema`
+/// (`schema = "s"`, `schema: "s"`, `"schema": "s"`, any case), else with `positional` the
+/// second literal (`ToTable("x", "s")`). A constant or expression stays unknown.
+pub(super) fn schema_arg(args: &str, positional: bool) -> Option<String> {
+    let lower = args.to_ascii_lowercase();
+    let keyed = lower.match_indices("schema").find_map(|(i, _)| {
+        let before = !lower[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let rest = args[i + 6..].trim_start_matches(['"', '\'']).trim_start();
+        before.then_some(())?;
+        rest.strip_prefix('=').or_else(|| rest.strip_prefix(':'))
+    });
+    let value = match keyed {
+        Some(v) => v,
+        None if positional => args.split_once(',')?.1,
+        None => return None,
+    };
+    let raw = value.trim_start();
+    let quote = raw.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    table(raw[1..].split(quote).next()?)
+}
+
+/// Keeps the first declared schema of each (service, table); mentions come in file order.
+pub(super) fn remember(
+    schemas: &mut BTreeMap<(String, String), String>,
+    service: &str,
+    name: Option<&str>,
+    schema: Option<String>,
+) {
+    if let (Some(name), Some(schema)) = (name, schema) {
+        schemas
+            .entry((service.into(), name.into()))
+            .or_insert(schema);
+    }
+}
+
+/// The schema of a table: its SQL definition's, else the first a mention declared.
+pub(super) fn settle(
+    def: Option<String>,
+    schemas: &mut BTreeMap<(String, String), String>,
+    service: &str,
+    name: &str,
+) -> Option<String> {
+    def.or_else(|| schemas.remove(&(service.to_owned(), name.to_owned())))
 }
 
 pub(super) fn line(text: &str, at: usize) -> u32 {

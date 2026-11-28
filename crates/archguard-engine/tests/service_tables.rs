@@ -1711,6 +1711,14 @@ fn orm_readers_deliver_the_declared_schema() {
 fn a_schema_that_is_not_a_literal_stays_unknown_and_the_table_is_read() {
     for (path, text) in [
         (
+            "L.java",
+            "@Entity\n@Table(name = \"orders\", myschema = \"x\", catalog = \"schema\")\npublic class Order {}\n",
+        ),
+        (
+            "t.py",
+            "class O(Base):\n    __tablename__ = \"orders\"\n    __table_args__ = ({\"schema\": \"x\"},)\n",
+        ),
+        (
             "O.java",
             "@Entity\n@Table(name = \"orders\", schema = SCHEMA)\npublic class Order {}\n",
         ),

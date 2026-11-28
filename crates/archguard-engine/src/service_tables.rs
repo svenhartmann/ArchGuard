@@ -119,6 +119,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
     let (scans, skipped) = walk(root, discovery, report);
     let mut tables: BTreeMap<(String, String), Vec<ServiceEvidence>> = BTreeMap::new();
     let mut gaps = BTreeSet::new();
+    let mut schemas = BTreeMap::new();
     for (service, file, message) in skipped {
         diagnostic(report, &file, Some(short(&service)), message);
         gaps.insert(service);
@@ -149,6 +150,7 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
                 line: Some(m.line),
                 description: m.description.into(),
             };
+            sql_ddl::remember(&mut schemas, &service, m.name.as_deref(), m.schema);
             match m.name {
                 Some(name) => tables
                     .entry((service.clone(), name))
@@ -169,10 +171,12 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
             let d = defs
                 .remove(&(service.clone(), name.clone()))
                 .unwrap_or_default();
+            // SQL definitions win over mentions when both name a schema (as `merge` does).
+            let schema = sql_ddl::settle(d.schema, &mut schemas, &service, &name);
             ServiceTable {
                 service,
                 name,
-                schema: d.schema,
+                schema,
                 columns: d.columns,
                 primary_key: d.primary_key,
                 foreign_keys: d.foreign_keys,
@@ -482,10 +486,10 @@ impl Scan {
             }
             found.push(Mention {
                 name,
+                schema: sql_ddl::schema_arg(args(&text[at + 8..]), true),
                 line: line(text, at),
                 pointer: "ToTable",
                 description: "EF Core ToTable mapping.",
-                ..Default::default()
             });
         }
         for (at, _) in text.match_indices("CreateTable(") {
@@ -535,10 +539,10 @@ fn ef_tables(
         overrides.insert(class.to_owned(), name.clone());
         found.push(Mention {
             name,
+            schema: sql_ddl::schema_arg(args(&block[mark + 6..]), false),
             line: line(text, at),
             pointer: "[Table]",
             description: "EF Core [Table] attribute.",
-            ..Default::default()
         });
     }
 }
@@ -571,10 +575,10 @@ fn entities(text: &str, found: &mut Vec<Mention>) {
         };
         found.push(Mention {
             name,
+            schema: sql_ddl::schema_arg(args, false),
             line: line(text, at),
             pointer,
             description,
-            ..Default::default()
         });
     }
 }
@@ -585,12 +589,20 @@ fn python(text: &str, found: &mut Vec<Mention>) {
         let Some(value) = rest.strip_prefix('=') else {
             continue;
         };
+        // Only the literal dict on the class: `__table_args__ = {"schema": "s"}`.
+        let class_end = text[at..].find("\nclass ").map_or(text.len(), |i| at + i);
+        let class_at = text[..at].rfind("\nclass ").unwrap_or(0);
+        let table_args = text[class_at..class_end]
+            .split_once("__table_args__")
+            .and_then(|(_, r)| r.trim_start().strip_prefix('='))
+            .and_then(|r| r.trim_start().strip_prefix('{'))
+            .and_then(|r| r.split('}').next());
         found.push(Mention {
             name: literal(value).and_then(|n| table(&n)),
+            schema: table_args.and_then(|a| sql_ddl::schema_arg(a, false)),
             line: line(text, at),
             pointer: "__tablename__",
             description: "SQLAlchemy table name.",
-            ..Default::default()
         });
     }
 }
