@@ -186,47 +186,9 @@ fn reached_nodes(set: &[u64], comp_size: &[u32], cyclic: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Test scaffolding shared via one #[cfg(test)] module instead of per-file copies.
+    use crate::tests_helpers::graph;
     use archguard_core::{Edge, Node, NodeId, NodeKind};
-
-    /// Hand-assembled graph of `File`-kind nodes: `nodes` gives names in
-    /// *insertion* order (id = position), `edges` references nodes by
-    /// name (same helper style as `metrics.rs`).
-    fn graph(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
-        let id_of = |name: &str| -> NodeId {
-            NodeId(
-                nodes
-                    .iter()
-                    .position(|n| *n == name)
-                    .expect("test: edge endpoint must be a listed node") as u32,
-            )
-        };
-        Graph {
-            review_kpis: None,
-            semantic: None,
-            schema_version: 1,
-            root: "/abs".to_string(),
-            nodes: nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| Node {
-                    id: NodeId(i as u32),
-                    name: (*n).to_string(),
-                    kind: NodeKind::File,
-                    parent: None,
-                    lang: None,
-                })
-                .collect(),
-            edges: edges
-                .iter()
-                .map(|(from, to)| Edge {
-                    from: id_of(from),
-                    to: id_of(to),
-                    refs: Vec::new(),
-                    count: None,
-                })
-                .collect(),
-        }
-    }
 
     /// `ccd_balanced(n)` as defined by Lakos.
     fn balanced(n: usize) -> f64 {
