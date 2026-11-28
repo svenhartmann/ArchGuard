@@ -634,18 +634,6 @@ fn truncated_sql_is_a_diagnostic_and_not_a_panic() {
         "{:?}",
         report.diagnostics
     );
-    // Deeply nested parentheses hit the parser's recursion limit, not the stack.
-    let deep = format!(
-        "CREATE TABLE deep (id int CHECK {}1{});\n",
-        "(".repeat(5_000),
-        ")".repeat(5_000)
-    );
-    let dir = tempfile::tempdir().unwrap();
-    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
-    put(dir.path(), "a/deep.sql", &deep);
-    let report = analyze_services(dir.path()).unwrap();
-    assert_eq!(tables(&report, "compose.yaml::a"), ["deep"]);
-    assert!(report.diagnostics.iter().any(|d| d.file == "a/deep.sql"));
 }
 
 #[test]
@@ -708,4 +696,64 @@ fn tables_without_sql_details_serialize_without_the_new_fields() {
     for key in ["schema", "columns", "primary_key", "foreign_keys"] {
         assert!(!json.contains(key), "{json}");
     }
+}
+
+#[test]
+fn deeply_nested_parentheses_are_a_diagnostic_and_keep_the_table() {
+    // The parser's recursion limit stops it; no stack overflow.
+    let dir = pg_site(&[("db/deep.sql", "unread/deep.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["deep"]);
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "a/db/deep.sql"),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn statements_beyond_the_per_file_limit_are_a_gap() {
+    let dir = pg_site(&[("db/limit.sql", "unread/statement_limit.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(tables(&report, "compose.yaml::a"), ["early"]);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.file == "a/db/limit.sql" && d.message.contains("stopped after 50000")),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn an_embedded_sqlite_service_reads_its_sql_in_the_sqlite_dialect() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: sqlite:///data/app.db\n",
+    );
+    put(
+        root,
+        "a/db/V1.sql",
+        &fs::read_to_string(fixture("sqlite/V1.sql")).unwrap(),
+    );
+    let report = analyze_services(root).unwrap();
+    let authors = table_json(&report, "authors");
+    assert_eq!(strings(&authors["primary_key"]), ["id"]);
+    assert_eq!(
+        columns(&authors),
+        [
+            ("id".into(), "integer".into(), false),
+            ("name".into(), "text".into(), false),
+        ]
+    );
+    let books = table_json(&report, "books");
+    assert_eq!(strings(&books["primary_key"]), ["id"]);
+    let fk = &books["foreign_keys"][0];
+    assert_eq!(strings(&fk["columns"]), ["author_id"]);
+    assert_eq!(fk["referred_table"], "authors");
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
