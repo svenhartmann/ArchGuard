@@ -31,17 +31,25 @@ impl slint::platform::Platform for Pixels {
 }
 
 fn window() -> Rc<MinimalSoftwareWindow> {
+    sized(W)
+}
+
+fn sized(width: usize) -> Rc<MinimalSoftwareWindow> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    window.set_size(PhysicalSize::new(W as u32, H as u32));
+    window.set_size(PhysicalSize::new(width as u32, H as u32));
     slint::platform::set_platform(Box::new(Pixels(window.clone()))).expect("platform");
     window
 }
 
 fn frame(window: &MinimalSoftwareWindow) -> Vec<(u8, u8, u8, u8)> {
-    let mut buf = vec![PremultipliedRgbaColor::default(); W * H];
+    frame_w(window, W)
+}
+
+fn frame_w(window: &MinimalSoftwareWindow, width: usize) -> Vec<(u8, u8, u8, u8)> {
+    let mut buf = vec![PremultipliedRgbaColor::default(); width * H];
     window.request_redraw();
     window.draw_if_needed(|r| {
-        r.render(&mut buf, W);
+        r.render(&mut buf, width);
     });
     buf.iter()
         .map(|p| (p.red, p.green, p.blue, p.alpha))
@@ -68,6 +76,7 @@ fn model(active: i32, es: bool, rows: Vec<DbRow>) -> DbModel {
         es,
         relational: false,
         rel: ModelRc::default(),
+        more: 0,
         problem: "".into(),
         rows: ModelRc::new(VecModel::from(rows)),
     }
@@ -144,6 +153,10 @@ fn a_relational_sub_item_shows_its_lines_and_a_problem() {
         file: "orders/Order.java".into(),
         line: 7,
         clickable: kind == 2,
+        expandable: false,
+        open: false,
+        key: "".into(),
+        flags: 0,
     };
     let mut m = model(1, false, Vec::new());
     m.relational = true;
@@ -162,4 +175,166 @@ fn a_relational_sub_item_shows_its_lines_and_a_problem() {
     m.problem = "editor: not found".into();
     data.set_model(m);
     assert_ne!(frame(&window), lines, "the problem appears");
+}
+
+fn long(kind: i32, text: &str) -> DbRel {
+    DbRel {
+        kind,
+        text: text.into(),
+        detail: "a_very_long_column_type_name_without_any_break_points_at_all".into(),
+        file: "db/migrations/V1__create_orders_and_everything_else.sql".into(),
+        line: 7,
+        clickable: kind == 2 || kind == 10,
+        expandable: kind == 2,
+        open: false,
+        key: "k".into(),
+        flags: 3,
+    }
+}
+
+#[test]
+fn table_details_objects_and_more_appear_and_stay_inside_a_narrow_pane() {
+    let window = window();
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    let data = page.global::<DatabaseData>();
+    let mut m = model(1, false, Vec::new());
+    m.relational = true;
+    let show = |rows: Vec<DbRel>, more: i32| {
+        let mut m = m.clone();
+        m.rel = ModelRc::new(VecModel::from(rows));
+        m.more = more;
+        data.set_model(m);
+        frame(&window)
+    };
+    let closed = show(vec![long(2, "orders")], 0);
+    let mut open = long(2, "orders");
+    open.open = true;
+    let detail = vec![open, long(6, "shop"), long(7, "id"), long(8, "customer_id")];
+    let opened = show(detail.clone(), 0);
+    assert_ne!(opened, closed, "the open detail appears");
+    let marks = show(detail.clone(), 0);
+    let mut flat = detail.clone();
+    flat[2].flags = 0;
+    assert_ne!(
+        show(flat, 0),
+        marks,
+        "the primary-key and nullable marks appear"
+    );
+    let mut objects = detail;
+    objects.extend([long(9, "view"), long(10, "v_orders")]);
+    let grouped = show(objects.clone(), 0);
+    assert_ne!(grouped, opened, "the object group appears");
+    assert_ne!(show(objects, 5), grouped, "the Show more button appears");
+}
+
+/// The first row of each block of ink: the sub-item tabs, the separator, then the content.
+fn ink_starts(f: &[(u8, u8, u8, u8)], width: usize) -> Vec<usize> {
+    let bg = f[f.len() - 1];
+    let mut starts = Vec::new();
+    let mut prev = false;
+    for y in 0..H {
+        let ink = f[y * width..(y + 1) * width].iter().any(|p| *p != bg);
+        if ink && !prev {
+            starts.push(y);
+        }
+        prev = ink;
+    }
+    starts
+}
+
+fn rel_model(rows: Vec<DbRel>) -> DbModel {
+    let mut m = model(1, false, Vec::new());
+    m.relational = true;
+    m.rel = ModelRc::new(VecModel::from(rows));
+    m
+}
+
+#[test]
+fn a_list_sub_item_starts_right_below_the_bar_like_a_relational_one() {
+    let window = window();
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    let data = page.global::<DatabaseData>();
+    data.set_model(rel_model(vec![long(0, "pg")]));
+    let rel = ink_starts(&frame(&window), W);
+    data.set_model(model(2, false, redis()));
+    let list = ink_starts(&frame(&window), W);
+    assert!(rel.len() >= 3 && list.len() >= 3, "{rel:?} {list:?}");
+    assert!(
+        list[2].abs_diff(rel[2]) <= 2,
+        "the list starts at {} but a relational one at {}: a blank band",
+        list[2],
+        rel[2]
+    );
+}
+
+#[test]
+fn long_column_and_object_rows_wrap_inside_the_narrowest_pane() {
+    const NARROW: usize = 360; // DbView's min-width
+    let long_text = "x_".repeat(100);
+    let rows = |text: &str| {
+        let mut col = long(7, text);
+        col.detail = text.into();
+        let mut obj = long(10, text);
+        obj.detail = text.into();
+        vec![col, obj]
+    };
+    let window = sized(NARROW);
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    let draw = |text: &str| {
+        page.global::<DatabaseData>()
+            .set_model(rel_model(rows(text)));
+        frame_w(&window, NARROW)
+    };
+    let short = draw("id");
+    let wide = draw(&long_text);
+    let ink = |f: &[(u8, u8, u8, u8)], x0: usize| {
+        let bg = f[f.len() - 1];
+        (0..H)
+            .filter(|y| {
+                f[y * NARROW + x0..(y + 1) * NARROW]
+                    .iter()
+                    .any(|p| *p != bg)
+            })
+            .count()
+    };
+    assert_eq!(
+        ink(&wide, NARROW - 6),
+        ink(&short, NARROW - 6), // the separator spans the pane
+        "ink in the right margin: a row does not wrap"
+    );
+    assert!(
+        ink(&wide, 0) > ink(&short, 0) + 40,
+        "the rows grow taller when they wrap"
+    );
+}
+
+#[test]
+fn enter_and_space_toggle_a_table_and_a_letter_does_not() {
+    use slint::platform::{Key, WindowEvent};
+    use std::cell::RefCell;
+    let window = window();
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    let data = page.global::<DatabaseData>();
+    let keys = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = keys.clone();
+    data.on_toggle(move |k| seen.borrow_mut().push(k.to_string()));
+    let mut table = long(2, "orders");
+    table.key = "svc\u{1}orders".into();
+    data.set_model(rel_model(vec![table]));
+    frame(&window);
+    let press = |text: slint::SharedString| {
+        let w = page.window();
+        w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        w.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(Key::Tab.into());
+    press("x".into());
+    assert!(keys.borrow().is_empty(), "a letter does not toggle");
+    press(Key::Return.into());
+    press(" ".into());
+    assert_eq!(*keys.borrow(), ["svc\u{1}orders", "svc\u{1}orders"]);
 }

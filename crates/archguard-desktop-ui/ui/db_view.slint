@@ -2,7 +2,7 @@
 // class view (es_class.slint); every other engine lists its datastores.
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Tab, EmptyState } from "widgets.slint";
+import { Tab, EmptyState, Button, Icon, Icons, FocusRing } from "widgets.slint";
 import { Fmt } from "format.slint";
 import { EsClassView } from "es_class.slint";
 import { Mono } from "services_sections.slint";
@@ -24,13 +24,21 @@ export struct DbRow {
 
 export struct DbRel {
     // 0 datastore, 1 service (detail: database name), 2 table (file:line evidence),
-    // 3 shared table, 4 shared database, 5 shared server (detail: the services).
+    // 3 shared table, 4 shared database, 5 shared server (detail: the services),
+    // 6 schema, 7 column (detail: type; flags: bit 0 primary key, bit 1 nullable), 8 foreign key,
+    // 9 object group (text: view|index|procedure|function|trigger; flags: count),
+    // 10 object (detail: its tables; file:line evidence).
     kind: int,
     text: string,
     detail: string,
     file: string,
     line: int,
     clickable: bool,
+    // A table with columns or keys: the expander opens its detail, `key` names it.
+    expandable: bool,
+    open: bool,
+    key: string,
+    flags: int,
 }
 
 export struct DbModel {
@@ -45,6 +53,8 @@ export struct DbModel {
     rel: [DbRel],
     // Why the editor did not open.
     problem: string,
+    // Lines of `rel` not shown yet ("Show more").
+    more: int,
     rows: [DbRow],
 }
 
@@ -52,6 +62,8 @@ export global DatabaseData {
     in-out property <DbModel> model;
     callback select(int);
     callback open(string, int);
+    callback toggle(string);
+    callback more();
 }
 
 component Cell inherits Mono {
@@ -80,27 +92,75 @@ component DbLine inherits HorizontalLayout {
     Cell { head: root.head; text: root.database; horizontal-stretch: 2; }
 }
 
+// Keyboard: focusable, Enter or Space opens and closes (as the combo box).
+component Expander inherits Rectangle {
+    in property <bool> open;
+    in property <string> label;
+    callback toggle();
+    width: 22px;
+    height: 22px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-expanded: root.open;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { fs.focus(); root.toggle(); }
+        }
+    }
+    Icon {
+        icon: root.open ? Icons.chevron-down : Icons.chevron-right;
+        tint: Theme.muted;
+        width: Theme.font-small;
+        height: Theme.font-small;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    FocusRing { has-focus: fs.has-focus; }
+}
+
 component RelLine inherits HorizontalLayout {
     in property <DbRel> r;
+    callback toggle(string);
     spacing: 12px;
     padding-left: 8px;
     padding-right: 8px;
     padding-top: 3px;
     padding-bottom: 3px;
+    if r.kind == 2 && r.expandable: Expander {
+        open: r.open;
+        label: @tr("Show columns and keys");
+        y: 0;
+        toggle => { root.toggle(r.key); }
+    }
     Mono {
         text: r.kind == 0 ? r.text
             : r.kind == 1 ? "  " + r.text + (r.detail != "" ? " · " + r.detail : "")
-            : r.kind == 2 ? "      " + r.text
+            : r.kind == 2 ? (r.expandable ? "" : "      ") + r.text
             : r.kind == 3 ? "  ⚠ " + @tr("table {}: {}", r.text, r.detail)
             : r.kind == 4 ? "  ⚠ " + @tr("database {}: {}", r.text, r.detail)
-            : "  ⚠ " + @tr("same server: {}", r.detail);
-        color: r.kind == 0 ? Theme.text : r.kind >= 3 ? Theme.warning : Theme.muted;
-        font-weight: r.kind == 0 ? Theme.weight-strong : Theme.weight-regular;
+            : r.kind == 5 ? "  ⚠ " + @tr("same server: {}", r.detail)
+            : r.kind == 6 ? "          " + @tr("schema {}", r.text)
+            : r.kind == 7 ? "          " + r.text + " · " + r.detail
+                + (Math.mod(r.flags, 2) == 1 ? " · " + @tr("primary key") : "")
+                + (r.flags >= 2 ? " · " + @tr("nullable") : "")
+            : r.kind == 8 ? "          " + @tr("foreign key") + " " + r.text
+            : r.kind == 9 ? "  " + (r.text == "view" ? @tr("Views") : r.text == "index" ? @tr("Indexes") : r.text == "procedure" ? @tr("Procedures") : r.text == "function" ? @tr("Functions") : @tr("Triggers")) + " (" + Fmt.int(r.flags) + ")"
+            : "      " + r.text + (r.detail != "" ? " · " + r.detail : "");
+        color: r.kind == 0 || r.kind == 9 ? Theme.text : (r.kind == 3 || r.kind == 4 || r.kind == 5) ? Theme.warning : Theme.muted;
+        font-weight: r.kind == 0 || r.kind == 9 ? Theme.weight-strong : Theme.weight-regular;
         horizontal-stretch: 3;
         preferred-width: 1px;
         min-width: 0;
     }
-    if r.kind == 2: Rectangle {
+    if r.kind == 2 || r.kind == 10: Rectangle {
         horizontal-stretch: 2;
         preferred-width: 1px;
         min-width: 0;
@@ -152,7 +212,16 @@ export component DbView inherits Rectangle {
             VerticalLayout {
                 alignment: start;
                 padding: 8px;
-                for r in m.rel: RelLine { r: r; }
+                for r in m.rel: RelLine { r: r; toggle(k) => { DatabaseData.toggle(k); } }
+                if m.more > 0: HorizontalLayout {
+                    alignment: start;
+                    padding-top: 4px;
+                    Button {
+                        compact: true;
+                        text: @tr("Show more ({})", Fmt.int(m.more));
+                        clicked => { DatabaseData.more(); }
+                    }
+                }
             }
         }
         if root.listed: ScrollView {

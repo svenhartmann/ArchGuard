@@ -21,3 +21,36 @@ msgstr "Datenbank {}: {}"
 
 msgid "same server: {}"
 msgstr "gleicher Server: {}"
+
+msgid "Show columns and keys"
+msgstr "Spalten und Schlüssel anzeigen"
+
+msgid "schema {}"
+msgstr "Schema {}"
+
+msgid "primary key"
+msgstr "Primärschlüssel"
+
+msgid "nullable"
+msgstr "nullable"
+
+msgid "foreign key"
+msgstr "Fremdschlüssel"
+
+msgid "Views"
+msgstr "Views"
+
+msgid "Indexes"
+msgstr "Indizes"
+
+msgid "Procedures"
+msgstr "Prozeduren"
+
+msgid "Functions"
+msgstr "Funktionen"
+
+msgid "Triggers"
+msgstr "Trigger"
+
+msgid "Show more ({})"
+msgstr "Mehr anzeigen ({})"
