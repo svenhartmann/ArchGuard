@@ -3,6 +3,7 @@
 //! the Services tab's, read once per document. The chosen sub-item is not stored.
 
 mod model;
+mod objects;
 mod relational;
 #[cfg(test)]
 mod view_check;
@@ -68,7 +69,7 @@ impl DbState {
         };
         let rel = engine
             .filter(|_| relational)
-            .map(|e| relational::lines(t, e))
+            .map(|e| relational::lines(t, e, &Default::default()))
             .unwrap_or_default();
         DbModel {
             state: 1,

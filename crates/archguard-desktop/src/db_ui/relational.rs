@@ -2,6 +2,8 @@
 //! the shared datastores as warnings, and the tables no single datastore can be named for.
 //! Everything is read from `ServiceTopology.datastores`; nothing is recomputed.
 
+use std::collections::HashSet;
+
 use archguard_engine::core::{ServiceTopology, SharedDatastore, SharedDatastoreScope};
 
 use super::model::{Engine, engine_of, name, used};
@@ -17,6 +19,7 @@ pub struct Table {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Svc {
+    pub id: String,
     pub name: String,
     pub database: String,
     pub tables: Vec<Table>,
@@ -57,6 +60,7 @@ fn svc(t: &ServiceTopology, service: &str, database: String, names: &[String]) -
     let mut names = names.to_vec();
     names.sort();
     Svc {
+        id: service.into(),
         name: name(t, service).into(),
         database,
         tables: names.iter().map(|n| table(t, service, n)).collect(),
@@ -112,13 +116,21 @@ pub fn blocks(t: &ServiceTopology, engine: &str) -> Vec<Block> {
 /// One display line of the sub-item, flat for the view.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Line {
-    /// 0 datastore, 1 service, 2 table, 3 shared table, 4 shared database, 5 shared server.
+    /// 0 datastore, 1 service, 2 table, 3 shared table, 4 shared database, 5 shared server,
+    /// 6 schema, 7 column (detail: type), 8 foreign key, 9 object group (text: kind, flags: count),
+    /// 10 object (detail: its tables).
     pub kind: i32,
     pub text: String,
     pub detail: String,
     pub file: String,
     pub line: i32,
     pub clickable: bool,
+    /// Table: has a detail to open; `open` says it is; `key` names it for the toggle.
+    pub expandable: bool,
+    pub open: bool,
+    pub key: String,
+    /// Column: bit 0 primary key, bit 1 nullable.
+    pub flags: i32,
 }
 
 fn line(kind: i32, text: &str, detail: &str) -> Line {
@@ -129,6 +141,10 @@ fn line(kind: i32, text: &str, detail: &str) -> Line {
         file: String::new(),
         line: 0,
         clickable: false,
+        expandable: false,
+        open: false,
+        key: String::new(),
+        flags: 0,
     }
 }
 
@@ -143,7 +159,7 @@ fn service_lines(s: &Svc, out: &mut Vec<Line>) {
 }
 
 /// The lines of the active sub-item: the engine's datastores, or the tables without datastore.
-pub fn lines(t: &ServiceTopology, engine: &Engine) -> Vec<Line> {
+pub fn lines(t: &ServiceTopology, engine: &Engine, _open: &HashSet<String>) -> Vec<Line> {
     let mut out = Vec::new();
     if engine.orphan {
         orphans(t).iter().for_each(|s| service_lines(s, &mut out));
@@ -358,9 +374,12 @@ mod tests {
             count: 1,
             orphan: false,
         };
-        let kinds: Vec<_> = lines(&t, &e).iter().map(|l| l.kind).collect();
+        let kinds: Vec<_> = lines(&t, &e, &HashSet::new())
+            .iter()
+            .map(|l| l.kind)
+            .collect();
         assert_eq!(kinds, [0, 1, 2, 2, 1, 2, 3]);
-        let l = &lines(&t, &e)[3];
+        let l = &lines(&t, &e, &HashSet::new())[3];
         assert_eq!(
             (l.file.as_str(), l.line, l.clickable),
             ("orders/Order.java", 7, true)

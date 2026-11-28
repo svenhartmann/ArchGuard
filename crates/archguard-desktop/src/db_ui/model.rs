@@ -253,4 +253,52 @@ mod tests {
         assert_eq!(unknown[0].id, "mystery");
         assert_eq!(unknown[0].endpoint, "");
     }
+
+    #[test]
+    fn sqlite_and_h2_are_relational_the_key_value_and_document_engines_are_not() {
+        for e in ["sqlite", "h2", "db2", "snowflake", "clickhouse"] {
+            assert!(is_relational(e), "{e}");
+        }
+        // The engine's `NO_TABLES` (service_tables_sql.rs), by hand.
+        for e in [
+            "mongodb",
+            "redis",
+            "cassandra",
+            "elasticsearch",
+            "neo4j",
+            "couchdb",
+            "memcached",
+            "dynamodb",
+            "cosmosdb",
+        ] {
+            assert!(!is_relational(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_new_engines_sort_among_the_relational_ones() {
+        let mut t = ServiceTopology::default();
+        t.datastores.nodes = [
+            "dynamodb",
+            "sqlite",
+            "unknown",
+            "h2",
+            "postgresql",
+            "cosmosdb",
+        ]
+        .map(|n| store(n, Some(n), None, None))
+        .to_vec();
+        let got: Vec<_> = names(&t).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(
+            got,
+            [
+                "h2",
+                "postgresql",
+                "sqlite",
+                "cosmosdb",
+                "dynamodb",
+                "unknown"
+            ]
+        );
+    }
 }
