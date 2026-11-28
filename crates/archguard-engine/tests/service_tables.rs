@@ -1430,7 +1430,7 @@ fn the_candidate_limit_is_per_file_with_one_diagnostic_for_the_file() {
     let caps: Vec<_> = report
         .diagnostics
         .iter()
-        .filter(|d| d.message.contains("more SQL-like strings than the limit"))
+        .filter(|d| d.message.contains("SQL-like strings than the limit"))
         .collect();
     assert_eq!(caps.len(), 1, "{caps:?}");
     assert_eq!(caps[0].file, "a/A.cs");
