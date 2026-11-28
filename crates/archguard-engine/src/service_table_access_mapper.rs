@@ -3,7 +3,9 @@
 //! definition. Dynamic tags and `${…}` are not evaluated: the statement is built at run time.
 use super::access::{Accesses, Outcome, Reader, is_procedure_call};
 use super::sql_ddl::{Dialect, Note};
+use crate::project_files::read_repo_file;
 use roxmltree::{Document, Node, ParsingOptions};
+use std::{fs::File, io::Read, path::Path};
 
 /// The statement text with `#{…}` and JDBC's `?` as named parameters (every dialect reads
 /// `:name`, the PostgreSQL one not `?`); `None` when it holds `${…}`.
@@ -91,6 +93,26 @@ fn statement(reader: &Reader, node: Node) -> Outcome {
         Some(sql) => reader.outcome(&sql),
         None => Outcome::Built,
     }
+}
+
+/// A source file as `read_repo_file` reads it. An XML file over the limit that does not
+/// start like a mapper (its first 8 KiB) reads as empty: it is no finding.
+pub(super) fn read_source(
+    root: &Path,
+    rel: &str,
+    ext: &str,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
+    let bytes = read_repo_file(root, Path::new(rel), limit);
+    if bytes.is_ok() || ext != "xml" {
+        return bytes;
+    }
+    let mut head = Vec::new();
+    let open = File::open(root.join(rel)).and_then(|f| f.take(8192).read_to_end(&mut head));
+    if open.is_ok() && !is_mapper(&String::from_utf8_lossy(&head)) {
+        return Ok(Vec::new());
+    }
+    bytes
 }
 
 /// The first element after the prolog (declaration, comments, DOCTYPE) is `mapper`.

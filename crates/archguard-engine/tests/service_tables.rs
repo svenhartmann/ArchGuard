@@ -1532,6 +1532,7 @@ fn xml_files_beyond_their_own_budget_are_one_diagnostic_and_not_read() {
 fn an_xml_file_over_one_mib_is_read_only_when_it_is_a_mapper() {
     let pad = "<!-- padding -->\n".repeat(70_000);
     let plain = pg_site(&[]);
+    put(plain.path(), "a/small.xml", "<project/>\n");
     let base = analyze_services(plain.path()).unwrap();
     put(
         plain.path(),

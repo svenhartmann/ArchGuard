@@ -197,6 +197,25 @@ analyzed".
   silent. Dynamic SQL is not evaluated: any child element (`<if>`, `<choose>`, `<foreach>`,
   `<where>`, `<set>`, `<trim>`, `<include>`, `<bind>`) except `<selectKey>`, and `${…}`,
   make the statement "built at run time" (one diagnostic per statement). A mapper that
-  does not parse is one diagnostic. `xml` is now a scanned extension: every XML file of a
-  service counts toward the limit of 5 000 files per service (Android resource XML can
-  reach it); a file that is no mapper costs one look at its prolog and gives no diagnostic.
+  does not parse is one diagnostic. `xml` is now a scanned extension with its own budget: XML files are counted apart from
+  the sources, at most 5 000 per service, with its own diagnostic ("more than 5000 XML
+  files; later ones are not checked for MyBatis mappers"); the source limit counts as
+  before. A file that is no mapper costs one look at its prolog and gives no diagnostic; an
+  XML file over 1 MiB is a diagnostic ("not read: larger than 1 MiB") only if its first 8 KiB
+  show a `mapper` root, otherwise nothing and `complete` stays untouched.
+  Review r1 (same day): names. DISTINCTIVE names exist only on SQL APIs and need nothing
+  else: `prepareStatement`, `prepareCall`, `executeQuery`, `executeUpdate`, `addBatch`,
+  `createNativeQuery`, `createUpdate`, `queryForObject`, `queryForList`, `queryForMap`,
+  `queryForRowSet`, `queryForStream`, `batchUpdate`, and the annotations. GENERIC names are
+  carried by ordinary non-SQL types too and are an SQL position only in a file that names a
+  type of the API family (an `import` line, also `.*`, or a fully qualified use anywhere in
+  the file; one search per file, no receiver names): `execute` with `org.springframework.jdbc.`,
+  `java.sql.` or `javax.sql.`; `query` and `update` with `org.springframework.jdbc.`; `sql`
+  with `org.springframework.jdbc.` (`JdbcClient`) or `org.springframework.r2dbc.`
+  (`DatabaseClient`). Without it such a call is only a candidate for (B), never a diagnostic.
+  With it the rules above apply, including that the literal starts like a statement. Known
+  remaining noise: a class that imports `JdbcTemplate` and also passes messages to another
+  type's `execute`/`query`/`update` (`bus.query("Select all orders from the queue")` reads a
+  table `the`; a message that starts like DML and does not parse is "not read"). `name =
+  value` is a named argument only in Kotlin calls and in annotation members; in C# only
+  `name:` is.

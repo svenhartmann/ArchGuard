@@ -44,7 +44,7 @@ pub(super) fn read(
     let b = text.as_bytes();
     let mut pass = Pass {
         reader: Reader::new(file, dialect, found, notes),
-        pos: Positions::new(&CSHARP),
+        pos: Positions::new(&CSHARP, ""),
     };
     let (mut i, mut line, mut counted) = (0, 1u32, 0);
     // Only whitespace since the last line break: `#` starts a preprocessor line.

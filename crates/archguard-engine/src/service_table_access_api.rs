@@ -44,8 +44,9 @@ pub(super) struct Api {
     pub raw: &'static [&'static str],
     /// Methods after `.` taking `FormattableString`.
     pub param: &'static [&'static str],
-    /// Generic method names ([`Frame::Weak`]).
-    pub weak: &'static [&'static str],
+    /// Generic method names ([`Frame::Weak`]) with the import prefixes of the API families
+    /// that carry them: the name is an SQL position only in a file naming one of them.
+    pub weak: &'static [(&'static str, &'static [&'static str])],
     /// Methods after `.` whose string is not SQL ([`Frame::Skip`]).
     pub skip: &'static [&'static str],
     /// Type names whose `new T(…)` takes the SQL first.
@@ -60,6 +61,8 @@ pub(super) struct Api {
     pub command_text: bool,
     /// Declarations read `name: Type = value` (Kotlin).
     pub typed: bool,
+    /// `name = value` is a named argument of a call (Kotlin; annotation members always).
+    pub named_eq: bool,
 }
 
 /// Dapper (`SqlMapper`) and EF Core `…Raw` methods; the SQL is the first argument (`sql`).
@@ -125,6 +128,7 @@ pub(super) const CSHARP: Api = Api {
     labels: LABELS,
     command_text: true,
     typed: false,
+    named_eq: false,
 };
 
 fn is_word(c: u8) -> bool {
@@ -147,7 +151,7 @@ fn word_ending(b: &[u8], last: usize) -> (&str, usize) {
 
 /// What the bracket opened at `open` belongs to: a call of a known SQL API when the
 /// identifier before it (after `.`, `new` or `@`, generic arguments skipped) is one.
-pub(super) fn call_frame(api: &Api, b: &[u8], open: usize) -> Frame {
+pub(super) fn call_frame(api: &Api, b: &[u8], open: usize, weak_on: &[&str]) -> Frame {
     let Some(mut last) = prev(b, open) else {
         return Frame::Other;
     };
@@ -179,7 +183,7 @@ pub(super) fn call_frame(api: &Api, b: &[u8], open: usize) -> Frame {
             .iter()
             .find(|(n, _)| *n == name)
             .map_or(Frame::Other, |(_, f)| *f),
-        b'.' => method_frame(api, b, before, name),
+        b'.' => method_frame(api, b, before, name, weak_on),
         _ => {
             let is_new = is_word(b[before]) && word_ending(b, before).0 == "new";
             if is_new && api.commands.contains(&name) {
@@ -192,12 +196,12 @@ pub(super) fn call_frame(api: &Api, b: &[u8], open: usize) -> Frame {
 }
 
 /// `….name(` with the dot at `dot`.
-fn method_frame(api: &Api, b: &[u8], dot: usize, name: &str) -> Frame {
+fn method_frame(api: &Api, b: &[u8], dot: usize, name: &str, weak_on: &[&str]) -> Frame {
     if api.raw.contains(&name) {
         Frame::Raw
     } else if api.param.contains(&name) {
         Frame::Param
-    } else if api.weak.contains(&name) {
+    } else if weak_on.contains(&name) {
         Frame::Weak
     } else if api.skip.contains(&name) {
         Frame::Skip
@@ -244,7 +248,12 @@ pub(super) fn lead(api: &Api, b: &[u8], start: usize, top: Option<Frame>) -> Lea
             _ => Lead::Other,
         },
         (b'=', f) => match (assigned(api, b, p), f) {
-            (Lead::Named(n), Some(f)) if api.labels.contains(&n.as_str()) => Lead::Direct(f),
+            (Lead::Named(n), Some(f))
+                if api.labels.contains(&n.as_str())
+                    && (api.named_eq || matches!(f, Frame::Annot | Frame::Native)) =>
+            {
+                Lead::Direct(f)
+            }
             (lead, _) => lead,
         },
         _ => Lead::Other,
@@ -294,7 +303,8 @@ pub(super) fn used_name<'a>(api: &Api, b: &'a [u8], from: usize) -> Option<&'a s
         end += 1;
     }
     let label = api.labels.contains(&std::str::from_utf8(&b[i..end]).ok()?);
-    if label && matches!(b.get(skip(end)), Some(b':' | b'=')) {
+    let sep = if api.named_eq { b"=:".as_slice() } else { b":" };
+    if label && b.get(skip(end)).is_some_and(|c| sep.contains(c)) {
         i = skip(skip(end) + 1);
     }
     let start = i;
@@ -338,10 +348,17 @@ pub(super) struct Positions {
     /// Names of the open [`Frame::Native`] annotations (`@1`, `@2`, …).
     annots: Vec<String>,
     made: usize,
+    /// Generic names that count in this file.
+    weak_on: Vec<&'static str>,
 }
 
 impl Positions {
-    pub fn new(api: &'static Api) -> Self {
+    /// `text` is the file: a generic name counts when it names an import prefix of its family.
+    pub fn new(api: &'static Api, text: &str) -> Self {
+        let weak_on = (api.weak.iter())
+            .filter(|(_, prefixes)| prefixes.iter().any(|p| text.contains(p)))
+            .map(|(name, _)| *name)
+            .collect();
         Positions {
             api,
             stack: Vec::new(),
@@ -349,6 +366,7 @@ impl Positions {
             used: HashSet::new(),
             annots: Vec::new(),
             made: 0,
+            weak_on,
         }
     }
 
@@ -385,7 +403,7 @@ impl Positions {
     }
 
     fn open_call(&mut self, b: &[u8], i: usize) {
-        let mut frame = call_frame(self.api, b, i);
+        let mut frame = call_frame(self.api, b, i, &self.weak_on);
         if frame == Frame::Built && !self.stack.last().is_some_and(|f| f.takes_sql()) {
             frame = Frame::Other;
         }

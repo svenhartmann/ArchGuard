@@ -2,7 +2,6 @@
 //! `ToTable`, `CreateTable`), JPA and TypeORM entities, SQLAlchemy `__tablename__`
 //! and `CREATE/ALTER TABLE` in SQL files. Names that are not literals stay unknown
 //! and are reported as gaps; nothing is guessed from configuration.
-use crate::project_files::read_repo_file;
 use archguard_core::{
     ServiceDatastores, ServiceEvidence, ServiceTable, ServiceTopology, SharedDatastoreScope,
 };
@@ -186,7 +185,7 @@ fn walk(
         if !below || (owners.len() > 1 && unflagged.is_empty()) {
             continue;
         }
-        let text = match read_repo_file(root, Path::new(&rel), MAX_BYTES) {
+        let text = match access_mapper::read_source(root, &rel, ext, MAX_BYTES) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(_) => {
                 let message = "Source file not read: larger than 1 MiB, not a regular file or not readable; its tables are unknown.";

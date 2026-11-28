@@ -11,6 +11,8 @@ use super::sql_ddl::{Dialect, Note};
 use archguard_flow_common::lang_csharp::{Token, token_at};
 
 /// The SQL APIs of the JVM; each family is confirmed in the vendor documentation (ADR 0012).
+/// `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` live below this package.
+const SPRING_JDBC: &str = "org.springframework.jdbc.";
 const JAVA: Api = Api {
     raw: &[
         "prepareStatement",
@@ -28,7 +30,12 @@ const JAVA: Api = Api {
         "createUpdate",
     ],
     param: &[],
-    weak: &["query", "update", "execute", "sql"],
+    weak: &[
+        ("execute", &[SPRING_JDBC, "java.sql.", "javax.sql."]),
+        ("query", &[SPRING_JDBC]),
+        ("update", &[SPRING_JDBC]),
+        ("sql", &[SPRING_JDBC, "org.springframework.r2dbc."]),
+    ],
     skip: &["createQuery"],
     commands: &[],
     annotations: &[
@@ -45,9 +52,11 @@ const JAVA: Api = Api {
     labels: &["sql", "value"],
     command_text: false,
     typed: false,
+    named_eq: false,
 };
 const KOTLIN: Api = Api {
     typed: true,
+    named_eq: true,
     ..JAVA
 };
 
@@ -89,7 +98,7 @@ pub(super) fn read(
     let b = text.as_bytes();
     let mut pass = Pass {
         reader: Reader::new(file, dialect, found, notes),
-        pos: Positions::new(if kotlin { &KOTLIN } else { &JAVA }),
+        pos: Positions::new(if kotlin { &KOTLIN } else { &JAVA }, text),
         kotlin,
         joined: None,
     };
