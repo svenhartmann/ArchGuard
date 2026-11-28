@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:h2:file:

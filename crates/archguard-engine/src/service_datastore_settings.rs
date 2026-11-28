@@ -306,7 +306,16 @@ mod tests {
             "interpolated hosts stay unknown"
         );
         assert!(parse_url("http://db:5432/app").is_none());
-        assert!(parse_url("jdbc:h2:mem:test").is_none());
+        let h2 = parsed("jdbc:h2:mem:test");
+        assert_eq!(
+            (h2.engine, h2.database.as_deref()),
+            (Some("h2"), Some("memory"))
+        );
+        assert_eq!(
+            parsed("jdbc:sqlite:data/app.db").database.as_deref(),
+            Some("data/app.db")
+        );
+        assert_eq!(parsed("jdbc:sqlite:${DB_FILE}").database, None);
     }
 
     #[test]

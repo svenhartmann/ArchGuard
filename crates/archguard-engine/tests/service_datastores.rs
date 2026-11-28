@@ -308,3 +308,47 @@ fn spring_datasource_urls_count_as_datastore_references() {
     );
     assert!(!serde_json::to_string(&report).unwrap().contains("hunter5"));
 }
+
+fn fixture(name: &str) -> tempfile::TempDir {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/04");
+    compose(&fs::read_to_string(path.join(name)).unwrap())
+}
+
+#[test]
+fn sqlite_and_h2_are_embedded_datastores_of_one_service() {
+    let report = analyze_services(fixture("embedded.yaml").path()).unwrap();
+    let node = |id: &str| report.datastores.nodes.iter().find(|n| n.id.ends_with(id));
+    for (id, engine) in [
+        ("orders:data/app.db", "sqlite"),
+        ("billing:data/app.db", "sqlite"),
+        ("reports:memory", "h2"),
+    ] {
+        let n = node(id).unwrap_or_else(|| panic!("{id}"));
+        assert!(n.id.starts_with("embedded:"), "{}", n.id);
+        assert_eq!(n.engine.as_deref(), Some(engine));
+        assert!(n.host.is_none() && n.port.is_none());
+    }
+    assert!(
+        report.datastores.shared.is_empty(),
+        "{:?}",
+        report.datastores.shared
+    );
+    let tcp = node("h2host:9092").unwrap();
+    assert_eq!(tcp.engine.as_deref(), Some("h2"));
+    assert_eq!(tcp.host.as_deref(), Some("h2host"));
+}
+
+#[test]
+fn unreadable_embedded_paths_yield_a_diagnostic() {
+    for name in ["unread/nonliteral-path.yaml", "unread/empty-path.yaml"] {
+        let report = analyze_services(fixture(name).path()).unwrap();
+        assert!(report.datastores.nodes.is_empty(), "{name}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("Embedded datastore")),
+            "{name}"
+        );
+    }
+}
