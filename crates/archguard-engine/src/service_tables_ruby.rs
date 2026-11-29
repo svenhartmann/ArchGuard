@@ -2,6 +2,7 @@
 //! `self.table_name =` in models. Names only, no columns (spec E12).
 use super::sql_ddl::{Mention, Note, table};
 use lex::{K, Tok};
+use std::collections::HashSet;
 
 /// Reads the tables one file names. Cheap without ActiveRecord evidence in the text.
 pub(super) fn read(
@@ -25,7 +26,7 @@ pub(super) fn read(
         migration,
         found,
         notes,
-        models: Vec::new(),
+        models: HashSet::new(),
         in_model: false,
     };
     for i in 0..toks.len() {
@@ -49,7 +50,7 @@ struct Walk<'a> {
     found: &'a mut Vec<Mention>,
     notes: &'a mut Vec<(String, Note)>,
     /// Names of the model classes declared so far in this file.
-    models: Vec<String>,
+    models: HashSet<String>,
     /// The latest `class` statement inherits from a model.
     in_model: bool,
 }
@@ -118,7 +119,7 @@ impl Walk<'_> {
                 || self.models.contains(&p)
         });
         if self.in_model {
-            self.models.push(name);
+            self.models.insert(name);
         }
     }
 
@@ -175,7 +176,7 @@ impl Walk<'_> {
         };
         // `"a" + b` is no literal: the value must end at an argument boundary.
         let ends = match self.toks.get(i + 1).map(|n| &n.k) {
-            None | Some(K::Nl | K::Label(_) | K::P(b',' | b')' | b'{' | b';')) => true,
+            None | Some(K::Nl | K::Label(_) | K::P(b',' | b')' | b'{' | b'}' | b';')) => true,
             Some(K::Id(w)) => w == "do",
             _ => false,
         };
