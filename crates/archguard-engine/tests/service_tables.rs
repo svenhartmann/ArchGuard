@@ -18,6 +18,20 @@ use support::*;
 thread_local! {
     /// Growths of one block to 4 MiB or more on this thread (the file read stops below) (see `sql_scan_never_regrows_large_blocks`).
     static BIG_REALLOCS: Cell<usize> = const { Cell::new(0) };
+    /// Live heap bytes of this thread and their peak since the last reset (see `sql_ddl_files_leave_no_definitions_behind`).
+    static LIVE: Cell<usize> = const { Cell::new(0) };
+    static PEAK: Cell<usize> = const { Cell::new(0) };
+}
+
+fn grow(n: usize) {
+    LIVE.with(|l| {
+        l.set(l.get() + n);
+        PEAK.with(|p| p.set(p.get().max(l.get())));
+    });
+}
+
+fn shrink(n: usize) {
+    LIVE.with(|l| l.set(l.get().saturating_sub(n)));
 }
 
 struct CountingAlloc;
@@ -25,15 +39,19 @@ struct CountingAlloc;
 // SAFETY: every call is forwarded unchanged to `System`.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        grow(l.size());
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        shrink(l.size());
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
         if new >= 4 << 20 {
             BIG_REALLOCS.with(|c| c.set(c.get() + 1));
         }
+        shrink(l.size());
+        grow(new);
         unsafe { System.realloc(p, l, new) }
     }
 }
@@ -2075,4 +2093,34 @@ fn shared_table_evaluation_grows_roughly_linearly_with_the_accesses() {
     };
     let (small, large) = (run(300), run(1_200));
     assert!(large / small < 8.0, "ratio {}", large / small);
+}
+
+/// The same tables in many `.sql` files: the heap peak of the read is that of one file plus
+/// the evidence per file, not one table definition per file and statement until the end.
+#[test]
+fn sql_ddl_files_leave_no_definitions_behind() {
+    let table = |t: usize| {
+        let cols: String = (0..40)
+            .map(|c| format!("  col_{c} varchar(40) NOT NULL,\n"))
+            .collect();
+        format!("CREATE TABLE t{t} (\n{cols}  id int PRIMARY KEY\n);\n")
+    };
+    let file: String = (0..10).map(table).collect();
+    let peak = |files: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "compose.yaml", "services:\n  a:\n    build: ./a\n");
+        for i in 0..files {
+            put(root, &format!("a/f{i}.sql"), &file);
+        }
+        let base = LIVE.with(Cell::get);
+        PEAK.with(|p| p.set(base));
+        analyze_services(root).unwrap();
+        PEAK.with(Cell::get) - base
+    };
+    let (one, many) = (peak(1), peak(60));
+    assert!(
+        (many as f64) < 1.5 * one as f64,
+        "1 file peaks at {one} B, 60 files at {many} B"
+    );
 }
