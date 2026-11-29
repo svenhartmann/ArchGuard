@@ -64,10 +64,7 @@ fn app_screen(id: &str, app: &str) -> Screen {
     }
 }
 
-/// Review r1: two applications, only A has its own convention. The
-/// simulation resolves once; resolving twice turned `a` into `denied`.
-#[test]
-fn several_applications_resolve_once_and_a_is_not_denied() {
+fn two_applications_one_convention() -> (UiFlow, Assignment) {
     let flow = UiFlow {
         screens: vec![app_screen("a", "A"), app_screen("b", "B")],
         policies: vec![PolicyDef {
@@ -90,6 +87,14 @@ fn several_applications_resolve_once_and_a_is_not_denied() {
         roles: ["admin".to_string()].into_iter().collect(),
         ..Assignment::default()
     };
+    (flow, chosen)
+}
+
+/// Review r1: two applications, only A has its own convention. The
+/// simulation resolves once; resolving twice turned `a` into `denied`.
+#[test]
+fn several_applications_resolve_once_and_a_is_not_denied() {
+    let (flow, chosen) = two_applications_one_convention();
     let sim = simulate_roles(&flow, &chosen);
     assert_eq!(
         sim.resolved.in_app(Some("A")).policies.get("P"),
@@ -136,4 +141,17 @@ fn reach_follows_a_transition_for_the_matching_role_only() {
         simulate_roles(&flow, &with("USER")).reaches["target"],
         ScreenReach::Denied
     );
+}
+
+/// Resolving an assignment that is already resolved changes nothing, also
+/// when an application has its own convention.
+#[test]
+fn resolving_a_resolved_assignment_changes_nothing() {
+    let (flow, chosen) = two_applications_one_convention();
+    let once = resolve_assignment(&flow, &chosen);
+    assert_eq!(resolve_assignment(&flow, &once), once);
+    // `screen_reaches` resolves itself and takes the resolved one as well
+    let reaches = screen_reaches(&flow, &once);
+    assert_eq!(reaches["a"], ScreenReach::Sure);
+    assert_eq!(reaches["b"], ScreenReach::Denied);
 }

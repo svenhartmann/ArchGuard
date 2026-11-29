@@ -1,7 +1,8 @@
 //! The tab's choices: application, unknown conditions, selection history.
 
 use archguard_engine::core::{
-    Condition, Origin, Screen, ScreenKind, ScreenReach, Target, Transition, UiFlow, screen_reaches,
+    Condition, NameCase, Origin, PolicyDef, RoleConvention, Screen, ScreenKind, ScreenReach,
+    Target, Transition, UiFlow, screen_reaches,
 };
 
 use super::state::{ScreensState, Unknown, build_from};
@@ -119,4 +120,46 @@ fn selection_switches_the_app_and_back_returns() {
     assert!(s.back.is_empty());
     s.select_app(1);
     assert_eq!((s.app.as_str(), s.selected), ("admin", Some(1)));
+}
+
+/// Two applications, only A has its own convention: the chosen user resolves
+/// once on the way to the reach. Resolved twice, `admin` was denied on A.
+#[test]
+fn one_application_convention_resolves_once_on_the_way_to_the_reach() {
+    let guarded = |id: &str, app: &str| {
+        let mut s = screen(id, app, "/", None);
+        s.access = archguard_engine::core::AccessState::Protected(Condition::Policy("P".into()));
+        s
+    };
+    let flow = UiFlow {
+        screens: vec![guarded("a", "A"), guarded("b", "B")],
+        policies: vec![PolicyDef {
+            application: None,
+            name: "P".into(),
+            requires: Condition::Role("ADMIN".into()),
+            file: "Startup.cs".into(),
+            line: 2,
+            source: "test".into(),
+        }],
+        role_conventions: vec![RoleConvention {
+            application: Some("A".into()),
+            role_case: NameCase::Insensitive,
+            ..RoleConvention::default()
+        }],
+        roles: vec![archguard_engine::core::RoleDef {
+            name: "admin".into(),
+            kind: archguard_engine::core::RoleKind::Role,
+            includes: vec![],
+            application: None,
+            file: "Sec.cs".into(),
+            line: 1,
+            source: "test".into(),
+        }],
+        start_screens: vec!["a".into(), "b".into()],
+        ..UiFlow::default()
+    };
+    let mut s = build_from(Ok(flow));
+    s.select_role(2 + s.roles.iter().position(|r| r == "admin").unwrap());
+    assert_eq!(reach(&s, "a"), ScreenReach::Sure);
+    assert_eq!(reach(&s, "b"), ScreenReach::Denied, "B stays exact");
 }

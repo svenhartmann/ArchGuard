@@ -790,7 +790,6 @@ pub fn screen_reaches(flow: &UiFlow, chosen: &Assignment) -> BTreeMap<String, Sc
             *unresolved.entry(a).or_default() += 1;
         }
     }
-    // `reachable_screens` resolves itself; resolving twice is not idempotent.
     let reached = reach_from(flow, &starts, chosen);
     let reason = |s: &Screen| match reached.get(&s.id) {
         Some(Reach::Sure) => ScreenReach::Sure,
@@ -1199,8 +1198,12 @@ mod roles {
     }
 
     /// The assignment the simulator evaluates, with the convention of the whole
-    /// flow; see [`resolve_assignment_for`].
+    /// flow; see [`resolve_assignment_for`]. Idempotent: only this function
+    /// fills `by_app`, so an assignment that has it is resolved already.
     pub fn resolve_assignment(flow: &UiFlow, assignment: &Assignment) -> Assignment {
+        if !assignment.by_app.is_empty() {
+            return assignment.clone();
+        }
         let mut out = resolve_assignment_for(flow, None, assignment);
         out.by_app = (flow.applications().into_iter())
             .map(|app| {
@@ -1217,7 +1220,8 @@ mod roles {
     /// defs it covers, and every defined policy the assignment does not switch
     /// explicitly is set from what it requires, when that is known. Several
     /// defs of one name that disagree leave the policy unknown. Not idempotent
-    /// when applications have their own convention: resolve once;
+    /// when applications have their own convention (a second pass keeps the
+    /// policies the first one set): call [`resolve_assignment`], which is.
     /// [`reachable_screens`], [`screen_reaches`] and the findings apply it,
     /// [`evaluate_condition`] and [`evaluate_access`] take it as given.
     pub fn resolve_assignment_for(
@@ -1422,8 +1426,9 @@ mod findings {
         let reached: Vec<(SimulatedRole, Assignment, BTreeMap<String, Reach>)> = roles
             .into_iter()
             .map(|role| {
-                let assignment = resolve_assignment(flow, &assignment_of(&role));
-                let reached = reach_from(flow, &starts, &assignment);
+                let chosen = assignment_of(&role);
+                let assignment = resolve_assignment(flow, &chosen);
+                let reached = reach_from(flow, &starts, &chosen);
                 (role, assignment, reached)
             })
             .collect();
