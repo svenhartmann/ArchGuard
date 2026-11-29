@@ -99,7 +99,9 @@ struct Cls {
 #[derive(Default)]
 struct Scan {
     classes: Vec<Cls>,
-    uses: Vec<usize>,
+    /// Top-level `use` words with the `;` that ends their statement.
+    uses: Vec<(usize, Option<usize>)>,
+    unended: usize,
     squares: Vec<(usize, usize)>,
     parens: Vec<(usize, usize)>,
     /// First `#[` that never closes.
@@ -152,7 +154,12 @@ impl Scan {
                     self.squares.push((k, o));
                 }
             }
-            b';' => self.abandon(k),
+            b';' => {
+                let from = self.uses.len() - self.unended;
+                self.uses[from..].iter_mut().for_each(|u| u.1 = Some(k));
+                self.unended = 0;
+                self.abandon(k);
+            }
             _ => {}
         }
     }
@@ -197,7 +204,10 @@ impl Scan {
         let member = b[..k].ends_with(b"::") || b[..k].ends_with(b"->");
         let owner = self.stack.last().and_then(|t| t.0);
         match w {
-            "use" if self.in_class == 0 && !member => self.uses.push(k),
+            "use" if self.in_class == 0 && !member => {
+                self.uses.push((k, None));
+                self.unended += 1;
+            }
             "class" | "enum" | "interface" | "trait" if !member => self.class_kw(mask, k, e),
             _ if w.starts_with('$') && !member && self.depth == 0 => {
                 if let Some(i) = owner {
@@ -279,11 +289,11 @@ pub(super) fn read(file: &str, text: &str, found: &mut Vec<Mention>, notes: &mut
 /// Top-level imports as alias to fully qualified name. Like `lang_php::uses`, but the `use`
 /// words come from [`Scan`] (none inside a class body: trait uses) and a statement is at
 /// most 8 KiB, so a file of many imports or stray `use` words stays linear.
-fn imports(mask: &str, uses: &[usize]) -> BTreeMap<String, String> {
+fn imports(mask: &str, uses: &[(usize, Option<usize>)]) -> BTreeMap<String, String> {
     let (b, mut out) = (mask.as_bytes(), BTreeMap::new());
-    for &k in uses {
+    for &(k, end) in uses {
         let lead = next_nonws(b, k + 3).filter(|&p| p > k + 3 && (is_id(b[p]) || b[p] == b'\\'));
-        let end = b[k..].iter().take(8192).position(|&c| c == b';');
+        let end = end.map(|e| e - k).filter(|&e| e < 8192);
         let (Some(_), Some(end)) = (lead, end) else {
             continue;
         };
