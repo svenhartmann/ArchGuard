@@ -447,7 +447,7 @@ pub struct ServiceDiagnostic {
 
 /// Datastore references read from static configuration. A reference is evidence of
 /// configuration, not of runtime use. Tables come from the services' own source
-/// (ADR 0012); queries are never analyzed.
+/// (ADR 0012); only complete SQL literals are read as accesses.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceDatastores {
     pub nodes: Vec<Datastore>,

@@ -1870,7 +1870,6 @@ fn cs(calls: &[&str]) -> String {
 }
 
 const A: &str = "compose.yaml::a";
-const B: &str = "compose.yaml::b";
 
 fn writers(share: &SharedDatastore) -> Vec<(String, Vec<String>)> {
     share
@@ -2000,7 +1999,7 @@ fn disjoint_tables_need_that_no_sql_of_a_service_is_unread() {
     assert!(shop_share(&report).disjoint_tables);
     let unread = [
         "Execute($\"DELETE FROM {t} WHERE id = 1\")",
-        "Query(\"SELECT FROM FROM\")",
+        "Execute(\"DELETE t WHERE id = 1\")",
     ];
     for call in unread {
         put(dir.path(), "b/Repo.cs", &cs(&[call]));

@@ -98,9 +98,9 @@ fn services_text_bounds_long_object_lists() {
     assert!(text.contains("… and 10 more"), "{text}");
 }
 
-fn accessing_shop(esc: bool) -> tempfile::TempDir {
+fn accessing_shop() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let name = if esc { "o\u{1b}[2J" } else { "orders" };
+    let name = "orders";
     put(
         dir.path(),
         "compose.yaml",
@@ -123,7 +123,7 @@ fn accessing_shop(esc: bool) -> tempfile::TempDir {
 
 #[test]
 fn services_text_and_json_show_accesses_and_writers() {
-    let dir = accessing_shop(false);
+    let dir = accessing_shop();
     let text = services(dir.path(), &[]);
     for want in [
         "accesses of compose.yaml::a: items (read), sales.orders (write)",
@@ -143,16 +143,8 @@ fn services_text_and_json_show_accesses_and_writers() {
 }
 
 #[test]
-fn access_names_with_control_characters_are_escaped_in_text() {
-    let dir = accessing_shop(true);
-    let text = services(dir.path(), &[]);
-    assert!(!text.contains('\u{1b}'), "{text:?}");
-    assert!(text.contains("o\\u{1b}[2J (write)"), "{text:?}");
-}
-
-#[test]
 fn a_long_access_list_is_cut_after_twenty_names() {
-    let dir = accessing_shop(false);
+    let dir = accessing_shop();
     let calls: String = (0..25)
         .map(|i| format!("    var x{i} = conn.Query(\"SELECT * FROM t{i:02}\");\n"))
         .collect();

@@ -135,16 +135,6 @@ impl TableDef {
     }
 }
 
-/// Whether two of the services' tables of one name can be the same table: a schema counts
-/// only when both sides name one (spec E11).
-pub(super) fn share_schema(schemas: &[Option<&str>]) -> bool {
-    schemas.iter().enumerate().any(|(i, a)| {
-        schemas[i + 1..]
-            .iter()
-            .any(|b| a.is_none() || b.is_none() || a == b)
-    })
-}
-
 /// Reads one `.sql` file: mentions (with the table name), definitions, diagnostics.
 pub(super) fn read(
     text: &str,

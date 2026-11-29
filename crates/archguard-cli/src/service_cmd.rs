@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use archguard_engine::core::{
-    ArchguardError, DbObject, DbObjectKind, ServiceDatastores, ServiceDependencyKind, ServiceTable,
-    ServiceTopology, SharedDatastoreScope, TableForeignKey,
+    AccessMode, ArchguardError, DbObject, DbObjectKind, ServiceDatastores, ServiceDependencyKind,
+    ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope, TableAccess,
+    TableForeignKey,
 };
 
 use crate::args::{Cli, Command, Format};
@@ -200,11 +201,12 @@ fn print_datastores(datastores: &ServiceDatastores) {
                 shared.services.join(", ")
             ),
             SharedDatastoreScope::Table => outln!(
-                "shared table: {} database {}, tables {}: {}",
+                "shared table: {} database {}, tables {}: {}{}",
                 shared.datastore,
                 shared.database.as_deref().unwrap_or("?"),
                 shared.tables.join(", "),
-                shared.services.join(", ")
+                shared.services.join(", "),
+                writers_suffix(shared)
             ),
             SharedDatastoreScope::Server => outln!(
                 "shared server only (database names differ or are unknown): {}: {}",
@@ -214,6 +216,19 @@ fn print_datastores(datastores: &ServiceDatastores) {
         }
     }
     outln!("{}", datastores.note);
+}
+
+/// ` (writers: orders by a, b; items by c)`; empty when nobody writes a shared table.
+fn writers_suffix(shared: &SharedDatastore) -> String {
+    if shared.writers.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = shared
+        .writers
+        .iter()
+        .map(|w| format!("{} by {}", w.table, w.services.join(", ")))
+        .collect();
+    format!(" (writers: {})", list.join("; "))
 }
 
 /// Object names listed per service before "… and N more".
@@ -320,6 +335,35 @@ fn table_lines(datastores: &ServiceDatastores) -> Vec<String> {
         }
     }
     lines.extend(object_lines(datastores));
+    lines.extend(access_lines(datastores));
+    lines
+}
+
+/// `accesses of <service>: <schema.>table (read|write), …`, the first names only.
+fn access_lines(datastores: &ServiceDatastores) -> Vec<String> {
+    let mut by_service: BTreeMap<&str, Vec<&TableAccess>> = BTreeMap::new();
+    for access in &datastores.accesses {
+        by_service.entry(&access.service).or_default().push(access);
+    }
+    let mut lines = Vec::new();
+    for (service, list) in by_service {
+        let names: Vec<String> = list
+            .iter()
+            .take(OBJECT_NAMES_SHOWN)
+            .map(|a| {
+                let mode = if a.mode == AccessMode::Write {
+                    "write"
+                } else {
+                    "read"
+                };
+                format!("{} ({mode})", qualified(a.schema.as_deref(), &a.table))
+            })
+            .collect();
+        lines.push(format!("accesses of {service}: {}", names.join(", ")));
+        if list.len() > OBJECT_NAMES_SHOWN {
+            lines.push(format!("  … and {} more", list.len() - OBJECT_NAMES_SHOWN));
+        }
+    }
     lines
 }
 
@@ -409,6 +453,20 @@ mod tests {
             text.contains("t\\u{1b}[2J (1 column)") && text.contains("v\\u{1b}]0;x"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn access_lines_survive_terminal_escaping_of_repository_names() {
+        let access = serde_json::from_value(serde_json::json!({"service":"s","table":"t\u{1b}[2J",
+            "schema":"x\u{1b}]0;y","mode":"write","evidence":[]}))
+        .unwrap();
+        let mut d: ServiceDatastores = serde_json::from_value(serde_json::json!(
+            {"nodes":[],"usages":[],"shared":[],"note":""}))
+        .unwrap();
+        d.accesses.push(access);
+        let text = crate::output::terminal_safe(&access_lines(&d).join("\n"));
+        assert!(!text.contains('\u{1b}'), "{text}");
+        assert!(text.contains("x\\u{1b}]0;y.t\\u{1b}[2J (write)"), "{text}");
     }
 
     #[test]
