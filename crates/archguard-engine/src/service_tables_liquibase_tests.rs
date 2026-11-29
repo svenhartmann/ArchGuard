@@ -219,3 +219,72 @@ fn many_quotes_and_equals_signs_in_text_and_cdata_are_no_attributes() {
     );
     assert_eq!(names("g.xml", &text), (vec!["t".to_owned()], 0));
 }
+
+#[test]
+fn nesting_that_a_quote_lexer_cannot_see_is_refused_by_the_bracket_count() {
+    // Quotes that libyaml does not read as quotes: the brackets after them are real nesting.
+    let shapes: [Shape; 2] = [
+        (
+            "quote in plain",
+            |n| format!("{HEADER}{}1{}", "[x 'y, \"']\", ".repeat(n), "]".repeat(n)),
+            4000,
+        ),
+        (
+            "quote after plain",
+            |n| {
+                format!(
+                    "databaseChangeLog: [x \"y, {}1{}",
+                    "[ \"]] \", ".repeat(n),
+                    "]".repeat(n)
+                )
+            },
+            4000,
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, make, n) in shapes {
+        let ratio = growth(make, n);
+        eprintln!("RATIO {name} {ratio:.2}");
+        bad.extend((ratio >= 8.0).then(|| format!("{name}: ratio {ratio}")));
+        assert_eq!(run("g.yaml", &make(4 * n)).1.len(), 1, "{name}");
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn a_yaml_with_10000_brackets_is_read_and_with_10001_is_refused() {
+    let text = yaml_entries(5_000);
+    assert_eq!(run("a.yaml", &text).0.len(), 5_000);
+    let (found, notes) = run("a.yaml", &format!("{text}# [\n"));
+    assert!(found.is_empty());
+    assert_eq!(notes.len(), 1);
+}
+
+#[test]
+fn brackets_in_plain_text_and_sql_are_read_normally() {
+    let sql = "select [a] ".repeat(500);
+    let text = format!(
+        "databaseChangeLog:\n  - changeSet:\n      comment: it's the [main] table\n      changes:\n        - sql: {sql}\n        - createTable:\n            tableName: a\n"
+    );
+    assert_eq!(names("a.yaml", &text), (vec!["a".to_owned()], 0));
+}
+
+/// `<a>` nested `depth` times around `ops` operations.
+fn deep_xml(depth: usize, ops: usize) -> String {
+    format!(
+        "<databaseChangeLog>{}{}{}</databaseChangeLog>",
+        "<a>".repeat(depth),
+        "<createTable tableName=\"t\"/>".repeat(ops),
+        "</a>".repeat(depth)
+    )
+}
+
+#[test]
+fn operations_below_deep_xml_nesting_are_read_in_linear_time() {
+    let (small, large) = (deep_xml(1_000, 2_500), deep_xml(4_000, 10_000));
+    assert_eq!(run("g.xml", &large).0.len(), 10_000);
+    let ratio =
+        best_of_three("g.xml", &large) as f64 / best_of_three("g.xml", &small).max(1_000) as f64;
+    eprintln!("RATIO xml-deep {ratio:.2}");
+    assert!(ratio < 8.0, "ratio {ratio}");
+}
