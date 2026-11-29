@@ -2,10 +2,10 @@
 
 use archguard_engine::core::{
     Condition, NameCase, Origin, PolicyDef, RoleConvention, Screen, ScreenKind, ScreenReach,
-    Target, Transition, UiFlow, screen_reaches,
+    Target, Transition, UiFlow,
 };
 
-use super::state::{ScreensState, Unknown, build_from};
+use super::state::{ScreensState, Unknown, build_from, reaches};
 
 fn screen(id: &str, app: &str, route: &str, access: Option<Condition>) -> Screen {
     Screen {
@@ -63,7 +63,7 @@ fn flow() -> UiFlow {
 }
 
 fn reach(s: &ScreensState, id: &str) -> ScreenReach {
-    screen_reaches(&s.sim, &s.assignment())[id]
+    reaches(s)[id]
 }
 
 #[test]

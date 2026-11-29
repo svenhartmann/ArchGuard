@@ -1422,8 +1422,10 @@ mod findings {
         let reached: Vec<(SimulatedRole, Assignment, BTreeMap<String, Reach>)> = roles
             .into_iter()
             .map(|role| {
-                let assignment = resolve_assignment(flow, &assignment_of(&role));
-                let reached = reach_from(flow, &starts, &assignment);
+                let chosen = assignment_of(&role);
+                let assignment = resolve_assignment(flow, &chosen);
+                // `reach_from` resolves itself: hand it the chosen one
+                let reached = reach_from(flow, &starts, &chosen);
                 (role, assignment, reached)
             })
             .collect();

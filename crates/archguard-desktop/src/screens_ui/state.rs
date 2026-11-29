@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use archguard_engine::core::{
-    AccessState, Assignment, Condition, Config, UiFlow, UiFlowFinding, UiFlowSummary,
-    resolve_assignment, start_screen_ids, ui_flow_findings, ui_flow_summary,
+    AccessState, Assignment, Condition, Config, ScreenReach, UiFlow, UiFlowFinding, UiFlowSummary,
+    resolve_assignment, screen_reaches, start_screen_ids, ui_flow_findings, ui_flow_summary,
 };
 
 use archguard_engine::core::ReviewDecision;
@@ -300,6 +300,68 @@ pub fn role_assignment(role: RoleIndex, roles: &[String]) -> Assignment {
     a
 }
 
+/// The reach of every screen for the chosen user. The core resolves the
+/// catalog itself, so it gets the chosen assignment, not
+/// [`ScreensState::assignment`] (resolving twice is not idempotent).
+pub fn reaches(s: &ScreensState) -> BTreeMap<String, ScreenReach> {
+    let mut a = chosen(s);
+    // shortcut: a policy that resolution leaves open in the whole flow gets
+    // the fallback up front, also in an application that could know it;
+    // upgrade when per-application conventions and fallbacks meet.
+    let r = resolve_assignment(&s.sim, &a);
+    if let Some(fallback) = fallback(s) {
+        let open = s
+            .atoms
+            .iter()
+            .filter(|x| !(x.policy && r.policies.contains_key(&x.name)));
+        for atom in open {
+            atom_map(&mut a, atom)
+                .entry(atom.name.clone())
+                .or_insert(fallback);
+        }
+    }
+    screen_reaches(&s.sim, &a)
+}
+
+/// The chosen user and the switches, not yet resolved.
+fn chosen(s: &ScreensState) -> Assignment {
+    let mut a = role_assignment(s.role, &s.roles);
+    for (atom, v) in s
+        .atoms
+        .iter()
+        .zip(&s.switches)
+        .filter_map(|(a, v)| Some((a, (*v)?)))
+    {
+        atom_map(&mut a, atom).insert(atom.name.clone(), v);
+    }
+    a
+}
+
+fn fallback(s: &ScreensState) -> Option<bool> {
+    match s.unknown {
+        Unknown::Open => None,
+        Unknown::AllHold => Some(true),
+        Unknown::NoneHold => Some(false),
+    }
+}
+
+/// The per-application copies the views read get the fallback too.
+fn with_fallback(s: &ScreensState, mut a: Assignment) -> Assignment {
+    let Some(fallback) = fallback(s) else {
+        return a;
+    };
+    let fill = |x: &mut Assignment| {
+        for atom in &s.atoms {
+            atom_map(x, atom)
+                .entry(atom.name.clone())
+                .or_insert(fallback);
+        }
+    };
+    fill(&mut a);
+    a.by_app.values_mut().for_each(fill);
+    a
+}
+
 fn atom_map<'a>(a: &'a mut Assignment, atom: &Atom) -> &'a mut BTreeMap<String, bool> {
     if atom.policy {
         &mut a.policies
@@ -318,29 +380,7 @@ impl ScreensState {
     /// count, a defined policy is what it requires. A condition still
     /// without a value counts as [`Unknown`] says.
     pub fn assignment(&self) -> Assignment {
-        let mut a = role_assignment(self.role, &self.roles);
-        let atoms = self.atoms.iter().zip(&self.switches);
-        for (atom, v) in atoms.clone().filter_map(|(a, v)| Some((a, (*v)?))) {
-            atom_map(&mut a, atom).insert(atom.name.clone(), v);
-        }
-        let mut a = resolve_assignment(&self.sim, &a);
-        let fallback = match self.unknown {
-            Unknown::Open => return a,
-            Unknown::AllHold => true,
-            Unknown::NoneHold => false,
-        };
-        // the per-application copies the views read get the same fallback
-        let atoms: Vec<&Atom> = atoms.map(|(atom, _)| atom).collect();
-        let fill = |x: &mut Assignment| {
-            for atom in &atoms {
-                atom_map(x, atom)
-                    .entry(atom.name.clone())
-                    .or_insert(fallback);
-            }
-        };
-        fill(&mut a);
-        a.by_app.values_mut().for_each(fill);
-        a
+        with_fallback(self, resolve_assignment(&self.sim, &chosen(self)))
     }
 
     pub fn select_role(&mut self, i: usize) {
