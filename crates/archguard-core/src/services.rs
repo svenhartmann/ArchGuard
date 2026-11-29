@@ -612,4 +612,15 @@ pub struct SharedDatastore {
     /// Same database, every service's tables are known and none is named twice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disjoint_tables: bool,
+    /// For `Table`: per shared table, the sharing services that write it (a `write` access);
+    /// tables nobody writes have no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writers: Vec<SharedTableWriters>,
+}
+
+/// The services that write one shared table, sorted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedTableWriters {
+    pub table: String,
+    pub services: Vec<String>,
 }

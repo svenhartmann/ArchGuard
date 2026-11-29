@@ -425,6 +425,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                     services: services.iter().map(|s| (*s).into()).collect(),
                     tables: Vec::new(),
                     disjoint_tables: false,
+                    writers: Vec::new(),
                 });
             }
         }
@@ -437,6 +438,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                 services: all.into_iter().map(str::to_owned).collect(),
                 tables: Vec::new(),
                 disjoint_tables: false,
+                writers: Vec::new(),
             });
         }
     }
