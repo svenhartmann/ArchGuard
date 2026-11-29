@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE databaseChangeLog>
+<databaseChangeLog><changeSet id="1"><createTable tableName="x"/></changeSet></databaseChangeLog>

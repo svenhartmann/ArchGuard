@@ -1,0 +1,4 @@
+<databaseChangeLog>
+  <include file="a.xml"/>
+  <includeAll path="changes/"/>
+</databaseChangeLog>
