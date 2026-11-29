@@ -2156,6 +2156,32 @@ enum InvoiceStatus {
         assert!(model.complete);
     }
 
+    /// Pins the final order: diagnostics sorted by file, line (the class line here), message. The reader cannot emit two
+    /// equal diagnostics (file, line and message come from one declaration site), so the
+    /// dedup of `finish_model` is pinned in its own test in archguard-flow-common.
+    #[test]
+    fn diagnostics_come_out_sorted_by_file_and_line() {
+        let src = |n: &str| {
+            format!(
+                "@Entity()\nexport class {n} {{\n  @ManyToOne(() => Missing)\n  m: Rel<Missing>;\n  @ManyToOne(() => Gone)\n  k: Rel<Gone>;\n}}\n"
+            )
+        };
+        let model = run(&[("z.ts", &src("Z")), ("a.ts", &src("A"))]);
+        let rows: Vec<_> = (model.diagnostics.iter())
+            .map(|d| (d.file.as_str(), d.message.as_str()))
+            .collect();
+        let want = [
+            ("a.ts", "A.k"),
+            ("a.ts", "A.m"),
+            ("z.ts", "Z.k"),
+            ("z.ts", "Z.m"),
+        ];
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for ((file, message), (f, owner)) in rows.iter().zip(want) {
+            assert!(*file == f && message.contains(owner), "{rows:?}");
+        }
+    }
+
     #[test]
     fn unresolvable_arrow_target_is_a_gap() {
         let model = run(&[(

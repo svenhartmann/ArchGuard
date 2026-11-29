@@ -83,6 +83,15 @@ fn every_test_file_is_registered() {
     let mut missing = Vec::new();
     for entry in std::fs::read_dir(dir.join("tests")).unwrap() {
         let path = entry.unwrap().path();
+        // A `tests/<dir>/main.rs` is a test binary only when Cargo.toml lists it; with
+        // `autotests = false` an unlisted one would silently never run.
+        let main = path.join("main.rs");
+        if main.is_file() {
+            let dir_name = path.file_name().unwrap().to_str().unwrap();
+            if !manifest.contains(&format!("path = \"tests/{dir_name}/main.rs\"")) {
+                missing.push(format!("{dir_name}/main.rs"));
+            }
+        }
         if path.extension().is_none_or(|e| e != "rs") {
             continue;
         }

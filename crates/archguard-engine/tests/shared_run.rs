@@ -70,6 +70,12 @@ fn quiet_run_does_not_write_warnings() {
             "{}",
             String::from_utf8_lossy(&output.stdout)
         );
+        // Exit 0 also holds when the filter finds no test; require that the child ran one.
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "child ran no test: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
         if mode == "quiet" {
             assert!(
                 output.stderr.is_empty(),
