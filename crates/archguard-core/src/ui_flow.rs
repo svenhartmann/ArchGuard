@@ -773,8 +773,8 @@ fn reach_from(flow: &UiFlow, starts: &[&str], assignment: &Assignment) -> BTreeM
 
 /// Every screen's reach from the start screens ([`start_screen_ids`]), with
 /// the reason when not reached.
-pub fn screen_reaches(flow: &UiFlow, assignment: &Assignment) -> BTreeMap<String, ScreenReach> {
-    let assignment = &resolve_assignment(flow, assignment);
+pub fn screen_reaches(flow: &UiFlow, chosen: &Assignment) -> BTreeMap<String, ScreenReach> {
+    let assignment = &resolve_assignment(flow, chosen);
     let app = |s: &Screen| s.application.clone().unwrap_or_default();
     let starts = start_screen_ids(flow);
     let screens: BTreeMap<&str, &Screen> =
@@ -790,7 +790,8 @@ pub fn screen_reaches(flow: &UiFlow, assignment: &Assignment) -> BTreeMap<String
             *unresolved.entry(a).or_default() += 1;
         }
     }
-    let reached = reach_from(flow, &starts, assignment);
+    // `reachable_screens` resolves itself; resolving twice is not idempotent.
+    let reached = reach_from(flow, &starts, chosen);
     let reason = |s: &Screen| match reached.get(&s.id) {
         Some(Reach::Sure) => ScreenReach::Sure,
         Some(Reach::Undeclared) => ScreenReach::Undeclared,

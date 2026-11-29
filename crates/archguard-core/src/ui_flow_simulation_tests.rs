@@ -96,11 +96,44 @@ fn several_applications_resolve_once_and_a_is_not_denied() {
         Some(&true)
     );
     assert_ne!(sim.reaches["a"], ScreenReach::Denied);
-    assert!(
-        matches!(&sim.reaches["a"], ScreenReach::NoKnownPath { .. }),
-        "{:?}",
-        sim.reaches["a"]
-    );
+    assert_eq!(sim.reaches["a"], ScreenReach::Sure);
     // B keeps the exact convention: "admin" does not hold "ADMIN".
     assert_eq!(sim.reaches["b"], ScreenReach::Denied);
+}
+
+/// Reach over a navigation, not only from the start screen itself.
+#[test]
+fn reach_follows_a_transition_for_the_matching_role_only() {
+    let mut target = app_screen("target", "A");
+    target.route = Some("/target".into());
+    target.access = AccessState::Protected(Condition::Role("ADMIN".into()));
+    let mut start = app_screen("start", "A");
+    start.access = AccessState::Open;
+    let flow = UiFlow {
+        screens: vec![start, target],
+        transitions: vec![Transition {
+            from: Origin::Screen("start".into()),
+            target: Target::Screen("target".into()),
+            trigger: None,
+            file: "A.tsx".into(),
+            line: 1,
+            condition: AccessState::Open,
+            weak: false,
+            source: "test".into(),
+        }],
+        ..UiFlow::default()
+    };
+    let with = |role: &str| Assignment {
+        authenticated: true,
+        roles: [role.to_string()].into_iter().collect(),
+        ..Assignment::default()
+    };
+    assert_eq!(
+        simulate_roles(&flow, &with("ADMIN")).reaches["target"],
+        ScreenReach::Sure
+    );
+    assert_eq!(
+        simulate_roles(&flow, &with("USER")).reaches["target"],
+        ScreenReach::Denied
+    );
 }
