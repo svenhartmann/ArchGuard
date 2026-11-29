@@ -95,7 +95,60 @@ pub(crate) fn analysis_error(err: impl std::fmt::Display) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::terminal_safe;
+    use super::{terminal_safe, write_json_pretty};
+    use std::io::{Error, ErrorKind, Write};
+
+    struct Recorder {
+        largest: usize,
+        total: usize,
+        limit: usize,
+        bytes: Vec<u8>,
+    }
+
+    impl Write for Recorder {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.total >= self.limit {
+                return Err(Error::from(ErrorKind::BrokenPipe));
+            }
+            self.largest = self.largest.max(buf.len());
+            self.total += buf.len();
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn recorder(limit: usize) -> Recorder {
+        Recorder { largest: 0, total: 0, limit, bytes: Vec::new() }
+    }
+
+    fn big() -> Vec<String> {
+        (0..2000).map(|i| format!("item-{i}-{}", "x".repeat(50))).collect()
+    }
+
+    #[test]
+    fn json_is_streamed_and_equals_the_pretty_string_plus_newline() {
+        let value = big();
+        let mut out = recorder(usize::MAX);
+        write_json_pretty(&mut out, &value).unwrap();
+        let expected = format!("{}\n", serde_json::to_string_pretty(&value).unwrap());
+        assert_eq!(out.bytes, expected.as_bytes());
+        assert!(
+            out.largest * 100 < out.total,
+            "largest single write {} of {} bytes: output was buffered",
+            out.largest,
+            out.total
+        );
+    }
+
+    #[test]
+    fn json_write_error_is_returned_with_its_kind() {
+        let mut out = recorder(1000);
+        let err = write_json_pretty(&mut out, &big()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::BrokenPipe);
+    }
 
     #[test]
     fn control_chars_are_escaped_visibly_but_lines_and_tabs_stay() {
