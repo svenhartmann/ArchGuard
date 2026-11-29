@@ -2,9 +2,7 @@
 //! `ToTable`, `CreateTable`), JPA and TypeORM entities, SQLAlchemy `__tablename__`
 //! and `CREATE/ALTER TABLE` in SQL files. Names that are not literals stay unknown
 //! and are reported as gaps; nothing is guessed from configuration.
-use archguard_core::{
-    ServiceDatastores, ServiceEvidence, ServiceTable, ServiceTopology, SharedDatastoreScope,
-};
+use archguard_core::{ServiceEvidence, ServiceTable, ServiceTopology};
 use archguard_flow_common::support::{Discovery, diagnostic, owners, relative, test_path};
 use archguard_flow_common::{lang_csharp, lang_java, lang_python, lang_ts_decl};
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,9 +79,12 @@ mod service_tables_php_tests;
 #[cfg(test)]
 #[path = "service_tables_ruby_tests.rs"]
 mod service_tables_ruby_tests;
+#[path = "service_tables_shared.rs"]
+mod shared;
 #[path = "service_tables_sql.rs"]
 mod sql_ddl;
-use sql_ddl::{Dialect, Mention, NO_TABLES, TableDef, line, table};
+use shared::{attribute, refine};
+use sql_ddl::{Dialect, Mention, TableDef, line, table};
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
@@ -95,8 +96,6 @@ const SOURCES: [&str; 19] = [
 const SAME_DIR: &str = "Several services build from the same source directory; tables named in this file are attributed to none of them.";
 const GAP: &str =
     "Table name is not a literal (constant, variable or placeholder); the table stays unknown.";
-const SEVERAL: &str =
-    "Service uses several relational datastores; its tables are not attributed to one of them.";
 
 /// What the files of one service name.
 #[derive(Default)]
@@ -291,100 +290,6 @@ fn count(
         below |= *counter <= MAX_FILES;
     }
     below
-}
-
-/// Gives each service's tables to its datastore usage when that is the service's only
-/// datastore with tables; with several, which table lives where stays unknown.
-fn attribute(report: &mut ServiceTopology) {
-    let d = &report.datastores;
-    let mut by_service: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for t in &d.tables {
-        by_service
-            .entry(&t.service)
-            .or_default()
-            .push(t.name.clone());
-    }
-    let relational: Vec<bool> = d
-        .usages
-        .iter()
-        .map(|u| has_tables(d, &u.datastore))
-        .collect();
-    let mut assigned = Vec::new();
-    let mut several = BTreeSet::new();
-    for (i, usage) in d.usages.iter().enumerate() {
-        let Some(names) = by_service.get(usage.service.as_str()) else {
-            continue;
-        };
-        let count = (0..d.usages.len())
-            .filter(|&j| relational[j] && d.usages[j].service == usage.service)
-            .count();
-        match count {
-            1 if relational[i] => assigned.push((i, names.clone())),
-            1 | 0 => {}
-            _ => {
-                several.insert(usage.service.clone());
-            }
-        }
-    }
-    for (i, names) in assigned {
-        report.datastores.usages[i].tables = names;
-    }
-    for service in several {
-        let short = service.rsplit(':').next().unwrap_or(&service).to_owned();
-        diagnostic(report, ".", Some(&short), SEVERAL);
-    }
-}
-
-/// Shared databases become shared tables when two services name the same table, or
-/// are marked disjoint when every service's tables are known and none repeats.
-fn refine(report: &mut ServiceTopology, gaps: &BTreeSet<String>) {
-    let usages = &report.datastores.usages;
-    let schemas: BTreeMap<(&str, &str), Option<&str>> = report
-        .datastores
-        .tables
-        .iter()
-        .map(|t| ((t.service.as_str(), t.name.as_str()), t.schema.as_deref()))
-        .collect();
-    for shared in &mut report.datastores.shared {
-        if shared.scope != SharedDatastoreScope::Database {
-            continue;
-        }
-        let mut named: BTreeMap<&str, Vec<Option<&str>>> = BTreeMap::new();
-        let mut all_known = true;
-        for service in &shared.services {
-            let tables = usages
-                .iter()
-                .find(|u| {
-                    &u.service == service
-                        && u.datastore == shared.datastore
-                        && u.database == shared.database
-                })
-                .map_or(&[][..], |u| &u.tables[..]);
-            all_known &= !tables.is_empty() && !gaps.contains(service);
-            for name in tables {
-                let schema = schemas.get(&(service.as_str(), name.as_str())).copied();
-                named.entry(name).or_default().push(schema.flatten());
-            }
-        }
-        let common: Vec<String> = named
-            .into_iter()
-            .filter(|(_, s)| sql_ddl::share_schema(s))
-            .map(|(t, _)| t.to_owned())
-            .collect();
-        shared.disjoint_tables = all_known && common.is_empty();
-        if !common.is_empty() {
-            shared.scope = SharedDatastoreScope::Table;
-            shared.tables = common;
-        }
-    }
-}
-
-fn has_tables(d: &ServiceDatastores, id: &str) -> bool {
-    d.nodes
-        .iter()
-        .find(|n| n.id == id)
-        .and_then(|n| n.engine.as_deref())
-        .is_none_or(|e| !NO_TABLES.contains(&e))
 }
 
 impl Scan {

@@ -140,7 +140,8 @@ pub use services::{
     SearchIndexDetail, SearchIndexUsage, SearchReference, Service, ServiceCycle, ServiceDatastores,
     ServiceDependency, ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceProject,
     ServiceResilience, ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore,
-    SharedDatastoreScope, TableAccess, TableColumn, TableForeignKey, TraceSequence, TraceStep,
+    SharedDatastoreScope, SharedTableWriters, TableAccess, TableColumn, TableForeignKey,
+    TraceSequence, TraceStep,
 };
 pub use settings::{
     DenyCycles, LayerConfig, LayerOrigin, ModulesConfig, ProjectConfig, RulesConfig, StoreConfig,

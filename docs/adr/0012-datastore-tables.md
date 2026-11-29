@@ -284,3 +284,22 @@ analyzed".
   sqlx pkg.go.dev/github.com/jmoiron/sqlx; pgx pkg.go.dev/github.com/jackc/pgx/v5; GORM
   gorm.io/docs/sql_builder.html; PDO, mysqli, pg_* php.net/manual; Doctrine DBAL and ORM
   doctrine-project.org; Laravel laravel.com/docs/12.x/database; wpdb developer.wordpress.org/reference/classes/wpdb.
+- 2026-11-29, ticket 21 (shared tables from accesses): an access counts as naming a table,
+  like a mapping or DDL. Two services on one database that both name a table (any mix of
+  DDL/ORM mention and access, read or write) make the database scope `table` with that
+  table in `tables`. An access belongs to a database by the rule that attributes tables:
+  only when the service has exactly one relational datastore usage; a service with several
+  contributes no access to any shared finding (the "uses several relational datastores"
+  diagnostic is now also given when the service has accesses but no tables). Schemas
+  follow the same rule as for tables: a schema counts only when both sides name one
+  (`sales.orders` written by A, `orders` read by B: shared; `sales.orders` vs `crm.orders`:
+  not). New field `SharedDatastore.writers` (`[{table, services}]`, empty not serialized):
+  per shared table the sharing services that have a `write` access, sorted; tables only
+  read have no entry. A DDL or ORM mention alone says nothing about reading or writing (a
+  migration creates the table, an entity may be read-only): it names the table but never
+  makes a writer. `disjoint_tables` additionally needs that no sharing service has an
+  access diagnostic meaning "SQL exists that was not read" (built at run time, not read,
+  either per-file limit): those diagnostics now mark the service as a gap like unreadable
+  tables do. Names from accesses only extend what is shared; they never make a service's
+  tables "known" for `disjoint_tables`. Limits: only complete SQL literals are read, so
+  `writers` can miss writes done through ORM query builders or run-time SQL.

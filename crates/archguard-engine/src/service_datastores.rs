@@ -20,7 +20,7 @@ pub(super) struct SpringDatasource {
     pub evidence: ServiceEvidence,
 }
 
-const NOTE: &str = "Datastore references come from static configuration (images, connection URLs, host/database settings, Terraform datastore resources); they do not prove runtime use. A shared database means the same configured database name, a shared server only the same configured server. A shared table is a table the services' own source names literally (entities, migrations, SQL); queries are not analyzed.";
+const NOTE: &str = "Datastore references come from static configuration (images, connection URLs, host/database settings, Terraform datastore resources); they do not prove runtime use. A shared database means the same configured database name, a shared server only the same configured server. A shared table is a table the services' own source names literally (entities, migrations, SQL) or reads or writes in a complete SQL string literal; writers are the services with a write access. Only complete SQL literals in SQL positions of known APIs (or naming only known tables) are read, in the languages covered; queries built at run time, ORM query builders and data flow are not analyzed.";
 const IMAGE: &str = "Well-known datastore image; the datastore runs as this service.";
 const URL: &str = "Literal datastore connection URL; host, port and database name only. Credentials and options omitted.";
 const SETTING: &str = "Conventional datastore host/database setting; credentials are not read.";
@@ -425,6 +425,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                     services: services.iter().map(|s| (*s).into()).collect(),
                     tables: Vec::new(),
                     disjoint_tables: false,
+                    writers: Vec::new(),
                 });
             }
         }
@@ -437,6 +438,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                 services: all.into_iter().map(str::to_owned).collect(),
                 tables: Vec::new(),
                 disjoint_tables: false,
+                writers: Vec::new(),
             });
         }
     }

@@ -451,7 +451,7 @@ impl ArchguardTools {
     }
 
     #[tool(
-        description = "Discover monorepo projects and applications from supported manifests alongside Docker Compose services, local build contexts and service-cycle groups without requiring an import graph. Project kinds distinguish applications, libraries and tooling; shared libraries or identical class names do not prove API connections. Distinguishes configured HTTP endpoints from depends_on startup dependencies; neither proves observed runtime calls. Lists statically configured datastores, which services point at them, and shared datastores: shared table (same database and a table both services' source names: EF Core, JPA, TypeORM, SQLAlchemy entities or SQL migrations), shared database (same datastore and database name; disjoint_tables when every service's tables are known and none repeats) versus shared server only; datastores.tables lists each service's tables with file and line, schema, columns, primary and foreign keys read from SQL DDL (ORM mappings give names only); datastores.objects lists SQL views, indexes, procedures, functions and triggers with their tables; totals.datastore_tables, datastore_objects and datastore_foreign_keys are exact counts. Table names from constants or configuration stay unknown and appear as diagnostics; configuration does not prove runtime use and queries are never analyzed. Includes sanitized source pointers and coverage diagnostics. Large responses contain partial lists with exact totals and truncated=true; the sampled graph must not be treated as complete. With `paths` (2 to 16 project folders inside the server root, the first is the main project) the Elasticsearch maps of all projects are merged: artifacts carry `origins`, `elasticsearch.projects` lists the project names, foreign usages are prefixed `<project>:`; everything else stays the main project's."
+        description = "Discover monorepo projects and applications from supported manifests alongside Docker Compose services, local build contexts and service-cycle groups without requiring an import graph. Project kinds distinguish applications, libraries and tooling; shared libraries or identical class names do not prove API connections. Distinguishes configured HTTP endpoints from depends_on startup dependencies; neither proves observed runtime calls. Lists statically configured datastores, which services point at them, and shared datastores: shared table (same database and a table two services name in their source (entities, migrations, SQL) or read or write in a complete SQL string literal; `writers` lists per shared table the services with a write access), shared database (same datastore and database name; disjoint_tables when every service's tables are known, no SQL of them stayed unread and none repeats) versus shared server only; datastores.tables lists each service's tables with file and line, schema, columns, primary and foreign keys read from SQL DDL (ORM mappings give names only); datastores.objects lists SQL views, indexes, procedures, functions and triggers with their tables; datastores.accesses lists the tables complete SQL string literals read or write per service (C#, Java/Kotlin/MyBatis, Python, TypeScript/JavaScript, Go, PHP); totals.datastore_tables, datastore_objects, datastore_accesses and datastore_foreign_keys are exact counts. Table names from constants or configuration stay unknown and appear as diagnostics; configuration does not prove runtime use; SQL built at run time, ORM query builders and data flow are not analyzed and appear as diagnostics where SQL was seen but not read. Includes sanitized source pointers and coverage diagnostics. Large responses contain partial lists with exact totals and truncated=true; the sampled graph must not be treated as complete. With `paths` (2 to 16 project folders inside the server root, the first is the main project) the Elasticsearch maps of all projects are merged: artifacts carry `origins`, `elasticsearch.projects` lists the project names, foreign usages are prefixed `<project>:`; everything else stays the main project's."
     )]
     async fn service_topology(
         &self,
@@ -1168,6 +1168,7 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
         ("shared_datastores", "/datastores/shared"),
         ("datastore_tables", "/datastores/tables"),
         ("datastore_objects", "/datastores/objects"),
+        ("datastore_accesses", "/datastores/accesses"),
         ("elasticsearch_artifacts", "/elasticsearch/artifacts"),
         ("elasticsearch_usages", "/elasticsearch/usages"),
         ("elasticsearch_findings", "/elasticsearch/findings"),
@@ -3117,6 +3118,26 @@ links = ["docs/adr/1.md"]
         assert_eq!(value["totals"]["datastore_tables"], 400);
         assert!(value["datastores"]["usages"].as_array().unwrap().len() < 400);
         assert!(!value["datastores"]["note"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn service_topology_accesses_have_exact_totals_within_the_budget() {
+        let evidence = json!([{"file":"a.cs","pointer":"SqlLiteral","line":1,"description":"SQL string literal names the table."}]);
+        let accesses: Vec<_> = (0..50_000)
+            .map(|i| json!({"service":"app","table":format!("t{i}"),"mode":"write","evidence":evidence}))
+            .collect();
+        let topology = serde_json::from_value(json!({"schema_version":1,"root":"/project","monorepo":false,"monorepo_reason":"","compose_files":[],"projects":[],"services":[],"dependencies":[],"cycles":[],"diagnostics":[],"complete":true,
+            "datastores":{"nodes":[],"usages":[],"shared":[],"note":"n","accesses":accesses}})).unwrap();
+        let value = service_topology_value(&topology);
+        assert!(value.to_string().len() <= tools::MAX_RESPONSE_BYTES);
+        assert_eq!(value["truncated"], true);
+        assert_eq!(value["totals"]["datastore_accesses"], 50_000);
+        assert!(
+            value["datastores"]["accesses"]
+                .as_array()
+                .map_or(0, Vec::len)
+                < 50_000
+        );
     }
 
     #[test]

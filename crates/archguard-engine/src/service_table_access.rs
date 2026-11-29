@@ -121,10 +121,8 @@ impl<'a> Reader<'a> {
             _ => format!("line {line}: {message}"),
         };
         self.budget -= 1;
-        let note = Note {
-            message,
-            gap: false,
-        };
+        // SQL that was not read may name any table: the service's tables stay incomplete.
+        let note = Note { message, gap: true };
         self.notes.push((self.file.to_owned(), note));
     }
 
