@@ -5,10 +5,8 @@
 //! Class names resolve through the file's `use` lines, so a lookalike class never matches.
 use super::schema::{at, schema_at};
 use super::sql_ddl::{Mention, Note, table};
-use archguard_flow_common::lang_php::{self, Class};
-use archguard_flow_common::lang_text::{
-    ident_end, is_id, matching, matching_back, next_nonws, prev_nonws, prev_word,
-};
+use archguard_flow_common::lang_php;
+use archguard_flow_common::lang_text::{ident_end, is_id, next_nonws, prev_nonws, prev_word};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -35,6 +33,9 @@ struct Cx<'a> {
     starts: Vec<usize>,
     uses: BTreeMap<String, String>,
     ns: String,
+    /// (close, open) of every `[`, ascending by close; (open, close) of every `(`, by open.
+    squares: Vec<(usize, usize)>,
+    parens: Vec<(usize, usize)>,
 }
 
 impl Cx<'_> {
@@ -55,7 +56,8 @@ impl Cx<'_> {
 /// What a class declares through Doctrine mappings.
 enum Claim {
     Entity,
-    Inherit,
+    /// `InheritanceType`; `true` for the literal `SINGLE_TABLE`.
+    Inherit(bool),
     Table(Decl),
 }
 
@@ -68,14 +70,165 @@ struct Decl {
     pointer: &'static str,
 }
 
-/// One `class` declaration (also one that is not closed: `class` is `None`).
+/// One `class` declaration (`Cls::body_end` is `None` when it is not closed).
 struct Info<'a> {
     kw: usize,
     name: String,
-    class: Option<&'a Class>,
+    cls: &'a Cls,
     is_abstract: bool,
     parent: Option<String>,
     claims: Vec<Claim>,
+}
+
+/// A `class`, `enum`, `interface` or `trait` block found by [`Scan`].
+struct Cls {
+    kw: usize,
+    /// A named `class` (not an enum, trait, interface or anonymous class).
+    class: bool,
+    name: String,
+    /// From the end of the name to the opening brace.
+    header: Range<usize>,
+    body_end: Option<usize>,
+    /// The `$name` words directly in the body (not in a method or a parameter list).
+    props: Vec<(usize, usize)>,
+}
+
+/// One forward pass over the masked text: class blocks (brace stack), top-level `use`
+/// words, bracket pairs. Every later lookup is a binary search, so no helper has to walk
+/// to the end of the file per occurrence (hostile input: nested or never closed blocks).
+#[derive(Default)]
+struct Scan {
+    classes: Vec<Cls>,
+    uses: Vec<usize>,
+    squares: Vec<(usize, usize)>,
+    parens: Vec<(usize, usize)>,
+    /// First `#[` that never closes.
+    unclosed: Option<usize>,
+    /// Open braces: the class they belong to, and the parenthesis depth outside.
+    stack: Vec<(Option<usize>, usize)>,
+    open_squares: Vec<usize>,
+    open_parens: Vec<usize>,
+    depth: usize,
+    in_class: usize,
+    pending: Option<usize>,
+    after_new: bool,
+}
+
+impl Scan {
+    fn run(mask: &str) -> Scan {
+        let (b, mut s, mut k) = (mask.as_bytes(), Scan::default(), 0);
+        while k < b.len() {
+            if is_id(b[k]) && (k == 0 || !is_id(b[k - 1])) {
+                k = s.word(mask, k);
+            } else {
+                s.byte(b[k], k);
+                k += 1;
+            }
+        }
+        s.abandon(b.len());
+        s.unclosed =
+            (s.open_squares.iter()).find_map(|&o| (o > 0 && b[o - 1] == b'#').then_some(o - 1));
+        s.parens.sort_unstable();
+        s
+    }
+
+    fn byte(&mut self, c: u8, k: usize) {
+        match c {
+            b'{' => self.open(k),
+            b'}' => self.close(k),
+            b'(' => {
+                self.depth += 1;
+                self.open_parens.push(k);
+            }
+            b')' => {
+                self.depth = self.depth.saturating_sub(1);
+                if let Some(o) = self.open_parens.pop() {
+                    self.parens.push((o, k));
+                }
+            }
+            b'[' => self.open_squares.push(k),
+            b']' => {
+                if let Some(o) = self.open_squares.pop() {
+                    self.squares.push((k, o));
+                }
+            }
+            b';' => self.abandon(k),
+            _ => {}
+        }
+    }
+
+    /// The class header that did not reach its `{` (a `;` or too far away) ends here.
+    fn abandon(&mut self, k: usize) {
+        if let Some(i) = self.pending.take() {
+            let c = &mut self.classes[i];
+            c.header.end = k.min(c.header.start + 512);
+        }
+    }
+
+    fn open(&mut self, k: usize) {
+        let near = (self.pending).filter(|&i| k - self.classes[i].header.start <= 512);
+        match near {
+            Some(i) => {
+                self.pending = None;
+                self.classes[i].header.end = k;
+                self.in_class += 1;
+            }
+            None => self.abandon(k),
+        }
+        self.stack.push((near, self.depth));
+        self.depth = 0;
+    }
+
+    fn close(&mut self, k: usize) {
+        if let Some((owner, depth)) = self.stack.pop() {
+            self.depth = depth;
+            if let Some(i) = owner {
+                self.classes[i].body_end = Some(k);
+                self.in_class -= 1;
+            }
+        }
+    }
+
+    /// The word at `k`; returns where it ends.
+    fn word(&mut self, mask: &str, k: usize) -> usize {
+        let b = mask.as_bytes();
+        let e = ident_end(b, k);
+        let w = &mask[k..e];
+        let member = b[..k].ends_with(b"::") || b[..k].ends_with(b"->");
+        let owner = self.stack.last().and_then(|t| t.0);
+        match w {
+            "use" if self.in_class == 0 && !member => self.uses.push(k),
+            "class" | "enum" | "interface" | "trait" if !member => self.class_kw(mask, k, e),
+            _ if w.starts_with('$') && !member && self.depth == 0 => {
+                if let Some(i) = owner {
+                    self.classes[i].props.push((k, e));
+                }
+            }
+            _ => {}
+        }
+        self.after_new = w == "new";
+        e
+    }
+
+    fn class_kw(&mut self, mask: &str, k: usize, e: usize) {
+        self.abandon(k);
+        let b = mask.as_bytes();
+        let name = next_nonws(b, e)
+            .map(|p| (p, ident_end(b, p)))
+            .filter(|&(p, q)| q > p && !b[p].is_ascii_digit())
+            .filter(|&(p, q)| !matches!(&mask[p..q], "extends" | "implements"))
+            .filter(|_| !self.after_new);
+        let (from, to) = name.unwrap_or((e, e));
+        self.classes.push(Cls {
+            kw: k,
+            class: &mask[k..e] == "class" && name.is_some(),
+            name: mask[from..to].into(),
+            header: to..to,
+            body_end: None,
+            props: vec![],
+        });
+        self.pending = Some(self.classes.len() - 1);
+    }
 }
 
 /// Where the arguments of a mapping come from: attribute or docblock text.
@@ -105,39 +258,35 @@ pub(super) fn read(file: &str, text: &str, found: &mut Vec<Mention>, notes: &mut
     let mask = lang_php::mask(text);
     let mut starts = vec![0];
     starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-    let classes = lang_php::classes(&mask);
+    let scan = Scan::run(&mask);
     let cx = Cx {
         file,
         text,
         starts,
-        uses: imports(&mask, &classes),
+        uses: imports(&mask, &scan.uses),
         ns: lang_php::namespace(&mask),
+        squares: scan.squares,
+        parens: scan.parens,
         mask,
     };
-    let infos = infos(&cx, &classes);
+    let infos = infos(&cx, &scan.classes);
     entities(&cx, &infos, found, notes);
     eloquent(&cx, &infos, found, notes);
     migrations(&cx, found, notes);
-    unclosed(&cx, notes);
+    unclosed(&cx, scan.unclosed, notes);
 }
 
-/// Top-level imports as alias to fully qualified name. Like `lang_php::uses`, but a `use`
-/// inside a class body (trait use) is skipped by position and a statement is at most 8 KiB,
-/// so a file of many imports or stray `use` words stays linear.
-fn imports(mask: &str, classes: &[Class]) -> BTreeMap<String, String> {
-    let (b, mut out, mut ci) = (mask.as_bytes(), BTreeMap::new(), 0);
-    for k in lang_php::words(mask, 0..mask.len(), "use") {
-        while ci < classes.len() && classes[ci].body.end <= k {
-            ci += 1;
-        }
+/// Top-level imports as alias to fully qualified name. Like `lang_php::uses`, but the `use`
+/// words come from [`Scan`] (none inside a class body: trait uses) and a statement is at
+/// most 8 KiB, so a file of many imports or stray `use` words stays linear.
+fn imports(mask: &str, uses: &[usize]) -> BTreeMap<String, String> {
+    let (b, mut out) = (mask.as_bytes(), BTreeMap::new());
+    for &k in uses {
         let lead = next_nonws(b, k + 3).filter(|&p| p > k + 3 && (is_id(b[p]) || b[p] == b'\\'));
         let end = b[k..].iter().take(8192).position(|&c| c == b';');
         let (Some(_), Some(end)) = (lead, end) else {
             continue;
         };
-        if classes.get(ci).is_some_and(|c| c.body.contains(&k)) {
-            continue;
-        }
         let text = mask[k + 3..k + end].trim();
         if text.starts_with("function ") || text.starts_with("const ") {
             continue;
@@ -159,19 +308,11 @@ fn imports(mask: &str, classes: &[Class]) -> BTreeMap<String, String> {
 }
 
 /// Every `class` declaration with the mappings written directly above it.
-fn infos<'a>(cx: &Cx, classes: &'a [Class]) -> Vec<Info<'a>> {
-    let by_at: BTreeMap<usize, &Class> = classes.iter().map(|c| (c.at, c)).collect();
+fn infos<'a>(cx: &Cx, classes: &'a [Cls]) -> Vec<Info<'a>> {
     let b = cx.mask.as_bytes();
     let mut out = vec![];
-    for kw in lang_php::words(&cx.mask, 0..b.len(), "class") {
-        let Some(name_at) = next_nonws(b, kw + 5) else {
-            continue;
-        };
-        let end = ident_end(b, name_at);
-        if end == name_at || prev_word(&cx.mask, kw) == "new" {
-            continue;
-        }
-        let (mut start, mut is_abstract) = (kw, false);
+    for cls in classes.iter().filter(|c| c.class) {
+        let (mut start, mut is_abstract) = (cls.kw, false);
         for _ in 0..4 {
             let w = prev_word(&cx.mask, start);
             if !matches!(w, "final" | "abstract" | "readonly") {
@@ -180,40 +321,28 @@ fn infos<'a>(cx: &Cx, classes: &'a [Class]) -> Vec<Info<'a>> {
             is_abstract |= w == "abstract";
             start = at(&cx.mask, w);
         }
-        let class = by_at.get(&name_at).copied();
-        let header = class.map_or_else(
-            || {
-                let stop = b[end..]
-                    .iter()
-                    .take(512)
-                    .position(|&c| matches!(c, b'{' | b';'));
-                end..end + stop.unwrap_or(b.len().min(end + 512) - end)
-            },
-            |c| c.header.clone(),
-        );
         let mut claims = vec![];
         let (groups, doc) = preceding(cx, start);
         groups
             .into_iter()
             .for_each(|g| attribute_claims(cx, g, &mut claims));
         doc.into_iter().for_each(|d| doc_claims(cx, d, &mut claims));
+        // `extends X` of the class header.
+        let header = String::from_utf8_lossy(&b[cls.header.clone()]);
+        let mut words = header.split_whitespace();
+        let parent = (words.find(|w| *w == "extends"))
+            .and_then(|_| words.next())
+            .map(|w| w.trim_end_matches(',').to_owned());
         out.push(Info {
-            kw,
-            name: cx.mask[name_at..end].into(),
-            class,
+            kw: cls.kw,
+            name: cls.name.clone(),
+            cls,
             is_abstract,
-            parent: parent(&String::from_utf8_lossy(&b[header])),
+            parent,
             claims,
         });
     }
     out
-}
-
-/// `extends X` of a class header.
-fn parent(header: &str) -> Option<String> {
-    let mut words = header.split_whitespace();
-    words.find(|w| *w == "extends")?;
-    words.next().map(|w| w.trim_end_matches(',').into())
 }
 
 /// The attribute groups (`#[..]`) and the docblock directly above the class at `start`.
@@ -229,7 +358,14 @@ fn preceding(cx: &Cx, mut pos: usize) -> (Vec<Range<usize>>, Option<Range<usize>
         {
             doc = Some(p + 1 + s..p + 1 + s + e + 2);
         }
-        let open = (b[p] == b']').then(|| matching_back(b, p)).flatten();
+        let open = (b[p] == b']')
+            .then(|| {
+                cx.squares
+                    .binary_search_by_key(&p, |s| s.0)
+                    .ok()
+                    .map(|i| cx.squares[i].1)
+            })
+            .flatten();
         match open.filter(|&o| o > 0 && b[o - 1] == b'#') {
             Some(o) => {
                 groups.push(o - 1..p + 1);
@@ -241,22 +377,24 @@ fn preceding(cx: &Cx, mut pos: usize) -> (Vec<Range<usize>>, Option<Range<usize>
     (groups, doc)
 }
 
-fn claim(fqn: &str, decl: impl FnOnce() -> Decl) -> Option<Claim> {
+fn claim(fqn: &str, decl: impl FnOnce() -> Decl, single: impl FnOnce() -> bool) -> Option<Claim> {
     match fqn {
         ENTITY => Some(Claim::Entity),
-        INHERIT => Some(Claim::Inherit),
+        INHERIT => Some(Claim::Inherit(single())),
         TABLE => Some(Claim::Table(decl())),
         _ => None,
     }
 }
 
 fn attribute_claims(cx: &Cx, group: Range<usize>, out: &mut Vec<Claim>) {
-    let Some((items, _)) = lang_php::args(&cx.mask, group.start + 1) else {
+    // The mask ends with the group, so an argument list that never closes ends there too.
+    let mask = &cx.mask[..group.end];
+    let Some((items, _)) = lang_php::args(mask, group.start + 1) else {
         return;
     };
     let b = cx.mask.as_bytes();
     let src = Src {
-        mask: &cx.mask,
+        mask,
         text: cx.text,
         base: 0,
         sep: b':',
@@ -266,7 +404,11 @@ fn attribute_claims(cx: &Cx, group: Range<usize>, out: &mut Vec<Claim>) {
         let end = path_end(b, r.start);
         let open = next_nonws(b, end).filter(|&p| p < r.end && b[p] == b'(');
         let fqn = cx.qualify(&cx.mask[r.start..end]);
-        out.extend(claim(&fqn, || decl(cx, &src, open, r.start)));
+        let (d, one) = (
+            || decl(cx, &src, open, r.start),
+            || single_table(&src, open),
+        );
+        out.extend(claim(&fqn, d, one));
     }
 }
 
@@ -300,24 +442,45 @@ fn doc_claims(cx: &Cx, doc: Range<usize>, out: &mut Vec<Claim>) {
         let end = path_end(b, i + 1);
         let fqn = cx.qualify(&clean[i + 1..end]);
         let paren = (b.get(end) == Some(&b'(')).then_some(end);
-        let decl = || {
-            let mut stop = clean.len().min(end + ANNOTATION_CAP);
-            while !clean.is_char_boundary(stop) {
-                stop -= 1;
+        if ![ENTITY, TABLE, INHERIT].contains(&fqn.as_str()) {
+            continue;
+        }
+        let snippet = match paren {
+            Some(p) => {
+                let mut stop = clean.len().min(p + ANNOTATION_CAP);
+                while !clean.is_char_boundary(stop) {
+                    stop -= 1;
+                }
+                &clean[p..stop]
             }
-            let snippet = &clean[end.min(stop)..stop];
-            let mask = lang_php::mask(snippet);
-            let src = Src {
-                mask: &mask,
-                text: snippet,
-                base: doc.start + end,
-                sep: b'=',
-                pointer: "@Table",
-            };
-            decl(cx, &src, paren.map(|_| 0), doc.start + i)
+            None => "",
         };
-        out.extend(claim(&fqn, decl));
+        let mask = lang_php::mask(snippet);
+        let src = Src {
+            mask: &mask,
+            text: snippet,
+            base: doc.start + end,
+            sep: b'=',
+            pointer: "@Table",
+        };
+        let open = paren.map(|_| 0);
+        let (d, one) = (
+            || decl(cx, &src, open, doc.start + i),
+            || single_table(&src, open),
+        );
+        out.extend(claim(&fqn, d, one));
     }
+}
+
+/// Whether an `InheritanceType` mapping is the literal `SINGLE_TABLE`; any other value (also
+/// a constant or an unknown one) is treated like `JOINED`: its children need their own name.
+fn single_table(src: &Src, open: Option<usize>) -> bool {
+    let first = open
+        .and_then(|o| lang_php::args(src.mask, o))
+        .and_then(|(items, _)| items.into_iter().next());
+    first
+        .and_then(|r| lang_php::literal(&src.text[r]))
+        .is_some_and(|v| v == "SINGLE_TABLE")
 }
 
 /// The `name` and `schema` of a `Table` mapping whose argument list opens at `open`.
@@ -348,7 +511,7 @@ fn named(mask: &str, open: usize, key: &str, sep: u8) -> Option<(usize, Range<us
 
 fn entities(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes) {
     let roots: BTreeSet<&str> = (infos.iter())
-        .filter(|i| i.claims.iter().any(|c| matches!(c, Claim::Inherit)))
+        .filter(|i| i.claims.iter().any(|c| matches!(c, Claim::Inherit(true))))
         .map(|i| i.name.as_str())
         .collect();
     for i in infos
@@ -356,7 +519,7 @@ fn entities(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
         .filter(|i| i.claims.iter().any(|c| matches!(c, Claim::Entity)))
     {
         let name = &i.name;
-        if i.class.is_none() {
+        if i.cls.body_end.is_none() {
             let msg = format!("Doctrine entity {name} is not closed; its table is not read.");
             cx.note(notes, i.kw, msg);
             continue;
@@ -405,7 +568,8 @@ fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
     for i in infos {
         let (base, inherits) = lineage(cx, &by_fq, i);
         let name = &i.name;
-        let Some(c) = i.class else {
+        let c = i.cls;
+        if c.body_end.is_none() {
             if matches!(base, Base::Model) {
                 cx.note(
                     notes,
@@ -414,7 +578,7 @@ fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
                 );
             }
             continue;
-        };
+        }
         match (base, prop(cx, c, "$table")) {
             (Base::Model, Some((k, Some(r)))) => found.push(Mention {
                 name: lang_php::literal(&cx.text[r]).and_then(|v| table(&v)),
@@ -454,13 +618,13 @@ fn lineage(cx: &Cx, by_fq: &BTreeMap<String, &Info>, i: &Info) -> (Base, bool) {
             return (if local { Base::Local } else { Base::Other }, inherits);
         };
         cur = next;
-        inherits |= cur.class.is_some_and(|c| prop(cx, c, "$table").is_some());
+        inherits |= prop(cx, cur.cls, "$table").is_some();
     }
     (Base::Other, inherits)
 }
 
 /// A class under `app/` that declares a model-only property.
-fn mapped_in_app(cx: &Cx, c: &Class) -> bool {
+fn mapped_in_app(cx: &Cx, c: &Cls) -> bool {
     let under_app = cx.file.starts_with("app/") || cx.file.contains("/app/");
     under_app
         && ["$table", "$fillable", "$guarded", "$casts"]
@@ -469,26 +633,25 @@ fn mapped_in_app(cx: &Cx, c: &Class) -> bool {
 }
 
 /// The class property `name` (at the class level, not in a method): offset, and the range
-/// of its default value.
-fn prop(cx: &Cx, c: &Class, name: &str) -> Option<(usize, Option<Range<usize>>)> {
+/// of its default value (at most 4 KiB; a longer one is not a table name).
+fn prop(cx: &Cx, c: &Cls, name: &str) -> Option<(usize, Option<Range<usize>>)> {
     let b = cx.mask.as_bytes();
-    lang_php::words(&cx.mask, c.body.clone(), name)
-        .into_iter()
-        .find_map(|k| {
-            let idx = c.methods.partition_point(|m| m.at <= k);
-            let in_method = idx > 0 && {
-                let m = &c.methods[idx - 1];
-                k <= m.body.as_ref().map_or(m.params.end, |r| r.end)
-            };
-            let p = next_nonws(b, k + name.len()).filter(|_| !in_method)?;
-            match b[p] {
-                b'=' if b.get(p + 1) != Some(&b'=') => {
-                    Some((k, Some(p + 1..lang_php::statement_end(&cx.mask, p + 1))))
-                }
-                b';' => Some((k, None)),
-                _ => None,
+    let &(k, e) = c.props.iter().find(|&&(k, e)| &cx.mask[k..e] == name)?;
+    let p = next_nonws(b, e)?;
+    match b[p] {
+        b'=' if b.get(p + 1) != Some(&b'=') => {
+            let mut lim = (p + 4096).min(b.len());
+            while !cx.mask.is_char_boundary(lim) {
+                lim -= 1;
             }
-        })
+            Some((
+                k,
+                Some(p + 1..lang_php::statement_end(&cx.mask[..lim], p + 1)),
+            ))
+        }
+        b';' => Some((k, None)),
+        _ => None,
+    }
 }
 
 /// `Schema::create('x', ..)`, `table`, `drop`, `dropIfExists`, `rename('a', 'b')`, also after
@@ -503,11 +666,13 @@ fn migrations(cx: &Cx, found: &mut Vec<Mention>, notes: &mut Notes) {
     let full = format!("\\{}", &FACADE[..FACADE.len() - 6]);
     for name in names {
         for k in lang_php::words(&cx.mask, 0..b.len(), name) {
-            let start = (0..k)
-                .rev()
-                .take_while(|&j| is_id(b[j]) || b[j] == b'\\')
-                .last();
-            let facade = match start.map_or("", |s| &cx.mask[s..k]) {
+            // Look back no further than the longest prefix that can name the facade.
+            let run = (b[..k].iter().rev())
+                .take(full.len() + 1)
+                .take_while(|&&c| is_id(c) || c == b'\\')
+                .count();
+            let facade = match &cx.mask[k - run..k] {
+                _ if run > full.len() => false,
                 "" => cx.uses.get(name).is_some_and(|v| v == FACADE),
                 "\\" => name == "Schema",
                 p => p == full,
@@ -549,8 +714,10 @@ fn migration_call(cx: &Cx, from: usize) -> Option<Result<Call, usize>> {
         Some((s, e, next_nonws(b, e).filter(|&o| b[o] == b'(')?))
     };
     let (mut s, mut e, mut open) = head(from)?;
+    let close_of =
+        |o: usize| (cx.parens.binary_search_by_key(&o, |p| p.0).ok()).map(|i| cx.parens[i].1);
     if &cx.mask[s..e] == "connection" {
-        let Some(close) = matching(b, open) else {
+        let Some(close) = close_of(open) else {
             return Some(Err(s));
         };
         let arrow = next_nonws(b, close + 1).filter(|&a| b[a..].starts_with(b"->"))?;
@@ -564,9 +731,10 @@ fn migration_call(cx: &Cx, from: usize) -> Option<Result<Call, usize>> {
         "rename" => ("Schema::rename", 2),
         _ => return None,
     };
-    let Some((items, _)) = lang_php::args(&cx.mask, open) else {
+    if close_of(open).is_none() {
         return Some(Err(s));
-    };
+    }
+    let items = head_args(&cx.mask, open, count);
     let tables = (0..count)
         .map(|i| {
             let r = items.get(i);
@@ -579,22 +747,13 @@ fn migration_call(cx: &Cx, from: usize) -> Option<Result<Call, usize>> {
 
 /// An attribute or docblock of a file with Doctrine mappings that never closes: the class
 /// below it is hidden from the reader.
-fn unclosed(cx: &Cx, notes: &mut Notes) {
-    if !cx
-        .uses
-        .values()
-        .any(|v| v.starts_with("Doctrine\\ORM\\Mapping"))
-    {
+fn unclosed(cx: &Cx, attribute: Option<usize>, notes: &mut Notes) {
+    if !(cx.uses.values()).any(|v| v.starts_with("Doctrine\\ORM\\Mapping")) {
         return;
     }
-    let mut from = 0;
-    while let Some(p) = cx.mask[from..].find("#[").map(|p| p + from) {
-        if matching(cx.mask.as_bytes(), p + 1).is_none() {
-            let msg = "Attribute is not closed; the class below it is not read.";
-            cx.note(notes, p, msg.into());
-            break;
-        }
-        from = p + 2;
+    if let Some(p) = attribute {
+        let msg = "Attribute is not closed; the class below it is not read.";
+        cx.note(notes, p, msg.into());
     }
     let open = cx.text.rfind("/*");
     let tail = open.map(|o| &cx.text[o..]).unwrap_or("");
@@ -602,4 +761,32 @@ fn unclosed(cx: &Cx, notes: &mut Notes) {
         let msg = "Docblock is not closed; the class below it is not read.";
         cx.note(notes, open.unwrap_or(0), msg.into());
     }
+}
+
+/// The first `count` arguments of the call opened at `open`, read in a window of 512 bytes:
+/// a table name is short, so an argument that does not end in the window is not a literal
+/// (its range is empty). Never walks to the closing parenthesis.
+fn head_args(mask: &str, open: usize, count: usize) -> Vec<Range<usize>> {
+    let b = mask.as_bytes();
+    let mut lim = (open + 1 + 512).min(b.len());
+    while !mask.is_char_boundary(lim) {
+        lim -= 1;
+    }
+    let (mut out, mut depth, mut start) = (vec![], 0i32, open + 1);
+    for (k, &c) in b.iter().enumerate().take(lim).skip(open + 1) {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth > 0 => depth -= 1,
+            b',' | b')' | b']' | b'}' => {
+                out.push(lang_php::trim(mask, start..k));
+                start = k + 1;
+                if out.len() == count || c != b',' {
+                    return out;
+                }
+            }
+            _ => {}
+        }
+    }
+    out.push(start..start);
+    out
 }
