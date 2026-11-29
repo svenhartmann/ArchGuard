@@ -303,3 +303,13 @@ analyzed".
   tables do. Names from accesses only extend what is shared; they never make a service's
   tables "known" for `disjoint_tables`. Limits: only complete SQL literals are read, so
   `writers` can miss writes done through ORM query builders or run-time SQL.
+- 2026-11-29, ticket 28 (streamed JSON): `archguard services --format json` no longer holds
+  the whole output as one string. When stdout is not a terminal it writes through
+  `serde_json::to_writer_pretty` into a buffered stdout writer; the bytes are identical
+  (pretty JSON and one final newline), a closed pipe is still not an error, other write
+  failures exit 3. A terminal keeps the escaped string (`terminal_safe`). This fixes the
+  ticket 24 review's finding "mixed in JSON mode" (482 MB against 324 MB in text mode:
+  the difference was the output buffer). Only `services` changed. The dense case stays
+  accepted: one statement with 1 million tokens (140 MB in sqlparser's tokenizer) is
+  bounded by the 1 MiB per file limit, so the memory is capped per file and not
+  reducible without replacing the tokenizer.
