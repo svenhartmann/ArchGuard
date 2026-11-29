@@ -2,6 +2,7 @@
 //! the Elasticsearch graph (`es_ui`), the other engines list their datastores. The topology is
 //! the Services tab's, read once per document. The chosen sub-item is not stored.
 
+mod access;
 mod model;
 mod objects;
 mod relational;

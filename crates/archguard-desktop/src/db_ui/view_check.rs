@@ -338,3 +338,27 @@ fn enter_and_space_toggle_a_table_and_a_letter_does_not() {
     press(" ".into());
     assert_eq!(*keys.borrow(), ["svc\u{1}orders", "svc\u{1}orders"]);
 }
+
+#[test]
+fn a_table_access_line_shows_and_a_second_writer_changes_its_look() {
+    let window = window();
+    let page = Page::new().expect("component");
+    page.show().expect("shown");
+    let data = page.global::<DatabaseData>();
+    let access = |flags| DbRel {
+        text: "orders".into(),
+        detail: "billing".into(),
+        file: "shop, stock".into(),
+        flags,
+        ..long(11, "orders")
+    };
+    let draw = |rows: Vec<DbRel>| {
+        data.set_model(rel_model(rows));
+        frame(&window)
+    };
+    let none = draw(vec![long(1, "shop")]);
+    let one = draw(vec![long(1, "shop"), access(1)]);
+    let two = draw(vec![long(1, "shop"), access(2)]);
+    assert_ne!(one, none, "the access line appears");
+    assert_ne!(two, one, "two writers show the warning");
+}
