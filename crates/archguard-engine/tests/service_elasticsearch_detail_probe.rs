@@ -1,5 +1,5 @@
 //! Acceptance probe R12 (ticket 44): counts index details read from a local corpus, numbers only.
-//! Run: `ARCHGUARD_ES_PROBE=<copy> cargo test -p archguard-engine --test service_elasticsearch_detail_probe -- --ignored --nocapture`
+//! Run: `ARCHGUARD_ES_PROBE=<copy> cargo test -p archguard-engine --test all -- service_elasticsearch_detail_probe:: --ignored --nocapture`
 #[path = "service_elasticsearch_detail_probe/forms.rs"]
 mod forms;
 use archguard_core::SearchArtifact;

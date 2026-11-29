@@ -30,6 +30,7 @@ pub(crate) fn read_sources<A: Scanned>(
             .max_by_key(|d| d.len())
             .cloned()
         else {
+            // A source outside every application of this framework is another reader's input: no gap.
             continue;
         };
         let app = apps.get_mut(&dir).expect("key from the map");
