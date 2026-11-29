@@ -1,16 +1,53 @@
 //! Per table of a datastore: the services that read it and the services that write it (ADR 0012).
 //! Read from `ServiceDatastores.accesses`; nothing is recomputed.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use archguard_engine::core::{AccessMode, ServiceTopology};
+
+use super::model::name;
+use super::objects::{Line, line};
+
+/// One line (kind 11) per accessed table of `services` (those with a single relational
+/// datastore, the rule of the tables): text the table (`schema.table`), detail the readers,
+/// file the writers (both sorted, comma-joined), flags the writer count; two or more warn.
+pub fn rows(t: &ServiceTopology, services: &[&str], out: &mut Vec<Line>) {
+    type Who<'a> = (BTreeSet<&'a str>, BTreeSet<&'a str>);
+    let mut tables: BTreeMap<(Option<&str>, &str), Who> = BTreeMap::new();
+    for a in &t.datastores.accesses {
+        if !services.contains(&a.service.as_str()) {
+            continue;
+        }
+        let who = tables.entry((a.schema.as_deref(), &a.table)).or_default();
+        let side = if a.mode == AccessMode::Write {
+            &mut who.1
+        } else {
+            &mut who.0
+        };
+        side.insert(&a.service);
+    }
+    let names = |ids: &BTreeSet<&str>| {
+        let mut n: Vec<&str> = ids.iter().map(|id| name(t, id)).collect();
+        n.sort();
+        n.join(", ")
+    };
+    for ((schema, table), (readers, writers)) in &tables {
+        let text = schema.map_or(table.to_string(), |s| format!("{s}.{table}"));
+        out.push(Line {
+            file: names(writers),
+            flags: writers.len() as i32,
+            ..line(11, &text, &names(readers))
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use archguard_engine::core::{
         AccessMode, Datastore, DatastoreUsage, Service, ServiceTopology, TableAccess,
     };
 
-    use crate::db_ui::model::Engine;
-    use crate::db_ui::relational::lines;
+    use crate::db_ui::objects::single_store;
 
     fn service(id: &str) -> Service {
         Service {
@@ -83,15 +120,11 @@ mod tests {
         t
     }
 
-    /// (table, readers, writers, writer count) of the access lines of the `postgresql` block.
+    /// (table, readers, writers, writer count) of the access lines of the services of one store.
     fn rows(t: &ServiceTopology) -> Vec<(String, String, String, i32)> {
-        let pg = Engine {
-            name: "postgresql".into(),
-            count: 1,
-            orphan: false,
-        };
-        lines(t, &pg, &HashSet::new())
-            .into_iter()
+        let mut out = Vec::new();
+        super::rows(t, &single_store(t, &["a", "b", "c", "d"]), &mut out);
+        out.into_iter()
             .filter(|l| l.kind == 11)
             .map(|l| (l.text, l.detail, l.file, l.flags))
             .collect()

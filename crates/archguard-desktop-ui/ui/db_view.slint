@@ -27,7 +27,8 @@ export struct DbRel {
     // 3 shared table, 4 shared database, 5 shared server (detail: the services),
     // 6 schema, 7 column (detail: type; flags: bit 0 primary key, bit 1 nullable), 8 foreign key,
     // 9 object group (text: view|index|procedure|function|trigger; flags: count),
-    // 10 object (detail: its tables; file:line evidence).
+    // 10 object (detail: its tables; file:line evidence),
+    // 11 table access (text: table; detail: reading services; file: writing services; flags: writer count).
     kind: int,
     text: string,
     detail: string,
@@ -152,9 +153,12 @@ component RelLine inherits HorizontalLayout {
                 + (Math.mod(r.flags, 2) == 1 ? " · " + @tr("primary key") : "")
                 + (r.flags >= 2 ? " · " + @tr("nullable") : "")
             : r.kind == 8 ? "          " + @tr("foreign key") + " " + r.text
+            : r.kind == 11 ? "      " + r.text + " · " + @tr("reads") + ": " + (r.detail != "" ? r.detail : "–")
+                + " · " + @tr("writes") + ": " + (r.file != "" ? r.file : "–")
+                + (r.flags >= 2 ? "  ⚠ " + @tr("{} services write this table", Fmt.int(r.flags)) : "")
             : r.kind == 9 ? "  " + (r.text == "view" ? @tr("Views") : r.text == "index" ? @tr("Indexes") : r.text == "procedure" ? @tr("Procedures") : r.text == "function" ? @tr("Functions") : @tr("Triggers")) + " (" + Fmt.int(r.flags) + ")"
             : "      " + r.text + (r.detail != "" ? " · " + r.detail : "");
-        color: r.kind == 0 || r.kind == 9 ? Theme.text : (r.kind == 3 || r.kind == 4 || r.kind == 5) ? Theme.warning : Theme.muted;
+        color: r.kind == 0 || r.kind == 9 ? Theme.text : (r.kind == 3 || r.kind == 4 || r.kind == 5 || (r.kind == 11 && r.flags >= 2)) ? Theme.warning : Theme.muted;
         font-weight: r.kind == 0 || r.kind == 9 ? Theme.weight-strong : Theme.weight-regular;
         horizontal-stretch: 3;
         preferred-width: 1px;
