@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use archguard_engine::core::{
-    DiagnosticSeverity, RoleKind, ScreenReach, UiFlow, UiFlowFindingKind,
+    DiagnosticSeverity, RoleKind, ScreenReach, UiFlow, UiFlowFindingKind, screen_reaches,
 };
 
 use super::card::card;
@@ -75,7 +75,7 @@ pub fn build(s: &ScreensState, texts: &Texts) -> ScreensModel {
         code: s.code.view(),
         ..Default::default()
     };
-    let reaches = super::state::reaches(s);
+    let reaches = screen_reaches(&s.sim, &s.assignment());
     if s.mode == Mode::Whole {
         diagram(&mut m, s, &reaches, texts);
     } else {
