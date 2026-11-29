@@ -1858,3 +1858,222 @@ fn the_smallest_schema_wins_whatever_the_file_names_or_order() {
         }
     }
 }
+
+// Shared tables from accesses (ticket 21).
+
+fn cs(calls: &[&str]) -> String {
+    let body: String = calls
+        .iter()
+        .map(|c| format!("    var x = conn.{c};\n"))
+        .collect();
+    format!("class Repo {{\n{body}}}\n")
+}
+
+const A: &str = "compose.yaml::a";
+const B: &str = "compose.yaml::b";
+
+fn writers(share: &SharedDatastore) -> Vec<(String, Vec<String>)> {
+    share
+        .writers
+        .iter()
+        .map(|w| (w.table.clone(), w.services.clone()))
+        .collect()
+}
+
+fn shop_with(a: &[&str], b: &[&str]) -> ServiceTopology {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+    put(dir.path(), "a/Repo.cs", &cs(a));
+    put(dir.path(), "b/Repo.cs", &cs(b));
+    analyze_services(dir.path()).unwrap()
+}
+
+#[test]
+fn a_writer_and_a_reader_of_one_table_share_it_without_any_mapping() {
+    let report = shop_with(
+        &["Execute(\"UPDATE orders SET s = 1 WHERE id = 2\")"],
+        &["Query(\"SELECT * FROM orders\")"],
+    );
+    let share = shop_share(&report);
+    assert_eq!(share.scope, SharedDatastoreScope::Table);
+    assert_eq!(share.tables, ["orders"]);
+    assert_eq!(writers(share), [("orders".into(), vec![A.to_owned()])]);
+    assert!(!share.disjoint_tables);
+}
+
+#[test]
+fn two_readers_share_the_table_and_nobody_writes_it() {
+    let q = ["Query(\"SELECT * FROM orders\")"];
+    let report = shop_with(&q, &q);
+    let share = shop_share(&report);
+    assert_eq!(share.scope, SharedDatastoreScope::Table);
+    assert_eq!(share.tables, ["orders"]);
+    assert!(share.writers.is_empty());
+}
+
+#[test]
+fn a_ddl_mention_names_a_table_but_is_no_write() {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        &cs(&["Query(\"SELECT * FROM orders\")"]),
+    );
+    put(dir.path(), "b/m.sql", "CREATE TABLE orders (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    let share = shop_share(&report);
+    assert_eq!(share.scope, SharedDatastoreScope::Table);
+    assert_eq!(share.tables, ["orders"]);
+    assert!(share.writers.is_empty());
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        &cs(&["Execute(\"DELETE FROM orders\")"]),
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(
+        writers(shop_share(&report)),
+        [("orders".into(), vec![A.to_owned()])]
+    );
+}
+
+#[test]
+fn a_schema_counts_for_shared_accesses_only_when_both_sides_name_one() {
+    let w = ["Execute(\"UPDATE sales.orders SET s = 1\")"];
+    let report = shop_with(&w, &["Query(\"SELECT * FROM orders\")"]);
+    assert_eq!(shop_share(&report).tables, ["orders"]);
+    let report = shop_with(&w, &["Query(\"SELECT * FROM crm.orders\")"]);
+    let share = shop_share(&report);
+    assert_eq!(share.scope, SharedDatastoreScope::Database);
+    assert!(share.tables.is_empty() && share.writers.is_empty());
+    let report = shop_with(&w, &["Query(\"SELECT * FROM sales.orders\")"]);
+    assert_eq!(shop_share(&report).tables, ["orders"]);
+}
+
+#[test]
+fn a_service_with_two_relational_datastores_contributes_no_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        "services:
+  a:
+    build: ./a
+    environment:
+      DATABASE_URL: postgres://u:p@db:5432/shop
+      OTHER_URL: mysql://u:p@db2:3306/crm
+  b:
+    build: ./b
+    environment: [DB_HOST=db, DB_NAME=shop]
+  db:
+    image: postgres:16
+  db2:
+    image: mysql:8
+",
+    );
+    put(
+        root,
+        "a/Repo.cs",
+        &cs(&["Execute(\"UPDATE orders SET s = 1\")"]),
+    );
+    put(root, "b/Repo.cs", &cs(&["Query(\"SELECT * FROM orders\")"]));
+    let report = analyze_services(root).unwrap();
+    assert_eq!(accesses_of(&report, A).len(), 1);
+    let share = shop_share(&report);
+    assert_eq!(share.scope, SharedDatastoreScope::Database);
+    assert!(share.tables.is_empty() && share.writers.is_empty());
+    assert_eq!(
+        count_diagnostics(&report, "uses several relational datastores"),
+        1
+    );
+}
+
+#[test]
+fn disjoint_tables_need_that_no_sql_of_a_service_is_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+    put(dir.path(), "a/m.sql", "CREATE TABLE only_a (id int);\n");
+    put(dir.path(), "b/m.sql", "CREATE TABLE only_b (id int);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(shop_share(&report).disjoint_tables);
+    let unread = [
+        "Execute($\"DELETE FROM {t} WHERE id = 1\")",
+        "Query(\"SELECT FROM FROM\")",
+    ];
+    for call in unread {
+        put(dir.path(), "b/Repo.cs", &cs(&[call]));
+        let report = analyze_services(dir.path()).unwrap();
+        assert!(!shop_share(&report).disjoint_tables, "{call}");
+    }
+}
+
+#[test]
+fn three_services_sharing_two_tables_list_their_writers_sorted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "compose.yaml",
+        "services:
+  c:
+    build: ./c
+    environment: [DB_HOST=db, DB_NAME=shop]
+  b:
+    build: ./b
+    environment: [DB_HOST=db, DB_NAME=shop]
+  a:
+    build: ./a
+    environment: [DB_HOST=db, DB_NAME=shop]
+  db:
+    image: postgres:16
+",
+    );
+    let w = |t: &str| format!("Execute(\"UPDATE {t} SET x = 1\")");
+    let r = |t: &str| format!("Query(\"SELECT * FROM {t}\")");
+    put(root, "c/Repo.cs", &cs(&[&w("orders"), &w("items")]));
+    put(root, "b/Repo.cs", &cs(&[&r("orders"), &w("items")]));
+    put(root, "a/Repo.cs", &cs(&[&r("orders"), &r("items")]));
+    let report = analyze_services(root).unwrap();
+    let share = shop_share(&report);
+    assert_eq!(share.tables, ["items", "orders"]);
+    let ids = |s: &[&str]| {
+        s.iter()
+            .map(|x| format!("compose.yaml::{x}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        writers(share),
+        [
+            ("items".into(), ids(&["b", "c"])),
+            ("orders".into(), ids(&["c"]))
+        ]
+    );
+    assert_eq!(share.services, ids(&["a", "b", "c"]));
+}
+
+#[test]
+fn shared_table_evaluation_grows_roughly_linearly_with_the_accesses() {
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        let call = |i: usize, verb: &str| format!("{verb}(\"SELECT * FROM t{i}\")");
+        let a: Vec<String> = (0..n).map(|i| call(i, "Query")).collect();
+        let b: Vec<String> = (0..n).map(|i| call(i, "Execute")).collect();
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let b: Vec<&str> = b.iter().map(String::as_str).collect();
+        // One file per 150 literals keeps each below the per-file candidate limit.
+        for (svc, calls) in [("a", a), ("b", b)] {
+            for (k, chunk) in calls.chunks(150).enumerate() {
+                put(dir.path(), &format!("{svc}/R{k}.cs"), &cs(chunk));
+            }
+        }
+        test_clock::fastest(3, || {
+            let r = analyze_services(dir.path()).unwrap();
+            assert_eq!(shop_share(&r).tables.len(), n);
+        })
+    };
+    let (small, large) = (run(300), run(1_200));
+    assert!(large / small < 8.0, "ratio {}", large / small);
+}

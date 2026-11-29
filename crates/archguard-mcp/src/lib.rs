@@ -3120,6 +3120,26 @@ links = ["docs/adr/1.md"]
     }
 
     #[test]
+    fn service_topology_accesses_have_exact_totals_within_the_budget() {
+        let evidence = json!([{"file":"a.cs","pointer":"SqlLiteral","line":1,"description":"SQL string literal names the table."}]);
+        let accesses: Vec<_> = (0..50_000)
+            .map(|i| json!({"service":"app","table":format!("t{i}"),"mode":"write","evidence":evidence}))
+            .collect();
+        let topology = serde_json::from_value(json!({"schema_version":1,"root":"/project","monorepo":false,"monorepo_reason":"","compose_files":[],"projects":[],"services":[],"dependencies":[],"cycles":[],"diagnostics":[],"complete":true,
+            "datastores":{"nodes":[],"usages":[],"shared":[],"note":"n","accesses":accesses}})).unwrap();
+        let value = service_topology_value(&topology);
+        assert!(value.to_string().len() <= tools::MAX_RESPONSE_BYTES);
+        assert_eq!(value["truncated"], true);
+        assert_eq!(value["totals"]["datastore_accesses"], 50_000);
+        assert!(
+            value["datastores"]["accesses"]
+                .as_array()
+                .map_or(0, Vec::len)
+                < 50_000
+        );
+    }
+
+    #[test]
     fn service_topology_counts_sql_objects_and_foreign_keys_within_the_budget() {
         let evidence = json!([{"file":"a.sql","pointer":"line 1","line":1,"description":"CREATE"}]);
         let columns: Vec<_> = (0..2000)

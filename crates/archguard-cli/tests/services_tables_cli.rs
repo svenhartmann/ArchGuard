@@ -97,3 +97,66 @@ fn services_text_bounds_long_object_lists() {
     assert!(!text.contains("  view v20"), "{text}");
     assert!(text.contains("… and 10 more"), "{text}");
 }
+
+fn accessing_shop(esc: bool) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let name = if esc { "o\u{1b}[2J" } else { "orders" };
+    put(
+        dir.path(),
+        "compose.yaml",
+        "services:\n  a:\n    build: ./a\n    environment: {DB_HOST: db, DB_NAME: shop}\n  b:\n    build: ./b\n    environment: {DB_HOST: db, DB_NAME: shop}\n  db:\n    image: postgres:16\n",
+    );
+    put(
+        dir.path(),
+        "a/Repo.cs",
+        &format!(
+            "class R {{\n    var w = conn.Execute(\"UPDATE sales.\\\"{name}\\\" SET x = 1\");\n    var r = conn.Query(\"SELECT * FROM items\");\n}}\n"
+        ),
+    );
+    put(
+        dir.path(),
+        "b/Repo.cs",
+        &format!("class R {{\n    var r = conn.Query(\"SELECT * FROM \\\"{name}\\\"\");\n}}\n"),
+    );
+    dir
+}
+
+#[test]
+fn services_text_and_json_show_accesses_and_writers() {
+    let dir = accessing_shop(false);
+    let text = services(dir.path(), &[]);
+    for want in [
+        "accesses of compose.yaml::a: items (read), sales.orders (write)",
+        "accesses of compose.yaml::b: orders (read)",
+        "shared table: compose.yaml::db database shop, tables orders: compose.yaml::a, compose.yaml::b (writers: orders by compose.yaml::a)",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    assert!(!text.contains("queries are not analyzed"), "{text}");
+    let json: Value = serde_json::from_str(&services(dir.path(), &["--format", "json"])).unwrap();
+    let shared = &json["datastores"]["shared"][0];
+    assert_eq!(
+        shared["writers"],
+        serde_json::json!([{"table": "orders", "services": ["compose.yaml::a"]}])
+    );
+    assert_eq!(json["datastores"]["accesses"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn access_names_with_control_characters_are_escaped_in_text() {
+    let dir = accessing_shop(true);
+    let text = services(dir.path(), &[]);
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(text.contains("o\\u{1b}[2J (write)"), "{text:?}");
+}
+
+#[test]
+fn a_long_access_list_is_cut_after_twenty_names() {
+    let dir = accessing_shop(false);
+    let calls: String = (0..25)
+        .map(|i| format!("    var x{i} = conn.Query(\"SELECT * FROM t{i:02}\");\n"))
+        .collect();
+    put(dir.path(), "b/Many.cs", &format!("class M {{\n{calls}}}\n"));
+    let text = services(dir.path(), &[]);
+    assert!(text.contains("  … and 6 more"), "{text}");
+}
