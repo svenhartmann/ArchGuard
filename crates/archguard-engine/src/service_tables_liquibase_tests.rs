@@ -12,7 +12,7 @@ fn run(file: &str, text: &str) -> (Vec<Mention>, Vec<(String, Note)>) {
 fn yaml_entries(n: usize) -> String {
     let mut text = String::from("databaseChangeLog:\n");
     for i in 0..n {
-        text.push_str(&format!("- createTable: {{tableName: t{i}}}\n"));
+        text.push_str(&format!("- createTable:\n    tableName: t{i}\n"));
     }
     text
 }
@@ -253,11 +253,11 @@ fn nesting_that_a_quote_lexer_cannot_see_is_refused_by_the_bracket_count() {
 
 #[test]
 fn a_yaml_with_10000_brackets_is_read_and_with_10001_is_refused() {
-    let text = yaml_entries(5_000);
-    assert_eq!(run("a.yaml", &text).0.len(), 5_000);
-    let (found, notes) = run("a.yaml", &format!("{text}# [\n"));
-    assert!(found.is_empty());
-    assert_eq!(notes.len(), 1);
+    let base = yaml_entries(1);
+    let (found, notes) = run("a.yaml", &format!("{base}# {}\n", "[".repeat(10_000)));
+    assert_eq!((found.len(), notes.len()), (1, 0));
+    let (found, notes) = run("a.yaml", &format!("{base}# {}\n", "{".repeat(10_001)));
+    assert_eq!((found.len(), notes.len()), (0, 1));
 }
 
 #[test]

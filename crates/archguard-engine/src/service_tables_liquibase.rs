@@ -9,7 +9,10 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 
 const HEAD: u64 = 8192;
-const FLOW_DEPTH: usize = 100;
+/// libyaml reads nested flow collections in quadratic time (32 000 levels 3.7 s, 100 000 levels
+/// 14 s) and nothing short of its own lexer tells real nesting from quoted text: a YAML file
+/// with more `[`/`{` bytes than this, wherever they stand, is not read.
+const FLOW_BYTES: usize = 10_000;
 const ATTRIBUTES: usize = 2000;
 const OPS: [&str; 3] = ["createTable", "renameTable", "dropTable"];
 /// The keys whose source line is needed: the three operations, then the three name keys.
@@ -333,100 +336,12 @@ fn mention_of(
     }
 }
 
-/// The line where `[`/`{` nesting passes `FLOW_DEPTH`, in one forward pass. libyaml reads
-/// nested flow collections in quadratic time (measured: 32 000 levels 3.7 s, 100 000 levels 14 s).
-/// Comments (`#` after whitespace) are skipped. A quote after whitespace or `[{,:` opens a
-/// quoted scalar (a plain scalar may in fact continue there; that is treated as a quote too);
-/// brackets inside it never lower the count: they count in `inner`, which an unmatched `]`
-/// cannot take below zero, and the rest of `inner` is kept when the quote ends. A closing
-/// bracket at depth 0 is text. So the count is never below the true nesting.
-fn too_deep(text: &str) -> Option<u32> {
-    let b = text.as_bytes();
-    let (mut flow, mut line, mut i) = (Flow::default(), 1u32, 0);
-    while i < b.len() {
-        let end = flow.step(b, i).min(b.len() - 1);
-        line += b[i..=end].iter().filter(|c| **c == b'\n').count() as u32;
-        if flow.depth + flow.inner > FLOW_DEPTH {
-            return Some(line);
-        }
-        i = end + 1;
-    }
-    None
-}
-
-/// The state of the nesting count: brackets outside quotes, brackets inside the open quote.
-#[derive(Default)]
-struct Flow {
-    depth: usize,
-    inner: usize,
-    quote: Option<u8>,
-}
-
-impl Flow {
-    /// Consumes the byte at `i`; returns the index of the last byte it consumed.
-    fn step(&mut self, b: &[u8], i: usize) -> usize {
-        match self.quote {
-            Some(q) => self.in_quote(b, i, q),
-            None => self.outside(b, i),
-        }
-    }
-
-    fn in_quote(&mut self, b: &[u8], i: usize, q: u8) -> usize {
-        match b[i] {
-            b'\\' if q == b'"' => i + 1,
-            c if c == q && q == b'\'' && b.get(i + 1) == Some(&q) => i + 1,
-            c if c == q => {
-                (self.quote, self.depth, self.inner) = (None, self.depth + self.inner, 0);
-                i
-            }
-            b'[' | b'{' => {
-                self.inner += 1;
-                i
-            }
-            b']' | b'}' => {
-                self.inner = self.inner.saturating_sub(1);
-                i
-            }
-            _ => i,
-        }
-    }
-
-    fn outside(&mut self, b: &[u8], i: usize) -> usize {
-        let space_before = i == 0 || b[i - 1].is_ascii_whitespace();
-        match b[i] {
-            b'#' if space_before => {
-                // A comment runs to the end of the line.
-                b[i..]
-                    .iter()
-                    .position(|c| *c == b'\n')
-                    .map_or(b.len(), |n| i + n - 1)
-            }
-            c @ (b'\'' | b'"') if space_before || matches!(b[i - 1], b'[' | b'{' | b',' | b':') => {
-                self.quote = Some(c);
-                i
-            }
-            b'[' | b'{' => {
-                self.depth += 1;
-                i
-            }
-            b']' | b'}' => {
-                self.depth = self.depth.saturating_sub(1);
-                i
-            }
-            _ => i,
-        }
-    }
-}
-
 /// YAML (first document) or JSON: parse, then walk.
 fn tree(ext: &str, text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
     let yaml = ext != "json";
     let root = if yaml {
-        if let Some(line) = too_deep(text) {
-            return Err((
-                line,
-                format!("flow collections nested deeper than {FLOW_DEPTH}"),
-            ));
+        if text.bytes().filter(|b| matches!(b, b'[' | b'{')).count() > FLOW_BYTES {
+            return Err((1, format!("more than {FLOW_BYTES} `[` or `{{` bytes")));
         }
         let de = serde_yaml_ng::Deserializer::from_str(text);
         let first = de.into_iter().next();
@@ -507,14 +422,19 @@ fn xml(text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
     }
     let starts: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
     let line_of = |at: usize| starts.partition_point(|&n| n < at) as u32 + 1;
+    let mut skip_until = 0;
     for node in doc.descendants().filter(|n| n.is_element()) {
+        // Nothing inside a rollback names a table of the changeSet.
+        if node.range().start < skip_until {
+            continue;
+        }
+        if node.tag_name().name() == "rollback" {
+            skip_until = node.range().end;
+            continue;
+        }
         let Some(op) = OPS.iter().position(|o| *o == node.tag_name().name()) else {
             continue;
         };
-        // Nothing inside a rollback names a table of the changeSet (the depth is capped by roxmltree).
-        if node.ancestors().any(|a| a.tag_name().name() == "rollback") {
-            continue;
-        }
         let before = found.len();
         let schema = node.attribute("schemaName").and_then(table);
         for attr in node.attributes() {
