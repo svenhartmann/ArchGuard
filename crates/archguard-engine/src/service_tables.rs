@@ -107,12 +107,13 @@ struct Scan {
     sets: Vec<(String, u32, String, String)>,
     /// Files counted for the file limit, one budget per extension class (`dispatch::class`).
     counts: [usize; dispatch::CLASSES],
-    /// Table definitions read from SQL files (schema, columns, keys).
-    defs: Vec<TableDef>,
+    /// Table definitions read from SQL files (schema, columns, keys), merged per table name
+    /// as each file is read, so equal tables of many files stay one definition.
+    defs: BTreeMap<String, TableDef>,
     /// SQL diagnostics: (file, note).
     notes: Vec<(String, sql_ddl::Note)>,
     /// Views, indexes, procedures, functions and triggers from SQL files: (file, object).
-    objects: Vec<(String, objects::Found)>,
+    objects: objects::Merged,
     /// Tables read or written by SQL string literals of the service's source.
     accesses: access::Accesses,
 }
@@ -139,11 +140,10 @@ pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTo
         report
             .datastores
             .objects
-            .extend(objects::merge(&service, found));
+            .extend(found.into_objects(&service));
         access_found.push((service.clone(), std::mem::take(&mut scan.accesses)));
-        for def in std::mem::take(&mut scan.defs) {
-            let key = (service.clone(), def.name.clone());
-            defs.entry(key).or_default().merge(def);
+        for (name, def) in std::mem::take(&mut scan.defs) {
+            defs.insert((service.clone(), name), def);
         }
         for (file, m) in scan.finish() {
             let evidence = ServiceEvidence {
@@ -325,16 +325,14 @@ impl Scan {
             "sql" => {
                 let mut notes = Vec::new();
                 let mut objs = Vec::new();
-                sql_ddl::read(
-                    text,
-                    dialect,
-                    &mut found,
-                    &mut self.defs,
-                    &mut notes,
-                    &mut objs,
-                );
-                self.objects
-                    .extend(objs.into_iter().map(|o| (file.to_owned(), o)));
+                let mut defs = Vec::new();
+                sql_ddl::read(text, dialect, &mut found, &mut defs, &mut notes, &mut objs);
+                for def in defs {
+                    self.defs.entry(def.name.clone()).or_default().merge(def);
+                }
+                for o in objs {
+                    self.objects.add(file, o);
+                }
                 self.notes
                     .extend(notes.into_iter().map(|n| (file.to_owned(), n)));
             }

@@ -358,36 +358,36 @@ impl Walk {
     }
 }
 
-/// One `DbObject` per kind, schema and name of a service; its statements are the evidence.
-pub(super) fn merge(service: &str, found: Vec<(String, Found)>) -> Vec<DbObject> {
-    type Key = (DbObjectKind, Option<String>, String);
-    let mut all: BTreeMap<Key, (DbObject, BTreeSet<String>)> = BTreeMap::new();
-    for (file, f) in found {
-        let (o, tables) = all
-            .entry((f.kind, f.schema.clone(), f.name.clone()))
-            .or_insert_with(|| {
-                let o = DbObject {
-                    service: service.to_owned(),
-                    kind: f.kind,
-                    schema: f.schema,
-                    name: f.name,
-                    tables: Vec::new(),
-                    evidence: Vec::new(),
-                };
-                (o, BTreeSet::new())
-            });
+/// The objects of one service, merged by kind, schema and name as each file is read: the same
+/// object in many files keeps its evidence and tables, not one `Found` per file.
+#[derive(Default)]
+pub(super) struct Merged(BTreeMap<Key, (Vec<ServiceEvidence>, BTreeSet<String>)>);
+
+type Key = (DbObjectKind, Option<String>, String);
+
+impl Merged {
+    pub(super) fn add(&mut self, file: &str, f: Found) {
+        let (evidence, tables) = self.0.entry((f.kind, f.schema, f.name)).or_default();
         tables.extend(f.tables);
-        o.evidence.push(ServiceEvidence {
-            file,
+        evidence.push(ServiceEvidence {
+            file: file.to_owned(),
             pointer: f.pointer.into(),
             line: Some(f.line),
             description: "SQL statement creates the object.".into(),
         });
     }
-    all.into_values()
-        .map(|(mut o, tables)| {
-            o.tables = tables.into_iter().collect();
-            o
-        })
-        .collect()
+
+    pub(super) fn into_objects(self, service: &str) -> Vec<DbObject> {
+        self.0
+            .into_iter()
+            .map(|((kind, schema, name), (evidence, tables))| DbObject {
+                service: service.to_owned(),
+                kind,
+                schema,
+                name,
+                tables: tables.into_iter().collect(),
+                evidence,
+            })
+            .collect()
+    }
 }
