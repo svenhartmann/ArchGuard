@@ -129,3 +129,10 @@ fn unreadable_forms_yield_a_diagnostic_with_the_file() {
         assert!(d[0].file.ends_with(file), "{file}");
     }
 }
+
+#[test]
+fn a_table_before_a_closing_brace_is_read() {
+    let r = site(&["braces"]);
+    assert_eq!(tables(&r, "compose.yaml::a"), ["audits", "braced"]);
+    assert_eq!(r.diagnostics.len(), 0, "{:?}", r.diagnostics);
+}

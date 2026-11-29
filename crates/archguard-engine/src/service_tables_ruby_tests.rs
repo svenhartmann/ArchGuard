@@ -170,3 +170,39 @@ fn reading_grows_linearly_with_the_blocks() {
     let (small, large) = (timed(50_000), timed(200_000));
     assert!(large / small < 8.0, "ratio {}", large / small);
 }
+
+#[test]
+fn a_closing_brace_ends_the_argument() {
+    for text in [
+        format!("{MIGRATION}safety_assured {{ create_table :audits }}\nend\nend\n"),
+        "ActiveRecord::Schema.define { create_table :audits }\n".to_owned(),
+    ] {
+        let (found, notes) = run(&text);
+        assert_eq!(names(&text), ["audits"], "{text}");
+        assert!(found.len() == 1 && notes.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn an_inheritance_chain_of_models_reads_in_linear_time() {
+    let chain = |n: usize| {
+        let mut text = String::from("class M0 < ApplicationRecord\nend\n");
+        for i in 1..n {
+            text.push_str(&format!(
+                "class M{i} < M{}\n  self.table_name = \"t{i}\"\nend\n",
+                i - 1
+            ));
+        }
+        text
+    };
+    let time = |text: &str| {
+        crate::test_clock::fastest(3, || {
+            let (mut f, mut n) = (Vec::new(), Vec::new());
+            read("a.rb", text, &mut f, &mut n);
+        })
+    };
+    let (small, large) = (chain(12_000), chain(48_000));
+    assert_eq!(names(&large).len(), 47_999);
+    let ratio = time(&large) / time(&small);
+    assert!(ratio < 8.0, "ratio {ratio}");
+}
