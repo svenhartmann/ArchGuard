@@ -10,7 +10,7 @@ use archguard_engine::core::{
 };
 
 use crate::args::{Cli, Command, Format};
-use crate::output::{EXIT_FOUND, EXIT_OK, analysis_error, emit, usage};
+use crate::output::{EXIT_FOUND, EXIT_OK, analysis_error, emit_json, usage};
 
 /// One path or none: the classic analysis; several paths or `--set`: the merged project set.
 fn load(cli: &Cli, root: &Path) -> Result<ServiceTopology, ArchguardError> {
@@ -41,7 +41,7 @@ pub(crate) fn run(cli: &Cli, root: &Path, fail_on_found: bool) -> i32 {
         .count();
     if !cli.quiet {
         if cli.format == Format::Json {
-            emit(&serde_json::to_string_pretty(&topology).expect("service topology serializes"));
+            emit_json(|out| serde_json::to_writer_pretty(out, &topology));
         } else {
             print_text(&topology, http_cycles);
         }

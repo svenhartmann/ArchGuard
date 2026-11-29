@@ -49,6 +49,36 @@ pub(crate) fn write_stdout(args: std::fmt::Arguments) {
     }
 }
 
+/// [`emit`] for a JSON document. A terminal gets the escaped string; piped
+/// output is streamed through a buffered writer, never held as one string.
+/// `serialize` writes the document with `serde_json::to_writer_pretty`
+/// (the CLI has no direct `serde` dependency to bound a generic on).
+pub(crate) fn emit_json(serialize: impl FnOnce(&mut dyn std::io::Write) -> serde_json::Result<()>) {
+    use std::io::IsTerminal;
+    if std::io::stdout().is_terminal() {
+        let mut text = Vec::new();
+        serialize(&mut text).expect("document serializes");
+        emit(&String::from_utf8_lossy(&text));
+        return;
+    }
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    match write_json_pretty(&mut out, serialize) {
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(err) => std::process::exit(analysis_error(format!("writing stdout: {err}"))),
+        Ok(()) => {}
+    }
+}
+
+/// Pretty JSON plus one newline into `out`; serde's IO errors keep their kind.
+fn write_json_pretty(
+    out: &mut impl std::io::Write,
+    serialize: impl FnOnce(&mut dyn std::io::Write) -> serde_json::Result<()>,
+) -> std::io::Result<()> {
+    serialize(&mut *out)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
 /// [`emit`] for text with ArchGuard's own colour codes whose repository
 /// parts are already neutralised (the drawn diagram).
 pub(crate) fn emit_drawing(text: &str) {
@@ -95,7 +125,68 @@ pub(crate) fn analysis_error(err: impl std::fmt::Display) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::terminal_safe;
+    use super::{terminal_safe, write_json_pretty};
+    use std::io::{Error, ErrorKind, Write};
+
+    struct Recorder {
+        largest: usize,
+        total: usize,
+        limit: usize,
+        bytes: Vec<u8>,
+    }
+
+    impl Write for Recorder {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.total >= self.limit {
+                return Err(Error::from(ErrorKind::BrokenPipe));
+            }
+            self.largest = self.largest.max(buf.len());
+            self.total += buf.len();
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn recorder(limit: usize) -> Recorder {
+        Recorder {
+            largest: 0,
+            total: 0,
+            limit,
+            bytes: Vec::new(),
+        }
+    }
+
+    fn big() -> Vec<String> {
+        (0..2000)
+            .map(|i| format!("item-{i}-{}", "x".repeat(50)))
+            .collect()
+    }
+
+    #[test]
+    fn json_is_streamed_and_equals_the_pretty_string_plus_newline() {
+        let value = big();
+        let mut out = recorder(usize::MAX);
+        write_json_pretty(&mut out, |w| serde_json::to_writer_pretty(w, &value)).unwrap();
+        let expected = format!("{}\n", serde_json::to_string_pretty(&value).unwrap());
+        assert_eq!(out.bytes, expected.as_bytes());
+        assert!(
+            out.largest * 100 < out.total,
+            "largest single write {} of {} bytes: output was buffered",
+            out.largest,
+            out.total
+        );
+    }
+
+    #[test]
+    fn json_write_error_is_returned_with_its_kind() {
+        let mut out = recorder(1000);
+        let err =
+            write_json_pretty(&mut out, |w| serde_json::to_writer_pretty(w, &big())).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::BrokenPipe);
+    }
 
     #[test]
     fn control_chars_are_escaped_visibly_but_lines_and_tabs_stay() {
