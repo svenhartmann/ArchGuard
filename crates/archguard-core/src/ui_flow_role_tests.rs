@@ -245,6 +245,67 @@ fn screen_reaches_resolve_policies_and_hierarchy() {
     assert_eq!(reached.get("purge"), Some(&Reach::Sure));
 }
 
+/// Two applications, only A has its own convention: the findings resolve the
+/// simulated role once. Resolved twice, `admin` was denied on A's screen.
+#[test]
+fn findings_with_one_application_convention_resolve_once() {
+    let guarded = |path: &str, role: &str| EndpointAccess {
+        method: "POST".into(),
+        path: path.into(),
+        access: AccessState::Protected(Condition::Role(role.into())),
+        application: None,
+        file: "Api.cs".into(),
+        line: 3,
+        source: "test".into(),
+        handler: None,
+        sends: vec![],
+    };
+    let screen = |id: &str, app: &str| Screen {
+        id: id.into(),
+        access: AccessState::Protected(Condition::Policy("P".into())),
+        application: Some(app.into()),
+        ..purge_flow().screens[0].clone()
+    };
+    let flow = UiFlow {
+        screens: vec![screen("a", "A"), screen("b", "B")],
+        actions: vec![Action {
+            weak: false,
+            screen: Origin::Screen("a".into()),
+            trigger: Some("x".into()),
+            call: Call::Http {
+                method: "POST".into(),
+                path: "/api/x".into(),
+            },
+            file: "A.tsx".into(),
+            line: 5,
+            condition: AccessState::Undeclared,
+            source: "test".into(),
+        }],
+        // the exact backend refuses `admin`, and `admin` becomes a simulated role
+        endpoints: vec![guarded("/api/x", "ADMIN"), guarded("/api/y", "admin")],
+        policies: vec![PolicyDef {
+            application: None,
+            name: "P".into(),
+            requires: Condition::Role("ADMIN".into()),
+            file: "Startup.cs".into(),
+            line: 2,
+            source: "test".into(),
+        }],
+        role_conventions: vec![RoleConvention {
+            application: Some("A".into()),
+            role_case: NameCase::Insensitive,
+            ..RoleConvention::default()
+        }],
+        start_screens: vec!["a".into(), "b".into()],
+        ..UiFlow::default()
+    };
+    let found = ui_flow_findings(&flow);
+    let refused: Vec<_> = (found.iter())
+        .filter(|f| f.kind == UiFlowFindingKind::ShownButRefused)
+        .collect();
+    assert_eq!(refused.len(), 1, "{found:#?}");
+}
+
 #[test]
 fn findings_resolve_policies() {
     let open = Screen {
