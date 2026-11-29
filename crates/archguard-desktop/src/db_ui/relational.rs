@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use archguard_engine::core::{ServiceTopology, SharedDatastore, SharedDatastoreScope};
 
+use super::access;
 use super::model::{Engine, engine_of, name, used};
 use super::objects::{self, Line, Table, line};
 
@@ -128,7 +129,9 @@ pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Ve
             .iter()
             .for_each(|s| service_lines(t, s, open, &mut out));
         let ids: Vec<&str> = b.services.iter().map(|s| s.id.as_str()).collect();
-        objects::object_rows(t, &objects::single_store(t, &ids), &mut out);
+        let single = objects::single_store(t, &ids);
+        objects::object_rows(t, &single, &mut out);
+        access::rows(t, &single, &mut out);
         out.extend(b.warnings.iter().map(|w| match w {
             Warn::Table { tables, services } => line(3, tables, services),
             Warn::Database { database, services } => line(4, database, services),

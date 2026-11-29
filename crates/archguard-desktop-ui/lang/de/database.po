@@ -54,3 +54,6 @@ msgstr "Trigger"
 
 msgid "Show more ({})"
 msgstr "Mehr anzeigen ({})"
+
+msgid "{} services write this table"
+msgstr "{} Services schreiben diese Tabelle"
