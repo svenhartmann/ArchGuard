@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="shop.OrderMapper">
+  <sql id="cols">id, state</sql>
+  <select id="find" resultType="Order">
+    SELECT id, state FROM orders WHERE id = #{id}
+  </select>
+  <insert id="add">
+    <![CDATA[INSERT INTO orders (id, state) VALUES (#{id}, 'a < b')]]>
+  </insert>
+  <update id="close">UPDATE orders SET state = 'C' WHERE id = #{id}</update>
+  <delete id="drop">DELETE FROM carts WHERE id = #{id}</delete>
+</mapper>

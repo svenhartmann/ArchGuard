@@ -1,0 +1,6 @@
+model Good {
+  id Int @id
+}
+
+model Broken {
+  id Int @id

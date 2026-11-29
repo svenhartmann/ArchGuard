@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      A: "Server=x;Password=${DB_PASS};"
+      B: "Server=x;Password={{pw}};"
+      C: "Server=x;Pwd=%PW%;"
+      D: "postgres://u:$(pw)@h/db"
+      E: "Server=x;Password=<secret>;"
+      F: "Server=x;Password=;"
+      G: "Server=x;Password=*;"

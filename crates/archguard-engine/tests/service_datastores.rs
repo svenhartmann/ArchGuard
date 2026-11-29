@@ -308,3 +308,256 @@ fn spring_datasource_urls_count_as_datastore_references() {
     );
     assert!(!serde_json::to_string(&report).unwrap().contains("hunter5"));
 }
+
+fn fixture(name: &str) -> tempfile::TempDir {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/04");
+    compose(&fs::read_to_string(path.join(name)).unwrap())
+}
+
+#[test]
+fn sqlite_and_h2_are_embedded_datastores_of_one_service() {
+    let report = analyze_services(fixture("embedded.yaml").path()).unwrap();
+    let node = |id: &str| report.datastores.nodes.iter().find(|n| n.id.ends_with(id));
+    for (id, engine) in [
+        ("orders:data/app.db", "sqlite"),
+        ("billing:data/app.db", "sqlite"),
+        ("reports:memory", "h2"),
+    ] {
+        let n = node(id).unwrap_or_else(|| panic!("{id}"));
+        assert!(n.id.starts_with("embedded:"), "{}", n.id);
+        assert_eq!(n.engine.as_deref(), Some(engine));
+        assert!(n.host.is_none() && n.port.is_none());
+    }
+    assert!(
+        report.datastores.shared.is_empty(),
+        "{:?}",
+        report.datastores.shared
+    );
+    let tcp = node("h2host:9092").unwrap();
+    assert_eq!(tcp.engine.as_deref(), Some("h2"));
+    assert_eq!(tcp.host.as_deref(), Some("h2host"));
+}
+
+#[test]
+fn unreadable_embedded_paths_yield_a_diagnostic() {
+    for name in ["unread/nonliteral-path.yaml", "unread/empty-path.yaml"] {
+        let report = analyze_services(fixture(name).path()).unwrap();
+        assert!(report.datastores.nodes.is_empty(), "{name}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("Embedded datastore")),
+            "{name}"
+        );
+    }
+}
+
+fn project(dir: &str) -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/05");
+    let out = tempfile::tempdir().unwrap();
+    for e in fs::read_dir(from.join(dir)).unwrap() {
+        let e = e.unwrap();
+        fs::copy(e.path(), out.path().join(e.file_name())).unwrap();
+    }
+    out
+}
+
+#[test]
+fn oracle_descriptors_and_tnsnames_aliases_name_host_port_and_service() {
+    let report = analyze_services(project("main").path()).unwrap();
+    let usage = |service: &str| {
+        let u = report
+            .datastores
+            .usages
+            .iter()
+            .find(|u| u.service.ends_with(service))
+            .unwrap_or_else(|| panic!("{service}: {:?}", report.diagnostics));
+        (u.datastore.clone(), u.database.clone())
+    };
+    let some = |s: &str| Some(s.to_owned());
+    assert_eq!(usage("full"), ("external:dbhost:1521".into(), some("svca")));
+    assert_eq!(
+        usage("aliased"),
+        ("external:aliashost:1530".into(), some("prod"))
+    );
+    assert_eq!(usage("sid"), ("external:sidhost:1522".into(), some("orcl")));
+    assert_eq!(
+        usage("plain"),
+        ("external:plainhost:1521".into(), some("PLAINSID"))
+    );
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("tiger") && !json.contains("scott"));
+}
+
+fn node_ids(report: &archguard_core::ServiceTopology) -> Vec<String> {
+    report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+fn messages(report: &archguard_core::ServiceTopology) -> String {
+    report
+        .diagnostics
+        .iter()
+        .map(|d| format!("{} {}\n", d.file, d.message))
+        .collect()
+}
+
+#[test]
+fn unreadable_oracle_references_yield_a_diagnostic() {
+    for (name, message) in [
+        ("broken-parens", "descriptor"),
+        ("too-deep", "descriptor"),
+        ("address-list", "multi-host"),
+        ("no-host", "descriptor"),
+        ("trailing-text", "descriptor"),
+    ] {
+        let report = analyze_services(project(&format!("unread/{name}")).path()).unwrap();
+        assert!(report.datastores.nodes.is_empty(), "{name}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains(message)),
+            "{name}: {:?}",
+            report.diagnostics
+        );
+    }
+    let prose = analyze_services(project("unread/prose").path()).unwrap();
+    assert!(prose.datastores.nodes.is_empty() && prose.diagnostics.is_empty());
+}
+
+#[test]
+fn bare_oracle_name_is_a_host_unless_a_tnsnames_ora_defines_it() {
+    let report = analyze_services(project("unread/unknown-alias").path()).unwrap();
+    assert_eq!(node_ids(&report), ["external:missing:1521"]);
+    assert_eq!(report.datastores.usages.len(), 1);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let report = analyze_services(project("unread/unknown-alias-tns").path()).unwrap();
+    assert_eq!(node_ids(&report), ["external:missing:1521"]);
+    assert_eq!(report.datastores.usages.len(), 1);
+    assert!(
+        messages(&report).contains("alias is not defined"),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn unreadable_tnsnames_files_and_entries_yield_a_diagnostic() {
+    let report = analyze_services(project("unread/oversize-tns").path()).unwrap();
+    assert_eq!(node_ids(&report), ["external:big:1521"]);
+    let text = messages(&report);
+    assert!(
+        text.contains("tnsnames.ora") && text.contains("64 KiB"),
+        "{text}"
+    );
+
+    let report = analyze_services(project("unread/broken-entry").path()).unwrap();
+    assert_eq!(node_ids(&report), ["external:goodhost:1"]);
+    let text = messages(&report);
+    assert!(
+        text.contains("tnsnames.ora") && text.contains("line 2"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("secret") && !text.contains("DESCRIPTION"),
+        "{text}"
+    );
+
+    let dir = project("unread/non-utf8");
+    fs::write(dir.path().join("tnsnames.ora"), [0xff, 0xfe, b'=', 0x80]).unwrap();
+    let report = analyze_services(dir.path()).unwrap();
+    assert_eq!(node_ids(&report), ["external:bin:1521"]);
+    let text = messages(&report);
+    assert!(
+        text.contains("tnsnames.ora") && text.contains("UTF-8"),
+        "{text}"
+    );
+}
+
+#[test]
+fn images_of_db2_clickhouse_cosmosdb_and_dynamodb_name_the_engine() {
+    let report = analyze_services(
+        compose(
+            "services:\n  ch:\n    image: clickhouse/clickhouse-server:24\n  dy:\n    image: amazon/dynamodb-local:latest\n  co:\n    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest\n  app:\n    image: demo/app\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET\n      CLICKHOUSE_URL: jdbc:clickhouse://olap/logs\n      DYNAMODB_HOST: dyn\n  mon:\n    image: clickhouse-exporter\n  adm:\n    image: aaronshaf/dynamodb-admin\n",
+        )
+        .path(),
+    )
+    .unwrap();
+    let mut engines: Vec<_> = report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.engine.clone().unwrap_or_default(), n.port))
+        .collect();
+    engines.sort();
+    let expect = |id: &str, engine: &str, port| (id.to_owned(), engine.to_owned(), port);
+    assert_eq!(
+        engines,
+        [
+            expect("compose.yaml::ch", "clickhouse", None),
+            expect("compose.yaml::co", "cosmosdb", None),
+            expect("compose.yaml::dy", "dynamodb", None),
+            expect("external:acme.snowflakecomputing.com", "snowflake", None),
+            expect("external:dyn:8000", "dynamodb", Some(8000)),
+            expect("external:olap:8123", "clickhouse", Some(8123)),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("DUMMYSECRET")
+    );
+}
+
+#[test]
+fn sql_datastores_06_compose_fixture_names_engines_and_ignores_lookalikes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/06");
+    let report =
+        analyze_services(compose(&fs::read_to_string(path.join("compose.yaml")).unwrap()).path())
+            .unwrap();
+    let mut nodes: Vec<_> = report
+        .datastores
+        .nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.engine.as_deref().unwrap_or(""), n.port))
+        .collect();
+    nodes.sort();
+    assert_eq!(
+        nodes,
+        [
+            ("compose.yaml::ch", "clickhouse", None),
+            ("compose.yaml::co", "cosmosdb", None),
+            ("compose.yaml::db2", "db2", None),
+            ("compose.yaml::dy", "dynamodb", None),
+            ("external:acme.snowflakecomputing.com", "snowflake", None),
+            ("external:dyn:8000", "dynamodb", Some(8000)),
+            ("external:olap:8123", "clickhouse", Some(8123)),
+        ]
+    );
+    let mut usages: Vec<_> = report
+        .datastores
+        .usages
+        .iter()
+        .map(|u| (u.service.as_str(), u.datastore.as_str()))
+        .collect();
+    usages.sort();
+    assert_eq!(
+        usages,
+        [
+            ("compose.yaml::app", "external:acme.snowflakecomputing.com"),
+            ("compose.yaml::app", "external:dyn:8000"),
+            ("compose.yaml::app", "external:olap:8123"),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("DUMMYSECRET")
+    );
+}

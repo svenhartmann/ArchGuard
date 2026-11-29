@@ -56,6 +56,7 @@ pub use search_quality::{
     RuleKind, SEARCH_RULES, SearchKpi, SearchQuality, SearchQualityConfig, SearchQualityFinding,
     SearchRule, parse_es_duration_ms, search_rule,
 };
+mod datastore_engines;
 mod services;
 mod staged;
 pub use staged::{
@@ -108,6 +109,7 @@ pub use calls::{
     TypeScriptSemanticConfig,
 };
 pub use config::{AccessMeaning, Config};
+pub use datastore_engines::{ENGINES_WITHOUT_TABLES, engine_has_tables};
 pub use graph::GraphBuilder;
 pub use model::{
     ArchguardError, ConfigSource, CycleSampling, Edge, Finding, FindingKind, Graph, ModuleMetrics,
@@ -133,11 +135,12 @@ pub use review_kpi::{
 pub use review_session::{DecisionKind, FindingRef, ReviewDecision, ReviewRegister};
 pub use rules::{DependencyRule, OwnershipRule};
 pub use services::{
-    Datastore, DatastoreUsage, ElasticsearchModel, RouteFailure, RouteStep, SearchAnalysis,
-    SearchArtifact, SearchField, SearchFinding, SearchIndexDetail, SearchIndexUsage,
-    SearchReference, Service, ServiceCycle, ServiceDatastores, ServiceDependency,
-    ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceProject, ServiceResilience,
-    ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope,
+    AccessMode, Datastore, DatastoreUsage, DbObject, DbObjectKind, ElasticsearchModel,
+    RouteFailure, RouteStep, SearchAnalysis, SearchArtifact, SearchField, SearchFinding,
+    SearchIndexDetail, SearchIndexUsage, SearchReference, Service, ServiceCycle, ServiceDatastores,
+    ServiceDependency, ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceProject,
+    ServiceResilience, ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore,
+    SharedDatastoreScope, SharedTableWriters, TableAccess, TableColumn, TableForeignKey,
     TraceSequence, TraceStep,
 };
 pub use settings::{

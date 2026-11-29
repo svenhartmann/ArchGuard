@@ -17,6 +17,8 @@ pub struct SecurityFindingsParams {
     pub offset: Option<usize>,
     /// Requested findings, 1..=200; the 4 KiB response budget may reduce the page.
     pub limit: Option<usize>,
+    /// First matching configuration finding. Follow configuration_next_offset.
+    pub configuration_offset: Option<usize>,
 }
 
 pub fn validate(params: &SecurityFindingsParams) -> Result<(), ErrorData> {
@@ -59,6 +61,44 @@ fn metadata(value: Option<&str>, omitted: &mut bool) -> Value {
     }
 }
 
+fn severity_counts(report: &SecurityReport) -> Value {
+    let mut counts = json!({"critical":0,"high":0,"medium":0,"low":0,"unknown":0});
+    for finding in &report.findings {
+        let severity = match finding.severity.as_str() {
+            "critical" | "high" | "medium" | "low" => finding.severity.as_str(),
+            _ => "unknown",
+        };
+        counts[severity] = (counts[severity].as_u64().unwrap() + 1).into();
+    }
+    counts
+}
+
+// Returns whether anything had to be dropped.
+fn shrink_metadata(reply: &mut Value) -> bool {
+    let mut shrunk = false;
+    while size(reply) > crate::tools::MAX_RESPONSE_BYTES / 2 {
+        shrunk = true;
+        if !reply["diagnostics"].as_array().unwrap().is_empty() {
+            reply["diagnostics"].as_array_mut().unwrap().pop();
+        } else if !reply["targets"].as_array().unwrap().is_empty() {
+            reply["targets"].as_array_mut().unwrap().pop();
+        } else {
+            // Unusually large scalar metadata must not crowd out the page.
+            for key in [
+                "scanner",
+                "scanner_version",
+                "scanned_at",
+                "database_updated_at",
+                "fingerprint",
+            ] {
+                reply[key] = Value::Null;
+            }
+            break;
+        }
+    }
+    shrunk
+}
+
 pub fn security_value(
     report: &SecurityReport,
     params: &SecurityFindingsParams,
@@ -81,14 +121,7 @@ pub fn security_value(
     let total = rows.len();
     let offset = params.offset.unwrap_or(0);
     let limit = params.limit.unwrap_or(crate::server::DEFAULT_LIMIT);
-    let mut counts = json!({"critical":0,"high":0,"medium":0,"low":0,"unknown":0});
-    for finding in &report.findings {
-        let severity = match finding.severity.as_str() {
-            "critical" | "high" | "medium" | "low" => finding.severity.as_str(),
-            _ => "unknown",
-        };
-        counts[severity] = (counts[severity].as_u64().unwrap() + 1).into();
-    }
+    let counts = severity_counts(report);
     let mut omitted = report.targets.len() > 8 || report.diagnostics.len() > 3;
     let targets: Vec<_> = report.targets.iter().take(8).collect();
     let diagnostics: Vec<_> = report.diagnostics.iter().take(3).collect();
@@ -108,27 +141,14 @@ pub fn security_value(
     });
     // Keep half of the byte budget for findings; source identifiers and paths
     // are either returned exactly or explicitly omitted, never shortened.
-    while size(&reply) > crate::tools::MAX_RESPONSE_BYTES / 2 {
-        omitted = true;
-        if !reply["diagnostics"].as_array().unwrap().is_empty() {
-            reply["diagnostics"].as_array_mut().unwrap().pop();
-        } else if !reply["targets"].as_array().unwrap().is_empty() {
-            reply["targets"].as_array_mut().unwrap().pop();
-        } else {
-            // Unusually large scalar metadata must not crowd out the page.
-            for key in [
-                "scanner",
-                "scanner_version",
-                "scanned_at",
-                "database_updated_at",
-                "fingerprint",
-            ] {
-                reply[key] = Value::Null;
-            }
-            break;
-        }
-    }
+    omitted |= shrink_metadata(&mut reply);
     reply["metadata_truncated"] = omitted.into();
+    crate::security_tools_config::add(
+        &mut reply,
+        report,
+        (params.severity.as_deref(), &query),
+        (params.configuration_offset, limit),
+    );
     let mut returned = 0;
     let mut omitted_finding = false;
     for (index, row) in rows.into_iter().enumerate().skip(offset).take(limit) {
@@ -162,7 +182,9 @@ pub fn security_value(
     } else {
         Value::Null
     };
-    reply["truncated"] = (next < total || omitted || omitted_finding).into();
+    let more = (next < total || omitted || omitted_finding)
+        || reply["configuration_next_offset"].is_number();
+    reply["truncated"] = more.into();
     Ok(reply)
 }
 
@@ -375,6 +397,144 @@ mod tests {
             },
         );
         assert_eq!(next["findings"], json!([source["findings"][1]]));
+    }
+
+    fn config_rows(count: usize) -> Value {
+        (0..count)
+            .map(|index| {
+                json!({"rule":"hardcoded-connection-credentials","severity":"high",
+                    "file":format!("config/app{index}.json"),"line":index + 1,
+                    "key":"Password","engine":"postgresql"})
+            })
+            .collect()
+    }
+
+    #[test]
+    fn security_reports_configuration_rows_and_totals() {
+        let mut source = fixture();
+        source["configuration"] = config_rows(3);
+        let value = reply(source.clone(), SecurityFindingsParams::default());
+        assert_eq!(value["configuration_total"], 3);
+        assert_eq!(value["configuration"], source["configuration"]);
+        assert_eq!(value["findings_total"], 3, "advisory totals stay separate");
+        let none = reply(fixture(), SecurityFindingsParams::default());
+        assert_eq!(none["configuration_total"], 0);
+        assert_eq!(none["configuration"], json!([]));
+    }
+
+    #[test]
+    fn security_not_scanned_with_configuration_rows_is_never_clean() {
+        let mut source = fixture();
+        source["status"] = "not_scanned".into();
+        source["findings"] = json!([]);
+        source["configuration"] = config_rows(2);
+        let value = reply(source, SecurityFindingsParams::default());
+        assert_eq!(value["status"], "not_scanned");
+        assert_eq!(value["total"], 0);
+        assert_eq!(value["configuration_total"], 2);
+        assert_eq!(value["configuration"].as_array().unwrap().len(), 2);
+        assert!(value.get("clean").is_none());
+    }
+
+    #[test]
+    fn security_configuration_rows_respect_the_response_budget() {
+        let mut source = fixture();
+        source["configuration"] = config_rows(200);
+        let value = reply(
+            source,
+            SecurityFindingsParams {
+                limit: Some(200),
+                ..Default::default()
+            },
+        );
+        assert!(value.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+        let returned = value["configuration"].as_array().unwrap().len();
+        assert!(returned > 0 && returned < 200);
+        assert_eq!(value["configuration_total"], 200);
+        assert_eq!(value["configuration_next_offset"], returned);
+        assert_eq!(value["truncated"], true);
+    }
+
+    #[test]
+    fn security_configuration_rows_page_exactly_and_never_leak_credentials() {
+        let mut source = fixture();
+        source["configuration"] = config_rows(45);
+        let mut offset = 0;
+        let mut received = Vec::new();
+        loop {
+            let value = reply(
+                source.clone(),
+                SecurityFindingsParams {
+                    configuration_offset: Some(offset),
+                    limit: Some(200),
+                    ..Default::default()
+                },
+            );
+            assert!(value.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+            received.extend(value["configuration"].as_array().unwrap().iter().cloned());
+            match value["configuration_next_offset"].as_u64() {
+                Some(next) => offset = next as usize,
+                None => break,
+            }
+        }
+        assert_eq!(
+            received,
+            source["configuration"].as_array().unwrap().clone()
+        );
+        let root = tempfile::tempdir().unwrap();
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/sql-datastores/01");
+        for name in ["appsettings.json", ".env", "Wrapped.java"] {
+            std::fs::copy(fixtures.join(name), root.path().join(name)).unwrap();
+        }
+        let loaded = archguard_engine::load_config(None, root.path()).unwrap();
+        let report = archguard_engine::read_security(root.path(), &loaded.config);
+        let text = security_value(&report, &SecurityFindingsParams::default())
+            .unwrap()
+            .to_string();
+        assert!(report.configuration.len() >= 3);
+        assert!(text.contains("hardcoded-connection-credentials"));
+        assert!(
+            !text.contains("DUMMYPW") && !text.contains("DUMMYUSER"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn security_oversized_configuration_row_is_explicit_and_advances_the_cursor() {
+        for limit in [1, 200] {
+            let mut source = fixture();
+            source["configuration"] = config_rows(3);
+            source["configuration"][1]["file"] = "deep/".repeat(800).into();
+            let mut offset = 0;
+            let mut received = Vec::new();
+            for call in 0.. {
+                assert!(call < 10, "cursor does not advance");
+                let value = reply(
+                    source.clone(),
+                    SecurityFindingsParams {
+                        configuration_offset: Some(offset),
+                        limit: Some(limit),
+                        ..Default::default()
+                    },
+                );
+                assert!(value.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+                received.extend(value["configuration"].as_array().unwrap().iter().cloned());
+                match value["configuration_next_offset"].as_u64() {
+                    Some(next) => {
+                        assert!(next as usize > offset, "limit {limit}: stuck at {offset}");
+                        offset = next as usize;
+                    }
+                    None => break,
+                }
+            }
+            assert_eq!(received.len(), 3, "limit {limit}");
+            assert_eq!(received[0], source["configuration"][0]);
+            assert_eq!(received[1]["omitted"], true);
+            assert_eq!(received[1]["index"], 1);
+            assert_eq!(received[1]["reason"], "finding_exceeds_response_limit");
+            assert_eq!(received[2], source["configuration"][2]);
+        }
     }
 
     #[tokio::test]

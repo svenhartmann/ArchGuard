@@ -1,0 +1,21 @@
+services:
+  db2:
+    image: icr.io/db2_community/db2:latest
+  ch:
+    image: clickhouse/clickhouse-server:24
+  dy:
+    image: amazon/dynamodb-local:latest
+  co:
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest
+  app:
+    image: demo/app
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET
+      CLICKHOUSE_URL: jdbc:clickhouse://olap/logs
+      DYNAMODB_HOST: dyn
+  mon:
+    image: clickhouse-exporter
+  adm:
+    image: aaronshaf/dynamodb-admin
+  db2x:
+    image: demo/db2-exporter

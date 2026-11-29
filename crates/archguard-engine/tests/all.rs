@@ -66,6 +66,8 @@ mod shared_run;
 mod snapshot_boundaries;
 mod swift;
 mod target_architecture;
+#[path = "support/test_clock.rs"]
+mod test_clock;
 mod test_coverage;
 mod test_evidence;
 mod ui_flow_replay;

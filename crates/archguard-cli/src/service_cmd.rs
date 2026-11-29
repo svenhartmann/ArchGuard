@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use archguard_engine::core::{
-    ArchguardError, ServiceDatastores, ServiceDependencyKind, ServiceTopology, SharedDatastoreScope,
+    AccessMode, ArchguardError, DbObject, DbObjectKind, ServiceDatastores, ServiceDependencyKind,
+    ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope, TableAccess,
+    TableForeignKey,
 };
 
 use crate::args::{Cli, Command, Format};
-use crate::output::{EXIT_FOUND, EXIT_OK, analysis_error, emit, usage};
+use crate::output::{EXIT_FOUND, EXIT_OK, analysis_error, emit_json, usage};
 
 /// One path or none: the classic analysis; several paths or `--set`: the merged project set.
 fn load(cli: &Cli, root: &Path) -> Result<ServiceTopology, ArchguardError> {
@@ -39,7 +41,7 @@ pub(crate) fn run(cli: &Cli, root: &Path, fail_on_found: bool) -> i32 {
         .count();
     if !cli.quiet {
         if cli.format == Format::Json {
-            emit(&serde_json::to_string_pretty(&topology).expect("service topology serializes"));
+            emit_json(|out| serde_json::to_writer_pretty(out, &topology));
         } else {
             print_text(&topology, http_cycles);
         }
@@ -182,12 +184,8 @@ fn print_datastores(datastores: &ServiceDatastores) {
             );
         }
     }
-    let mut tables: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for table in &datastores.tables {
-        tables.entry(&table.service).or_default().push(&table.name);
-    }
-    for (service, names) in tables {
-        outln!("tables of {service}: {}", names.join(", "));
+    for line in table_lines(datastores) {
+        outln!("{line}");
     }
     for shared in &datastores.shared {
         match shared.scope {
@@ -203,11 +201,12 @@ fn print_datastores(datastores: &ServiceDatastores) {
                 shared.services.join(", ")
             ),
             SharedDatastoreScope::Table => outln!(
-                "shared table: {} database {}, tables {}: {}",
+                "shared table: {} database {}, tables {}: {}{}",
                 shared.datastore,
                 shared.database.as_deref().unwrap_or("?"),
                 shared.tables.join(", "),
-                shared.services.join(", ")
+                shared.services.join(", "),
+                writers_suffix(shared)
             ),
             SharedDatastoreScope::Server => outln!(
                 "shared server only (database names differ or are unknown): {}: {}",
@@ -217,6 +216,155 @@ fn print_datastores(datastores: &ServiceDatastores) {
         }
     }
     outln!("{}", datastores.note);
+}
+
+/// ` (writers: orders by a, b; items by c)`; empty when nobody writes a shared table.
+fn writers_suffix(shared: &SharedDatastore) -> String {
+    if shared.writers.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = shared
+        .writers
+        .iter()
+        .map(|w| format!("{} by {}", w.table, w.services.join(", ")))
+        .collect();
+    format!(" (writers: {})", list.join("; "))
+}
+
+/// Object names listed per service before "… and N more".
+const OBJECT_NAMES_SHOWN: usize = 20;
+
+fn qualified(schema: Option<&str>, name: &str) -> String {
+    schema.map_or_else(|| name.to_owned(), |s| format!("{s}.{name}"))
+}
+
+/// `a.b → c.d`; composite keys as `t(a, b) → u(c, d)`.
+fn foreign_key_line(table: &ServiceTable, fk: &TableForeignKey) -> String {
+    let from = qualified(table.schema.as_deref(), &table.name);
+    let to = qualified(fk.referred_schema.as_deref(), &fk.referred_table);
+    if let ([a], [b]) = (fk.columns.as_slice(), fk.referred_columns.as_slice()) {
+        format!("{from}.{a} → {to}.{b}")
+    } else {
+        format!(
+            "{from}({}) → {to}({})",
+            fk.columns.join(", "),
+            fk.referred_columns.join(", ")
+        )
+    }
+}
+
+fn kind_name(kind: DbObjectKind, n: usize) -> &'static str {
+    match (kind, n == 1) {
+        (DbObjectKind::View, true) => "view",
+        (DbObjectKind::View, false) => "views",
+        (DbObjectKind::Index, true) => "index",
+        (DbObjectKind::Index, false) => "indexes",
+        (DbObjectKind::Procedure, true) => "procedure",
+        (DbObjectKind::Procedure, false) => "procedures",
+        (DbObjectKind::Function, true) => "function",
+        (DbObjectKind::Function, false) => "functions",
+        (DbObjectKind::Trigger, true) => "trigger",
+        (DbObjectKind::Trigger, false) => "triggers",
+    }
+}
+
+/// Object counts per service by kind, then the first names with their tables.
+fn object_lines(datastores: &ServiceDatastores) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut objects: BTreeMap<&str, Vec<&DbObject>> = BTreeMap::new();
+    for object in &datastores.objects {
+        objects.entry(&object.service).or_default().push(object);
+    }
+    for (service, list) in objects {
+        let mut counts: BTreeMap<DbObjectKind, usize> = BTreeMap::new();
+        for o in &list {
+            *counts.entry(o.kind).or_default() += 1;
+        }
+        let counts: Vec<String> = counts
+            .iter()
+            .map(|(k, n)| format!("{n} {}", kind_name(*k, *n)))
+            .collect();
+        lines.push(format!("objects of {service}: {}", counts.join(", ")));
+        for o in list.iter().take(OBJECT_NAMES_SHOWN) {
+            let tables = if o.tables.is_empty() {
+                String::new()
+            } else {
+                format!(" (tables: {})", o.tables.join(", "))
+            };
+            let kind = kind_name(o.kind, 1);
+            lines.push(format!(
+                "  {kind} {}{tables}",
+                qualified(o.schema.as_deref(), &o.name)
+            ));
+        }
+        if list.len() > OBJECT_NAMES_SHOWN {
+            lines.push(format!("  … and {} more", list.len() - OBJECT_NAMES_SHOWN));
+        }
+    }
+    lines
+}
+
+/// Tables, foreign keys and SQL objects per service. Names come from
+/// repository files; `outln!` neutralises control characters on a terminal.
+fn table_lines(datastores: &ServiceDatastores) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut tables: BTreeMap<&str, Vec<&ServiceTable>> = BTreeMap::new();
+    for table in &datastores.tables {
+        tables.entry(&table.service).or_default().push(table);
+    }
+    for (service, list) in &tables {
+        let names: Vec<String> = list
+            .iter()
+            .map(|t| {
+                let name = qualified(t.schema.as_deref(), &t.name);
+                match t.columns.len() {
+                    0 => name,
+                    1 => format!("{name} (1 column)"),
+                    n => format!("{name} ({n} columns)"),
+                }
+            })
+            .collect();
+        lines.push(format!("tables of {service}: {}", names.join(", ")));
+        for t in list {
+            for fk in &t.foreign_keys {
+                lines.push(format!(
+                    "foreign key of {service}: {}",
+                    foreign_key_line(t, fk)
+                ));
+            }
+        }
+    }
+    lines.extend(object_lines(datastores));
+    lines.extend(access_lines(datastores));
+    lines
+}
+
+/// `accesses of <service>: <schema.>table (read|write), …`, the first names only.
+fn access_lines(datastores: &ServiceDatastores) -> Vec<String> {
+    let mut by_service: BTreeMap<&str, Vec<&TableAccess>> = BTreeMap::new();
+    for access in &datastores.accesses {
+        by_service.entry(&access.service).or_default().push(access);
+    }
+    let mut lines = Vec::new();
+    for (service, list) in by_service {
+        let names: Vec<String> = list
+            .iter()
+            .take(OBJECT_NAMES_SHOWN)
+            .map(|a| {
+                let mode = if a.mode == AccessMode::Write {
+                    "write"
+                } else {
+                    "read"
+                };
+                format!("{} ({mode})", qualified(a.schema.as_deref(), &a.table))
+            })
+            .collect();
+        lines.push(format!("accesses of {service}: {}", names.join(", ")));
+        if list.len() > OBJECT_NAMES_SHOWN {
+            lines.push(format!("  … and {} more", list.len() - OBJECT_NAMES_SHOWN));
+        }
+    }
+    lines
 }
 
 fn print_projects(topology: &archguard_engine::core::ServiceTopology) {
@@ -285,6 +433,41 @@ mod tests {
     use archguard_engine::core::{
         ElasticsearchModel, SearchArtifact, SearchFinding, SearchIndexUsage,
     };
+
+    #[test]
+    fn table_lines_survive_terminal_escaping_of_repository_names() {
+        let table = serde_json::from_value(serde_json::json!({"service":"s","name":"t\u{1b}[2J",
+            "columns":[{"name":"a","data_type":"int","nullable":true}],"evidence":[]}))
+        .unwrap();
+        let object = serde_json::from_value(serde_json::json!({"service":"s","kind":"view",
+            "name":"v\u{1b}]0;x","evidence":[]}))
+        .unwrap();
+        let mut d: ServiceDatastores = serde_json::from_value(serde_json::json!(
+            {"nodes":[],"usages":[],"shared":[],"note":""}))
+        .unwrap();
+        d.tables.push(table);
+        d.objects.push(object);
+        let text = crate::output::terminal_safe(&table_lines(&d).join("\n"));
+        assert!(!text.contains('\u{1b}'), "{text}");
+        assert!(
+            text.contains("t\\u{1b}[2J (1 column)") && text.contains("v\\u{1b}]0;x"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn access_lines_survive_terminal_escaping_of_repository_names() {
+        let access = serde_json::from_value(serde_json::json!({"service":"s","table":"t\u{1b}[2J",
+            "schema":"x\u{1b}]0;y","mode":"write","evidence":[]}))
+        .unwrap();
+        let mut d: ServiceDatastores = serde_json::from_value(serde_json::json!(
+            {"nodes":[],"usages":[],"shared":[],"note":""}))
+        .unwrap();
+        d.accesses.push(access);
+        let text = crate::output::terminal_safe(&access_lines(&d).join("\n"));
+        assert!(!text.contains('\u{1b}'), "{text}");
+        assert!(text.contains("x\\u{1b}]0;y.t\\u{1b}[2J (write)"), "{text}");
+    }
 
     #[test]
     fn elasticsearch_lines_cover_artifacts_usages_findings() {

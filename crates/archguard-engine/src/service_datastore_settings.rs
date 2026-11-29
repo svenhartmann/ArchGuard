@@ -15,7 +15,7 @@ enum Role {
     Name,
 }
 
-const STORE_TOKENS: [&str; 17] = [
+const STORE_TOKENS: [&str; 22] = [
     "DB",
     "DATABASE",
     "DATASOURCE",
@@ -33,6 +33,11 @@ const STORE_TOKENS: [&str; 17] = [
     "SQLSERVER",
     "ORACLE",
     "ELASTICSEARCH",
+    "DB2",
+    "SNOWFLAKE",
+    "CLICKHOUSE",
+    "COSMOSDB",
+    "DYNAMODB",
 ];
 const CREDENTIAL_TOKENS: [&str; 10] = [
     "PASSWORD",
@@ -96,20 +101,32 @@ fn engine_of_prefix(prefix: &str) -> Option<&'static str> {
         "MSSQL" | "SQLSERVER" => Some("sqlserver"),
         "ORACLE" => Some("oracle"),
         "ELASTICSEARCH" => Some("elasticsearch"),
+        "DB2" => Some("db2"),
+        "SNOWFLAKE" => Some("snowflake"),
+        "CLICKHOUSE" => Some("clickhouse"),
+        "COSMOSDB" => Some("cosmosdb"),
+        "DYNAMODB" => Some("dynamodb"),
         _ => None,
     })
 }
 
 /// A parsed datastore reference. `host` is `None` when it could not be read literally.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Reference {
     pub engine: Option<&'static str>,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub database: Option<String>,
+    /// A file or in-memory store of the service itself; `database` is its path or
+    /// `memory`, `None` when the path is not literal.
+    pub embedded: bool,
+    /// Oracle `thin:@alias`, resolved through a project's `tnsnames.ora`.
+    pub alias: Option<String>,
+    /// Why a reference of a known engine cannot be read (a diagnostic message).
+    pub problem: Option<&'static str>,
 }
 
-fn hostname(value: &str) -> Option<String> {
+pub(super) fn hostname(value: &str) -> Option<String> {
     (!value.is_empty()
         && value.len() <= 253
         && value
@@ -118,7 +135,7 @@ fn hostname(value: &str) -> Option<String> {
     .then(|| value.to_ascii_lowercase())
 }
 
-fn database(value: &str) -> Option<String> {
+pub(super) fn database(value: &str) -> Option<String> {
     (!value.is_empty()
         && value.len() <= 128
         && value
@@ -145,6 +162,14 @@ fn host_port(authority: &str) -> (Option<String>, Option<u16>, bool) {
 /// JDBC sub-protocols with a `//host` URL; Oracle has its own form.
 const JDBC_URLS: [&str; 5] = ["postgresql", "postgres", "mysql", "mariadb", "sqlserver"];
 
+/// JDBC sub-protocols that have no URL scheme of their own (`clickhouse://` is undocumented).
+const JDBC_ONLY: [(&str, &str); 4] = [
+    ("db2", "db2"),
+    ("snowflake", "snowflake"),
+    ("clickhouse", "clickhouse"),
+    ("ch", "clickhouse"),
+];
+
 /// The engine of a URL scheme or JDBC sub-protocol.
 fn scheme_engine(scheme: &str) -> Option<&'static str> {
     Some(match scheme {
@@ -168,11 +193,34 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
         if sub == "oracle" {
             return Some(oracle(&value[offset..]));
         }
-        let engine = scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub))?;
-        (engine, value[offset..].strip_prefix("//")?)
+        let spec = &value[offset..];
+        match sub {
+            "sqlite" => return Some(embedded("sqlite", spec)),
+            "h2" => match spec.get(..6).map(str::to_ascii_lowercase).as_deref() {
+                Some("tcp://" | "ssl://") => ("h2", &spec[6..]),
+                _ => return Some(embedded("h2", spec)),
+            },
+            _ => {
+                let only = JDBC_ONLY.iter().find(|(name, _)| *name == sub);
+                let engine = only
+                    .map(|(_, e)| *e)
+                    .or_else(|| scheme_engine(sub).filter(|_| JDBC_URLS.contains(&sub)))?;
+                // ClickHouse names its protocol: `jdbc:clickhouse:http://host`.
+                let spec = if engine == "clickhouse" {
+                    spec.strip_prefix("http:").unwrap_or(spec)
+                } else {
+                    spec
+                };
+                (engine, spec.strip_prefix("//")?)
+            }
+        }
     } else {
         let start = if lower.starts_with("r2dbc:") { 6 } else { 0 };
         let (scheme, _) = lower[start..].split_once("://")?;
+        if scheme == "sqlite" {
+            let path = &value[start + 9..];
+            return Some(embedded("sqlite", path.strip_prefix('/').unwrap_or(path)));
+        }
         (scheme_engine(scheme)?, &value[start + scheme.len() + 3..])
     };
     // Only the part after the last `@` names the server; user information is dropped.
@@ -198,12 +246,65 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
         host: host.filter(|_| valid),
         port,
         database: name,
+        ..Reference::default()
     })
+}
+
+/// The path (or `memory`) of a SQLite or H2 store from the part after the engine name.
+fn embedded(engine: &'static str, spec: &str) -> Reference {
+    let lower = spec.to_ascii_lowercase();
+    let spec = spec.split([';', '?']).next().unwrap_or("");
+    let memory = lower.starts_with("mem:") || spec.is_empty() && engine == "sqlite";
+    let path = spec.strip_prefix("file:").unwrap_or(spec);
+    let literal = !path.is_empty() && path.len() <= 512 && !path.contains(['$', '{', '%']);
+    Reference {
+        engine: Some(engine),
+        host: None,
+        port: None,
+        database: if memory || path == ":memory:" {
+            Some("memory".into())
+        } else {
+            literal.then(|| path.to_owned())
+        },
+        embedded: true,
+        ..Reference::default()
+    }
+}
+
+/// The reference a connect descriptor names; several addresses leave the host unknown.
+pub(super) fn tns_reference(text: &str) -> Reference {
+    let mut reference = Reference {
+        engine: Some("oracle"),
+        ..Reference::default()
+    };
+    match super::service_datastore_tns::descriptor(text) {
+        Ok(d) => {
+            reference.host = match d.hosts.as_slice() {
+                [host] => hostname(host),
+                _ => None,
+            };
+            reference.port = d.port;
+            reference.database = d.name.as_deref().and_then(database);
+        }
+        Err(problem) => reference.problem = Some(problem),
+    }
+    reference
 }
 
 /// `thin:@//host:port/service`, `thin:@host:port:SID` or `thin:user/pass@host...`.
 fn oracle(rest: &str) -> Reference {
+    if let Some(at) = rest.find("@(") {
+        return tns_reference(&rest[at + 1..]);
+    }
     let server = rest.rsplit('@').next().unwrap_or("");
+    if rest.contains('@') && !server.is_empty() && !server.contains([':', '/', ',']) {
+        return Reference {
+            engine: Some("oracle"),
+            alias: Some(server.to_ascii_lowercase()),
+            host: hostname(server),
+            ..Reference::default()
+        };
+    }
     let server = server.strip_prefix("//").unwrap_or(server);
     let mut parts = server.splitn(2, [':', '/']);
     let host = parts.next().and_then(hostname);
@@ -221,6 +322,7 @@ fn oracle(rest: &str) -> Reference {
         },
         port,
         database: name,
+        ..Reference::default()
     }
 }
 
@@ -266,6 +368,7 @@ pub(super) fn references(settings: &Settings) -> Vec<(Reference, Vec<String>)> {
                 host: host.filter(|_| valid),
                 port,
                 database: name,
+                ..Reference::default()
             },
             keys,
         ));
@@ -286,7 +389,8 @@ mod tests {
                 engine: Some("postgresql"),
                 host: Some("db".into()),
                 port: Some(5432),
-                database: Some("shop".into())
+                database: Some("shop".into()),
+                ..Reference::default()
             }
         );
         let server = parsed("jdbc:sqlserver://sql:1433;databaseName=Sales;password=x");
@@ -306,7 +410,82 @@ mod tests {
             "interpolated hosts stay unknown"
         );
         assert!(parse_url("http://db:5432/app").is_none());
-        assert!(parse_url("jdbc:h2:mem:test").is_none());
+        let h2 = parsed("jdbc:h2:mem:test");
+        assert_eq!(
+            (h2.engine, h2.database.as_deref()),
+            (Some("h2"), Some("memory"))
+        );
+        assert_eq!(
+            parsed("jdbc:sqlite:data/app.db").database.as_deref(),
+            Some("data/app.db")
+        );
+        assert_eq!(parsed("jdbc:sqlite:${DB_FILE}").database, None);
+    }
+
+    #[test]
+    fn jdbc_forms_of_db2_snowflake_and_clickhouse_name_engine_and_host() {
+        let parsed = |raw| parse_url(raw).unwrap();
+        let db2 = parsed("jdbc:db2://ibm:50000/BLUDB");
+        assert_eq!(
+            (
+                db2.engine,
+                db2.host.as_deref(),
+                db2.port,
+                db2.database.as_deref()
+            ),
+            (Some("db2"), Some("ibm"), Some(50000), Some("BLUDB"))
+        );
+        let secret = parsed("jdbc:db2://ibm:50000/BLUDB:user=u;password=DUMMYSECRET;");
+        assert!(!format!("{secret:?}").contains("DUMMYSECRET"));
+        let snow =
+            parsed("jdbc:snowflake://acme.snowflakecomputing.com/?user=u&password=DUMMYSECRET");
+        assert!(!format!("{snow:?}").contains("DUMMYSECRET"));
+        assert_eq!(snow.engine, Some("snowflake"));
+        assert_eq!(snow.host.as_deref(), Some("acme.snowflakecomputing.com"));
+        for url in [
+            "jdbc:clickhouse://ch:8123/logs",
+            "jdbc:ch://ch:8123/logs",
+            "jdbc:clickhouse:http://ch:8123/logs",
+        ] {
+            let ch = parsed(url);
+            assert_eq!(
+                (ch.engine, ch.host.as_deref(), ch.port),
+                (Some("clickhouse"), Some("ch"), Some(8123)),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn lookalike_urls_of_the_new_engines_do_not_match() {
+        for url in [
+            "https://snowflake.example.org/db",
+            "jdbc:snowflakes://x/db",
+            "jdbc:db2x://x:1/db",
+            "jdbc:clickhouse-exporter://x/db",
+            "clickhouse://x:9000/db",
+            "cosmosdb://x/db",
+            "dynamodb://x/db",
+        ] {
+            assert!(parse_url(url).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn setting_prefixes_of_the_new_engines_name_the_engine_token_only() {
+        for (key, engine) in [
+            ("SNOWFLAKE_HOST", "snowflake"),
+            ("CLICKHOUSE_HOST", "clickhouse"),
+            ("DB2_HOST", "db2"),
+            ("COSMOSDB_URL", "cosmosdb"),
+            ("DYNAMODB_URL", "dynamodb"),
+        ] {
+            let (_, prefix) = role(key).unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(engine_of_prefix(&prefix), Some(engine), "{key}");
+        }
+        assert!(role("SNOWFLAKE_PASSWORD").is_none());
+        assert!(role("COSMOSDB_KEY").is_none());
+        assert!(role("SNOWFLAKES_HOST").is_none());
     }
 
     #[test]

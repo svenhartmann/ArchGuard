@@ -2,21 +2,17 @@
 //! the shared datastores as warnings, and the tables no single datastore can be named for.
 //! Everything is read from `ServiceTopology.datastores`; nothing is recomputed.
 
+use std::collections::HashSet;
+
 use archguard_engine::core::{ServiceTopology, SharedDatastore, SharedDatastoreScope};
 
+use super::access;
 use super::model::{Engine, engine_of, name, used};
-
-/// A table with its evidence; a file carrying a `<project>:` prefix is not clickable.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Table {
-    pub name: String,
-    pub file: String,
-    pub line: u32,
-    pub clickable: bool,
-}
+use super::objects::{self, Line, Table, line};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Svc {
+    pub id: String,
     pub name: String,
     pub database: String,
     pub tables: Vec<Table>,
@@ -57,6 +53,7 @@ fn svc(t: &ServiceTopology, service: &str, database: String, names: &[String]) -
     let mut names = names.to_vec();
     names.sort();
     Svc {
+        id: service.into(),
         name: name(t, service).into(),
         database,
         tables: names.iter().map(|n| table(t, service, n)).collect(),
@@ -109,49 +106,32 @@ pub fn blocks(t: &ServiceTopology, engine: &str) -> Vec<Block> {
         .collect()
 }
 
-/// One display line of the sub-item, flat for the view.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Line {
-    /// 0 datastore, 1 service, 2 table, 3 shared table, 4 shared database, 5 shared server.
-    pub kind: i32,
-    pub text: String,
-    pub detail: String,
-    pub file: String,
-    pub line: i32,
-    pub clickable: bool,
-}
-
-fn line(kind: i32, text: &str, detail: &str) -> Line {
-    Line {
-        kind,
-        text: text.into(),
-        detail: detail.into(),
-        file: String::new(),
-        line: 0,
-        clickable: false,
+fn service_lines(t: &ServiceTopology, s: &Svc, open: &HashSet<String>, out: &mut Vec<Line>) {
+    out.push(line(1, &s.name, &s.database));
+    for tb in &s.tables {
+        objects::table_rows(t, &s.id, tb, open, out);
     }
 }
 
-fn service_lines(s: &Svc, out: &mut Vec<Line>) {
-    out.push(line(1, &s.name, &s.database));
-    out.extend(s.tables.iter().map(|t| Line {
-        file: t.file.clone(),
-        line: t.line as i32,
-        clickable: t.clickable,
-        ..line(2, &t.name, "")
-    }));
-}
-
 /// The lines of the active sub-item: the engine's datastores, or the tables without datastore.
-pub fn lines(t: &ServiceTopology, engine: &Engine) -> Vec<Line> {
+pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Vec<Line> {
     let mut out = Vec::new();
     if engine.orphan {
-        orphans(t).iter().for_each(|s| service_lines(s, &mut out));
+        orphans(t)
+            .iter()
+            .for_each(|s| service_lines(t, s, open, &mut out));
+        objects::object_rows(t, &objects::orphan_services(t), &mut out);
         return out;
     }
     for b in blocks(t, &engine.name) {
         out.push(line(0, &b.id, ""));
-        b.services.iter().for_each(|s| service_lines(s, &mut out));
+        b.services
+            .iter()
+            .for_each(|s| service_lines(t, s, open, &mut out));
+        let ids: Vec<&str> = b.services.iter().map(|s| s.id.as_str()).collect();
+        let single = objects::single_store(t, &ids);
+        objects::object_rows(t, &single, &mut out);
+        access::rows(t, &single, &mut out);
         out.extend(b.warnings.iter().map(|w| match w {
             Warn::Table { tables, services } => line(3, tables, services),
             Warn::Database { database, services } => line(4, database, services),
@@ -163,7 +143,13 @@ pub fn lines(t: &ServiceTopology, engine: &Engine) -> Vec<Line> {
 
 /// The sub-item "tables without datastore", when there are such tables.
 pub fn sub_item(t: &ServiceTopology) -> Option<Engine> {
-    let count = orphans(t).iter().map(|s| s.tables.len()).sum();
+    let services = objects::orphan_services(t);
+    let objects = t
+        .datastores
+        .objects
+        .iter()
+        .filter(|o| services.contains(&o.service.as_str()));
+    let count = orphans(t).iter().map(|s| s.tables.len()).sum::<usize>() + objects.count();
     (count > 0).then(|| Engine {
         name: String::new(),
         count,
@@ -211,6 +197,8 @@ mod tests {
     };
 
     use super::*;
+    use crate::db_ui::objects::key;
+    use crate::db_ui::objects::tests::{SVC, kinds, topology as objects_topology};
 
     fn ev(file: &str, line: u32) -> ServiceEvidence {
         ServiceEvidence {
@@ -238,6 +226,7 @@ mod tests {
             service: service.into(),
             name: name.into(),
             evidence: vec![ev(file, line)],
+            ..Default::default()
         }
     }
 
@@ -259,6 +248,7 @@ mod tests {
             services: vec!["c::orders".into(), "c::billing".into()],
             tables: tables.iter().map(|t| t.to_string()).collect(),
             disjoint_tables: false,
+            writers: Vec::new(),
         }
     }
 
@@ -357,9 +347,12 @@ mod tests {
             count: 1,
             orphan: false,
         };
-        let kinds: Vec<_> = lines(&t, &e).iter().map(|l| l.kind).collect();
+        let kinds: Vec<_> = lines(&t, &e, &HashSet::new())
+            .iter()
+            .map(|l| l.kind)
+            .collect();
         assert_eq!(kinds, [0, 1, 2, 2, 1, 2, 3]);
-        let l = &lines(&t, &e)[3];
+        let l = &lines(&t, &e, &HashSet::new())[3];
         assert_eq!(
             (l.file.as_str(), l.line, l.clickable),
             ("orders/Order.java", 7, true)
@@ -389,5 +382,90 @@ mod tests {
         let e = sub_item(&t).unwrap();
         assert!(e.orphan);
         assert_eq!(e.count, 2);
+    }
+
+    #[test]
+    fn the_datastore_lines_end_with_the_objects_of_its_services() {
+        let e = Engine {
+            name: "postgresql".into(),
+            count: 1,
+            orphan: false,
+        };
+        let open: HashSet<String> = [key(SVC, "orders")].into();
+        let l = lines(&objects_topology(), &e, &open);
+        assert_eq!(kinds(&l), [0, 1, 2, 6, 7, 7, 8, 2, 9, 10, 9, 10, 10, 9, 10]);
+    }
+
+    fn store(id: &str, engine: &str, svc: &str, tables: &[&str]) -> (Datastore, DatastoreUsage) {
+        let node = Datastore {
+            id: id.into(),
+            engine: Some(engine.into()),
+            service: None,
+            host: None,
+            port: None,
+            evidence: vec![],
+        };
+        (node, usage(svc, id, None, tables))
+    }
+
+    /// The object-group lines (kind 9) of the engine's sub-item: (kind, count) per group.
+    fn groups(t: &ServiceTopology, engine: &str) -> Vec<(String, i32)> {
+        let e = Engine {
+            name: engine.into(),
+            count: 1,
+            orphan: engine.is_empty(),
+        };
+        let l = lines(t, &e, &HashSet::new());
+        l.iter()
+            .filter(|l| l.kind == 9)
+            .map(|l| (l.text.clone(), l.flags))
+            .collect()
+    }
+
+    fn with_stores(stores: &[(&str, &str)], tables: bool) -> ServiceTopology {
+        let mut t = objects_topology();
+        t.datastores.nodes.clear();
+        t.datastores.usages.clear();
+        for (id, engine) in stores {
+            let names: &[&str] = if tables { &["orders", "plain"] } else { &[] };
+            let (n, u) = store(id, engine, SVC, names);
+            t.datastores.nodes.push(n);
+            t.datastores.usages.push(u);
+        }
+        if !tables {
+            t.datastores.tables.clear();
+        }
+        t
+    }
+
+    #[test]
+    fn objects_of_a_service_without_tables_stand_under_its_single_datastore() {
+        let t = with_stores(&[("pg", "postgresql")], false);
+        assert_eq!(groups(&t, "postgresql").len(), 3);
+        assert!(sub_item(&t).is_none());
+    }
+
+    #[test]
+    fn objects_of_a_service_on_two_relational_datastores_stand_once_in_the_orphan_sub_item() {
+        let t = with_stores(&[("pg", "postgresql"), ("my", "mysql")], true);
+        assert!(groups(&t, "postgresql").is_empty());
+        assert!(groups(&t, "mysql").is_empty());
+        assert_eq!(groups(&t, "").len(), 3);
+        assert!(sub_item(&t).is_some());
+    }
+
+    #[test]
+    fn objects_never_stand_under_a_non_relational_datastore() {
+        let t = with_stores(&[("pg", "postgresql"), ("kv", "redis")], true);
+        assert_eq!(groups(&t, "postgresql").len(), 3);
+        assert!(groups(&t, "").is_empty());
+    }
+
+    #[test]
+    fn objects_of_a_service_without_datastore_stand_in_the_orphan_sub_item() {
+        let t = with_stores(&[], true);
+        assert_eq!(groups(&t, "").len(), 3);
+        let none = with_stores(&[], false);
+        assert!(sub_item(&none).is_some(), "objects alone give the sub-item");
     }
 }

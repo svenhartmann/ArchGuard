@@ -1,0 +1,11 @@
+openapi: 3.0.0
+paths:
+  /x:
+    post:
+      operationId: createTable
+      description: "databaseChangeLog: no"
+components:
+  schemas:
+    createTable:
+      properties:
+        tableName: {type: string}

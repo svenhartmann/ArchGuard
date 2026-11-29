@@ -227,3 +227,19 @@ fn files_beyond_the_file_limit_are_a_gap() {
         r.diagnostics
     );
 }
+
+#[test]
+fn azure_oracle_cosmos_managed_instance_and_mariadb_resources_are_datastores_with_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/07");
+    let r = analyze_services(&root).unwrap();
+    for (kind, name, expected) in [
+        ("azurerm_oracle_autonomous_database", "ora", "oracle"),
+        ("azurerm_oracle_cloud_vm_cluster", "vm", "oracle"),
+        ("azurerm_cosmosdb_account", "cosmos", "cosmosdb"),
+        ("azurerm_mssql_managed_instance", "mi", "sqlserver"),
+        ("azurerm_mariadb_server", "maria", "mariadb"),
+    ] {
+        let id = format!("terraform:.:{kind}.{name}");
+        assert_eq!(engine(&r, &id).as_deref(), Some(expected), "{id}");
+    }
+}

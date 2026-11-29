@@ -1,0 +1,32 @@
+# Licence: Apache-2.0
+databaseChangeLog:
+  - include:
+      file: more.yaml
+  - changeSet:
+      id: 1
+      author: a
+      changes:
+        - createTable:
+            tableName: Customers # trailing comment
+            schemaName: public
+            columns:
+              - column:
+                  name: id
+                  type: int
+        - createTable:
+            schemaName: public
+            tableName: "invoices"
+        - addColumn:
+            tableName: never_named_here
+        - createTable: {tableName: flow_table}
+  - changeSet:
+      id: 2
+      author: a
+      changes:
+        - renameTable:
+            oldTableName: Customers
+            newTableName: clients
+        - dropTable:
+            tableName: legacy
+        - sql:
+            sql: CREATE TABLE raw_sql_table (id int)

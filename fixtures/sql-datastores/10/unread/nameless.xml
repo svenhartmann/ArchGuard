@@ -1,0 +1,6 @@
+<databaseChangeLog>
+  <changeSet id="1">
+    <createTable>
+    </createTable>
+  </changeSet>
+</databaseChangeLog>

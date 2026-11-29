@@ -8,7 +8,10 @@ use archguard_core::{
     SharedDatastoreScope as Scope,
 };
 use archguard_flow_common::support::diagnostic;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// A Spring connection property of one service.
 pub(super) struct SpringDatasource {
@@ -17,7 +20,7 @@ pub(super) struct SpringDatasource {
     pub evidence: ServiceEvidence,
 }
 
-const NOTE: &str = "Datastore references come from static configuration (images, connection URLs, host/database settings, Terraform datastore resources); they do not prove runtime use. A shared database means the same configured database name, a shared server only the same configured server. A shared table is a table the services' own source names literally (entities, migrations, SQL); queries are not analyzed.";
+const NOTE: &str = "Datastore references come from static configuration (images, connection URLs, host/database settings, Terraform datastore resources); they do not prove runtime use. A shared database means the same configured database name, a shared server only the same configured server. A shared table is a table the services' own source names literally (entities, migrations, SQL) or reads or writes in a complete SQL string literal; writers are the services with a write access. Only complete SQL literals in SQL positions of known APIs (or naming only known tables) are read, in the languages covered; queries built at run time, ORM query builders and data flow are not analyzed.";
 const IMAGE: &str = "Well-known datastore image; the datastore runs as this service.";
 const URL: &str = "Literal datastore connection URL; host, port and database name only. Credentials and options omitted.";
 const SETTING: &str = "Conventional datastore host/database setting; credentials are not read.";
@@ -40,7 +43,7 @@ fn image_engine(image: &str) -> Option<&'static str> {
 }
 
 /// Repository names of well-known datastore images and their engines.
-const IMAGES: [(&str, &str); 20] = [
+const IMAGES: [(&str, &str); 24] = [
     ("postgres", "postgresql"),
     ("postgresql", "postgresql"),
     ("postgis", "postgresql"),
@@ -61,6 +64,10 @@ const IMAGES: [(&str, &str); 20] = [
     ("neo4j", "neo4j"),
     ("couchdb", "couchdb"),
     ("cockroach", "cockroachdb"),
+    ("db2", "db2"),
+    ("clickhouse-server", "clickhouse"),
+    ("dynamodb-local", "dynamodb"),
+    ("azure-cosmos-emulator", "cosmosdb"),
 ];
 
 fn default_port(engine: &str) -> Option<u16> {
@@ -72,6 +79,10 @@ fn default_port(engine: &str) -> Option<u16> {
         "sqlserver" => 1433,
         "oracle" => 1521,
         "cassandra" => 9042,
+        "h2" => 9092,
+        "db2" => 50000,
+        "clickhouse" => 8123,
+        "dynamodb" => 8000,
         _ => return None,
     })
 }
@@ -85,6 +96,8 @@ struct Collector<'a> {
     report: &'a mut ServiceTopology,
     nodes: BTreeMap<String, Datastore>,
     usages: BTreeMap<(String, String, Option<String>), BTreeSet<ServiceEvidence>>,
+    /// `tnsnames.ora` aliases of the project.
+    tns: super::service_datastore_tns::Tns,
 }
 
 impl Collector<'_> {
@@ -106,6 +119,31 @@ impl Collector<'_> {
         node
     }
 
+    /// The reference with its Oracle alias expanded; `None` (with a diagnostic) when
+    /// it cannot be read.
+    fn expand(&mut self, service: &str, file: &str, reference: &Reference) -> Option<Reference> {
+        let service = service.rsplit(':').next().unwrap_or(service);
+        let mut found = reference.clone();
+        if let Some(alias) = &reference.alias {
+            if let Some(text) = self.tns.aliases.get(alias) {
+                found = super::service_datastore_settings::tns_reference(text);
+            } else if self.tns.files > 0 {
+                // The base reading (host `alias`) stays; the missing definition is reported.
+                diagnostic(
+                    self.report,
+                    file,
+                    Some(service),
+                    "Oracle alias is not defined in a tnsnames.ora of the project; it is read as a host name.",
+                );
+            }
+        }
+        if let Some(problem) = found.problem {
+            diagnostic(self.report, file, Some(service), problem);
+            return None;
+        }
+        Some(found)
+    }
+
     /// The datastore a reference of `service` names: a unique workload in its scope,
     /// otherwise the configured external host.
     fn resolve(
@@ -116,6 +154,20 @@ impl Collector<'_> {
         candidates: &[&Deployment],
     ) -> Option<String> {
         let name = service.rsplit([':']).next().unwrap_or(service);
+        if reference.embedded {
+            let Some(path) = &reference.database else {
+                diagnostic(
+                    self.report,
+                    file,
+                    Some(name),
+                    "Embedded datastore path is not a literal; the datastore is unknown.",
+                );
+                return None;
+            };
+            let id = format!("embedded:{service}:{path}");
+            self.node(&id, reference.engine);
+            return Some(id);
+        }
         let Some(host) = &reference.host else {
             diagnostic(
                 self.report,
@@ -195,6 +247,9 @@ impl Collector<'_> {
         }
         let scope: Vec<&Deployment> = all.iter().filter(|t| t.scope == d.scope).collect();
         for (reference, keys) in references(&d.datastore_env) {
+            let Some(reference) = self.expand(&d.id, &d.file, &reference) else {
+                continue;
+            };
             let Some(datastore) = self.resolve(&d.id, &d.file, &reference, &scope) else {
                 continue;
             };
@@ -220,11 +275,14 @@ impl Collector<'_> {
         let Some(reference) = parse_url(&source.value) else {
             return;
         };
+        let file = source.evidence.file.clone();
+        let Some(reference) = self.expand(&source.service, &file, &reference) else {
+            return;
+        };
         let scope: Vec<&Deployment> = match all.iter().find(|d| d.id == source.service) {
             Some(own) => all.iter().filter(|t| t.scope == own.scope).collect(),
             None => all.iter().collect(),
         };
-        let file = source.evidence.file.clone();
         if let Some(datastore) = self.resolve(&source.service, &file, &reference, &scope) {
             self.usage(
                 &source.service,
@@ -241,12 +299,17 @@ pub(super) fn augment(
     report: &mut ServiceTopology,
     deployments: &[Deployment],
     spring: &[SpringDatasource],
+    root: &Path,
 ) {
     let mut collector = Collector {
         report,
         nodes: BTreeMap::new(),
         usages: BTreeMap::new(),
+        tns: super::service_datastore_tns::load(root),
     };
+    for (file, message) in std::mem::take(&mut collector.tns.problems) {
+        diagnostic(collector.report, &file, None, message);
+    }
     let mut stores = BTreeSet::new();
     for d in deployments {
         if let Some((engine, evidence)) = &d.store {
@@ -280,6 +343,7 @@ pub(super) fn augment(
         report,
         nodes,
         usages,
+        ..
     } = collector;
     report.datastores.usages = merge_unknown_databases(usages);
     report.datastores.nodes = nodes
@@ -361,6 +425,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                     services: services.iter().map(|s| (*s).into()).collect(),
                     tables: Vec::new(),
                     disjoint_tables: false,
+                    writers: Vec::new(),
                 });
             }
         }
@@ -373,6 +438,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                 services: all.into_iter().map(str::to_owned).collect(),
                 tables: Vec::new(),
                 disjoint_tables: false,
+                writers: Vec::new(),
             });
         }
     }

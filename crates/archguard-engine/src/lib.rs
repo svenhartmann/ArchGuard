@@ -92,6 +92,7 @@ mod rust_calls;
 mod rust_scip;
 mod rust_types;
 mod security;
+mod security_config;
 pub mod self_trace;
 mod swift_sources;
 // Declared here, not in their modules: a test file that imports its parent
@@ -108,6 +109,8 @@ mod rust_imports_tests;
 #[cfg(test)]
 mod rust_types_tests;
 #[cfg(test)]
+mod security_config_tests;
+#[cfg(test)]
 mod security_tests;
 mod semantic_calls;
 mod semantic_crates;
@@ -119,6 +122,9 @@ mod share_report;
 mod snapshot;
 mod structurizr;
 mod target_architecture;
+#[cfg(test)]
+#[path = "../tests/support/test_clock.rs"]
+mod test_clock;
 mod test_coverage;
 mod test_evidence;
 mod trace_sequences;
@@ -240,8 +246,8 @@ pub use runtime_traces::runtime_profile;
 pub use rust_scip::background::index_rust_in_background;
 pub use sbom::{Sbom, SbomComponent, SbomManifest, license_findings, purl, sbom, to_cyclonedx};
 pub use security::{
-    SecurityFinding, SecurityReport, SecurityScanOptions, SecurityTarget, read_security,
-    scan_security, security_fingerprint,
+    ConfigurationFinding, SecurityFinding, SecurityReport, SecurityScanOptions, SecurityTarget,
+    read_security, scan_security, security_fingerprint,
 };
 pub use semantic_calls::{analyze_calls, semantic_fingerprints};
 pub use services::{analyze_service_set, analyze_services};

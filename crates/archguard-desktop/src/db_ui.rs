@@ -2,11 +2,14 @@
 //! the Elasticsearch graph (`es_ui`), the other engines list their datastores. The topology is
 //! the Services tab's, read once per document. The chosen sub-item is not stored.
 
+mod access;
 mod model;
+mod objects;
 mod relational;
 #[cfg(test)]
 mod view_check;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use slint::ComponentHandle;
@@ -20,9 +23,16 @@ pub struct DbState {
     topology: Topology,
     engines: Vec<model::Engine>,
     active: usize,
+    /// Tables whose detail is open (`objects::key`).
+    open: HashSet<String>,
+    /// Lines of the relational list shown; "Show more" adds a page.
+    limit: usize,
     /// Why the editor did not open, shown in the tab.
     problem: String,
 }
+
+/// Lines per page of the relational list: thousands of columns or objects are not built at once.
+const PAGE: usize = 200;
 
 fn build_from(root: PathBuf, topology: Topology) -> DbState {
     let mut engines = (*topology).as_ref().map(model::engines).unwrap_or_default();
@@ -30,6 +40,8 @@ fn build_from(root: PathBuf, topology: Topology) -> DbState {
     DbState {
         root,
         problem: String::new(),
+        open: HashSet::new(),
+        limit: PAGE,
         topology,
         engines,
         active: 0,
@@ -41,7 +53,16 @@ pub fn wire(ui: &AppWindow) {
     ui.global::<DatabaseData>().on_select(a.on(|s, _, i: i32| {
         s.active = index(i).filter(|i| *i < s.engines.len()).unwrap_or(0);
         s.problem.clear();
+        s.limit = PAGE;
     }));
+    ui.global::<DatabaseData>()
+        .on_toggle(a.on(|s, _, key: slint::SharedString| {
+            if !s.open.remove(key.as_str()) {
+                s.open.insert(key.to_string());
+            }
+        }));
+    ui.global::<DatabaseData>()
+        .on_more(a.on0(|s, _| s.limit += PAGE));
     ui.global::<DatabaseData>()
         .on_open(a.on2(|s, _, file: slint::SharedString, line: i32| {
             s.problem = crate::editor::open(&s.root, &file, line.max(0) as u32)
@@ -66,10 +87,12 @@ impl DbState {
             Some(e) if !es && !relational => model::rows(t, e),
             _ => Vec::new(),
         };
-        let rel = engine
+        let mut rel = engine
             .filter(|_| relational)
-            .map(|e| relational::lines(t, e))
+            .map(|e| relational::lines(t, e, &self.open))
             .unwrap_or_default();
+        let more = rel.len().saturating_sub(self.limit);
+        rel.truncate(self.limit);
         DbModel {
             state: 1,
             engines: list(self.engines.iter().map(|e| DbEngine {
@@ -81,6 +104,7 @@ impl DbState {
             es,
             relational,
             problem: self.problem.as_str().into(),
+            more: more as i32,
             rel: list(rel.iter().map(|l| DbRel {
                 kind: l.kind,
                 text: l.text.as_str().into(),
@@ -88,6 +112,10 @@ impl DbState {
                 file: l.file.as_str().into(),
                 line: l.line,
                 clickable: l.clickable,
+                expandable: l.expandable,
+                open: l.open,
+                key: l.key.as_str().into(),
+                flags: l.flags,
             })),
             rows: list(rows.iter().map(|r| DbRow {
                 id: r.id.as_str().into(),
@@ -126,7 +154,8 @@ pub fn show(ui: &AppWindow, data: &Loaded) {
     });
 }
 
-/// `ARCHGUARD_DESKTOP_DB_ENGINE=redis` opens that sub-item (snapshot runs).
+/// `ARCHGUARD_DESKTOP_DB_ENGINE=redis` opens that sub-item, `ARCHGUARD_DESKTOP_DB_OPEN=<table>`
+/// opens that table's detail (snapshot runs).
 #[cfg(feature = "snapshot")]
 fn snapshot_overrides(s: &mut DbState) {
     if let Ok(name) = std::env::var("ARCHGUARD_DESKTOP_DB_ENGINE")
@@ -134,7 +163,87 @@ fn snapshot_overrides(s: &mut DbState) {
     {
         s.active = i;
     }
+    if let (Ok(table), Ok(t)) = (std::env::var("ARCHGUARD_DESKTOP_DB_OPEN"), &*s.topology) {
+        let keys = t.datastores.tables.iter().filter(|x| x.name == table);
+        s.open
+            .extend(keys.map(|x| objects::key(&x.service, &x.name)));
+    }
 }
 
 #[cfg(not(feature = "snapshot"))]
 fn snapshot_overrides(_: &mut DbState) {}
+
+#[cfg(test)]
+mod tests {
+    use slint::Model;
+
+    use archguard_engine::core::{
+        Datastore, DatastoreUsage, DbObject, DbObjectKind, Service, ServiceTable, ServiceTopology,
+        TableColumn,
+    };
+
+    use super::*;
+
+    /// 2 000 columns in one open table and 5 000 views: one page of lines goes to the view.
+    #[test]
+    fn a_large_relational_list_is_paged() {
+        let mut t = ServiceTopology {
+            services: vec![Service {
+                id: "s".into(),
+                name: "s".into(),
+                compose_file: "c.yaml".into(),
+                build_context: None,
+                networks: vec![],
+                profiles: vec![],
+                project: None,
+            }],
+            ..Default::default()
+        };
+        t.datastores.nodes = vec![Datastore {
+            id: "pg".into(),
+            engine: Some("postgresql".into()),
+            service: None,
+            host: None,
+            port: None,
+            evidence: vec![],
+        }];
+        t.datastores.usages = vec![DatastoreUsage {
+            service: "s".into(),
+            datastore: "pg".into(),
+            database: None,
+            evidence: vec![],
+            tables: vec!["wide".into()],
+        }];
+        let column = |i| TableColumn {
+            name: format!("c{i}"),
+            data_type: "int".into(),
+            nullable: true,
+        };
+        t.datastores.tables = vec![ServiceTable {
+            service: "s".into(),
+            name: "wide".into(),
+            columns: (0..2000).map(column).collect(),
+            ..Default::default()
+        }];
+        t.datastores.objects = (0..5000)
+            .map(|i| DbObject {
+                service: "s".into(),
+                kind: DbObjectKind::View,
+                schema: None,
+                name: format!("v{i}"),
+                tables: vec![],
+                evidence: vec![],
+            })
+            .collect();
+        let mut s = build_from(PathBuf::new(), std::sync::Arc::new(Ok(t)));
+        s.open.insert(objects::key("s", "wide"));
+        let m = s.view();
+        assert_eq!(
+            (m.rel.row_count(), m.more),
+            (PAGE, (2 + 2000 + 2 + 5000 - PAGE) as i32)
+        );
+        s.limit += PAGE;
+        let m = s.view();
+        assert_eq!(m.rel.row_count(), 2 * PAGE);
+    }
+}

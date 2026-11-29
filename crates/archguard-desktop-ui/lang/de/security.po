@@ -11,6 +11,10 @@ msgid "Copy scan command"
 msgstr "Scanbefehl kopieren"
 
 msgctxt "Security"
+msgid "Credentials in configuration"
+msgstr "Zugangsdaten in Konfiguration"
+
+msgctxt "Security"
 msgid "Critical"
 msgstr "Kritisch"
 

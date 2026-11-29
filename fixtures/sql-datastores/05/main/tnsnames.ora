@@ -1,0 +1,8 @@
+# comment line
+PROD_DB =
+  (DESCRIPTION =
+    (ADDRESS = (PROTOCOL = TCP)
+      (HOST = aliashost)
+      (PORT = 1530))
+    (CONNECT_DATA =
+      (SERVICE_NAME = prod)))

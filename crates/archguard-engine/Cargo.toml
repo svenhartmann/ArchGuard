@@ -20,6 +20,8 @@ serde_json = "1"
 serde_yaml_ng = "0.10"
 # ADR 0015: Terraform HCL with byte spans for file:line evidence; parser only.
 hcl-edit = "0.10.0"
+# ADR 0012: .sql DDL per statement; no default features beyond std.
+sqlparser = { version = "0.64", default-features = false, features = ["std", "visitor"] }
 sha2 = "0.10"
 toml = "1.1.8"
 tempfile = "3.27.0"
@@ -51,7 +53,7 @@ protobuf = "=3.7.2"
 # F03: descriptor-relative, no-follow cache writes (mkdirat/openat/
 # renameat with O_NOFOLLOW). Already vendored via tempfile, no new
 # transitive closure.
-rustix = { version = "1.1.5", features = ["fs"] }
+rustix = { version = "1.1.5", features = ["fs", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 # ADR 0007: the archguard-confine starter (AppContainer, ACLs, job object).
@@ -85,3 +87,8 @@ path = "tests/all.rs"
 [[test]]
 name = "service_tables"
 path = "tests/service_tables.rs"
+
+# Own binary: reader tickets 10-15 and 20 put their tests in tests/service_readers/.
+[[test]]
+name = "service_readers"
+path = "tests/service_readers.rs"

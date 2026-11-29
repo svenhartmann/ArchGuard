@@ -1,4 +1,5 @@
 //! Index names a service's Java and C# source names literally, with access (ADR 0023).
+use crate::test_clock;
 use archguard_engine::{analyze_services, core::ServiceTopology};
 use std::{fs, path::Path};
 
@@ -543,10 +544,10 @@ fn best_of_three(n: usize) -> std::time::Duration {
     put(root, "api/Big.java", &text);
     (0..3)
         .map(|_| {
-            let start = std::time::Instant::now();
-            let report = analyze_services(root).unwrap();
-            assert_eq!(gaps(&report), n);
-            start.elapsed()
+            test_clock::cpu(|| {
+                let report = analyze_services(root).unwrap();
+                assert_eq!(gaps(&report), n);
+            })
         })
         .min()
         .unwrap()

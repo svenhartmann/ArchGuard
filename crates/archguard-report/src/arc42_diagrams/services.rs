@@ -4,8 +4,8 @@
 //! measured traffic.
 
 use archguard_core::{
-    Diagram, DiagramElement, DiagramKind, DiagramRelation, DocLang, ElementKind, RelationKind,
-    Service, ServiceDependencyKind, ServiceTopology,
+    DbObjectKind, Diagram, DiagramElement, DiagramKind, DiagramRelation, DocLang, ElementKind,
+    RelationKind, Service, ServiceDependencyKind, ServiceTopology,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,6 +86,7 @@ impl<'a> Builder<'a> {
             .chain(&s.profiles)
             .cloned()
             .chain(store.and_then(|d| self.tables(&d.id)))
+            .chain(store.and_then(|d| self.objects(&d.id)))
             .collect::<Vec<_>>()
             .join(" · ");
         self.push(
@@ -122,10 +123,14 @@ impl<'a> Builder<'a> {
                     name,
                     kind: ElementKind::Database,
                     technology: d.engine.clone(),
-                    detail: [d.port.map(|p| format!("Port {p}")), self.tables(id)]
-                        .into_iter()
-                        .flatten()
-                        .reduce(|a, b| format!("{a} · {b}")),
+                    detail: [
+                        d.port.map(|p| format!("Port {p}")),
+                        self.tables(id),
+                        self.objects(id),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|a, b| format!("{a} · {b}")),
                     group: None,
                     cycle: false,
                 },
@@ -147,6 +152,66 @@ impl<'a> Builder<'a> {
             let names = names.into_iter().collect::<Vec<_>>().join(", ");
             format!("{}: {names}", self.l.pick("Tables", "Tabellen"))
         })
+    }
+
+    /// SQL objects by kind: a service's objects belong to its only relational datastore,
+    /// with or without tables; with several relational ones, or only non-relational, to none.
+    fn objects(&self, id: &str) -> Option<String> {
+        let relational = |u: &&archguard_core::DatastoreUsage| {
+            let engine = self
+                .t
+                .datastores
+                .nodes
+                .iter()
+                .find(|n| n.id == u.datastore)
+                .and_then(|n| n.engine.as_deref());
+            archguard_core::engine_has_tables(engine)
+        };
+        let usages = &self.t.datastores.usages;
+        let services: BTreeSet<&str> = usages
+            .iter()
+            .filter(|u| u.datastore == id && relational(u))
+            .map(|u| u.service.as_str())
+            .filter(|s| {
+                let own: BTreeSet<&str> = usages
+                    .iter()
+                    .filter(|u| u.service == *s && relational(u))
+                    .map(|u| u.datastore.as_str())
+                    .collect();
+                own.len() == 1
+            })
+            .collect();
+        let mut counts: BTreeMap<DbObjectKind, usize> = BTreeMap::new();
+        for o in &self.t.datastores.objects {
+            if services.contains(o.service.as_str()) {
+                *counts.entry(o.kind).or_default() += 1;
+            }
+        }
+        let parts: Vec<String> = counts
+            .into_iter()
+            .map(|(k, n)| format!("{n} {}", self.kind_label(k, n)))
+            .collect();
+        (!parts.is_empty()).then(|| {
+            format!(
+                "{}: {}",
+                self.l.pick("Objects", "Objekte"),
+                parts.join(", ")
+            )
+        })
+    }
+
+    fn kind_label(&self, kind: DbObjectKind, n: usize) -> &'static str {
+        let (one, many, eins, viele) = match kind {
+            DbObjectKind::View => ("view", "views", "View", "Views"),
+            DbObjectKind::Index => ("index", "indexes", "Index", "Indizes"),
+            DbObjectKind::Procedure => ("procedure", "procedures", "Prozedur", "Prozeduren"),
+            DbObjectKind::Function => ("function", "functions", "Funktion", "Funktionen"),
+            DbObjectKind::Trigger => ("trigger", "triggers", "Trigger", "Trigger"),
+        };
+        self.l.pick(
+            if n == 1 { one } else { many },
+            if n == 1 { eins } else { viele },
+        )
     }
 
     fn push(&mut self, key: &str, mut e: DiagramElement) -> String {
@@ -439,6 +504,81 @@ mod tests {
             db.detail.as_deref(),
             Some("shop · Tables: orders, payments")
         );
+    }
+
+    fn with_objects(kinds: &[&str]) -> ServiceTopology {
+        let mut t = topology();
+        t.datastores.objects = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                serde_json::from_value(serde_json::json!({"service":"orders","kind":k,
+                    "name":format!("o{i}"),"evidence":[]}))
+                .unwrap()
+            })
+            .collect();
+        t
+    }
+
+    #[test]
+    fn a_datastore_counts_the_sql_objects_by_kind() {
+        let all = diagrams(DocLang::En, &with_objects(&["view", "view", "index"]));
+        let db = all[0].elements.iter().find(|e| e.name == "db").unwrap();
+        assert_eq!(
+            db.detail.as_deref(),
+            Some("shop · Tables: orders, payments · Objects: 2 views, 1 index")
+        );
+        let de = diagrams(DocLang::De, &with_objects(&["trigger"]));
+        let db = de[0].elements.iter().find(|e| e.name == "db").unwrap();
+        assert!(
+            db.detail
+                .as_deref()
+                .unwrap()
+                .ends_with("Objekte: 1 Trigger")
+        );
+    }
+
+    /// `with_objects` (orders: view, procedure) plus the given extra datastores used by orders.
+    fn with_stores(engines: &[&str]) -> ServiceTopology {
+        let mut t = with_objects(&["view", "procedure"]);
+        t.datastores.usages.clear();
+        t.datastores.nodes.clear();
+        for (i, e) in engines.iter().enumerate() {
+            let id = format!("d{i}");
+            t.datastores.nodes.push(
+                serde_json::from_value(serde_json::json!({"id":id,"engine":e,
+                    "service":"db","host":null,"port":null,"evidence":[]}))
+                .unwrap(),
+            );
+            t.datastores.usages.push(
+                serde_json::from_value(serde_json::json!({"service":"orders","datastore":id,
+                    "database":null,"evidence":[]}))
+                .unwrap(),
+            );
+        }
+        t
+    }
+
+    fn objects_detail(t: &ServiceTopology, id: &str) -> Option<String> {
+        let g = Builder::new(DocLang::En, t);
+        g.objects(id)
+    }
+
+    #[test]
+    fn objects_belong_to_the_single_relational_datastore_even_without_tables() {
+        let one = with_stores(&["postgresql"]);
+        assert_eq!(
+            objects_detail(&one, "d0").as_deref(),
+            Some("Objects: 1 view, 1 procedure")
+        );
+        let two = with_stores(&["postgresql", "mysql"]);
+        assert_eq!(objects_detail(&two, "d0"), None);
+        assert_eq!(objects_detail(&two, "d1"), None);
+        let mixed = with_stores(&["postgresql", "redis"]);
+        assert!(objects_detail(&mixed, "d0").is_some());
+        assert_eq!(objects_detail(&mixed, "d1"), None);
+        let only_redis = with_stores(&["redis"]);
+        assert_eq!(objects_detail(&only_redis, "d0"), None);
     }
 
     #[test]

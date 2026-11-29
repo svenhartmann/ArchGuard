@@ -447,7 +447,7 @@ pub struct ServiceDiagnostic {
 
 /// Datastore references read from static configuration. A reference is evidence of
 /// configuration, not of runtime use. Tables come from the services' own source
-/// (ADR 0012); queries are never analyzed.
+/// (ADR 0012); only complete SQL literals are read as accesses.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceDatastores {
     pub nodes: Vec<Datastore>,
@@ -460,15 +460,101 @@ pub struct ServiceDatastores {
     /// Tables a service's own source maps or migrates (entities, migrations, SQL).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<ServiceTable>,
+    /// Views, indexes, procedures, functions and triggers a service's SQL creates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<DbObject>,
+    /// Tables a service's source reads or writes in SQL string literals (ADR 0012).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accesses: Vec<TableAccess>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessMode {
+    Read,
+    Write,
+}
+
+/// A table a SQL string literal reads or writes; one entry per service, schema, table and mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableAccess {
+    pub service: String,
+    /// Lowercase table name without schema or quotes.
+    pub table: String,
+    /// Lowercase schema when the statement names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub mode: AccessMode,
+    /// The literals (line where each starts), in file order.
+    pub evidence: Vec<ServiceEvidence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DbObjectKind {
+    View,
+    Index,
+    Procedure,
+    Function,
+    Trigger,
+}
+
+/// A database object created in a service's SQL; one entry per service, kind, schema and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbObject {
+    pub service: String,
+    pub kind: DbObjectKind,
+    /// Lowercase schema when the statement names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// Lowercase name without schema or quotes.
+    pub name: String,
+    /// Index and trigger: the table it belongs to; view: its source tables, when the
+    /// query parses. Lowercase, without schema.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<String>,
+    /// The `CREATE` statements (line of the keyword), in file order.
+    pub evidence: Vec<ServiceEvidence>,
 }
 
 /// A table named literally in a service's source; one entry per service and table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceTable {
     pub service: String,
     /// Lowercase table name without schema or quotes.
     pub name: String,
+    /// Lowercase schema when the SQL names one (ADR 0012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// Columns from `CREATE TABLE` / `ALTER TABLE .. ADD`, in source order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<TableColumn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub primary_key: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_keys: Vec<TableForeignKey>,
     pub evidence: Vec<ServiceEvidence>,
+}
+
+/// A column read from SQL DDL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableColumn {
+    pub name: String,
+    pub data_type: String,
+    /// False for `NOT NULL` and primary-key columns.
+    pub nullable: bool,
+}
+
+/// A foreign key read from SQL DDL (table constraint, `ALTER TABLE` or inline `REFERENCES`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TableForeignKey {
+    pub columns: Vec<String>,
+    /// Lowercase schema of the referred table when the SQL names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referred_schema: Option<String>,
+    /// Lowercase name of the referred table.
+    pub referred_table: String,
+    pub referred_columns: Vec<String>,
 }
 
 /// A database server, cache or broker used as a store.
@@ -526,4 +612,15 @@ pub struct SharedDatastore {
     /// Same database, every service's tables are known and none is named twice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disjoint_tables: bool,
+    /// For `Table`: per shared table, the sharing services that write it (a `write` access);
+    /// tables nobody writes have no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writers: Vec<SharedTableWriters>,
+}
+
+/// The services that write one shared table, sorted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedTableWriters {
+    pub table: String,
+    pub services: Vec<String>,
 }

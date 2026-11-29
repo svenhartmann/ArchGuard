@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use archguard_engine::core::{DatastoreUsage, ServiceTopology};
+use archguard_engine::core::{DatastoreUsage, ServiceTopology, engine_has_tables};
 
 /// One sub-item: the raw engine name and what it holds.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,8 +24,6 @@ pub struct Row {
 
 const ES: &str = "elasticsearch";
 const UNKNOWN: &str = "unknown";
-/// Engines without tables (as `archguard-engine`'s service tables); the other named ones are relational.
-const NOT_RELATIONAL: [&str; 6] = ["mongodb", "redis", "cassandra", ES, "neo4j", "couchdb"];
 
 pub(super) fn engine_of(engine: &Option<String>) -> &str {
     engine.as_deref().unwrap_or(UNKNOWN)
@@ -41,7 +39,7 @@ fn rank(name: &str) -> u8 {
     match name {
         ES => 0,
         UNKNOWN => 3,
-        n if NOT_RELATIONAL.contains(&n) => 2,
+        n if !engine_has_tables(Some(n)) => 2,
         _ => 1,
     }
 }
@@ -252,5 +250,53 @@ mod tests {
         let unknown = rows(&t, "unknown");
         assert_eq!(unknown[0].id, "mystery");
         assert_eq!(unknown[0].endpoint, "");
+    }
+
+    #[test]
+    fn sqlite_and_h2_are_relational_the_key_value_and_document_engines_are_not() {
+        for e in ["sqlite", "h2", "db2", "snowflake", "clickhouse"] {
+            assert!(is_relational(e), "{e}");
+        }
+        // The shared core list, named here.
+        for e in [
+            "mongodb",
+            "redis",
+            "cassandra",
+            "elasticsearch",
+            "neo4j",
+            "couchdb",
+            "memcached",
+            "dynamodb",
+            "cosmosdb",
+        ] {
+            assert!(!is_relational(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_new_engines_sort_among_the_relational_ones() {
+        let mut t = ServiceTopology::default();
+        t.datastores.nodes = [
+            "dynamodb",
+            "sqlite",
+            "unknown",
+            "h2",
+            "postgresql",
+            "cosmosdb",
+        ]
+        .map(|n| store(n, Some(n), None, None))
+        .to_vec();
+        let got: Vec<_> = names(&t).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(
+            got,
+            [
+                "h2",
+                "postgresql",
+                "sqlite",
+                "cosmosdb",
+                "dynamodb",
+                "unknown"
+            ]
+        );
     }
 }
