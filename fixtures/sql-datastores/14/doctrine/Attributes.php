@@ -44,3 +44,13 @@ class OrderDto
     {
     }
 }
+
+#[ORM\Entity]
+#[ORM\Table(
+    indexes: [new ORM\Index(name: 'idx_a', columns: ['x'])],
+    uniqueConstraints: [new ORM\UniqueConstraint(name: 'uniq_a', columns: ['y'])],
+    name: 'right_attr',
+)]
+class Indexed
+{
+}

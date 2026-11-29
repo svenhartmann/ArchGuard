@@ -238,3 +238,146 @@ fn growth_migrations_and_imports() {
         600_000,
     );
 }
+
+const HEAD_ORM: &str =
+    "<?php\nuse Doctrine\\ORM\\Mapping as ORM;\nuse Other\\Table;\nuse Other\\Entity;\n";
+
+#[test]
+fn doctrine_only_counts_with_doctrine_names_next_to_other_vendors() {
+    let src = format!(
+        "{HEAD_ORM}#[ORM\\Entity]\n#[ORM\\Table(name: 'right')]\nclass A {{}}\n\
+         #[ORM\\Entity]\n#[Table(name: 'wrong')]\nclass B {{}}\n\
+         #[ORM\\Entity]\n#[\\Other\\Table(name: 'wrong2')]\nclass C {{}}\n\
+         #[Entity]\n#[ORM\\Table(name: 'wrong3')]\nclass D {{}}\n"
+    );
+    let out = run("a.php", &src);
+    assert_eq!(names(&out), ["right"]);
+    assert_eq!(
+        out.1.len(),
+        2,
+        "B and C name no Doctrine table: {:?}",
+        out.1
+    );
+}
+
+#[test]
+fn doctrine_name_is_the_top_level_argument_not_a_nested_one() {
+    let attr = format!(
+        "{ORM}#[ORM\\Entity]\n#[ORM\\Table(indexes: [new ORM\\Index(name: 'idx_a')], name: 'right')]\nclass A {{}}\n"
+    );
+    assert_eq!(names(&run("a.php", &attr)), ["right"]);
+    let doc = format!(
+        "{ORM}/**\n * @ORM\\Entity\n * @ORM\\Table(indexes={{@ORM\\Index(name=\"idx_a\")}}, name=\"right\")\n */\nclass A {{}}\n"
+    );
+    assert_eq!(names(&run("a.php", &doc)), ["right"]);
+}
+
+#[test]
+fn only_single_table_makes_children_silent() {
+    for (kind, silent) in [
+        ("SINGLE_TABLE", true),
+        ("JOINED", false),
+        ("TABLE_PER_CLASS", false),
+        ("self::KIND", false),
+    ] {
+        let attr = format!(
+            "{ORM}#[ORM\\Entity]\n#[ORM\\Table(name: 'root')]\n#[ORM\\InheritanceType({})]\nclass Root {{}}\n\
+             #[ORM\\Entity]\nclass Child extends Root {{}}\n\
+             #[ORM\\Entity]\n#[ORM\\Table(name: 'own')]\nclass Own extends Root {{}}\n",
+            if kind.starts_with("self") {
+                kind.to_owned()
+            } else {
+                format!("'{kind}'")
+            }
+        );
+        let out = run("a.php", &attr);
+        assert_eq!(names(&out), ["root", "own"], "{kind}");
+        assert_eq!(out.1.len(), usize::from(!silent), "{kind}: {:?}", out.1);
+        let doc = format!(
+            "{ORM}/**\n * @ORM\\Entity\n * @ORM\\Table(name=\"root\")\n * @ORM\\InheritanceType(\"{kind}\")\n */\nclass Root {{}}\n\
+             /** @ORM\\Entity */\nclass Child extends Root {{}}\n"
+        );
+        let out = run("a.php", &doc);
+        if !kind.starts_with("self") {
+            assert_eq!(out.1.len(), usize::from(!silent), "doc {kind}: {:?}", out.1);
+        }
+    }
+}
+
+/// CPU seconds of `reps` runs of the reader over `text`, one run measured.
+fn once(text: &str, reps: usize) -> f64 {
+    crate::test_clock::fastest(1, || {
+        for _ in 0..reps {
+            run("a.php", text);
+        }
+    })
+}
+
+/// N against 4N of an input that must stay linear; the ratio is printed.
+fn stays_linear(what: &str, build: impl Fn(usize) -> String, n: usize, reps: usize) {
+    let (small, large) = (once(&build(n), reps), once(&build(4 * n), reps));
+    eprintln!(
+        "stall {what}: small {:.1} ms, large {:.1} ms, ratio {:.2}",
+        small * 1e3,
+        large * 1e3,
+        large / small
+    );
+    assert!(large / small < 8.0, "{what}: ratio {}", large / small);
+}
+
+#[test]
+fn stall_schema_prefix_walk_with_and_without_the_import() {
+    let item = |n: usize| format!("{}::create('t');\n", "\\Schema".repeat(n));
+    stays_linear(
+        "schema walk, no import",
+        |n| format!("<?php\n{}", item(n)),
+        5_000,
+        1,
+    );
+    let head = "<?php\nuse Illuminate\\Support\\Facades\\Schema;\n";
+    stays_linear(
+        "schema walk, import",
+        |n| format!("{head}{}", item(n)),
+        5_000,
+        1,
+    );
+}
+
+#[test]
+fn stall_nested_attribute_groups() {
+    let build = |n: usize| format!("{ORM}{}{}\nclass A {{}}\n", "#[".repeat(n), "]".repeat(n));
+    stays_linear("nested #[", build, 5_000, 3);
+    stays_linear(
+        "unclosed #[",
+        |n| format!("{ORM}{}\n", "#[".repeat(n)),
+        5_000,
+        5,
+    );
+}
+
+#[test]
+fn stall_classes_that_never_close() {
+    let plain = |n: usize| {
+        let body: String = (0..n).map(|i| format!("class C{i} {{\n")).collect();
+        format!("<?php\n// $table\n{body}")
+    };
+    stays_linear("unclosed classes", plain, 3_000, 2);
+    let entity = |n: usize| {
+        let body: String = (0..n)
+            .map(|i| format!("#[ORM\\Entity]\nclass C{i} {{\n"))
+            .collect();
+        format!("{ORM}{body}")
+    };
+    stays_linear("unclosed entities", entity, 2_000, 1);
+}
+
+#[test]
+fn stall_attribute_arguments_that_never_close() {
+    let build = |n: usize| {
+        let body: String = (0..n)
+            .map(|i| format!("#[ORM\\Entity]\n#[ORM\\Table(name: 'a{i}'\nclass C{i} {{ }}\n"))
+            .collect();
+        format!("{ORM}{body}")
+    };
+    stays_linear("unclosed Table(", build, 3_000, 3);
+}

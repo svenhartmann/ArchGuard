@@ -22,3 +22,11 @@ class Customer
 class Tag
 {
 }
+
+/**
+ * @ORM\Entity
+ * @ORM\Table(indexes={@ORM\Index(name="idx_a", columns={"x"})}, name="right_doc")
+ */
+class IndexedDoc
+{
+}

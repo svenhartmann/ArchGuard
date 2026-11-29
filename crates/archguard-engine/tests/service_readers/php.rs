@@ -55,6 +55,7 @@ fn doctrine_attributes_name_the_table_at_the_name_argument() {
         [
             row("invoices", Some("billing"), 19),
             row("orders", Some("shop"), 10),
+            row("right_attr", None, 52),
             row("user", None, 26),
         ]
     );
@@ -67,7 +68,11 @@ fn doctrine_annotations_name_the_table_inside_the_docblock() {
     let report = analyze(&[("src/Annotations.php", "doctrine/Annotations.php")]);
     assert_eq!(
         rows(&report),
-        [row("customers", Some("crm"), 12), row("tags", None, 21)]
+        [
+            row("customers", Some("crm"), 12),
+            row("right_doc", None, 28),
+            row("tags", None, 21)
+        ]
     );
     assert_eq!(diagnostics(&report), Vec::<String>::new());
 }
@@ -80,6 +85,18 @@ fn doctrine_direct_imports_and_single_table_children() {
     ]);
     assert_eq!(tables(&report, SERVICE), ["payments", "person"]);
     assert_eq!(diagnostics(&report), Vec::<String>::new());
+}
+
+#[test]
+fn joined_children_are_read_or_reported_never_silent() {
+    let report = analyze(&[("src/Joined.php", "doctrine/Joined.php")]);
+    assert_eq!(tables(&report, SERVICE), ["car", "vehicle"]);
+    assert_eq!(
+        count_diagnostics(&report, "Truck"),
+        1,
+        "{:?}",
+        diagnostics(&report)
+    );
 }
 
 #[test]
