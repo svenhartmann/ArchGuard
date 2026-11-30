@@ -625,7 +625,8 @@ fn go_raw_string_ending_in_a_backslash_does_not_swallow_later_code() {
         ("backtick rune", "r := '`'; s := \"a\""),
     ] {
         let (got, notes) = go(&format!("{lead}\n{q}"));
-        assert_eq!(got, ["orders read @8"], "{what}: {notes:?}");
+        let line = 7 + lead.matches('\n').count();
+        assert_eq!(got, [format!("orders read @{line}")], "{what}: {notes:?}");
         assert!(notes.is_empty(), "{what}: {notes:?}");
     }
     let (got, _) = go(&format!("x := `C:\\`; {q}"));
