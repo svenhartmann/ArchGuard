@@ -452,7 +452,7 @@ Der Befehlskatalog steht in [site/docs/cli.html](site/docs/cli.html) (englisch);
 die häufigen Befehle stehen in [README_DE.md](README_DE.md#häufige-arbeitsabläufe).
 `archguard --help` und `archguard <befehl> --help` zeigen die genauen Argumente.
 
-**Exit-Codes:** `0` ok · `1` Verletzungen gefunden (`check`, `cycles --fail-on-found`) · `2` Bedienfehler · `3` Analysefehler (z. B. Pfad nicht lesbar).
+**Exit-Codes:** `0` ok · `1` Verletzungen gefunden (`check`, `cycles --fail-on-found`; `security --fail-on-found` zählt auch Konfigurations-Befunde) · `2` Bedienfehler · `3` Analysefehler (z. B. Pfad nicht lesbar).
 
 Beispiel CI: `archguard check . --baseline --format sarif > archguard.sarif`
 

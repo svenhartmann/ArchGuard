@@ -251,3 +251,55 @@ fn hostile_snapshot_fields_cannot_forge_lines_with_cached_text() {
     assert!(!text.lines().any(|l| l.starts_with("FORGED")), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}') && !text.contains('\r'));
 }
+/// A ready scan without advisories, so only configuration findings remain.
+fn only_configuration_findings() -> (TempDir, TempDir) {
+    let (root, bin) = with_credentials();
+    let scanner = bin.path().join("trivy");
+    let script = fs::read_to_string(&scanner).unwrap();
+    let start = script.find(r#","Vulnerabilities":["#).unwrap();
+    let end = script.find("}]}]}").unwrap();
+    fs::write(
+        &scanner,
+        format!("{}{}", &script[..start], &script[end + 2..]),
+    )
+    .unwrap();
+    (root, bin)
+}
+#[test]
+fn fail_on_found_counts_configuration_findings_in_every_mode() {
+    let (root, bin) = only_configuration_findings();
+    let result = run(root.path(), bin.path(), &["--format", "json"], false);
+    let report = data(&result);
+    assert_eq!(report["status"], "ready");
+    assert!(report["findings"].as_array().unwrap().is_empty());
+    assert!(!report["configuration"].as_array().unwrap().is_empty());
+    assert_eq!(result.status.code(), Some(0), "no flag: exit 0");
+    for args in [
+        &["--fail-on-found"][..],
+        &["--fail-on-found", "--format", "json"][..],
+        &["--fail-on-found", "--quiet"][..],
+        &["--cached", "--fail-on-found"][..],
+        &["--cached", "--fail-on-found", "--quiet"][..],
+    ] {
+        let result = run(root.path(), bin.path(), args, false);
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            all_output(&result)
+        );
+    }
+    let result = run(root.path(), bin.path(), &["--cached"], false);
+    assert_eq!(result.status.code(), Some(0));
+}
+#[test]
+fn fail_on_found_with_configuration_findings_but_no_scan_stays_three() {
+    let (root, bin) = with_credentials();
+    let result = run(
+        root.path(),
+        bin.path(),
+        &["--cached", "--fail-on-found"],
+        false,
+    );
+    assert_eq!(result.status.code(), Some(3), "{}", all_output(&result));
+}
