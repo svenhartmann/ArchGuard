@@ -111,3 +111,23 @@ pub(super) fn source(
     let whole = read_repo_file(root, Path::new(rel), limit).unwrap_or_else(|_| head.to_vec());
     later_changelog(ext, &String::from_utf8_lossy(&whole)).map(|_| Ok(whole))
 }
+
+/// Whether a `sql` change holds DDL: `create|alter|drop|rename` with `table|view|index|trigger|
+/// procedure|function|sequence` within the next four words. A bounded word scan, no parser; a
+/// string literal that says "create table" is an accepted false positive.
+pub(super) fn is_ddl(sql: &str) -> bool {
+    let words: Vec<String> = sql
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words.iter().enumerate().any(|(i, w)| {
+        matches!(w.as_str(), "create" | "alter" | "drop" | "rename")
+            && words[i + 1..].iter().take(4).any(|n| {
+                matches!(
+                    n.as_str(),
+                    "table" | "view" | "index" | "trigger" | "procedure" | "function" | "sequence"
+                )
+            })
+    })
+}

@@ -228,8 +228,7 @@ fn many_quotes_and_equals_signs_in_text_and_cdata_are_no_attributes() {
     let text = format!(
         "<databaseChangeLog><changeSet id=\"1\"><sql><![CDATA[ a<b {sql} ]]></sql><!-- <c {sql} --><createTable tableName=\"t\"/></changeSet></databaseChangeLog>"
     );
-    // the `<sql>` change is the one diagnostic (ticket 11); its text is no attribute count
-    assert_eq!(names("g.xml", &text), (vec!["t".to_owned()], 1));
+    assert_eq!(names("g.xml", &text), (vec!["t".to_owned()], 0));
 }
 
 #[test]
@@ -396,21 +395,93 @@ fn a_changelog_in_a_later_yaml_document_is_a_diagnostic_and_not_read() {
 }
 
 #[test]
-fn sql_and_sqlfile_changes_are_one_diagnostic_each_with_their_line() {
-    for (file, text, lines) in [("a.yaml", SQL_YAML, [8, 10]), ("a.xml", SQL_XML, [5, 6])] {
+fn a_sql_change_with_ddl_is_one_diagnostic_with_its_line_and_sqlfile_is_silent() {
+    for (file, text, line) in [("a.yaml", SQL_YAML, 8), ("a.xml", SQL_XML, 5)] {
         let (found, notes) = run(file, text);
         assert_eq!(table_names(&found), ["kept"], "{file}");
         let got = messages(&notes);
-        assert_eq!(got.len(), 2, "{file}: {got:?}");
-        for (m, line) in got.iter().zip(lines) {
-            assert!(m.starts_with(&format!("line {line}:")), "{file}: {got:?}");
-        }
+        assert_eq!(got.len(), 1, "{file}: {got:?}");
         assert!(
-            got[0].contains("`sql`") && got[1].contains("`sqlFile`"),
+            got[0].starts_with(&format!("line {line}:")) && got[0].contains("`sql`"),
             "{got:?}"
         );
-        assert!(notes.iter().all(|(_, n)| n.gap));
+        assert!(notes[0].1.gap);
     }
+}
+
+fn sql_notes(file: &str, change: &str) -> usize {
+    let text = if file == "a.xml" {
+        format!("<databaseChangeLog><changeSet id=\"1\">{change}</changeSet></databaseChangeLog>")
+    } else {
+        format!("databaseChangeLog:\n  - changeSet:\n      changes:\n{change}")
+    };
+    run(file, &text).1.len()
+}
+
+#[test]
+fn only_ddl_words_make_a_sql_change_a_diagnostic() {
+    let yaml = |s: &str| format!("        - sql:\n            sql: {s}\n");
+    for ddl in [
+        "CREATE TABLE a (id int)",
+        "create or replace view v as select 1",
+        "Drop Index if exists i",
+        "ALTER  TABLE a ADD c int",
+        "rename table a to b",
+        "CREATE UNIQUE INDEX i ON a (c)",
+    ] {
+        assert_eq!(
+            sql_notes("a.yaml", &yaml(&format!("\"{ddl}\""))),
+            1,
+            "{ddl}"
+        );
+        assert_eq!(sql_notes("a.xml", &format!("<sql>{ddl}</sql>")), 1, "{ddl}");
+    }
+    for dml in [
+        "INSERT INTO a VALUES (1)",
+        "UPDATE a SET b = 1",
+        "DELETE FROM a",
+        "MERGE INTO a USING b ON 1=1",
+        "CALL p()",
+        "SET x = 1",
+        "GRANT SELECT ON a TO u",
+        "COMMENT ON TABLE a IS 'x'",
+        "create",
+    ] {
+        assert_eq!(
+            sql_notes("a.yaml", &yaml(&format!("\"{dml}\""))),
+            0,
+            "{dml}"
+        );
+        assert_eq!(sql_notes("a.xml", &format!("<sql>{dml}</sql>")), 0, "{dml}");
+    }
+    // accepted false positive: the words inside a string literal of an INSERT
+    assert_eq!(
+        sql_notes(
+            "a.xml",
+            "<sql>INSERT INTO log VALUES ('create table x')</sql>"
+        ),
+        1
+    );
+    assert_eq!(
+        sql_notes(
+            "a.xml",
+            "<sql><![CDATA[ INSERT INTO a SELECT 1 < 2 ]]></sql>"
+        ),
+        0
+    );
+    assert_eq!(
+        sql_notes("a.xml", "<sql><![CDATA[ CREATE TABLE a (b int) ]]></sql>"),
+        1
+    );
+    let block = "        - sql:\n            sql: |\n              INSERT INTO a VALUES (1);\n              DROP TABLE b;\n";
+    assert_eq!(sql_notes("a.yaml", block), 1);
+    let rollback = "      rollback:\n        - sql:\n            sql: DROP TABLE b\n";
+    assert_eq!(sql_notes("a.yaml", rollback), 0);
+    assert_eq!(
+        sql_notes("a.xml", "<rollback><sql>DROP TABLE b</sql></rollback>"),
+        0
+    );
+    assert_eq!(sql_notes("a.xml", "<sqlFile path=\"x.sql\"/>"), 0);
 }
 
 fn big_stream(n: usize) -> String {

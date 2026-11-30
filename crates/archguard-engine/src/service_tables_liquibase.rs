@@ -13,7 +13,7 @@ use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 const ATTRIBUTES: usize = 2000;
 const OPS: [&str; 3] = ["createTable", "renameTable", "dropTable"];
 /// The keys whose source line is needed: the three operations, then the three name keys.
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 7] = [
     "createTable",
     "renameTable",
     "dropTable",
@@ -21,7 +21,6 @@ const KEYS: [&str; 8] = [
     "oldTableName",
     "newTableName",
     "sql",
-    "sqlFile",
 ];
 /// Index of the first change type whose SQL is not read.
 const SQL: usize = 6;
@@ -273,8 +272,10 @@ fn walk(node: &Node, op: Option<(usize, u32)>, w: &mut Walk) {
                 if let Some((op, at)) = op.zip(at).filter(|(_, at)| (OPS.len()..SQL).contains(at)) {
                     w.found.push(mention(op.0, at, value, (line, &schema)));
                 }
-                if let (Some(i @ SQL..), Node::Map(_)) = (at, value) {
-                    w.sql.push((line, KEYS[i]));
+                let ddl = |s: &Node| matches!(s, Node::Scalar(s) if head::is_ddl(s));
+                let sql_map = |m: &[(String, Node)]| m.iter().any(|(k, v)| k == "sql" && ddl(v));
+                if at == Some(SQL) && matches!(value, Node::Map(m) if sql_map(m)) {
+                    w.sql.push((line, KEYS[SQL]));
                 }
                 let child = at.filter(|i| *i < OPS.len()).map(|i| (i, line));
                 if let (Some((i, _)), false) = (child, matches!(value, Node::Map(_))) {
@@ -459,8 +460,9 @@ fn xml(
             continue;
         }
         let name = node.tag_name().name();
-        if let Some(key) = KEYS[SQL..].iter().find(|k| **k == name) {
-            sql.push((line_of(node.range().start), *key));
+        if name == "sql" {
+            let text: String = node.descendants().filter_map(|n| n.text()).collect();
+            sql.extend(head::is_ddl(&text).then(|| (line_of(node.range().start), KEYS[SQL])));
             continue;
         }
         let Some(op) = OPS.iter().position(|o| *o == name) else {
