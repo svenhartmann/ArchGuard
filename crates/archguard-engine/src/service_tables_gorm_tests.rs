@@ -214,7 +214,7 @@ fn table_calls_with_a_literal_count_wrapped_aliased_and_with_a_schema() {
 #[test]
 fn table_calls_with_sql_variables_or_arguments_are_nothing() {
     let src = format!(
-        "{HEAD}func f(db *gorm.DB, t string) {{\n\tdb.Table(\"(?) as u\", sub)\n\tdb.Table(\"select * from t\")\n\tdb.Table(\"a b c d\")\n\tdb.Table(t)\n\tdb.Table(\"a\" + t)\n\tdb.Table(\"`x`\")\n\tdb.MyTable(\"y\")\n\tdb.Tables(\"z\")\n\tTable(\"w\")\n}}\n"
+        "{HEAD}func f(db *gorm.DB, t string) {{\n\tdb.Table(\"(?) as u\", sub)\n\tdb.Table(\"select * from t\")\n\tdb.Table(\"a b c d\")\n\tdb.Table(\"`x`\")\n\tdb.MyTable(\"y\")\n\tdb.Tables(\"z\")\n\tTable(\"w\")\n}}\n"
     );
     assert_eq!(run(&src), (vec![], vec![]));
 }
@@ -292,4 +292,46 @@ fn growth_with_four_times_the_structs_stays_below_eight() {
     let (t_small, t_big) = (best(&small).max(1e-6), best(&big));
     let ratio = t_big / t_small;
     assert!(ratio < 8.0, "ratio {ratio}");
+}
+
+/// Ticket 16: forms the reader dropped without a trace.
+#[test]
+fn a_table_call_with_a_variable_is_an_unknown_name() {
+    let src = include_str!("../../../fixtures/sql-followups/16/unread/table_variable.go");
+    assert_eq!(run(src), (vec!["?@7".into()], vec![]));
+    let concat = format!(
+        "{HEAD}func f(db *gorm.DB, t string) {{\n\tdb.Table(t)\n\tdb.Table(\"a\" + t)\n\tdb.Table(\"b\")\n\tdb.Table()\n}}\n"
+    );
+    assert_eq!(run(&concat).0, ["?@5", "?@6", "b@7"]);
+}
+
+#[test]
+fn table_name_of_a_type_from_another_file_is_a_diagnostic() {
+    let src = include_str!("../../../fixtures/sql-followups/16/unread/tablename_other_file.go");
+    let (found, notes) = run(src);
+    assert!(found.is_empty(), "{found:?}");
+    assert!(
+        notes.len() == 1 && notes[0].contains("`Account`"),
+        "{notes:?}"
+    );
+    // A type declared in the file, even a plain one, is not an orphan.
+    let own = format!(
+        "{HEAD}type Names []string\n\nfunc (Names) TableName() string {{\n\treturn \"n\"\n}}\n"
+    );
+    assert_eq!(run(&own), (vec![], vec![]));
+}
+
+#[test]
+fn table_name_with_a_named_result_is_an_unknown_name() {
+    let src = include_str!("../../../fixtures/sql-followups/16/unread/tablename_named_result.go");
+    assert_eq!(run(src), (vec!["?@11".into()], vec![]));
+}
+
+#[test]
+fn table_call_on_another_receiver_is_unchanged() {
+    let src = include_str!("../../../fixtures/sql-followups/16/lookalike/other_receiver.go");
+    assert_eq!(
+        run(src),
+        (vec!["reports@8".into(), "report_rows@13".into()], vec![])
+    );
 }
