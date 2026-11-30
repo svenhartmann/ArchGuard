@@ -56,7 +56,7 @@ fn probe_file(kind: &str) -> String {
 
 /// A deep `a+1+1+...` (just under the cap) inside an expression form `expr_name` does not count.
 fn wrapped(shape: &str) -> String {
-    let deep = "a".to_owned() + &"+1".repeat(9_400);
+    let deep = "a".to_owned() + &"+1".repeat(9_970);
     match shape {
         "w_collate" => format!("({deep}) COLLATE \"C\""),
         "w_case" => format!("CASE WHEN {deep} THEN 1 END"),
