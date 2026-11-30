@@ -2,6 +2,10 @@
 use super::service_table_access_jvm_tests::run;
 use crate::test_clock;
 
+const MANY: &str = include_str!("../../../fixtures/sql-followups/12/unread/many_attributes.xml");
+const AT_CAP: &str =
+    include_str!("../../../fixtures/sql-followups/12/lookalike/attributes_at_cap.xml");
+
 fn mapper(body: &str) -> (Vec<String>, Vec<String>) {
     run(
         "M.xml",
@@ -118,4 +122,51 @@ fn a_mapper_over_the_limit_with_a_long_prolog_is_an_error_not_an_empty_file() {
     };
     write("M.xml", "mapper");
     assert!(read_source(dir.path(), "M.xml", "xml", limit).is_err());
+}
+
+#[test]
+fn a_select_key_text_is_read_like_a_statement_at_its_own_line() {
+    let src = "<insert id=\"a\">\n<selectKey keyProperty=\"id\" resultType=\"long\" order=\"BEFORE\">\nSELECT max(id) + 1 FROM t\n</selectKey>INSERT INTO a (id) VALUES (#{id})</insert>\n<insert id=\"b\"><selectKey keyProperty=\"id\">SELECT * FROM ${t}</selectKey>INSERT INTO b (id) VALUES (1)</insert>";
+    let (got, notes) = mapper(src);
+    assert_eq!(got, ["a write @2", "b write @6", "t read @3"]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("line 6:") && notes[0].contains("built"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_select_key_lookalike_outside_a_statement_is_no_sql() {
+    let src = "<sql id=\"f\"><selectKey>SELECT * FROM t</selectKey></sql>\n<insert id=\"a\"><other>SELECT * FROM t</other>INSERT INTO a (id) VALUES (1)</insert>";
+    let (got, _) = mapper(src);
+    assert!(!got.iter().any(|g| g.starts_with("t ")), "{got:?}");
+}
+
+#[test]
+fn an_element_with_too_many_attributes_is_one_diagnostic_and_not_read() {
+    let (got, notes) = run("M.xml", MANY);
+    assert!(got.is_empty(), "{got:?}");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("line 3:"), "{notes:?}");
+    let (got, notes) = run("M.xml", AT_CAP);
+    assert_eq!(got, ["b read @3"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn reading_grows_linearly_with_the_attributes_of_one_element() {
+    let file = |n: usize| -> String {
+        let attrs: String = (0..n).map(|i| format!(" a{i}=\"x\"")).collect();
+        format!("<mapper namespace=\"a\">\n<select{attrs}>SELECT 1</select>\n</mapper>\n")
+    };
+    let fastest = |text: &str| -> f64 {
+        test_clock::fastest(3, || {
+            run("M.xml", text);
+        })
+    };
+    let (small, large) = (file(20_000), file(80_000));
+    let (s, l) = (fastest(&small), fastest(&large));
+    eprintln!("attribute growth ratio {} (small {s} s)", l / s);
+    assert!(l / s < 8.0, "ratio {}", l / s);
 }

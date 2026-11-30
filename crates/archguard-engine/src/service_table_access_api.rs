@@ -31,6 +31,8 @@ pub(super) enum Frame {
     Built,
     /// The `{…}` array of an annotation.
     Array,
+    /// The `[…]` array of a Kotlin annotation: not read, one diagnostic per literal.
+    Unread,
 }
 
 impl Frame {
@@ -250,6 +252,8 @@ pub(super) enum Lead {
     Named(String),
     /// A piece of an annotation's string array.
     Part,
+    /// A literal of a Kotlin annotation array.
+    Unread,
     Other,
 }
 
@@ -260,6 +264,7 @@ pub(super) fn lead(api: &Api, b: &[u8], start: usize, top: Option<Frame>) -> Lea
     };
     match (b[p], in_api) {
         (b'{' | b',', Some(Frame::Array)) => Lead::Part,
+        (b'[' | b',', Some(Frame::Unread)) => Lead::Unread,
         (b'(', Some(f)) => Lead::Direct(f),
         (b':', Some(f)) => match p.checked_sub(1).and_then(|e| prev(b, e + 1)) {
             Some(e) if is_word(b[e]) && api.labels.contains(&word_ending(b, e).0) => {
@@ -426,6 +431,13 @@ impl Positions {
         }
     }
 
+    /// `array` for a bracket that opens an annotation's value, else [`Frame::Other`].
+    fn array_or(&self, b: &[u8], i: usize, array: Frame) -> Frame {
+        let value = self.stack.last() == Some(&Frame::Annot)
+            && prev(b, i).is_some_and(|p| matches!(b[p], b'(' | b'='));
+        if value { array } else { Frame::Other }
+    }
+
     fn push(&mut self, frame: Frame) {
         self.stack.push(frame);
         self.commas.push(0);
@@ -441,12 +453,8 @@ impl Positions {
     pub fn punctuation(&mut self, b: &[u8], i: usize) -> Option<Frame> {
         match b[i] {
             b'(' => self.open_call(b, i),
-            b'{' => {
-                let array = self.stack.last() == Some(&Frame::Annot)
-                    && prev(b, i).is_some_and(|p| matches!(b[p], b'(' | b'='));
-                self.push(if array { Frame::Array } else { Frame::Other });
-            }
-            b'[' => self.push(Frame::Other),
+            b'{' => self.push(self.array_or(b, i, Frame::Array)),
+            b'[' => self.push(self.array_or(b, i, Frame::Unread)),
             b',' => self.comma(b, i),
             b')' | b'}' | b']' => {
                 let closed = self.pop();

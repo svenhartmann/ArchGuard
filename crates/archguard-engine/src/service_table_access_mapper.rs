@@ -2,7 +2,7 @@
 //! `<insert>`, `<update>` and `<delete>` in a file whose root element is `mapper` is SQL by
 //! definition. Dynamic tags and `${…}` are not evaluated: the statement is built at run time.
 use super::access::{Accesses, Outcome, Reader, is_procedure_call};
-use super::liquibase_head::{self as head, doctype_end};
+use super::liquibase_head::{self as head, doctype_end, too_many_attributes};
 use super::sql_ddl::{Dialect, Note};
 use crate::project_files::read_repo_file;
 use roxmltree::{Document, Node, ParsingOptions};
@@ -46,6 +46,9 @@ pub(super) fn read(
         return;
     }
     let mut reader = Reader::new(file, dialect, found, notes);
+    if let Some(line) = too_many_attributes(text) {
+        return reader.apply(Outcome::NotRead, line);
+    }
     // DTDs only declare entities; external ones are never fetched.
     let options = ParsingOptions {
         allow_dtd: true,
@@ -67,9 +70,13 @@ pub(super) fn read(
                 "select" | "insert" | "update" | "delete"
             )
     }) {
-        let line = starts.partition_point(|&n| n < node.range().start) as u32 + 1;
-        let outcome = statement(&reader, node);
-        reader.apply(outcome, line);
+        // The text of a `<selectKey>` is a statement of its own, at its own line.
+        let keys = node.children().filter(|n| n.has_tag_name("selectKey"));
+        for n in std::iter::once(node).chain(keys) {
+            let line = starts.partition_point(|&p| p < n.range().start) as u32 + 1;
+            let outcome = statement(&reader, n);
+            reader.apply(outcome, line);
+        }
     }
 }
 

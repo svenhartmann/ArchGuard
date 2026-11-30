@@ -6,6 +6,8 @@ use crate::project_files::read_repo_file;
 use std::path::Path;
 
 pub(super) const HEAD: usize = 8192;
+/// Most attributes of one element a changelog or mapper XML may have.
+pub(super) const ATTRIBUTES: usize = 2000;
 
 /// Index after the `>` that ends a DOCTYPE (an internal subset in `[…]` may hold `>`).
 pub(super) fn doctype_end(text: &str) -> Option<usize> {
@@ -181,4 +183,41 @@ fn strip_comments(sql: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The line of the first element with more than `ATTRIBUTES` attributes (counted by their quoted
+/// values; comments, CDATA and processing instructions are skipped). roxmltree checks the
+/// attributes of one element against each other (measured: 235 KB of attributes 0.7 s, 470 KB 2.7 s).
+pub(super) fn too_many_attributes(text: &str) -> Option<u32> {
+    let b = text.as_bytes();
+    let (mut i, mut count, mut quote, mut tag) = (0, 0usize, None, false);
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            quote = (c != q).then_some(q);
+        } else if tag {
+            match c {
+                b'"' | b'\'' => (quote, count) = (Some(c), count + 1),
+                b'>' => tag = false,
+                _ => {}
+            }
+        } else if c == b'<' {
+            let rest = &text[i..];
+            let skip = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+                .iter()
+                .find(|(open, _)| rest.starts_with(open));
+            if let Some((open, close)) = skip {
+                i += rest[open.len()..]
+                    .find(close)
+                    .map_or(rest.len(), |n| n + open.len());
+            } else {
+                (tag, count) = (true, 0);
+            }
+        }
+        if count > ATTRIBUTES {
+            return Some(text[..i].matches('\n').count() as u32 + 1);
+        }
+        i += 1;
+    }
+    None
 }
