@@ -2741,6 +2741,23 @@ public class PaymentListener {
         assert!(model.complete);
     }
 
+    /// Pins the final order of rules, validations and use cases: sorted, not source order.
+    #[test]
+    fn rules_validations_and_use_cases_come_out_sorted() {
+        let src = "package p;\n@Entity\nclass Zeta {\n  @NotNull private String z;\n  void m() { Assert.hasText(z, \"z\"); }\n}\n\
+                   @Entity\nclass Alpha {\n  @NotNull private String a;\n  void m() { Assert.hasText(a, \"a\"); }\n}\n\
+                   class ZetaUseCase { void go() {} }\nclass AlphaUseCase { void go() {} }\n";
+        let model = run(&[("A.java", src)]);
+        let rules: Vec<_> = model.rules.iter().map(|r| r.method.as_str()).collect();
+        assert_eq!(rules, ["Alpha.m", "Zeta.m"]);
+        let validations: Vec<_> = (model.validations.iter())
+            .map(|v| v.target_type.as_str())
+            .collect();
+        assert_eq!(validations, ["Alpha", "Zeta"]);
+        let cases: Vec<_> = model.use_cases.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(cases, ["AlphaUseCase", "ZetaUseCase"]);
+    }
+
     #[test]
     fn unreadable_file_is_a_diagnostic() {
         let big = format!("@Entity class Big {{ }}\n{}", " ".repeat(1 << 20));
