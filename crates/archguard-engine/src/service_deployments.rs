@@ -2,6 +2,7 @@
 //! Helm charts and Kustomize overlays are rendered only after opt-in (`manifest_render`).
 use super::manifest_render::{self as render, Tools};
 use super::service_datastore_settings::{self as datastores, Settings};
+use super::service_yaml_limit::too_many_flow_bytes;
 use archguard_core::{
     Service, ServiceDependency, ServiceDependencyKind as Kind, ServiceEvidence, ServiceProject,
     ServiceTopology,
@@ -166,8 +167,9 @@ pub(super) fn project_for(report: &ServiceTopology, image: &str, name: &str) -> 
         .collect();
     (candidates.len() == 1).then(|| candidates[0].id.clone())
 }
-fn yaml(root: &Path, file: &str, report: &mut ServiceTopology) -> Vec<Value> {
-    let Some(text) = read(root, &root.join(file)) else {
+pub(super) fn yaml(root: &Path, file: &str, report: &mut ServiceTopology) -> Vec<Value> {
+    // libyaml reads nested flow collections in quadratic time: over the limit the file is not parsed.
+    let Some(text) = read(root, &root.join(file)).filter(|t| !too_many_flow_bytes(t)) else {
         diagnostic(
             report,
             file,
