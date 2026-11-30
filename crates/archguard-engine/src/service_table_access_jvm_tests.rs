@@ -415,3 +415,28 @@ fn kotlin_named_sql_argument_is_read_with_the_import() {
         "java named",
     );
 }
+
+#[test]
+fn a_kotlin_array_annotation_is_one_diagnostic_per_literal_with_its_line() {
+    let src = "    @Update(value = [\"UPDATE a\",\n                     \"SET x = 1\"])\n    fun a()\n    @Select([\"SELECT * FROM b\"])\n    fun b()";
+    let (got, notes) = kotlin(src);
+    assert!(got.is_empty(), "{got:?}");
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert!(
+        notes[0].starts_with("line 2:") && notes[0].contains("not read"),
+        "{notes:?}"
+    );
+    assert!(
+        notes[1].starts_with("line 3:") && notes[2].starts_with("line 5:"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_kotlin_brace_array_and_other_brackets_are_unchanged() {
+    let (got, notes) = kotlin(
+        "    @Update(value = {\"UPDATE a\", \"SET x = 1\"})\n    fun a()\n    fun b() { val x = listOf(1)[0]; val y = arrayOf(\"SELECT * FROM t\")[0] }",
+    );
+    assert_eq!(got, ["a write @2"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
