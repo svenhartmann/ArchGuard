@@ -2129,15 +2129,16 @@ fn sql_ddl_files_leave_no_definitions_behind() {
 
 #[test]
 fn python_tablename_reading_grows_linearly_and_keeps_wrapped_lines() {
-    let source = |n: usize| -> String {
+    let source = |n: usize, head: &str| -> String {
         (0..n)
-            .map(|i| format!("class C{i}(Base):\n    __tablename__ = (\n        \"t{i}\"\n    )\n"))
+            .map(|i| format!("{head}__tablename__ =\n        \"t{i}\"\n"))
             .collect()
     };
     let run = |n: usize| {
         let dir = tempfile::tempdir().unwrap();
         put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
-        put(dir.path(), "a/m.py", &source(n));
+        // No class lines: the python reader scans to the next `class`, and a class-free file is its worst case.
+        put(dir.path(), "a/m.py", &source(n, ""));
         min_of_3(|| {
             analyze_services(dir.path()).unwrap();
         })
@@ -2151,13 +2152,18 @@ fn python_tablename_reading_grows_linearly_and_keeps_wrapped_lines() {
 
     let dir = tempfile::tempdir().unwrap();
     put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
-    put(dir.path(), "a/m.py", &source(3));
+    put(dir.path(), "a/m.py", &source(3, "class C(Base):\n    "));
     let report = analyze_services(dir.path()).unwrap();
     let lines: Vec<u64> = report
         .datastores
         .tables
         .iter()
-        .flat_map(|t| t.evidence.iter().map(|e| e.line.unwrap_or(0) as u64))
+        .flat_map(|t| {
+            t.evidence
+                .iter()
+                .filter(|e| e.file.ends_with("m.py"))
+                .map(|e| e.line.unwrap_or(0) as u64)
+        })
         .collect();
-    assert_eq!(lines, [2, 6, 10], "{lines:?}");
+    assert_eq!(lines, [2, 5, 8], "{lines:?}");
 }

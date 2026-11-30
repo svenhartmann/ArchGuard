@@ -189,7 +189,7 @@ const MAX_EXPR_DEPTH: usize = 200;
 const MAX_SET_OPS: usize = 500;
 /// A view statement with more tokens is not parsed: this bounds the nesting depth of any
 /// parsed view AST to about 10 000, which dropping survives on a 2 MB stack.
-const MAX_VIEW_TOKENS: usize = 20_000;
+pub(super) const MAX_VIEW_TOKENS: usize = 20_000;
 /// T-SQL table hints; `FROM t (NOLOCK)` names a table, any other arguments a table function.
 const HINTS: [&str; 14] = [
     "nolock",

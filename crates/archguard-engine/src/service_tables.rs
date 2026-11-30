@@ -83,8 +83,9 @@ mod service_tables_ruby_tests;
 mod shared;
 #[path = "service_tables_sql.rs"]
 mod sql_ddl;
+use declared::Lines;
 use shared::{attribute, refine};
-use sql_ddl::{Dialect, Mention, TableDef, line, table};
+use sql_ddl::{Dialect, Mention, TableDef, table};
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
@@ -336,19 +337,30 @@ impl Scan {
                 self.notes
                     .extend(notes.into_iter().map(|n| (file.to_owned(), n)));
             }
-            "py" => python(text, &lang_python::mask(text), &mut found),
+            "py" => python(
+                text,
+                &lang_python::mask(text),
+                &Lines::new(text),
+                &mut found,
+            ),
             "cs" => {
                 access_csharp::read(file, text, dialect, &mut self.accesses, &mut self.notes);
                 let masked = lang_csharp::mask(text);
-                self.ef_core(file, (text, &masked), &mut found);
-                ef_tables((text, &masked), &mut found, &mut self.overrides);
+                let lines = Lines::new(text);
+                self.ef_core(file, (text, &masked, &lines), &mut found);
+                ef_tables((text, &masked, &lines), &mut found, &mut self.overrides);
             }
             "java" | "kt" => {
                 access_jvm::read(file, text, dialect, &mut self.accesses, &mut self.notes);
-                entities(text, &lang_java::mask(text), &mut found);
+                entities(text, &lang_java::mask(text), &Lines::new(text), &mut found);
             }
             "xml" => access_mapper::read(file, text, dialect, &mut self.accesses, &mut self.notes),
-            "ts" => entities(text, &lang_ts_decl::mask(text, false), &mut found),
+            "ts" => entities(
+                text,
+                &lang_ts_decl::mask(text, false),
+                &Lines::new(text),
+                &mut found,
+            ),
             _ => {}
         }
         dispatch::more(
@@ -363,7 +375,12 @@ impl Scan {
             .extend(found.into_iter().map(|m| (file.to_owned(), m)));
     }
 
-    fn ef_core(&mut self, file: &str, (text, masked): (&str, &str), found: &mut Vec<Mention>) {
+    fn ef_core(
+        &mut self,
+        file: &str,
+        (text, masked, lines): (&str, &str, &Lines),
+        found: &mut Vec<Mention>,
+    ) {
         for (at, _) in text.match_indices("DbSet<") {
             let rest = &text[at + 6..];
             let Some(close) = rest.find('>') else {
@@ -375,7 +392,7 @@ impl Scan {
             let next = after[name.len()..].trim_start();
             if !name.is_empty() && (next.starts_with('{') || next.starts_with("=>")) {
                 self.sets
-                    .push((file.into(), line(text, at), entity, name.to_owned()));
+                    .push((file.into(), lines.at(at), entity, name.to_owned()));
             }
         }
         for (at, _) in text.match_indices(".ToTable(") {
@@ -394,7 +411,7 @@ impl Scan {
             found.push(Mention {
                 name,
                 schema: schema::schema_at(masked, text, at + 8, true),
-                line: line(text, at),
+                line: lines.at(at),
                 pointer: "ToTable",
                 description: "EF Core ToTable mapping.",
             });
@@ -403,7 +420,7 @@ impl Scan {
             let window = &text[at + 12..text.floor_char_boundary(at + 300)];
             found.push(Mention {
                 name: name_arg(window).ok().flatten().and_then(|n| table(&n)),
-                line: line(text, at),
+                line: lines.at(at),
                 pointer: "CreateTable",
                 description: "EF Core migration creates the table.",
                 ..Default::default()
@@ -434,7 +451,7 @@ fn starts_ident(s: &str) -> bool {
 
 /// EF Core `[Table("x")]` classes; they override the DbSet name of their entity.
 fn ef_tables(
-    (text, masked): (&str, &str),
+    (text, masked, lines): (&str, &str, &Lines),
     found: &mut Vec<Mention>,
     overrides: &mut BTreeMap<String, Option<String>>,
 ) {
@@ -447,7 +464,7 @@ fn ef_tables(
         found.push(Mention {
             name,
             schema: schema::schema_at(masked, text, schema::at(text, block) + mark + 6, false),
-            line: line(text, at),
+            line: lines.at(at),
             pointer: "[Table]",
             description: "EF Core [Table] attribute.",
         });
@@ -456,7 +473,7 @@ fn ef_tables(
 
 /// `@Entity` classes of JPA (Java, Kotlin) and TypeORM, named by `@Table`, by the
 /// entity's own name argument or by convention after the class.
-fn entities(text: &str, masked: &str, found: &mut Vec<Mention>) {
+fn entities(text: &str, masked: &str, lines: &Lines, found: &mut Vec<Mention>) {
     for (at, class, block) in classes(text) {
         let Some(mark) = block.rfind("@Entity") else {
             continue;
@@ -487,31 +504,40 @@ fn entities(text: &str, masked: &str, found: &mut Vec<Mention>) {
         found.push(Mention {
             name,
             schema: schema::schema_at(masked, text, open, false),
-            line: line(text, at),
+            line: lines.at(at),
             pointer,
             description,
         });
     }
 }
 
-fn python(text: &str, masked: &str, found: &mut Vec<Mention>) {
+fn python(text: &str, masked: &str, lines: &Lines, found: &mut Vec<Mention>) {
+    // One pass: `\nclass ` offsets, so a hit finds its class by binary search.
+    let classes: Vec<usize> = masked.match_indices("\nclass ").map(|(i, _)| i).collect();
+    let table_args: Vec<usize> = masked
+        .match_indices("__table_args__")
+        .map(|(i, _)| i)
+        .collect();
     for (at, _) in text.match_indices("__tablename__") {
         let rest = text[at + 13..].trim_start();
         let Some(value) = rest.strip_prefix('=') else {
             continue;
         };
         // Only the literal dict on the class: `__table_args__ = {"schema": "s"}`, in code.
-        let class_end = masked[at..].find("\nclass ").map_or(text.len(), |i| at + i);
-        let class_at = masked[..at].rfind("\nclass ").unwrap_or(0);
-        let open = masked[class_at..class_end]
-            .find("__table_args__")
-            .and_then(|i| masked[class_at + i + 14..].trim_start().strip_prefix('='))
+        let next = classes.partition_point(|&c| c < at);
+        let class_end = classes.get(next).copied().unwrap_or(text.len());
+        let class_at = next.checked_sub(1).map_or(0, |i| classes[i]);
+        let first = table_args.partition_point(|&a| a < class_at);
+        let open = table_args
+            .get(first)
+            .filter(|&&a| a < class_end)
+            .and_then(|&i| masked[i + 14..].trim_start().strip_prefix('='))
             .filter(|r| r.trim_start().starts_with('{'))
             .map(|r| masked.len() - r.len());
         found.push(Mention {
             name: literal(value).and_then(|n| table(&n)),
             schema: open.and_then(|o| schema::schema_at(masked, text, o, false)),
-            line: line(text, at),
+            line: lines.at(at),
             pointer: "__tablename__",
             description: "SQLAlchemy table name.",
         });

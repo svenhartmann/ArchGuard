@@ -182,6 +182,9 @@ pub(super) fn read(
         let before = found.len();
         // A view was parsed by the object reader; parsing it again would only repeat that.
         if ddl && !record_object(stmt, line, &*parsing, objs, notes) {
+            if too_long(stmt, line, found, notes) {
+                continue;
+            }
             match Parser::new(&*parsing)
                 .with_tokens_with_locations(stmt.to_vec())
                 .parse_statements()
@@ -207,6 +210,29 @@ pub(super) fn read(
         }
         scan_statement(stmt, found);
     }
+}
+
+/// A statement over the token cap is not handed to sqlparser (deep chains overflow its
+/// stack); the table name comes from the word scan, with a diagnostic.
+fn too_long(
+    stmt: &[TokenWithSpan],
+    line: u32,
+    found: &mut Vec<Mention>,
+    notes: &mut Vec<Note>,
+) -> bool {
+    let max = objects::MAX_VIEW_TOKENS;
+    if stmt.len() <= max {
+        return false;
+    }
+    scan_statement(stmt, found);
+    let message = format!(
+        "line {line}: statement has more than {max} tokens; columns were not read, table name comes from the word scan."
+    );
+    notes.push(Note {
+        message,
+        gap: false,
+    });
+    true
 }
 
 /// The object a `CREATE` statement makes, or the diagnostic for a head without a name;
@@ -452,8 +478,4 @@ pub(super) fn settle(
     name: &str,
 ) -> Option<String> {
     def.or_else(|| schemas.remove(&(service.to_owned(), name.to_owned())))
-}
-
-pub(super) fn line(text: &str, at: usize) -> u32 {
-    text[..at].matches('\n').count() as u32 + 1
 }

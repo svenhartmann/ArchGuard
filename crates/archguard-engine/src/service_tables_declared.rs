@@ -26,10 +26,10 @@ fn gap(message: String) -> Note {
 }
 
 /// Line of an offset, from the newline offsets built once per file.
-struct Lines(Vec<usize>);
+pub(super) struct Lines(Vec<usize>);
 
 impl Lines {
-    fn new(text: &str) -> Self {
+    pub(super) fn new(text: &str) -> Self {
         Lines(
             text.bytes()
                 .enumerate()
@@ -39,7 +39,7 @@ impl Lines {
         )
     }
 
-    fn at(&self, offset: usize) -> u32 {
+    pub(super) fn at(&self, offset: usize) -> u32 {
         u32::try_from(self.0.partition_point(|&n| n < offset) + 1).unwrap_or(u32::MAX)
     }
 }

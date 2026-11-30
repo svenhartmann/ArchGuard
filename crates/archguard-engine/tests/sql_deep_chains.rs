@@ -16,7 +16,7 @@ fn chain_file(kind: &str) -> String {
             " AND 1".repeat(DEPTH)
         ),
         _ => {
-            let cols: String = (0..3_000).map(|i| format!("c{i} int, ")).collect();
+            let cols: String = (0..5_000).map(|i| format!("c{i} int, ")).collect();
             format!("CREATE TABLE wide ({cols} last int);\n")
         }
     }
@@ -83,6 +83,30 @@ fn deep_left_chain_in_create_table_as_select_is_a_diagnostic() {
 #[test]
 fn deep_chain_in_a_procedure_body_does_not_abort() {
     run_child("proc");
+}
+
+#[test]
+fn two_thousand_columns_are_still_read() {
+    let dir = pg_site(&[]);
+    let cols: String = (0..2_000).map(|i| format!("c{i} int, ")).collect();
+    put(
+        dir.path(),
+        "a/db/x.sql",
+        &format!("CREATE TABLE wide ({cols} last int);\n"),
+    );
+    let report = analyze_services(dir.path()).unwrap();
+    let t = report
+        .datastores
+        .tables
+        .iter()
+        .find(|t| t.name == "wide")
+        .unwrap();
+    assert_eq!(t.columns.len(), 2_001);
+    assert!(
+        report.diagnostics.iter().all(|d| d.file != "a/db/x.sql"),
+        "{:?}",
+        report.diagnostics
+    );
 }
 
 #[test]
