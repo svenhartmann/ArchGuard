@@ -161,7 +161,7 @@ pub(super) fn read(
 ) {
     let mut reader = Reader::new(file, dialect, found, notes);
     if file.ends_with(".go") {
-        let masked = go_view(lang_ts_decl::mask(text, false));
+        let masked = go_view(lang_ts_decl::mask_go(text));
         let gate = format!("\n{}\n", modules_go(text, &masked).join("\n"));
         let pos = Positions::new(&GO, &gate).extended(GO_BARE, &gate, true);
         walk(&Go, text, masked.as_bytes(), pos, &mut reader);
