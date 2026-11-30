@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use structs::{Method, Model, scan};
 
+#[path = "service_tables_gorm_notes.rs"]
+mod unread;
+
 const IMPORT: &str = "\"gorm.io/gorm\"";
 
 /// Reads the tables one file names; `_test.go` files are not service sources.
@@ -26,7 +29,7 @@ pub(super) fn read(
     };
     let lines: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
     let line = |at: usize| lines.partition_point(|&p| p < at) as u32 + 1;
-    let (models, methods) = scan(text, &masked, &alias, &line);
+    let (models, methods, types) = scan(text, &masked, &alias, &line);
     let strategy = masked.contains("NamingStrategy");
     let owned = owned(&models, &methods);
     for model in models
@@ -52,6 +55,11 @@ pub(super) fn read(
             },
         }
     }
+    let loose = methods.iter().filter_map(|(r, m)| match m {
+        Method::Literal(_, at) | Method::Other(at) => Some((r.as_str(), *at)),
+        Method::Odd => None,
+    });
+    unread::orphans(file, loose, &types, notes);
     table_calls(text, &masked, &line, found);
 }
 
@@ -130,6 +138,10 @@ fn table_calls(text: &str, masked: &str, line: &dyn Fn(usize) -> u32, found: &mu
             continue;
         };
         let rest = rest.trim_start();
+        if unread::is_expression(rest) {
+            found.push(unread::variable_table(line(at)));
+            continue;
+        }
         let Some(q) = rest.bytes().next().filter(|c| matches!(c, b'"' | b'`')) else {
             continue;
         };
@@ -328,7 +340,7 @@ mod naming {
 /// Struct and `TableName` method scan of one Go file (top level only, no recursion).
 mod structs {
     use super::is_id;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     pub struct Model {
         pub name: String,
@@ -356,6 +368,8 @@ mod structs {
         line: &'a dyn Fn(usize) -> u32,
         models: Vec<Model>,
         methods: BTreeMap<String, Method>,
+        /// Every type name declared in the file, struct or not.
+        declared: BTreeSet<String>,
     }
 
     pub fn scan(
@@ -363,7 +377,7 @@ mod structs {
         m: &str,
         alias: &str,
         line: &dyn Fn(usize) -> u32,
-    ) -> (Vec<Model>, BTreeMap<String, Method>) {
+    ) -> (Vec<Model>, BTreeMap<String, Method>, BTreeSet<String>) {
         let mut cx = Cx {
             text,
             m,
@@ -372,9 +386,10 @@ mod structs {
             line,
             models: Vec::new(),
             methods: BTreeMap::new(),
+            declared: BTreeSet::new(),
         };
         cx.run();
-        (cx.models, cx.methods)
+        (cx.models, cx.methods, cx.declared)
     }
 
     fn skip(b: &[u8], mut i: usize, set: &[u8]) -> usize {
@@ -483,6 +498,7 @@ mod structs {
                 return spec_end(b, i);
             }
             let ne = word_end(b, i);
+            self.declared.insert(self.m[i..ne].to_owned());
             let mut j = skip(b, ne, b" \t");
             if b.get(j) == Some(&b'[') {
                 j = skip(b, close(b, j), b" \t");
@@ -591,6 +607,8 @@ mod structs {
                     Some(lit) => (Method::Literal(lit, at), end),
                     None => (Method::Other(at), end),
                 }
+            } else if let Some(open) = super::unread::named_result_body(&m[p + 1..q], m, r) {
+                (Method::Other(at), close(b, open))
             } else {
                 (Method::Odd, q + 1)
             };
