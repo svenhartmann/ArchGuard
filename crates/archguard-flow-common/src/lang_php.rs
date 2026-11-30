@@ -241,8 +241,14 @@ pub fn namespace(mask: &str) -> String {
 /// trait uses inside classes are left out.
 pub fn uses(mask: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
+    let (mut depth, mut scanned) = (0i32, 0); // brace depth of mask[..scanned]
     for k in words(mask, 0..mask.len(), "use") {
-        if depth_at(mask.as_bytes(), k) != 0 {
+        depth += mask.as_bytes()[scanned..k]
+            .iter()
+            .map(|&c| i32::from(c == b'{') - i32::from(c == b'}'))
+            .sum::<i32>();
+        scanned = k;
+        if depth != 0 {
             continue;
         }
         let end = statement_end(mask, k);
@@ -264,14 +270,6 @@ pub fn uses(mask: &str) -> BTreeMap<String, String> {
         }
     }
     out
-}
-
-/// Brace depth at `at` (masked text).
-fn depth_at(b: &[u8], at: usize) -> i32 {
-    b[..at]
-        .iter()
-        .map(|&c| i32::from(c == b'{') - i32::from(c == b'}'))
-        .sum()
 }
 
 /// A `class`, `enum`, `trait` or `interface` block.

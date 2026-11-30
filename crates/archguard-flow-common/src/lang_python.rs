@@ -4,7 +4,7 @@
 //! within the scanned files. Structure is read from the masked text, literals
 //! from the source at the same offsets.
 use crate::lang_blank::{blank_regions, find, line_end};
-use crate::lang_text::{is_id, line, matching, unparen};
+use crate::lang_text::{is_id, matching, unparen};
 use std::collections::BTreeSet;
 
 /// `src` with comments and string literal contents blanked (quotes and
@@ -281,6 +281,16 @@ pub struct Def {
 pub fn defs(masked: &str) -> Vec<Def> {
     let stmts = statements(masked);
     let mut out: Vec<Def> = vec![];
+    let newlines: Vec<usize> = masked
+        .bytes()
+        .enumerate()
+        .filter(|&(_, c)| c == b'\n')
+        .map(|(i, _)| i)
+        .collect();
+    // Same as `line`, from one table per call instead of a scan from offset 0.
+    let line_in =
+        |at: usize| u32::try_from(newlines.partition_point(|&p| p < at) + 1).unwrap_or(u32::MAX);
+    let mut open: Vec<usize> = vec![]; // enclosing blocks of the next statement
     for (n, s) in stmts.iter().enumerate() {
         let text = &masked[s.at..s.end];
         let text = text.strip_prefix("async ").map_or(text, str::trim_start);
@@ -311,13 +321,15 @@ pub fn defs(masked: &str) -> Vec<Def> {
             .map(|d| (d.at + 1, d.end))
             .collect();
         decorators.reverse();
-        let parent = (0..out.len())
-            .rev()
-            .find(|&p| out[p].body.0 <= s.at && s.at < out[p].body.1);
+        while open.last().is_some_and(|&p| out[p].body.1 <= s.at) {
+            open.pop();
+        }
+        let parent = open.last().copied().filter(|&p| out[p].body.0 <= s.at);
+        open.push(out.len());
         out.push(Def {
             kind,
             name: rest[..name_len].to_string(),
-            line: line(masked, s.at),
+            line: line_in(s.at),
             indent: s.indent,
             head,
             decorators,
@@ -379,6 +391,15 @@ pub struct Import {
 /// to `a.b`.
 pub fn imports(masked: &str) -> Vec<Import> {
     let mut out = vec![];
+    let newlines: Vec<usize> = masked
+        .bytes()
+        .enumerate()
+        .filter(|&(_, c)| c == b'\n')
+        .map(|(i, _)| i)
+        .collect();
+    // Same as `line`, from one table per call instead of a scan from offset 0.
+    let line_in =
+        |at: usize| u32::try_from(newlines.partition_point(|&p| p < at) + 1).unwrap_or(u32::MAX);
     for s in statements(masked) {
         let text = &masked[s.at..s.end];
         if text.starts_with("import ") {
@@ -387,7 +408,7 @@ pub fn imports(masked: &str) -> Vec<Import> {
                     true => module.split('.').next().unwrap_or("").to_string(),
                     false => alias,
                 };
-                let line = line(masked, at);
+                let line = line_in(at);
                 out.push(Import {
                     local,
                     module,
@@ -406,7 +427,7 @@ pub fn imports(masked: &str) -> Vec<Import> {
                     local,
                     module: module.clone(),
                     name: Some(name),
-                    line: line(masked, at),
+                    line: line_in(at),
                 });
             }
         }
