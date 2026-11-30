@@ -206,3 +206,29 @@ fn an_inheritance_chain_of_models_reads_in_linear_time() {
     let ratio = time(&large) / time(&small);
     assert!(ratio < 8.0, "ratio {ratio}");
 }
+
+#[test]
+fn a_nested_class_does_not_end_the_model() {
+    let text = include_str!("../../../fixtures/sql-followups/16/unread/nested_class.rb");
+    assert_eq!(
+        run(text),
+        (vec![(Some("invoices_nested".into()), None, 6)], vec![])
+    );
+}
+
+#[test]
+fn a_module_after_the_model_does_not_inherit_it() {
+    let text = include_str!("../../../fixtures/sql-followups/16/lookalike/module_after_model.rb");
+    assert_eq!(
+        run(text),
+        (vec![(Some("invoices_own".into()), None, 2)], vec![])
+    );
+}
+
+#[test]
+fn unclear_indentation_is_a_diagnostic_not_a_guess() {
+    let text = include_str!("../../../fixtures/sql-followups/16/unread/unclear_nesting.rb");
+    let (found, notes) = run(text);
+    assert!(found.is_empty(), "{found:?}");
+    assert!(notes.len() == 1 && notes[0].contains("line 2"), "{notes:?}");
+}
