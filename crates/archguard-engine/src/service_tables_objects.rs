@@ -89,7 +89,12 @@ pub(super) fn read(
         .map(|t| &t.token)
         .filter(|t| !matches!(t, Token::Whitespace(_)))
         .collect();
-    let (kind, pointer, at) = kind(&toks)?;
+    let (kind, pointer, at, unknown) = kind(&toks)?;
+    if let Some(word) = unknown {
+        return Some(Err(format!(
+            "line {line}: {pointer} head has the word `{word}` the reader does not know; the object is not listed."
+        )));
+    }
     let name = (|| {
         let mut i = at + 1;
         while toks.get(i).is_some_and(|t| any(t, &SKIP)) {
@@ -125,8 +130,17 @@ pub(super) fn read(
     }))
 }
 
-/// The kind word of the head and its index; `None` for a statement that is no object.
-fn kind(toks: &[&Token]) -> Option<(DbObjectKind, &'static str, usize)> {
+const KIND_WORDS: [&str; 6] = ["view", "index", "procedure", "proc", "function", "trigger"];
+/// Words that start another object; a head with one of them is no view, index or trigger.
+const OTHER_OBJECTS: [&str; 10] = [
+    "table", "package", "type", "schema", "database", "sequence", "synonym", "domain", "user",
+    "role",
+];
+
+/// The kind word of the head and its index, plus the first word of the head the reader does
+/// not know (`FORCE VIEW`, `FULLTEXT INDEX`); `None` for a statement that is no object.
+fn kind(toks: &[&Token]) -> Option<(DbObjectKind, &'static str, usize, Option<String>)> {
+    let mut unknown = None;
     if !toks.first().is_some_and(|t| is(t, "create")) {
         return None;
     }
@@ -142,12 +156,19 @@ fn kind(toks: &[&Token]) -> Option<(DbObjectKind, &'static str, usize)> {
         .into_iter()
         .find(|(w, ..)| is(t, w));
         if let Some((_, kind, pointer)) = found {
-            return Some((kind, pointer, i));
+            return Some((kind, pointer, i, unknown));
         }
         // `DEFINER = user@host`, `ALGORITHM = MERGE`: words after `=` or `@` belong to it.
         let after = matches!(toks[i - 1], Token::Eq | Token::AtSign);
         if !(any(t, &MODIFIERS) || after || matches!(t, Token::Eq | Token::AtSign)) {
-            return None;
+            // One unread word is a diagnostic when the kind (or a modifier) follows it at once.
+            let Token::Word(w) = t else { return None };
+            let next = toks.get(i + 1)?;
+            let follows = any(next, &MODIFIERS) || any(next, &KIND_WORDS);
+            if unknown.is_some() || !follows || any(t, &OTHER_OBJECTS) {
+                return None;
+            }
+            unknown = Some(w.value.to_uppercase());
         }
     }
     None

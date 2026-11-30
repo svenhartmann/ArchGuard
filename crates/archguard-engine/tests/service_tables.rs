@@ -2197,14 +2197,15 @@ fn a_foreign_key_to_a_non_plain_target_is_a_diagnostic_with_its_line() {
 }
 
 #[test]
-fn a_temp_table_is_a_note_that_leaves_the_report_complete() {
+fn a_temp_table_is_a_note_and_no_table() {
     let (report, d) = ddl_diagnostics("temp_table");
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(
         d[0].starts_with("line 2:") && d[0].contains("temporary table"),
         "{d:?}"
     );
-    assert!(report.complete);
+    // Non-gap (`gap: false`): any diagnostic clears `complete`, only a gap marks the tables disjoint.
+    assert!(tables(&report, "compose.yaml::a").is_empty());
 }
 
 #[test]
