@@ -231,3 +231,23 @@ fn hostile_file_name_cannot_forge_a_configuration_line() {
         "{text}"
     );
 }
+#[test]
+fn hostile_snapshot_fields_cannot_forge_lines_with_cached_text() {
+    let (root, bin) = fixture();
+    let scan = run(root.path(), bin.path(), &["--format", "json"], false);
+    assert_eq!(scan.status.code(), Some(0));
+    let path = root.path().join(".archguard/security.json");
+    let mut snap: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let f = &mut snap["findings"][0];
+    f["title"] = "t\nFORGED-TITLE\u{1b}[2J\u{202e}".into();
+    f["url"] = "u\nFORGED-URL".into();
+    f["id"] = "i\nFORGED-ID".into();
+    f["installed_version"] = "1\nFORGED-VERSION".into();
+    f["fixed_version"] = "2\rFORGED-FIX".into();
+    fs::write(&path, serde_json::to_vec(&snap).unwrap()).unwrap();
+    let result = run(root.path(), bin.path(), &["--cached"], false);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(text.contains("FORGED-TITLE"), "{text}");
+    assert!(!text.lines().any(|l| l.starts_with("FORGED")), "{text}");
+    assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}') && !text.contains('\r'));
+}

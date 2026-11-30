@@ -57,6 +57,16 @@ mod tests {
     }
 
     #[test]
+    fn separators_and_zero_width_characters_become_visible() {
+        for c in [
+            '\u{2028}', '\u{2029}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}',
+        ] {
+            let input = format!("a{c}b");
+            assert_eq!(one_line(&input), format!("a\\u{{{:x}}}b", c as u32));
+        }
+    }
+
+    #[test]
     fn backslash_is_not_escaped() {
         assert_eq!(one_line(r"a\nb"), r"a\nb");
     }
