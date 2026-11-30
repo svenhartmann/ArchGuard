@@ -1,12 +1,20 @@
 //! Explicit dependency-advisory scans; cached reads never invoke the scanner.
 use std::path::Path;
 
+use archguard_engine::core::display::one_line;
 use archguard_engine::{
     SecurityReport, SecurityScanOptions, load_config, read_security, scan_security,
 };
 
 use crate::args::{Cli, Format};
 use crate::output::{EXIT_ERROR, EXIT_FOUND, EXIT_OK, analysis_error, emit, usage};
+
+/// A line of text output; the whole line, repository share included, passes `one_line`.
+macro_rules! line {
+    ($($arg:tt)*) => {
+        outln!("{}", one_line(&format!($($arg)*)))
+    };
+}
 
 pub(crate) fn run(
     cli: &Cli,
@@ -53,13 +61,13 @@ pub(crate) fn run(
 }
 
 fn print_report(report: &SecurityReport) {
-    outln!(
+    line!(
         "Dependency security: {} · {} packages · {} advisories",
         report.status,
         report.packages_scanned,
         report.findings.len()
     );
-    outln!(
+    line!(
         "Scanner: {} {} · scanned: {} · database: {}",
         report.scanner,
         report.scanner_version.as_deref().unwrap_or("unknown"),
@@ -69,7 +77,7 @@ fn print_report(report: &SecurityReport) {
             .as_deref()
             .unwrap_or("not available")
     );
-    outln!(
+    line!(
         "{}",
         ["critical", "high", "medium", "low", "unknown"]
             .map(|severity| format!(
@@ -83,45 +91,53 @@ fn print_report(report: &SecurityReport) {
             .join(" · ")
     );
     for target in &report.targets {
-        outln!(
+        line!(
             "  {} ({}, {} packages)",
-            target.path,
+            one_line(&target.path),
             target.ecosystem,
             target.packages
         );
     }
     for finding in &report.findings {
-        outln!(
+        line!(
             "{} {} · {} {} · fix: {}",
             finding.severity.to_uppercase(),
             finding.id,
-            finding.package,
+            one_line(&finding.package),
             finding.installed_version,
             finding.fixed_version.as_deref().unwrap_or("not reported")
         );
-        outln!("  {}", finding.title);
-        outln!("  {}", finding.targets.join(", "));
+        line!("  {}", finding.title);
+        line!(
+            "  {}",
+            finding
+                .targets
+                .iter()
+                .map(|t| one_line(t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         if let Some(url) = &finding.url {
-            outln!("  {url}");
+            line!("  {url}");
         }
     }
-    outln!("Configuration findings: {}", report.configuration.len());
+    line!("Configuration findings: {}", report.configuration.len());
     for row in &report.configuration {
-        outln!(
+        line!(
             "{}:{}  {}  {}{}",
-            row.file,
+            one_line(&row.file),
             row.line,
             row.rule,
-            row.key,
+            one_line(&row.key),
             row.engine
                 .as_ref()
-                .map_or(String::new(), |engine| format!(" [{engine}]"))
+                .map_or(String::new(), |engine| format!(" [{}]", one_line(engine)))
         );
     }
     for diagnostic in &report.diagnostics {
-        outln!("Note: {diagnostic}");
+        line!("Note: {diagnostic}");
     }
-    outln!(
+    line!(
         "Known dependency advisories at the recorded database date; runtime exploitability and application code are not assessed."
     );
 }

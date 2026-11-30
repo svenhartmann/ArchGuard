@@ -152,3 +152,93 @@ fn a_long_access_list_is_cut_after_twenty_names() {
     let text = services(dir.path(), &[]);
     assert!(text.contains("  … and 6 more"), "{text}");
 }
+
+/// Hostile names inside SQL files must not forge lines of the piped text output.
+/// The readers already drop table names with control characters; objects keep them.
+fn hostile() -> tempfile::TempDir {
+    let dir = shop();
+    put(
+        dir.path(),
+        "orders/schema.sql",
+        "CREATE TABLE orders (id int);\n\
+         CREATE VIEW \"v\nobjects of x: 99 views\u{1b}[2J\u{202e}\" AS SELECT 1;\n\
+         CREATE VIEW \"s\rschema line\".\"w\" AS SELECT 1 FROM orders;\n\
+         CREATE INDEX \"i\nforged index line\" ON orders (id);\n",
+    );
+    dir
+}
+
+#[test]
+fn hostile_object_and_schema_names_stay_on_their_own_line() {
+    let dir = hostile();
+    let text = services(dir.path(), &[]);
+    assert!(
+        !text.lines().any(|l| l.starts_with("objects of x")
+            || l.starts_with("schema line")
+            || l.starts_with("forged index line")),
+        "{text}"
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.starts_with("objects of compose.yaml::orders"))
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("v\\u{a}objects of x: 99 views"), "{text}");
+    assert!(text.contains("\\u{1b}[2j\\u{202e}"), "{text}");
+    assert!(text.contains("s\\u{d}schema line.w"), "{text}");
+    assert!(text.contains("i\\u{a}forged index line"), "{text}");
+    assert!(!text.contains('\u{202e}') && !text.contains('\r'), "{text}");
+}
+
+#[test]
+fn hostile_names_leave_json_raw() {
+    let dir = hostile();
+    let json = services(dir.path(), &["--format", "json"]);
+    assert!(json.contains("v\\nobjects of x: 99 views"), "{json}");
+    assert!(!json.contains("u{a}"), "{json}");
+}
+
+fn forged_lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.starts_with("FORGED")).collect()
+}
+
+#[test]
+fn hostile_terraform_name_cannot_forge_a_coverage_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sql-followups/07/terraform/infra/main.tf");
+    put(
+        dir.path(),
+        "infra/main.tf",
+        &fs::read_to_string(src).unwrap(),
+    );
+    let text = services(dir.path(), &[]);
+    assert!(text.contains("FORGED"), "{text}");
+    assert!(forged_lines(&text).is_empty(), "{text}");
+    assert!(!text.contains('\u{202e}') && !text.contains('\r'), "{text}");
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("coverage:")).count(),
+        1,
+        "{text}"
+    );
+}
+
+#[test]
+fn hostile_file_name_in_a_coverage_diagnostic_stays_on_one_line() {
+    let dir = shop();
+    put(dir.path(), "broken\nFORGED\u{202e}.yaml", "services: [\n");
+    put(
+        dir.path(),
+        "docker-compose.broken\nFORGED2.yaml",
+        "services: [\n",
+    );
+    let text = services(dir.path(), &[]);
+    assert!(
+        text.contains("coverage: broken\\u{a}FORGED\\u{202e}.yaml"),
+        "{text}"
+    );
+    assert!(forged_lines(&text).is_empty(), "{text}");
+    assert!(text.lines().all(|l| !l.starts_with("FORGED2")), "{text}");
+}
