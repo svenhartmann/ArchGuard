@@ -193,7 +193,8 @@ pub fn orphans(t: &ServiceTopology) -> Vec<Svc> {
 #[cfg(test)]
 mod tests {
     use archguard_engine::core::{
-        Datastore, DatastoreUsage, Service, ServiceEvidence, ServiceTable, SharedDatastore,
+        AccessMode, Datastore, DatastoreUsage, Service, ServiceEvidence, ServiceTable,
+        SharedDatastore, TableAccess,
     };
 
     use super::*;
@@ -467,5 +468,108 @@ mod tests {
         assert_eq!(groups(&t, "").len(), 3);
         let none = with_stores(&[], false);
         assert!(sub_item(&none).is_some(), "objects alone give the sub-item");
+    }
+
+    fn access(service: &str, table: &str, schema: Option<&str>, mode: AccessMode) -> TableAccess {
+        TableAccess {
+            service: service.into(),
+            table: table.into(),
+            schema: schema.map(Into::into),
+            mode,
+            evidence: vec![],
+        }
+    }
+
+    /// The access lines of one sub-item as the view builds them (`relational::lines`).
+    fn view(t: &ServiceTopology, name: &str, orphan: bool) -> Vec<(String, String, String, i32)> {
+        let engine = Engine {
+            name: name.into(),
+            count: 1,
+            orphan,
+        };
+        lines(t, &engine, &HashSet::new())
+            .into_iter()
+            .filter(|l| l.kind == 11)
+            .map(|l| (l.text, l.detail, l.file, l.flags))
+            .collect()
+    }
+
+    fn one_store(engine: Option<&str>, usages: Vec<DatastoreUsage>) -> ServiceTopology {
+        let mut t = ServiceTopology {
+            services: ["a", "b"].map(svc).to_vec(),
+            ..Default::default()
+        };
+        t.datastores.nodes = vec![Datastore {
+            engine: engine.map(Into::into),
+            id: "db".into(),
+            service: None,
+            host: None,
+            port: None,
+            evidence: vec![],
+        }];
+        t.datastores.usages = usages;
+        t
+    }
+
+    fn row(table: &str, readers: &str, writers: &str, n: i32) -> (String, String, String, i32) {
+        (table.into(), readers.into(), writers.into(), n)
+    }
+
+    #[test]
+    fn a_datastore_without_engine_is_relational_like_in_archguard_services() {
+        let mut t = one_store(
+            None,
+            vec![usage("a", "db", None, &[]), usage("b", "db", None, &[])],
+        );
+        t.datastores.accesses = vec![access("a", "orders", None, AccessMode::Write)];
+        assert_eq!(view(&t, "unknown", false), [row("orders", "", "a", 1)]);
+    }
+
+    #[test]
+    fn two_databases_on_one_server_are_two_usages_and_attributed_to_none() {
+        let one = usage("a", "db", Some("x"), &[]);
+        let two = usage("a", "db", Some("y"), &[]);
+        let mut t = one_store(
+            Some("postgresql"),
+            vec![one, two, usage("b", "db", None, &[])],
+        );
+        t.datastores.accesses = vec![
+            access("a", "orders", None, AccessMode::Write),
+            access("b", "stock", None, AccessMode::Write),
+        ];
+        assert_eq!(view(&t, "postgresql", false), [row("stock", "", "b", 1)]);
+        assert_eq!(view(&t, "", true), [row("orders", "", "a", 1)]);
+    }
+
+    #[test]
+    fn an_unnamed_and_a_named_schema_are_one_table_with_both_writers() {
+        let mut t = one_store(
+            Some("postgresql"),
+            vec![usage("a", "db", None, &[]), usage("b", "db", None, &[])],
+        );
+        t.datastores.accesses = vec![
+            access("a", "orders", None, AccessMode::Write),
+            access("b", "orders", Some("sales"), AccessMode::Write),
+        ];
+        assert_eq!(
+            view(&t, "postgresql", false),
+            [row("sales.orders", "", "a, b", 2)]
+        );
+    }
+
+    #[test]
+    fn two_named_schemas_stay_two_tables() {
+        let mut t = one_store(
+            Some("postgresql"),
+            vec![usage("a", "db", None, &[]), usage("b", "db", None, &[])],
+        );
+        t.datastores.accesses = vec![
+            access("a", "orders", Some("x"), AccessMode::Write),
+            access("b", "orders", Some("y"), AccessMode::Write),
+        ];
+        assert_eq!(
+            view(&t, "postgresql", false),
+            [row("x.orders", "", "a", 1), row("y.orders", "", "b", 1)]
+        );
     }
 }
