@@ -42,13 +42,30 @@ fn probe_file(kind: &str) -> String {
         "dots" => "a".to_owned() + &".b".repeat(9_000),
         "arrows" => "a".to_owned() + &"->'x'".repeat(6_000),
         "calls" => format!("{}a{}", "f(".repeat(6_000), ")".repeat(6_000)),
+        w if w.starts_with("w_") => wrapped(w),
         _ => panic!("{shape}"),
     };
     match ctx {
+        "altkey" => format!("CREATE TABLE t (a int);\nALTER TABLE t ADD PRIMARY KEY ({chain});\n"),
         "key" => format!("CREATE TABLE t (a int, PRIMARY KEY ({chain}));\n"),
         "index" => format!("CREATE TABLE t (a int);\nCREATE INDEX i ON t (({chain}));\n"),
         "default" => format!("CREATE TABLE t (a int DEFAULT {chain});\n"),
         _ => format!("CREATE TABLE t (a int CHECK ({chain}));\n"),
+    }
+}
+
+/// A deep `a+1+1+...` (just under the cap) inside an expression form `expr_name` does not count.
+fn wrapped(shape: &str) -> String {
+    let deep = "a".to_owned() + &"+1".repeat(9_400);
+    match shape {
+        "w_collate" => format!("({deep}) COLLATE \"C\""),
+        "w_case" => format!("CASE WHEN {deep} THEN 1 END"),
+        "w_call" => format!("f({deep})"),
+        "w_in" => format!("({deep}) IN (1, 2)"),
+        "w_array" => format!("ARRAY[{deep}]"),
+        "w_index" => format!("({deep})[1]"),
+        "w_alternating" => "a".to_owned() + &"::int COLLATE \"C\"".repeat(3_000),
+        _ => panic!("{shape}"),
     }
 }
 
@@ -219,6 +236,36 @@ fn deep_postfix_chains_in_expressions_do_not_abort() {
                 eprintln!("PROBE {kind} {:?}", out.status);
                 if !out.status.success() {
                     aborted.push(kind);
+                }
+            }
+        }
+    }
+    assert!(aborted.is_empty(), "aborted: {aborted:#?}");
+}
+
+/// Key expressions with a deep chain inside a form the depth walker does not follow.
+#[test]
+fn deep_chains_wrapped_in_other_forms_in_keys_do_not_abort() {
+    let mut aborted = Vec::new();
+    for dialect in ["pg", "mssql"] {
+        for ctx in ["key", "altkey"] {
+            for shape in [
+                "collate",
+                "case",
+                "call",
+                "in",
+                "array",
+                "index",
+                "alternating",
+            ] {
+                let kind = format!("probe|{dialect}|{ctx}|w_{shape}");
+                let out = Command::new(std::env::current_exe().unwrap())
+                    .args(["child_reads_one_file", "--exact", "--nocapture"])
+                    .env("SQL_DEEP_CHAINS_KIND", &kind)
+                    .output()
+                    .unwrap();
+                if !out.status.success() {
+                    aborted.push(format!("{kind} {:?}", out.status));
                 }
             }
         }
