@@ -131,10 +131,22 @@ pub(super) fn read(
 }
 
 const KIND_WORDS: [&str; 6] = ["view", "index", "procedure", "proc", "function", "trigger"];
-/// Words that start another object; a head with one of them is no view, index or trigger.
-const OTHER_OBJECTS: [&str; 10] = [
-    "table", "package", "type", "schema", "database", "sequence", "synonym", "domain", "user",
-    "role",
+/// Head words the reader does not read; only these get a diagnostic (`ALGORITHM` and `SQL`
+/// are modifiers). Any other word leaves the statement silent, as no object of ours.
+const UNREAD_WORDS: [&str; 13] = [
+    "fulltext",
+    "spatial",
+    "bitmap",
+    "xml",
+    "columnstore",
+    "force",
+    "noforce",
+    "editioning",
+    "secure",
+    "security",
+    "constraint",
+    "event",
+    "aggregate",
 ];
 
 /// The kind word of the head and its index, plus the first word of the head the reader does
@@ -165,7 +177,7 @@ fn kind(toks: &[&Token]) -> Option<(DbObjectKind, &'static str, usize, Option<St
             let Token::Word(w) = t else { return None };
             let next = toks.get(i + 1)?;
             let follows = any(next, &MODIFIERS) || any(next, &KIND_WORDS);
-            if unknown.is_some() || !follows || any(t, &OTHER_OBJECTS) {
+            if unknown.is_some() || !follows || !any(t, &UNREAD_WORDS) {
                 return None;
             }
             unknown = Some(w.value.to_uppercase());
