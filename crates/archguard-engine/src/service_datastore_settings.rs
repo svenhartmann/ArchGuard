@@ -79,10 +79,12 @@ fn role(key: &str) -> Option<(Role, String)> {
     Some((role, tokens[..tokens.len() - 1].join("_")))
 }
 
-/// Whether a setting is kept for datastore resolution: a datastore setting name, or
-/// any value that is a datastore connection URL.
-pub(super) fn relevant(key: &str, value: &str) -> bool {
-    value.len() <= 2048 && (role(key).is_some() || parse_url(value).is_some())
+/// Longest value kept for datastore resolution, in bytes.
+pub(super) const MAX_VALUE: usize = 2048;
+
+/// A datastore URL setting name (`DATABASE_URL`, `REDIS_URI`, ...).
+pub(super) fn url_key(key: &str) -> bool {
+    role(key).is_some_and(|(role, _)| role == Role::Url)
 }
 
 /// A datastore setting name, used to report values that come from Secrets.
@@ -332,6 +334,9 @@ pub(super) fn references(settings: &Settings) -> Vec<(Reference, Vec<String>)> {
     let mut out = Vec::new();
     let mut roles: Vec<(Role, String, &str, &str)> = Vec::new();
     for (key, (value, _)) in settings {
+        if value.len() > MAX_VALUE {
+            continue; // reported by `service_datastore_unread`
+        }
         if let Some(reference) = parse_url(value) {
             out.push((reference, vec![key.clone()]));
         } else if let Some((role, prefix)) = role(key)

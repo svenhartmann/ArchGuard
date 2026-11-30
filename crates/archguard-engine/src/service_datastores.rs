@@ -2,6 +2,7 @@
 //! connection URLs and conventional host/database settings. Only engine, host, port
 //! and database name are kept; credentials, query strings and raw values never are.
 use super::service_datastore_settings::{Reference, parse_url, references};
+use super::service_datastore_unread::{self as unread, unread_spring};
 use super::service_deployments::{Deployment, proof};
 use archguard_core::{
     Datastore, DatastoreUsage, ServiceEvidence, ServiceTopology, SharedDatastore,
@@ -246,6 +247,7 @@ impl Collector<'_> {
             self.usage(&d.id, datastore.clone(), None, vec![evidence.clone()]);
         }
         let scope: Vec<&Deployment> = all.iter().filter(|t| t.scope == d.scope).collect();
+        unread::report(self.report, &d.file, &d.id, &d.datastore_env);
         for (reference, keys) in references(&d.datastore_env) {
             let Some(reference) = self.expand(&d.id, &d.file, &reference) else {
                 continue;
@@ -273,6 +275,10 @@ impl Collector<'_> {
 
     fn spring(&mut self, source: &SpringDatasource, all: &[Deployment]) {
         let Some(reference) = parse_url(&source.value) else {
+            if let Some(message) = unread_spring(&source.evidence.pointer, &source.value) {
+                let service = source.service.rsplit(':').next().unwrap_or(&source.service);
+                diagnostic(self.report, &source.evidence.file, Some(service), message);
+            }
             return;
         };
         let file = source.evidence.file.clone();
