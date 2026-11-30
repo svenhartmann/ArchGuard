@@ -166,7 +166,7 @@ pub(super) fn project_for(report: &ServiceTopology, image: &str, name: &str) -> 
         .collect();
     (candidates.len() == 1).then(|| candidates[0].id.clone())
 }
-fn yaml(root: &Path, file: &str, report: &mut ServiceTopology) -> Vec<Value> {
+pub(super) fn yaml(root: &Path, file: &str, report: &mut ServiceTopology) -> Vec<Value> {
     let Some(text) = read(root, &root.join(file)) else {
         diagnostic(
             report,

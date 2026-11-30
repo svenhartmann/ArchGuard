@@ -28,6 +28,9 @@ mod service_datastore_tns_tests;
 mod service_datastores;
 #[path = "service_deployments.rs"]
 mod service_deployments;
+#[cfg(test)]
+#[path = "service_deployments_tests.rs"]
+mod service_deployments_tests;
 #[path = "service_spring.rs"]
 mod service_spring;
 #[path = "service_tables.rs"]
