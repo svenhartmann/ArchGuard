@@ -381,3 +381,66 @@ fn stall_attribute_arguments_that_never_close() {
     };
     stays_linear("unclosed Table(", build, 3_000, 3);
 }
+
+/// Ticket 15: one fixture per form, the diagnostics name the true cause.
+fn unread(name: &str) -> Out {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sql-followups/15/unread");
+    run(
+        "app/Models/a.php",
+        &std::fs::read_to_string(root.join(name)).unwrap(),
+    )
+}
+
+#[test]
+fn vendor_base_class_with_table_is_diagnosed() {
+    let out = unread("eloquent_vendor_base.php");
+    assert!(out.0.is_empty(), "{out:?}");
+    assert_eq!(out.1.len(), 1, "{out:?}");
+    let want = "base class Illuminate\\Database\\Eloquent\\Relations\\MorphPivot is not known";
+    assert!(
+        out.1[0].starts_with("line 7:") && out.1[0].contains(want),
+        "{out:?}"
+    );
+    // Lookalike: a foreign base without `$table`/`$fillable` is no model evidence.
+    assert_eq!(
+        unread("eloquent_vendor_base_lookalike.php"),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn class_header_over_the_window_names_the_window() {
+    for (name, what) in [
+        ("eloquent_header_long.php", "Eloquent model Order"),
+        ("doctrine_header_long.php", "Doctrine entity Order"),
+    ] {
+        let out = unread(name);
+        assert_eq!(out.1.len(), 1, "{name}: {out:?}");
+        assert!(
+            out.1[0].contains(what) && out.1[0].contains("header longer than 512 bytes"),
+            "{name}: {out:?}"
+        );
+        assert!(!out.1[0].contains("not closed"), "{name}: {out:?}");
+    }
+}
+
+#[test]
+fn schema_argument_after_the_window_names_the_window() {
+    let out = unread("migration_argument_after_comment.php");
+    assert!(out.0.is_empty(), "{out:?}");
+    assert_eq!(out.1.len(), 1, "{out:?}");
+    assert!(
+        out.1[0].starts_with("line 5:") && out.1[0].contains("argument starts after 512 bytes"),
+        "{out:?}"
+    );
+    // `rename`: the first name is read, only the second is diagnosed.
+    let out = unread("migration_rename_comment.php");
+    assert_eq!(names(&out), ["old_orders"], "{out:?}");
+    assert_eq!(out.0.len(), 1, "{out:?}");
+    assert_eq!(out.1.len(), 1, "{out:?}");
+    assert!(
+        out.1[0].contains("argument starts after 512 bytes"),
+        "{out:?}"
+    );
+}
