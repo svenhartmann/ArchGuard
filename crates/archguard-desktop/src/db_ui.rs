@@ -12,6 +12,7 @@ mod view_check;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use archguard_engine::core::display::one_line;
 use slint::ComponentHandle;
 
 use crate::context::Loaded;
@@ -96,7 +97,7 @@ impl DbState {
         DbModel {
             state: 1,
             engines: list(self.engines.iter().map(|e| DbEngine {
-                name: e.name.as_str().into(),
+                name: one_line(&e.name).as_ref().into(),
                 count: e.count as i32,
                 orphan: e.orphan,
             })),
@@ -107,9 +108,9 @@ impl DbState {
             more: more as i32,
             rel: list(rel.iter().map(|l| DbRel {
                 kind: l.kind,
-                text: l.text.as_str().into(),
-                detail: l.detail.as_str().into(),
-                file: l.file.as_str().into(),
+                text: one_line(&l.text).as_ref().into(),
+                detail: one_line(&l.detail).as_ref().into(),
+                file: one_line(&l.file).as_ref().into(),
                 line: l.line,
                 clickable: l.clickable,
                 expandable: l.expandable,
@@ -118,10 +119,10 @@ impl DbState {
                 flags: l.flags,
             })),
             rows: list(rows.iter().map(|r| DbRow {
-                id: r.id.as_str().into(),
-                endpoint: r.endpoint.as_str().into(),
-                services: r.services.as_str().into(),
-                database: r.database.as_str().into(),
+                id: one_line(&r.id).as_ref().into(),
+                endpoint: one_line(&r.endpoint).as_ref().into(),
+                services: one_line(&r.services).as_ref().into(),
+                database: one_line(&r.database).as_ref().into(),
             })),
         }
     }

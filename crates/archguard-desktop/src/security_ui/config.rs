@@ -3,6 +3,7 @@
 //! none). Shown with or without a Trivy scan.
 
 use archguard_engine::SecurityReport;
+use archguard_engine::core::display::one_line;
 
 use crate::ui::SecurityLine;
 
@@ -11,10 +12,16 @@ pub(super) fn lines(r: &SecurityReport) -> Vec<SecurityLine> {
     r.configuration
         .iter()
         .map(|c| {
-            let mut text = format!("{}:{} · {} · {}", c.file, c.line, c.rule, c.key);
+            let mut text = format!(
+                "{}:{} · {} · {}",
+                one_line(&c.file),
+                c.line,
+                c.rule,
+                one_line(&c.key)
+            );
             if let Some(engine) = &c.engine {
                 text.push_str(" · ");
-                text.push_str(engine);
+                text.push_str(&one_line(engine));
             }
             SecurityLine {
                 text: text.into(),
