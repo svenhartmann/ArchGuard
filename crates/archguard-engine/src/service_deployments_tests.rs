@@ -72,3 +72,33 @@ fn growth_above_the_limit_is_linear() {
     assert!(small_s >= 0.02, "small run too short: {small_s}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
+
+/// Exactly the limit is still read; the CPU time is the worst case per accepted file.
+#[test]
+fn exactly_the_limit_of_nested_brackets_is_read() {
+    let text = nested(LIMIT);
+    // serde_yaml_ng refuses 10 000 levels as malformed: the file reached the parser.
+    let (_, report) = run(&text);
+    assert!(report.diagnostics.iter().all(|d| d.message != MESSAGE));
+    let seconds = crate::test_clock::fastest(3, || {
+        run(&text);
+    });
+    eprintln!("WORST-ACCEPTED {seconds:.3}s CPU");
+}
+
+#[test]
+fn curly_braces_count_like_square_brackets() {
+    let braces = |n: usize| {
+        format!(
+            "a: {{{}}}\n",
+            (1..n).map(|i| format!("x{i}: {{}},")).collect::<String>()
+        )
+    };
+    let (documents, report) = run(&braces(LIMIT));
+    assert_eq!(documents, 1);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let (documents, report) = run(&braces(LIMIT + 1));
+    assert_eq!(documents, 0);
+    assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    assert_eq!(report.diagnostics[0].message, MESSAGE);
+}
