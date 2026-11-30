@@ -81,11 +81,14 @@ pub(super) fn later_changelog(ext: &str, text: &str) -> Option<u32> {
     if !matches!(ext, "yaml" | "yml") {
         return None;
     }
-    let (mut content, mut later) = (false, false);
+    let (mut content, mut later, mut scalar) = (false, false, false);
     for (n, line) in text.lines().enumerate() {
-        later |= line.starts_with("---") && content;
+        if let Some(rest) = line.strip_prefix("---") {
+            later |= content;
+            scalar = rest.trim_start().starts_with(['|', '>']);
+        }
         content |= !line.trim().is_empty() && !line.starts_with(['#', '%', '-']);
-        if later && is_root_key(line) {
+        if later && !scalar && is_root_key(line) {
             return Some(n as u32 + 1);
         }
     }
@@ -103,7 +106,13 @@ pub(super) fn source(
 ) -> Option<std::io::Result<Vec<u8>>> {
     let text = String::from_utf8_lossy(head);
     if open(ext, &text) {
-        return Some(read_repo_file(root, Path::new(rel), limit));
+        // Over the limit only XML is an error (the evidence is the mapper); YAML/JSON stay silent.
+        let whole = read_repo_file(root, Path::new(rel), limit);
+        return Some(if ext == "xml" {
+            whole
+        } else {
+            Ok(whole.unwrap_or_default())
+        });
     }
     if !matches!(ext, "yaml" | "yml") {
         return None;
@@ -112,22 +121,57 @@ pub(super) fn source(
     later_changelog(ext, &String::from_utf8_lossy(&whole)).map(|_| Ok(whole))
 }
 
-/// Whether a `sql` change holds DDL: `create|alter|drop|rename` with `table|view|index|trigger|
-/// procedure|function|sequence` within the next four words. A bounded word scan, no parser; a
-/// string literal that says "create table" is an accepted false positive.
+/// Whether a `sql` change holds DDL: a statement (start of the text or after a `;`) begins with
+/// `create|alter|drop|rename`, then only modifiers, then `table|view|index|trigger|procedure|
+/// function|sequence`. A bounded word scan, no parser; a `;` inside a string literal is an
+/// accepted false positive.
 pub(super) fn is_ddl(sql: &str) -> bool {
-    let words: Vec<String> = sql
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    words.iter().enumerate().any(|(i, w)| {
-        matches!(w.as_str(), "create" | "alter" | "drop" | "rename")
-            && words[i + 1..].iter().take(4).any(|n| {
+    sql.split(';').any(|statement| {
+        let mut words = skip_comments(statement)
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase);
+        let verb = words.next();
+        matches!(
+            verb.as_deref(),
+            Some("create" | "alter" | "drop" | "rename")
+        ) && words
+            .find(|w| {
+                !matches!(
+                    w.as_str(),
+                    "or" | "replace"
+                        | "unique"
+                        | "temp"
+                        | "temporary"
+                        | "global"
+                        | "unlogged"
+                        | "materialized"
+                        | "clustered"
+                        | "nonclustered"
+                        | "if"
+                        | "not"
+                        | "exists"
+                )
+            })
+            .is_some_and(|w| {
                 matches!(
-                    n.as_str(),
+                    w.as_str(),
                     "table" | "view" | "index" | "trigger" | "procedure" | "function" | "sequence"
                 )
             })
     })
+}
+
+/// The statement without leading whitespace, `-- …` lines and `/* … */` comments.
+fn skip_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(t) = s.strip_prefix("--") {
+            s = t.split_once('\n').map_or("", |(_, r)| r);
+        } else if let Some(t) = s.strip_prefix("/*") {
+            s = t.split_once("*/").map_or("", |(_, r)| r);
+        } else {
+            return s;
+        }
+    }
 }

@@ -353,7 +353,9 @@ fn a_file_whose_prolog_does_not_end_in_the_head_is_an_error_over_the_size_limit(
     for (file, text) in [("a.yaml", LONG_YAML), ("a.xml", LONG_XML)] {
         let bigger = format!("{text}{}", "# padding\n".repeat(2000));
         let limit = text.len() as u64 + 100;
-        assert!(on_disk(file, &bigger, &file[2..], limit).is_err(), "{file}");
+        let got = on_disk(file, &bigger, &file[2..], limit);
+        // over the limit only XML is an error (the mapper is the evidence); YAML stays silent
+        assert_eq!(got.is_err(), file == "a.xml", "{file}");
     }
 }
 

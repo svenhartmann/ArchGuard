@@ -461,7 +461,11 @@ fn xml(
         }
         let name = node.tag_name().name();
         if name == "sql" {
-            let text: String = node.descendants().filter_map(|n| n.text()).collect();
+            let text: String = node
+                .children()
+                .filter(|n| n.is_text())
+                .filter_map(|n| n.text())
+                .collect();
             sql.extend(head::is_ddl(&text).then(|| (line_of(node.range().start), KEYS[SQL])));
             continue;
         }
