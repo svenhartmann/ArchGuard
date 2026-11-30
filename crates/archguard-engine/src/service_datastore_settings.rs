@@ -187,11 +187,11 @@ fn scheme_engine(scheme: &str) -> Option<&'static str> {
 
 /// `<engine>[+<driver>]://rest` (SQLAlchemy names a driver): the engine and the rest, or
 /// the finished reference of an embedded or Oracle store.
-fn scheme_url(
-    value: &str,
+fn scheme_url<'a>(
+    value: &'a str,
     lower: &str,
     start: usize,
-) -> Option<Result<(&'static str, &str), Reference>> {
+) -> Option<Result<(&'static str, &'a str), Reference>> {
     let (scheme, _) = lower[start..].split_once("://")?;
     let after = &value[start + scheme.len() + 3..];
     let base = match scheme_engine(scheme) {
