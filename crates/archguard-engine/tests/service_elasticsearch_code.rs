@@ -540,10 +540,8 @@ fn best_of_three(n: usize) -> std::time::Duration {
     let root = dir.path();
     put(root, "compose.yaml", API);
     let mut text = format!("{CLIENT}class Big {{ void f() {{\n");
-    for i in 0..n {
-        text.push_str(&format!(
-            "  var r{i} = new SearchRequest.Builder().index(C{i});\n"
-        ));
+    for _ in 0..n {
+        text.push_str("new SearchRequest.Builder().index(C);\n");
     }
     text.push_str("} }\n");
     put(root, "api/Big.java", &text);
@@ -561,7 +559,7 @@ fn best_of_three(n: usize) -> std::time::Duration {
 #[test]
 fn many_references_cost_linear_time() {
     // 4x the input: a linear scan costs about 4x, a quadratic one about 16x.
-    let (small, large) = (best_of_three(2_500), best_of_three(10_000));
+    let (small, large) = (best_of_three(6_000), best_of_three(24_000));
     let ratio = large.as_secs_f64() / small.as_secs_f64();
     eprintln!("{small:?} -> {large:?}, ratio {ratio:.2}");
     assert!(ratio < 8.0, "{small:?} -> {large:?}, ratio {ratio:.2}");
