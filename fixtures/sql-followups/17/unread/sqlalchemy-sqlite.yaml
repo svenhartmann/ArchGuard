@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      DATABASE_URL: sqlite+pysqlite:///secretdb

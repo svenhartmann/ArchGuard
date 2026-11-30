@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      APP_SETTING: jdbc:foodb://secrethost/shop

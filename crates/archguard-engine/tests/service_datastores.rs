@@ -561,3 +561,106 @@ fn sql_datastores_06_compose_fixture_names_engines_and_ignores_lookalikes() {
             .contains("DUMMYSECRET")
     );
 }
+
+fn unread_fixture(name: &str) -> ServiceTopology {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-followups/17");
+    analyze_services(compose(&fs::read_to_string(path.join(name)).unwrap()).path()).unwrap()
+}
+
+fn diag_texts(report: &ServiceTopology) -> Vec<&str> {
+    report
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect()
+}
+
+#[test]
+fn unknown_datastore_urls_yield_a_diagnostic_with_the_key_and_never_the_value() {
+    let forms = [
+        ("jdbc-db2x", "JDBC_URL"),
+        ("jdbc-foodb", "JDBC_URL"),
+        ("jdbc-clickhouse-https", "JDBC_URL"),
+        ("clickhouse-url", "DATABASE_URL"),
+        ("cosmosdb-url", "DATABASE_URL"),
+        ("r2dbc-h2-mem", "DB_URL"),
+        ("r2dbc-h2-file", "DB_URL"),
+        ("sqlalchemy-sqlite", "DATABASE_URL"),
+        ("prefix-under-other-key", "APP_SETTING"),
+    ];
+    for (name, key) in forms {
+        let report = unread_fixture(&format!("unread/{name}.yaml"));
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.starts_with("datastore URL not read"))
+            .collect();
+        assert_eq!(found.len(), 1, "{name}: {:?}", diag_texts(&report));
+        assert!(
+            found[0].message.contains(key),
+            "{name}: {}",
+            found[0].message
+        );
+        assert_eq!(found[0].file, "compose.yaml", "{name}");
+        let json = serde_json::to_string(&report).unwrap();
+        for secret in ["secrethost", "secretdb", "hunter9"] {
+            assert!(!json.contains(secret), "{name}: {secret}");
+        }
+    }
+}
+
+#[test]
+fn a_datastore_value_over_2048_bytes_yields_a_diagnostic_with_the_key() {
+    let report = unread_fixture("unread/long-value.yaml");
+    assert!(
+        diag_texts(&report)
+            .iter()
+            .any(|m| m.contains("DB_HOST") && m.contains("2048")),
+        "{:?}",
+        diag_texts(&report)
+    );
+    assert!(!serde_json::to_string(&report).unwrap().contains("hhhhhhhh"));
+}
+
+#[test]
+fn a_spring_datasource_url_that_is_not_read_yields_a_diagnostic() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-followups/17/unread/spring");
+    let report = analyze_services(&path).unwrap();
+    let found: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.starts_with("datastore URL not read"))
+        .collect();
+    assert_eq!(found.len(), 1, "{:?}", diag_texts(&report));
+    assert!(found[0].message.contains("spring.datasource.url"));
+    assert!(
+        found[0].file.ends_with("application.yml"),
+        "{}",
+        found[0].file
+    );
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("secrethost") && !json.contains("hunter5"));
+}
+
+#[test]
+fn lookalikes_of_unread_datastore_urls_stay_silent() {
+    for name in [
+        "homepage",
+        "log-level",
+        "long-other-key",
+        "api-url",
+        "sentry",
+        "broker",
+        "elasticsearch-http",
+        "interpolated",
+        "redis",
+    ] {
+        let report = unread_fixture(&format!("lookalike/{name}.yaml"));
+        assert!(
+            !diag_texts(&report).iter().any(|m| m.contains("not read")),
+            "{name}: {:?}",
+            diag_texts(&report)
+        );
+    }
+}

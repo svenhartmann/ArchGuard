@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      DATABASE_URL: clickhouse://user:hunter9@secrethost:9000/shop
