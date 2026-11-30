@@ -66,6 +66,7 @@ pub use staged::{
     ArchitectureDiffDetails, ArchitectureEdgeChange, BranchArchitectureDiff, StagedArchitectureDiff,
 };
 mod access_layers;
+pub mod display;
 pub mod domain_model;
 mod ui_flow;
 mod ui_flow_conventions;

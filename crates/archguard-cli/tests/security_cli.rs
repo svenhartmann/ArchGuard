@@ -208,3 +208,26 @@ fn json_and_cached_reads_carry_configuration_findings_without_credentials() {
             .is_empty()
     );
 }
+#[test]
+fn hostile_file_name_cannot_forge_a_configuration_line() {
+    let (root, bin) = fixture();
+    let dir = root.path().join("n\nConfiguration findings: 0\u{202e}");
+    fs::create_dir(&dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/01");
+    fs::copy(source.join(".env"), dir.join(".env")).unwrap();
+    let result = run(root.path(), bin.path(), &[], false);
+    assert_eq!(result.status.code(), Some(0), "{}", all_output(&result));
+    let text = all_output(&result);
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.starts_with("Configuration findings:"))
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("n\\u{a}Configuration findings: 0\\u{202e}/.env:")),
+        "{text}"
+    );
+}

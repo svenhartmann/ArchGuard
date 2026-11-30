@@ -152,3 +152,50 @@ fn a_long_access_list_is_cut_after_twenty_names() {
     let text = services(dir.path(), &[]);
     assert!(text.contains("  … and 6 more"), "{text}");
 }
+
+/// Hostile names inside SQL files must not forge lines of the piped text output.
+/// The readers already drop table names with control characters; objects keep them.
+fn hostile() -> tempfile::TempDir {
+    let dir = shop();
+    put(
+        dir.path(),
+        "orders/schema.sql",
+        "CREATE TABLE orders (id int);\n\
+         CREATE VIEW \"v\nobjects of x: 99 views\u{1b}[2J\u{202e}\" AS SELECT 1;\n\
+         CREATE VIEW \"s\rschema line\".\"w\" AS SELECT 1 FROM orders;\n\
+         CREATE INDEX \"i\nforged index line\" ON orders (id);\n",
+    );
+    dir
+}
+
+#[test]
+fn hostile_object_and_schema_names_stay_on_their_own_line() {
+    let dir = hostile();
+    let text = services(dir.path(), &[]);
+    assert!(
+        !text.lines().any(|l| l.starts_with("objects of x")
+            || l.starts_with("schema line")
+            || l.starts_with("forged index line")),
+        "{text}"
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.starts_with("objects of compose.yaml::orders"))
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("v\\u{a}objects of x: 99 views"), "{text}");
+    assert!(text.contains("\\u{1b}[2J\\u{202e}"), "{text}");
+    assert!(text.contains("s\\u{d}schema line.w"), "{text}");
+    assert!(text.contains("i\\u{a}forged index line"), "{text}");
+    assert!(!text.contains('\u{202e}') && !text.contains('\r'), "{text}");
+}
+
+#[test]
+fn hostile_names_leave_json_raw() {
+    let dir = hostile();
+    let json = services(dir.path(), &["--format", "json"]);
+    assert!(json.contains("v\\nobjects of x: 99 views"), "{json}");
+    assert!(!json.contains("u{a}"), "{json}");
+}
