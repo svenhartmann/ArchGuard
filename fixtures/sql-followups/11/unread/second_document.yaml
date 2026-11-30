@@ -1,0 +1,10 @@
+# first document: no changelog
+service: demo
+---
+databaseChangeLog:
+  - changeSet:
+      id: 1
+      author: a
+      changes:
+        - createTable:
+            tableName: in_second_document

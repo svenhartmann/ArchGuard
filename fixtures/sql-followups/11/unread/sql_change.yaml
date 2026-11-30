@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1
+      author: a
+      changes:
+        - createTable:
+            tableName: kept
+        - sql:
+            sql: CREATE TABLE raw_one (id int)
+        - sqlFile:
+            path: raw.sql
+      rollback:
+        - sql:
+            sql: DROP TABLE raw_one

@@ -97,3 +97,25 @@ fn reading_grows_linearly_with_the_number_of_statements() {
     eprintln!("growth ratio {ratio}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
+
+#[test]
+fn a_mapper_over_the_limit_with_a_long_prolog_is_an_error_not_an_empty_file() {
+    use super::access_mapper::read_source;
+    let comment = format!(
+        "<!--\n{}-->\n",
+        "  licence header line, padding the prolog\n".repeat(250)
+    );
+    assert!(comment.len() > 9000);
+    let limit = 1u64 << 20;
+    let body = "<select id=\"a\">SELECT 1</select>\n".repeat(35_000);
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, root: &str| {
+        let text = format!(
+            "<?xml version=\"1.0\"?>\n{comment}<{root} namespace=\"a\">\n{body}</{root}>\n"
+        );
+        assert!(text.len() as u64 > limit);
+        std::fs::write(dir.path().join(name), text).unwrap();
+    };
+    write("M.xml", "mapper");
+    assert!(read_source(dir.path(), "M.xml", "xml", limit).is_err());
+}

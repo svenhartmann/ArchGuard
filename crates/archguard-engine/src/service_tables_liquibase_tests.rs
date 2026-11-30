@@ -299,3 +299,138 @@ fn operations_below_deep_xml_nesting_are_read_in_linear_time() {
     eprintln!("RATIO xml-deep {ratio:.2}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }
+
+// ---- sql-followups 11: long prolog, later YAML documents, sql/sqlFile ----
+use super::liquibase::read_source;
+
+const LONG_YAML: &str = include_str!("../../../fixtures/sql-followups/11/unread/long_prolog.yaml");
+const LONG_XML: &str = include_str!("../../../fixtures/sql-followups/11/unread/long_prolog.xml");
+const SECOND: &str = include_str!("../../../fixtures/sql-followups/11/unread/second_document.yaml");
+const SQL_YAML: &str = include_str!("../../../fixtures/sql-followups/11/unread/sql_change.yaml");
+const SQL_XML: &str = include_str!("../../../fixtures/sql-followups/11/unread/sql_change.xml");
+const COMMENT_XML: &str =
+    include_str!("../../../fixtures/sql-followups/11/lookalike/comment_not_mapper.xml");
+const STREAM: &str =
+    include_str!("../../../fixtures/sql-followups/11/lookalike/stream_without_changelog.yaml");
+const K8S: &str = include_str!("../../../fixtures/sql-followups/11/lookalike/k8s.yaml");
+const SQL_NAMES: &str = include_str!("../../../fixtures/sql-followups/11/lookalike/sql_names.yaml");
+
+fn table_names(found: &[Mention]) -> Vec<String> {
+    found.iter().filter_map(|m| m.name.clone()).collect()
+}
+
+fn messages(notes: &[(String, Note)]) -> Vec<String> {
+    notes.iter().map(|(_, n)| n.message.clone()).collect()
+}
+
+fn on_disk(rel: &str, text: &str, ext: &str, limit: u64) -> std::io::Result<Vec<u8>> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(rel), text).unwrap();
+    read_source(dir.path(), rel, ext, limit)
+}
+
+#[test]
+fn a_changelog_whose_prolog_exceeds_the_head_is_read_under_the_size_limit() {
+    for (file, text, table) in [
+        ("a.yaml", LONG_YAML, "prolog_yaml"),
+        ("a.xml", LONG_XML, "prolog_xml"),
+    ] {
+        assert!(text.len() > 9000);
+        let (found, notes) = run(file, text);
+        assert_eq!(table_names(&found), [table], "{file}");
+        assert!(notes.is_empty(), "{:?}", messages(&notes));
+        let bytes = on_disk(file, text, &file[2..], 1 << 20).unwrap();
+        assert_eq!(
+            bytes.len(),
+            text.len(),
+            "{file}: read_source passes the whole file"
+        );
+    }
+}
+
+#[test]
+fn a_file_whose_prolog_does_not_end_in_the_head_is_an_error_over_the_size_limit() {
+    for (file, text) in [("a.yaml", LONG_YAML), ("a.xml", LONG_XML)] {
+        let bigger = format!("{text}{}", "# padding\n".repeat(2000));
+        let limit = text.len() as u64 + 100;
+        assert!(on_disk(file, &bigger, &file[2..], limit).is_err(), "{file}");
+    }
+}
+
+#[test]
+fn lookalikes_with_a_long_comment_or_several_documents_stay_quiet() {
+    for (file, text) in [
+        ("a.xml", COMMENT_XML),
+        ("a.yaml", STREAM),
+        ("a.yaml", K8S),
+        ("a.yaml", SQL_NAMES),
+    ] {
+        let (found, notes) = run(file, text);
+        assert!(notes.is_empty(), "{file}: {:?}", messages(&notes));
+        assert_eq!(table_names(&found).is_empty(), text != SQL_NAMES, "{file}");
+    }
+    let over = format!("{COMMENT_XML}{}", "<x/>\n".repeat(3000));
+    let limit = COMMENT_XML.len() as u64 + 100;
+    // the root `project` ends the prolog inside the head only when the comment fits: here it does not
+    assert!(on_disk("a.xml", &over, "xml", limit).is_err());
+    let short = format!("<project>\n{}</project>\n", "<x/>\n".repeat(3000));
+    assert!(on_disk("a.xml", &short, "xml", 1000).unwrap().is_empty());
+    let k8s = format!("{K8S}{}", "# padding\n".repeat(3000));
+    assert!(on_disk("a.yaml", &k8s, "yaml", 1000).unwrap().is_empty());
+}
+
+#[test]
+fn a_changelog_in_a_later_yaml_document_is_a_diagnostic_and_not_read() {
+    let (found, notes) = run("a.yaml", SECOND);
+    assert!(found.is_empty(), "{:?}", table_names(&found));
+    let got = messages(&notes);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].starts_with("line 4:") && got[0].contains("later YAML document"),
+        "{got:?}"
+    );
+    assert!(notes[0].1.gap);
+    let bytes = on_disk("a.yaml", SECOND, "yaml", 1 << 20).unwrap();
+    assert_eq!(bytes.len(), SECOND.len(), "read_source passes the file on");
+}
+
+#[test]
+fn sql_and_sqlfile_changes_are_one_diagnostic_each_with_their_line() {
+    for (file, text, lines) in [("a.yaml", SQL_YAML, [8, 10]), ("a.xml", SQL_XML, [5, 6])] {
+        let (found, notes) = run(file, text);
+        assert_eq!(table_names(&found), ["kept"], "{file}");
+        let got = messages(&notes);
+        assert_eq!(got.len(), 2, "{file}: {got:?}");
+        for (m, line) in got.iter().zip(lines) {
+            assert!(m.starts_with(&format!("line {line}:")), "{file}: {got:?}");
+        }
+        assert!(
+            got[0].contains("`sql`") && got[1].contains("`sqlFile`"),
+            "{got:?}"
+        );
+        assert!(notes.iter().all(|(_, n)| n.gap));
+    }
+}
+
+fn big_stream(n: usize) -> String {
+    format!(
+        "# prolog\n{}",
+        "---\nkind: ConfigMap\ndata:\n  a: b\n".repeat(n)
+    )
+}
+
+#[test]
+fn the_later_document_scan_grows_linearly() {
+    let (small, large) = (big_stream(2_000), big_stream(8_000));
+    let time = |text: &str| {
+        crate::test_clock::fastest(3, || {
+            for _ in 0..20 {
+                run("a.yaml", text);
+            }
+        })
+    };
+    let (s, l) = (time(&small), time(&large));
+    eprintln!("RATIO later-documents {:.2} (small {s:.4}s)", l / s);
+    assert!(s >= 0.02, "small run {s}");
+    assert!(l / s < 8.0, "ratio {}", l / s);
+}
