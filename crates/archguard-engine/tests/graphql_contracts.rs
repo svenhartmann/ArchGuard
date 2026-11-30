@@ -218,9 +218,9 @@ fn linking_cpu(n: usize) -> f64 {
 #[test]
 fn many_schemas_and_operations_link_without_rescanning_every_source() {
     // Linking used to rescan all sources per operation and schema: n³ steps.
-    let small = linking_cpu(250);
+    let small = linking_cpu(1000);
     assert!(small >= 0.02, "small run too short to measure: {small}s");
-    let ratio = linking_cpu(1000) / small;
+    let ratio = linking_cpu(4000) / small;
     assert!(
         ratio < 8.0,
         "4x schemas took {ratio:.1}x as long; linear is about 4, quadratic 16"
