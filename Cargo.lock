@@ -468,9 +468,11 @@ dependencies = [
  "archguard-core",
  "archguard-flow-clike",
  "archguard-flow-common",
+ "rustix 1.1.6",
  "serde",
  "serde_yaml_ng",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -511,9 +513,11 @@ dependencies = [
  "archguard-core",
  "archguard-extract",
  "archguard-flow-common",
+ "rustix 1.1.6",
  "serde_yaml_ng",
  "tempfile",
  "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

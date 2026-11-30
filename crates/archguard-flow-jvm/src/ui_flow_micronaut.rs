@@ -1341,6 +1341,12 @@ fn flatten(name: &str, text: &str) -> Result<BTreeMap<String, String>, String> {
             _ => drop(out.insert(prefix.into(), String::new())),
         }
     }
+    if archguard_core::yaml_limit::too_many_flow_bytes(text) {
+        return Err(format!(
+            "more than {} flow brackets",
+            archguard_core::yaml_limit::FLOW_BYTES
+        ));
+    }
     for doc in serde_yaml_ng::Deserializer::from_str(text) {
         let v = serde_yaml_ng::Value::deserialize(doc).map_err(|e| e.to_string())?;
         walk("", &v, &mut out);

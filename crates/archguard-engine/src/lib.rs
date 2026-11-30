@@ -56,6 +56,7 @@ mod effective;
 mod evaluation;
 mod lockfiles;
 mod sbom;
+mod yaml_guarded;
 pub use evaluation::{
     DEFAULT_ASSESSMENT_PATH, EvaluatedFinding, Evaluation, MatchedExpectation, MissedExpectation,
     Ratio, assessment_template, evaluate, evaluate_project, finding_id, init_assessment,

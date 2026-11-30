@@ -14,6 +14,7 @@ mod terraform_other;
 mod ts_bodies;
 mod unread_forms;
 mod vector_fields;
+mod yaml_limit;
 
 #[test]
 fn every_test_file_is_registered_in_all_rs() {

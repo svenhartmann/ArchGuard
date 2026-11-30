@@ -20,3 +20,5 @@ mod liquibase;
 mod php;
 #[path = "service_readers/ruby.rs"]
 mod ruby;
+#[path = "service_readers/yaml_limit.rs"]
+mod yaml_limit;
