@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use archguard_engine::core::{AccessMode, ServiceTopology};
+use archguard_engine::core::{AccessMode, ServiceTopology, schemas_match};
 
 use super::model::name;
 use super::objects::{Line, line};
@@ -11,20 +11,37 @@ use super::objects::{Line, line};
 /// One line (kind 11) per accessed table of `services` (those with a single relational
 /// datastore, the rule of the tables): text the table (`schema.table`), detail the readers,
 /// file the writers (both sorted, comma-joined), flags the writer count; two or more warn.
+/// A table is one line per schema it is named with; an unnamed access belongs to every one
+/// of them (`schemas_match`, the rule of `archguard services`).
 pub fn rows(t: &ServiceTopology, services: &[&str], out: &mut Vec<Line>) {
     type Who<'a> = (BTreeSet<&'a str>, BTreeSet<&'a str>);
+    let mine: Vec<_> = (t.datastores.accesses.iter())
+        .filter(|a| services.contains(&a.service.as_str()))
+        .collect();
+    let mut schemas: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for a in &mine {
+        let named = schemas.entry(&a.table).or_default();
+        named.extend(a.schema.as_deref());
+    }
     let mut tables: BTreeMap<(Option<&str>, &str), Who> = BTreeMap::new();
-    for a in &t.datastores.accesses {
-        if !services.contains(&a.service.as_str()) {
-            continue;
-        }
-        let who = tables.entry((a.schema.as_deref(), &a.table)).or_default();
-        let side = if a.mode == AccessMode::Write {
-            &mut who.1
-        } else {
-            &mut who.0
+    for a in mine {
+        let named = &schemas[a.table.as_str()];
+        let keys: Vec<Option<&str>> = match named.is_empty() {
+            true => vec![None],
+            false => (named.iter().copied())
+                .filter(|s| schemas_match(a.schema.as_deref(), Some(s)))
+                .map(Some)
+                .collect(),
         };
-        side.insert(&a.service);
+        for schema in keys {
+            let who = tables.entry((schema, &a.table)).or_default();
+            let side = if a.mode == AccessMode::Write {
+                &mut who.1
+            } else {
+                &mut who.0
+            };
+            side.insert(&a.service);
+        }
     }
     let names = |ids: &BTreeSet<&str>| {
         let mut n: Vec<&str> = ids.iter().map(|id| name(t, id)).collect();
@@ -138,10 +155,9 @@ mod tests {
             got,
             [
                 row("orders", "a", "b, c", 2),
-                row("stock", "a, c", "", 0),
-                row("wh.stock", "", "b", 1),
+                row("wh.stock", "a, c", "b", 1),
             ],
-            "d has two relational stores: its write is not counted"
+            "d has two relational stores: its write is not counted; unnamed `stock` is `wh.stock`"
         );
     }
 

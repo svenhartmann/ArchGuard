@@ -313,3 +313,15 @@ analyzed".
   accepted: one statement with 1 million tokens (140 MB in sqlparser's tokenizer) is
   bounded by the 1 MiB per file limit, so the memory is capped per file and not
   reducible without replacing the tokenizer.
+- 2026-11-30, ticket 18 (desktop attribution): the Database view uses the same attribution
+  and schema rule as `archguard services`. `archguard-core` `relational_usages` (a service's
+  relational usages, an unknown or engine-less datastore counts as relational; exactly one
+  usage attributes tables, accesses and objects) and `schemas_match` (an unnamed schema
+  matches any schema, two named ones must be equal) stand once next to `engine_has_tables`;
+  the engine's attribution and the desktop's `single_store`/`orphan_services` call them.
+  Consequences in the desktop: a datastore without engine gets a sub-item with its
+  accesses; two databases on one server are two usages, so the service's accesses and
+  objects stand under "tables without datastore" like those of a service with several
+  datastores; `orders` and `sales.orders` are one access line with all writers counted, so
+  the "N services write this table" warning no longer stays silent. The engine's output
+  is unchanged.

@@ -114,7 +114,9 @@ pub use calls::{
     TypeScriptSemanticConfig,
 };
 pub use config::{AccessMeaning, Config};
-pub use datastore_engines::{ENGINES_WITHOUT_TABLES, engine_has_tables};
+pub use datastore_engines::{
+    ENGINES_WITHOUT_TABLES, engine_has_tables, relational_usages, schemas_match,
+};
 pub use graph::GraphBuilder;
 pub use model::{
     ArchguardError, ConfigSource, CycleSampling, Edge, Finding, FindingKind, Graph, ModuleMetrics,
