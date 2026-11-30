@@ -289,3 +289,19 @@ fn only_field_constructors_count_as_model_evidence_for_a_base_from_another_file(
         assert!(found.is_empty() && notes.len() == 1, "{field}: {notes:?}");
     }
 }
+
+#[test]
+fn geodjango_models_read_like_django_models() {
+    let geo = include_str!("../../../fixtures/sql-followups/16/geo/shop/models.py");
+    assert_eq!(names("shop/models.py", geo), ["shop_store"]);
+    let named = "from django.contrib.gis.db.models import Model, PointField\n\nclass Store(Model):\n    p = PointField()\n";
+    assert_eq!(names("shop/models.py", named), ["shop_store"]);
+    let dotted = "import django.contrib.gis.db.models\n\nclass Store(django.contrib.gis.db.models.Model):\n    pass\n";
+    assert_eq!(names("shop/models.py", dotted), ["shop_store"]);
+}
+
+#[test]
+fn a_models_module_called_gis_is_no_orm_evidence() {
+    let text = include_str!("../../../fixtures/sql-followups/16/lookalike/gis_models.py");
+    assert_eq!(run("shop/models.py", text), (vec![], vec![]));
+}

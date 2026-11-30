@@ -4,6 +4,9 @@ use super::sql_ddl::{Mention, Note, table};
 use lex::{K, Tok};
 use std::collections::HashSet;
 
+#[path = "service_tables_ruby_nesting.rs"]
+mod nesting;
+
 /// Reads the tables one file names. Cheap without ActiveRecord evidence in the text.
 pub(super) fn read(
     file: &str,
@@ -27,11 +30,12 @@ pub(super) fn read(
         found,
         notes,
         models: HashSet::new(),
-        in_model: false,
+        nest: nesting::Nesting::new(text),
     };
     for i in 0..toks.len() {
         walk.step(i);
     }
+    walk.nest.finish(file, walk.notes);
     if let (true, Some(line)) = (migration, lexed.broken) {
         notes.push((
             file.to_owned(),
@@ -51,8 +55,8 @@ struct Walk<'a> {
     notes: &'a mut Vec<(String, Note)>,
     /// Names of the model classes declared so far in this file.
     models: HashSet<String>,
-    /// The latest `class` statement inherits from a model.
-    in_model: bool,
+    /// The open `class`/`module` statements, by indentation.
+    nest: nesting::Nesting,
 }
 
 /// One positional argument: its text when it is a literal, `None` otherwise.
@@ -78,8 +82,15 @@ impl Walk<'_> {
         let after_def = prev.is_some_and(|p| self.id(p) == Some("def"));
         let dotted = prev.is_some_and(|p| self.is(p, K::P(b'.')));
         match name.as_str() {
-            "class" if prev.is_none_or(|p| self.is(p, K::Nl) || self.is(p, K::P(b';'))) => {
+            "class" | "module"
+                if prev.is_none_or(|p| self.is(p, K::Nl) || self.is(p, K::P(b';'))) =>
+            {
                 self.class(i + 1)
+            }
+            "end" if !dotted => {
+                let before = prev.map(|p| self.toks[p].line);
+                self.nest
+                    .end(self.file, self.toks[i].line, before, self.notes)
             }
             "self" if !after_def => self.self_table_name(i),
             "def" if self.id(i + 1) == Some("self") => self.def_table_name(i + 2),
@@ -106,25 +117,29 @@ impl Walk<'_> {
     }
 
     fn class(&mut self, i: usize) {
+        let line = self.toks[i - 1].line;
         let Some((name, at)) = self.path(i) else {
-            return;
+            // `class << self`: no name, but an `end` of its own.
+            let model = self.nest.in_model();
+            return self.nest.open(self.file, line, model, self.notes);
         };
         let parent = if self.is(at, K::P(b'<')) {
             self.path(at + 1).map(|p| p.0)
         } else {
             None
         };
-        self.in_model = parent.is_some_and(|p| {
+        let model = parent.is_some_and(|p| {
             matches!(p.as_str(), "ApplicationRecord" | "ActiveRecord::Base")
                 || self.models.contains(&p)
         });
-        if self.in_model {
+        if model {
             self.models.insert(name);
         }
+        self.nest.open(self.file, line, model, self.notes);
     }
 
     fn self_table_name(&mut self, i: usize) {
-        if !(self.in_model
+        if !(self.nest.in_model()
             && self.is(i + 1, K::P(b'.'))
             && self.id(i + 2) == Some("table_name")
             && self.is(i + 3, K::P(b'=')))
@@ -143,7 +158,7 @@ impl Walk<'_> {
 
     /// `def self.table_name`: a computed name is not read.
     fn def_table_name(&mut self, i: usize) {
-        if self.in_model
+        if self.nest.in_model()
             && self.is(i, K::P(b'.'))
             && self.id(i + 1) == Some("table_name")
             && !self.is(i + 2, K::P(b'='))
