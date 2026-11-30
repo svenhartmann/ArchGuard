@@ -202,7 +202,7 @@ fn hostile_nested_java_calls_do_not_scan_quadratically() {
         let mut empty = false;
         let secs = (0..3)
             .map(|_| {
-                crate::test_clock::cpu(|| empty = code(&analyze(&root, &["svc"])).is_empty())
+                super::json::test_clock::cpu(|| empty = code(&analyze(&root, &["svc"])).is_empty())
                     .as_secs_f64()
             })
             .fold(f64::MAX, f64::min);

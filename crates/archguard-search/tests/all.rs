@@ -11,8 +11,6 @@ mod spring;
 mod string_bodies;
 mod terraform_names;
 mod terraform_other;
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
 mod ts_bodies;
 mod unread_forms;
 mod vector_fields;

@@ -3,6 +3,10 @@ use archguard_core::{SearchArtifact, ServiceTopology};
 use archguard_flow_common::support::Discovery;
 use std::path::{Path, PathBuf};
 
+// The one CPU clock; string_bodies.rs and ts_bodies.rs use it as `super::json::test_clock`.
+#[path = "../../archguard-engine/tests/support/test_clock.rs"]
+pub(crate) mod test_clock;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/es-classdiagram/21")
 }
@@ -114,7 +118,7 @@ fn scan_time_grows_linearly_with_the_file_count() {
         let mut report = ServiceTopology::default();
         let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
         let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-        let secs = crate::test_clock::cpu(|| {
+        let secs = test_clock::cpu(|| {
             archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
         })
         .as_secs_f64();

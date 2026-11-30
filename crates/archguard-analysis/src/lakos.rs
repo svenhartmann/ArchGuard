@@ -274,9 +274,8 @@ mod tests {
 
     /// Scale (audit): a chain whose last two nodes form a cycle. One `BTreeSet`
     /// of reachable components per component took 20 s at 20 000 nodes in
-    /// release. The bitset closure is inherently n^2/64 word operations, so 4x the
-    /// nodes costs 8-9x CPU here (16x in the limit): the ratio bound is 12, not
-    /// the linear-code bound 8, and still fails once an extra quadratic pass dominates.
+    /// release. The bitset closure is n^2/64 by design (16x in the limit, 8-9x measured
+    /// at 4x nodes): the ratio bound is 12, not 8.
     #[test]
     fn long_chain_scales() {
         const N_SMALL: u32 = 10_000;
