@@ -1,0 +1,9 @@
+# Static example only. No containers are started by archguard.
+services:
+  api:
+    build: ./svc
+    environment:
+      DATABASE_URL: postgresql://app:hunter2@postgres:5432/shop
+    depends_on: [postgres]
+  postgres:
+    image: postgres:16

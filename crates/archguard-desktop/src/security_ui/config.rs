@@ -72,4 +72,14 @@ mod tests {
     fn is_listed_under_not_scanned() {
         assert_eq!(lines(&with_findings("not_scanned")).len(), 2);
     }
+
+    #[test]
+    fn a_file_name_with_a_newline_stays_on_one_line() {
+        let mut r = with_findings("ready");
+        r.configuration[0].file = "a\nb.json".into();
+        assert_eq!(
+            texts(&r)[0],
+            "a\\u{a}b.json:7 · hardcoded-connection-credentials · Password · sqlserver"
+        );
+    }
 }

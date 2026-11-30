@@ -246,4 +246,71 @@ mod tests {
         let m = s.view();
         assert_eq!(m.rel.row_count(), 2 * PAGE);
     }
+
+    /// Names from the repository's SQL stay on one line with a visible escape (R3, E2).
+    #[test]
+    fn hostile_names_stay_on_one_line() {
+        let evidence = vec![archguard_engine::core::ServiceEvidence {
+            file: "db/a\nb.sql".into(),
+            pointer: String::new(),
+            line: Some(1),
+            description: String::new(),
+        }];
+        let mut t = ServiceTopology {
+            services: vec![Service {
+                id: "s".into(),
+                name: "s".into(),
+                compose_file: "c.yaml".into(),
+                build_context: None,
+                networks: vec![],
+                profiles: vec![],
+                project: None,
+            }],
+            ..Default::default()
+        };
+        t.datastores.nodes = vec![Datastore {
+            id: "pg".into(),
+            engine: Some("postgresql".into()),
+            service: None,
+            host: None,
+            port: None,
+            evidence: vec![],
+        }];
+        t.datastores.usages = vec![DatastoreUsage {
+            service: "s".into(),
+            datastore: "pg".into(),
+            database: None,
+            evidence: vec![],
+            tables: vec!["t\u{202e}x".into()],
+        }];
+        t.datastores.tables = vec![ServiceTable {
+            service: "s".into(),
+            name: "t\u{202e}x".into(),
+            evidence: evidence.clone(),
+            ..Default::default()
+        }];
+        t.datastores.objects = vec![DbObject {
+            service: "s".into(),
+            kind: DbObjectKind::View,
+            schema: None,
+            name: "v\nfake_table".into(),
+            tables: vec![],
+            evidence,
+        }];
+        let mut s = build_from(PathBuf::new(), std::sync::Arc::new(Ok(t)));
+        s.open.insert(objects::key("s", "t\u{202e}x"));
+        let m = s.view();
+        let all: Vec<String> = m
+            .rel
+            .iter()
+            .flat_map(|r| [r.text, r.detail, r.file])
+            .map(|x| x.to_string())
+            .collect();
+        let bad = |x: &&String| x.contains(['\n', '\u{202e}']);
+        assert!(all.iter().any(|x| x.contains("fake_table")), "{all:?}");
+        assert_eq!(
+            all.iter().filter(bad).collect::<Vec<_>>(),
+            Vec::<&String>::new()
+        );
+    }
 }
