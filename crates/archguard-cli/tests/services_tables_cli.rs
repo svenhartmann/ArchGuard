@@ -186,7 +186,7 @@ fn hostile_object_and_schema_names_stay_on_their_own_line() {
         "{text}"
     );
     assert!(text.contains("v\\u{a}objects of x: 99 views"), "{text}");
-    assert!(text.contains("\\u{1b}[2J\\u{202e}"), "{text}");
+    assert!(text.contains("\\u{1b}[2j\\u{202e}"), "{text}");
     assert!(text.contains("s\\u{d}schema line.w"), "{text}");
     assert!(text.contains("i\\u{a}forged index line"), "{text}");
     assert!(!text.contains('\u{202e}') && !text.contains('\r'), "{text}");

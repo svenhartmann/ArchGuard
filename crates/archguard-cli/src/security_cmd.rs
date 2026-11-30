@@ -1,6 +1,7 @@
 //! Explicit dependency-advisory scans; cached reads never invoke the scanner.
 use std::path::Path;
 
+use archguard_engine::core::display::one_line;
 use archguard_engine::{
     SecurityReport, SecurityScanOptions, load_config, read_security, scan_security,
 };
@@ -85,7 +86,7 @@ fn print_report(report: &SecurityReport) {
     for target in &report.targets {
         outln!(
             "  {} ({}, {} packages)",
-            target.path,
+            one_line(&target.path),
             target.ecosystem,
             target.packages
         );
@@ -95,12 +96,20 @@ fn print_report(report: &SecurityReport) {
             "{} {} · {} {} · fix: {}",
             finding.severity.to_uppercase(),
             finding.id,
-            finding.package,
+            one_line(&finding.package),
             finding.installed_version,
             finding.fixed_version.as_deref().unwrap_or("not reported")
         );
         outln!("  {}", finding.title);
-        outln!("  {}", finding.targets.join(", "));
+        outln!(
+            "  {}",
+            finding
+                .targets
+                .iter()
+                .map(|t| one_line(t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         if let Some(url) = &finding.url {
             outln!("  {url}");
         }
@@ -109,13 +118,13 @@ fn print_report(report: &SecurityReport) {
     for row in &report.configuration {
         outln!(
             "{}:{}  {}  {}{}",
-            row.file,
+            one_line(&row.file),
             row.line,
             row.rule,
-            row.key,
+            one_line(&row.key),
             row.engine
                 .as_ref()
-                .map_or(String::new(), |engine| format!(" [{engine}]"))
+                .map_or(String::new(), |engine| format!(" [{}]", one_line(engine)))
         );
     }
     for diagnostic in &report.diagnostics {

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use archguard_engine::core::display::one_line;
 use archguard_engine::core::{
     AccessMode, ArchguardError, DbObject, DbObjectKind, ServiceDatastores, ServiceDependencyKind,
     ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope, TableAccess,
@@ -84,26 +85,26 @@ fn print_text(topology: &ServiceTopology, http_cycles: usize) {
     for service in &topology.services {
         outln!(
             "service {}{}",
-            service.id,
+            one_line(&service.id),
             service
                 .build_context
                 .as_ref()
-                .map(|context| format!(" (local context: {context})"))
+                .map(|context| format!(" (local context: {})", one_line(context)))
                 .unwrap_or_default()
         );
     }
     for edge in &topology.dependencies {
         let kind = kind_label(edge.kind);
-        outln!("{kind}: {} -> {}", edge.from, edge.to);
+        outln!("{kind}: {} -> {}", one_line(&edge.from), one_line(&edge.to));
         for evidence in &edge.evidence {
             outln!(
                 "  {}{} {}: {}",
-                evidence.file,
+                one_line(&evidence.file),
                 evidence
                     .line
                     .map(|line| format!(":{line}"))
                     .unwrap_or_default(),
-                evidence.pointer,
+                one_line(&evidence.pointer),
                 evidence.description
             );
         }
@@ -111,17 +112,17 @@ fn print_text(topology: &ServiceTopology, http_cycles: usize) {
     for cycle in &topology.cycles {
         // These are SCC members, not a fabricated ordered cycle path.
         let kind = kind_label(cycle.kind);
-        outln!("{kind} cyclic group: {}", cycle.nodes.join(", "));
+        outln!("{kind} cyclic group: {}", joined(&cycle.nodes));
     }
     print_datastores_and_search(topology);
     for diagnostic in &topology.diagnostics {
         outln!(
             "coverage: {}{}: {}",
-            diagnostic.file,
+            one_line(&diagnostic.file),
             diagnostic
                 .service
                 .as_ref()
-                .map(|service| format!(" [{service}]"))
+                .map(|service| format!(" [{}]", one_line(service)))
                 .unwrap_or_default(),
             diagnostic.message
         );
@@ -160,26 +161,26 @@ fn print_datastores(datastores: &ServiceDatastores) {
     for node in &datastores.nodes {
         outln!(
             "datastore [{}] {}",
-            node.engine.as_deref().unwrap_or("unknown"),
-            node.id
+            one_line(node.engine.as_deref().unwrap_or("unknown")),
+            one_line(&node.id)
         );
     }
     for usage in &datastores.usages {
         outln!(
             "datastore usage: {} -> {}{}",
-            usage.service,
-            usage.datastore,
+            one_line(&usage.service),
+            one_line(&usage.datastore),
             usage
                 .database
                 .as_ref()
-                .map(|name| format!(" (database {name})"))
+                .map(|name| format!(" (database {})", one_line(name)))
                 .unwrap_or_default()
         );
         for evidence in &usage.evidence {
             outln!(
                 "  {} {}: {}",
-                evidence.file,
-                evidence.pointer,
+                one_line(&evidence.file),
+                one_line(&evidence.pointer),
                 evidence.description
             );
         }
@@ -196,22 +197,22 @@ fn print_datastores(datastores: &ServiceDatastores) {
                 } else {
                     ""
                 },
-                shared.datastore,
-                shared.database.as_deref().unwrap_or("?"),
-                shared.services.join(", ")
+                one_line(&shared.datastore),
+                one_line(shared.database.as_deref().unwrap_or("?")),
+                joined(&shared.services)
             ),
             SharedDatastoreScope::Table => outln!(
                 "shared table: {} database {}, tables {}: {}{}",
-                shared.datastore,
-                shared.database.as_deref().unwrap_or("?"),
-                shared.tables.join(", "),
-                shared.services.join(", "),
+                one_line(&shared.datastore),
+                one_line(shared.database.as_deref().unwrap_or("?")),
+                joined(&shared.tables),
+                joined(&shared.services),
                 writers_suffix(shared)
             ),
             SharedDatastoreScope::Server => outln!(
                 "shared server only (database names differ or are unknown): {}: {}",
-                shared.datastore,
-                shared.services.join(", ")
+                one_line(&shared.datastore),
+                joined(&shared.services)
             ),
         }
     }
@@ -226,7 +227,7 @@ fn writers_suffix(shared: &SharedDatastore) -> String {
     let list: Vec<String> = shared
         .writers
         .iter()
-        .map(|w| format!("{} by {}", w.table, w.services.join(", ")))
+        .map(|w| format!("{} by {}", one_line(&w.table), joined(&w.services)))
         .collect();
     format!(" (writers: {})", list.join("; "))
 }
@@ -235,7 +236,17 @@ fn writers_suffix(shared: &SharedDatastore) -> String {
 const OBJECT_NAMES_SHOWN: usize = 20;
 
 fn qualified(schema: Option<&str>, name: &str) -> String {
-    schema.map_or_else(|| name.to_owned(), |s| format!("{s}.{name}"))
+    let name = one_line(name);
+    schema.map_or_else(|| name.to_string(), |s| format!("{}.{name}", one_line(s)))
+}
+
+/// Repository strings joined with `, `, each on one line.
+fn joined(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|i| one_line(i))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `a.b → c.d`; composite keys as `t(a, b) → u(c, d)`.
@@ -243,12 +254,12 @@ fn foreign_key_line(table: &ServiceTable, fk: &TableForeignKey) -> String {
     let from = qualified(table.schema.as_deref(), &table.name);
     let to = qualified(fk.referred_schema.as_deref(), &fk.referred_table);
     if let ([a], [b]) = (fk.columns.as_slice(), fk.referred_columns.as_slice()) {
-        format!("{from}.{a} → {to}.{b}")
+        format!("{from}.{} → {to}.{}", one_line(a), one_line(b))
     } else {
         format!(
             "{from}({}) → {to}({})",
-            fk.columns.join(", "),
-            fk.referred_columns.join(", ")
+            joined(&fk.columns),
+            joined(&fk.referred_columns)
         )
     }
 }
@@ -284,12 +295,16 @@ fn object_lines(datastores: &ServiceDatastores) -> Vec<String> {
             .iter()
             .map(|(k, n)| format!("{n} {}", kind_name(*k, *n)))
             .collect();
-        lines.push(format!("objects of {service}: {}", counts.join(", ")));
+        lines.push(format!(
+            "objects of {}: {}",
+            one_line(service),
+            counts.join(", ")
+        ));
         for o in list.iter().take(OBJECT_NAMES_SHOWN) {
             let tables = if o.tables.is_empty() {
                 String::new()
             } else {
-                format!(" (tables: {})", o.tables.join(", "))
+                format!(" (tables: {})", joined(&o.tables))
             };
             let kind = kind_name(o.kind, 1);
             lines.push(format!(
@@ -324,6 +339,7 @@ fn table_lines(datastores: &ServiceDatastores) -> Vec<String> {
                 }
             })
             .collect();
+        let service = one_line(service);
         lines.push(format!("tables of {service}: {}", names.join(", ")));
         for t in list {
             for fk in &t.foreign_keys {
@@ -359,7 +375,11 @@ fn access_lines(datastores: &ServiceDatastores) -> Vec<String> {
                 format!("{} ({mode})", qualified(a.schema.as_deref(), &a.table))
             })
             .collect();
-        lines.push(format!("accesses of {service}: {}", names.join(", ")));
+        lines.push(format!(
+            "accesses of {}: {}",
+            one_line(service),
+            names.join(", ")
+        ));
         if list.len() > OBJECT_NAMES_SHOWN {
             lines.push(format!("  … and {} more", list.len() - OBJECT_NAMES_SHOWN));
         }
@@ -372,14 +392,14 @@ fn print_projects(topology: &archguard_engine::core::ServiceTopology) {
     for project in &topology.projects {
         outln!(
             "project [{}] {} · {} · {}{}",
-            project.kind,
-            project.name,
-            project.path,
-            project.manifest,
+            one_line(&project.kind),
+            one_line(&project.name),
+            one_line(&project.path),
+            one_line(&project.manifest),
             project
                 .runtime
                 .as_ref()
-                .map(|runtime| format!(" · {runtime}"))
+                .map(|runtime| format!(" · {}", one_line(runtime)))
                 .unwrap_or_default()
         );
     }
@@ -388,35 +408,39 @@ fn print_projects(topology: &archguard_engine::core::ServiceTopology) {
 /// Elasticsearch artifacts, index usages and findings; nothing for an empty model.
 fn elasticsearch_lines(model: &archguard_engine::core::ElasticsearchModel) -> Vec<String> {
     let header =
-        (!model.projects.is_empty()).then(|| format!("project set: {}", model.projects.join(", ")));
+        (!model.projects.is_empty()).then(|| format!("project set: {}", joined(&model.projects)));
     let artifacts = model.artifacts.iter().map(|a| {
         let origin = if a.origins.is_empty() {
             String::new()
         } else {
-            format!(" [from {}]", a.origins.join(", "))
+            format!(" [from {}]", joined(&a.origins))
         };
         let flavor = if a.flavor.is_empty() {
             String::new()
         } else {
-            format!(" ({})", a.flavor)
+            format!(" ({})", one_line(&a.flavor))
         };
         format!(
             "elasticsearch {}: {} ({}){flavor}{origin}",
-            a.kind,
-            a.name.as_deref().unwrap_or("-"),
-            a.address
+            one_line(&a.kind),
+            one_line(a.name.as_deref().unwrap_or("-")),
+            one_line(&a.address)
         )
     });
-    let usages = model
-        .usages
-        .iter()
-        .map(|u| format!("index use of {}: {} ({})", u.service, u.index, u.access));
+    let usages = model.usages.iter().map(|u| {
+        format!(
+            "index use of {}: {} ({})",
+            one_line(&u.service),
+            one_line(&u.index),
+            one_line(&u.access)
+        )
+    });
     let findings = model.findings.iter().map(|f| {
         format!(
             "elasticsearch finding {}: {} [{}]",
-            f.kind,
-            f.subject,
-            f.services.join(", ")
+            one_line(&f.kind),
+            one_line(&f.subject),
+            joined(&f.services)
         )
     });
     header

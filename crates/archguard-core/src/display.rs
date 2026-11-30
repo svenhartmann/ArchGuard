@@ -3,8 +3,26 @@
 use std::borrow::Cow;
 
 /// Repository strings must not forge a line or reorder text in a text view.
+/// Newlines, other control characters and bidi controls become `\u{..}`; tab,
+/// umlauts and emoji stay. A backslash is left alone (ordinary Windows paths
+/// stay byte-identical), so the escape is not reversible, which is fine for display.
 pub fn one_line(text: &str) -> Cow<'_, str> {
-    Cow::Borrowed(text)
+    let hostile = |c: char| {
+        (c.is_control() && c != '\t')
+            || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    if !text.chars().any(hostile) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if hostile(c) {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -33,8 +51,8 @@ mod tests {
         for c in [
             '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}',
         ] {
-            let out = one_line(&format!("a{c}b"));
-            assert_eq!(out, format!("a\\u{{{:x}}}b", c as u32));
+            let input = format!("a{c}b");
+            assert_eq!(one_line(&input), format!("a\\u{{{:x}}}b", c as u32));
         }
     }
 
