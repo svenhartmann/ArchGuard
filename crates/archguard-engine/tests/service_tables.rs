@@ -2167,3 +2167,70 @@ fn python_tablename_reading_grows_linearly_and_keeps_wrapped_lines() {
         .collect();
     assert_eq!(lines, [2, 5, 8], "{lines:?}");
 }
+
+// ---- sql-followups 10: DDL forms that were dropped without a word ----
+
+fn ddl_diagnostics(file: &str) -> (ServiceTopology, Vec<String>) {
+    let dir = pg_site(&[(
+        "db/x.sql",
+        &format!("../../sql-followups/10/unread/{file}.sql"),
+    )]);
+    let report = analyze_services(dir.path()).unwrap();
+    let d = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.file == "a/db/x.sql")
+        .map(|d| d.message.clone())
+        .collect();
+    (report, d)
+}
+
+#[test]
+fn a_foreign_key_to_a_non_plain_target_is_a_diagnostic_with_its_line() {
+    let (report, d) = ddl_diagnostics("fk_target");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(
+        d[0].starts_with("line 2:") && d[0].contains("foreign key target not read"),
+        "{d:?}"
+    );
+    assert_eq!(tables(&report, "compose.yaml::a"), ["child"]);
+}
+
+#[test]
+fn a_temp_table_is_no_table_and_no_diagnostic() {
+    let dir = pg_site(&[("db/x.sql", "../../sql-followups/10/temp_table.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(tables(&report, "compose.yaml::a").is_empty());
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    assert!(report.complete);
+}
+
+#[test]
+fn a_head_with_an_unknown_word_is_a_diagnostic_naming_the_word() {
+    for (file, word) in [
+        ("algorithm_view", "SECURITY"),
+        ("force_view", "FORCE"),
+        ("fulltext_index", "FULLTEXT"),
+        ("spatial_index", "SPATIAL"),
+        ("bitmap_index", "BITMAP"),
+        ("constraint_trigger", "CONSTRAINT"),
+    ] {
+        let (report, d) = ddl_diagnostics(file);
+        assert_eq!(d.len(), 1, "{file}: {d:?}");
+        assert!(
+            d[0].starts_with("line 2:") && d[0].contains(&format!("`{word}`")),
+            "{file}: {d:?}"
+        );
+        assert!(objects(&report).is_empty(), "{file}: not read");
+    }
+}
+
+#[test]
+fn ddl_lookalikes_get_no_diagnostic() {
+    let (report, d) = ddl_diagnostics("lookalikes");
+    assert!(d.is_empty(), "{d:?}");
+    assert!(report.complete);
+    let mut kinds: Vec<_> = objects(&report).into_iter().map(|o| o.2).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["ix_u", "mv_ok", "v_ok"], "{kinds:?}");
+}

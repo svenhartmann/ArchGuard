@@ -56,6 +56,8 @@ pub(super) struct TableDef {
     pub columns: Vec<TableColumn>,
     pub primary_key: Vec<String>,
     pub foreign_keys: Vec<TableForeignKey>,
+    /// Foreign keys of this statement whose target is not a plain name.
+    unread_fks: u32,
 }
 
 /// A diagnostic: file is the caller's; `gap` when tables of the file stay unknown.
@@ -324,7 +326,9 @@ fn statement(
 ) -> bool {
     let mut deep = false;
     let (name, pointer, mut def) = match s {
-        Statement::CreateTable(c) if !c.temporary => {
+        // Deliberate, no diagnostic (it would clear `complete`): temporary tables are no schema.
+        Statement::CreateTable(c) if c.temporary => return false,
+        Statement::CreateTable(c) => {
             let mut def = TableDef::default();
             for col in &c.columns {
                 deep |= column(col, &mut def);
@@ -357,6 +361,16 @@ fn statement(
     if deep {
         let message = format!(
             "line {line}: a column type or key expression is nested more than {MAX_TYPE_DEPTH} levels; it was not read."
+        );
+        notes.push(Note {
+            message,
+            gap: false,
+        });
+    }
+    if def.unread_fks > 0 {
+        let message = format!(
+            "line {line}: foreign key target not read ({} in this statement).",
+            def.unread_fks
         );
         notes.push(Note {
             message,
@@ -464,6 +478,7 @@ fn constraint(k: &TableConstraint, def: &mut TableDef) -> bool {
 
 fn foreign_key(fk: &ForeignKeyConstraint, inline: Option<&Ident>, def: &mut TableDef) {
     let Some((schema, table)) = object(&fk.foreign_table) else {
+        def.unread_fks += 1;
         return;
     };
     let columns: Vec<String> = match inline {
