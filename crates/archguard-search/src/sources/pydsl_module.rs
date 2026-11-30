@@ -103,6 +103,12 @@ pub(super) struct Module<'a> {
     bound: HashMap<String, String>,
     /// Every import of the file, for following a base class into another file.
     pub(super) imports: Vec<Import>,
+    /// Local name -> index of the first import binding it, in `imports`.
+    pub(super) import_at: HashMap<String, usize>,
+    /// Class name -> index of the first class of that name, in `defs`.
+    class_at: HashMap<String, usize>,
+    /// (parent class, class name) -> index of the first class so nested, in `defs`.
+    nested_at: HashMap<(usize, String), usize>,
 }
 
 /// What a class body member says about a field.
@@ -138,14 +144,33 @@ impl<'a> Module<'a> {
                 (i.local.clone(), path)
             })
             .collect();
+        let defs = defs(&masked);
+        let mut import_at = HashMap::new();
+        for (i, imp) in all.iter().enumerate() {
+            import_at.entry(imp.local.clone()).or_insert(i);
+        }
+        let (mut class_at, mut nested_at) = (HashMap::new(), HashMap::new());
+        for (i, d) in defs
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.kind == DefKind::Class)
+        {
+            class_at.entry(d.name.clone()).or_insert(i);
+            if let Some(of) = d.parent {
+                nested_at.entry((of, d.name.clone())).or_insert(i);
+            }
+        }
         Self {
             src,
-            defs: defs(&masked),
+            defs,
             masked,
             stmts,
             consts,
             bound,
             imports: all,
+            import_at,
+            class_at,
+            nested_at,
         }
     }
 
@@ -204,11 +229,15 @@ impl<'a> Module<'a> {
             .collect()
     }
 
+    /// The statements within the body of `class`; `stmts` are in source order and do not overlap.
+    fn inside(&self, class: &Def) -> impl Iterator<Item = &Stmt> {
+        let from = self.stmts.partition_point(|s| s.at < class.body.0);
+        (self.stmts[from..].iter()).take_while(|s| s.end <= class.body.1)
+    }
+
     /// The field-like members of the class body: name and what they say.
     pub(super) fn members(&self, class: &Def) -> Vec<(String, Member)> {
-        let mut inside = (self.stmts.iter())
-            .filter(|s| s.at >= class.body.0 && s.end <= class.body.1)
-            .peekable();
+        let mut inside = self.inside(class).peekable();
         let indent = inside.peek().map(|s| s.indent);
         (inside.filter(|s| Some(s.indent) == indent))
             .filter_map(|s| {
@@ -375,21 +404,19 @@ impl<'a> Module<'a> {
 
     /// The index of the local class `name`.
     pub(super) fn class_index(&self, name: &str) -> Option<usize> {
-        (self.defs.iter()).position(|d| d.kind == DefKind::Class && d.name == name)
+        self.class_at.get(name).copied()
     }
 
     /// The class `name` nested directly in class `of`.
     pub(super) fn nested(&self, of: usize, name: &str) -> Option<&Def> {
-        (self.defs.iter())
-            .find(|d| d.kind == DefKind::Class && d.parent == Some(of) && d.name == name)
+        let i = self.nested_at.get(&(of, name.to_owned()))?;
+        Some(&self.defs[*i])
     }
 
     /// `target = value` statements of the class body itself (not of nested classes or methods):
     /// target and value range.
     pub(super) fn body_assigns(&self, class: &Def) -> Vec<(String, usize, usize)> {
-        let mut inside = (self.stmts.iter())
-            .filter(|s| s.at >= class.body.0 && s.end <= class.body.1)
-            .peekable();
+        let mut inside = self.inside(class).peekable();
         let Some(indent) = inside.peek().map(|s| s.indent) else {
             return vec![];
         };
