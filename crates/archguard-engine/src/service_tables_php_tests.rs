@@ -393,36 +393,6 @@ fn unread(name: &str) -> Out {
 }
 
 #[test]
-fn vendor_base_class_with_table_is_diagnosed() {
-    let out = unread("eloquent_vendor_base.php");
-    assert!(out.0.is_empty(), "{out:?}");
-    assert_eq!(out.1.len(), 1, "{out:?}");
-    let want = "base class Vendor\\Pkg\\BaseModel is not known";
-    assert!(
-        out.1[0].starts_with("line 7:") && out.1[0].contains(want),
-        "{out:?}"
-    );
-    // (a) `$fillable` on any foreign base fires.
-    let out = unread("eloquent_vendor_base_fillable.php");
-    assert!(
-        out.1.len() == 1 && out.1[0].contains("MorphPivot is not known"),
-        "{out:?}"
-    );
-    // Lookalikes: `$table` alone on a base that does not end in `Model` (Livewire, plural `Models`).
-    for base in ["Livewire\\Component", "Foo\\Models"] {
-        let src = format!(
-            "<?php\nnamespace App;\nuse {base} as B;\nclass T extends B {{ protected $table = 'x'; }}\n"
-        );
-        assert_eq!(run("app/T.php", &src), (vec![], vec![]), "{base}");
-    }
-    // Lookalike: a foreign base without `$table`/`$fillable` is no model evidence.
-    assert_eq!(
-        unread("eloquent_vendor_base_lookalike.php"),
-        (vec![], vec![])
-    );
-}
-
-#[test]
 fn class_header_over_the_window_names_the_window() {
     for (name, what) in [
         ("eloquent_header_long.php", "Eloquent model Order"),

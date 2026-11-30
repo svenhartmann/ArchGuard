@@ -573,8 +573,7 @@ fn entities(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
 enum Base {
     Model,
     Local,
-    /// The fully qualified base that is neither Eloquent's nor this project's.
-    Other(String),
+    Other,
 }
 
 fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes) {
@@ -607,11 +606,6 @@ fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
                 "Eloquent model {name} has no $table; Laravel derives the name by pluralising the class name, which is not read, so the table is not read.")),
             (Base::Local, _) if mapped_in_app(cx, c) => cx.note(notes, i.kw, format!(
                 "Class {name} looks like an Eloquent model but extends a class of this project from another file; its table is not read.")),
-            (Base::Other(fq), _) => {
-                let props = ["$table", "$fillable", "$guarded"].map(|n| prop(cx, c, n).is_some());
-                let msg = window::vendor_base(name, &fq, i.parent.is_some(), props);
-                msg.into_iter().for_each(|m| cx.note(notes, i.kw, m));
-            }
             _ => {}
         }
     }
@@ -635,12 +629,12 @@ fn lineage(cx: &Cx, by_fq: &BTreeMap<String, &Info>, i: &Info) -> (Base, bool) {
                 true => !fq.contains('\\'),
                 false => root(&fq) == root(&cx.ns),
             };
-            return (if local { Base::Local } else { Base::Other(fq) }, inherits);
+            return (if local { Base::Local } else { Base::Other }, inherits);
         };
         cur = next;
         inherits |= prop(cx, cur.cls, "$table").is_some();
     }
-    (Base::Other(String::new()), inherits)
+    (Base::Other, inherits)
 }
 
 /// A class under `app/` that declares a model-only property.

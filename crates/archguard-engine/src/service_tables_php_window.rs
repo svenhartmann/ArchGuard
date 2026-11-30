@@ -13,21 +13,6 @@ pub(super) fn not_closed(what: &str, long_header: bool) -> String {
     }
 }
 
-/// A class with model evidence and a base that is neither Eloquent's nor the project's:
-/// `$fillable`/`$guarded`, or `$table` on a base whose last segment ends with `Model`
-/// (Livewire and form classes carry a `$table` too and are no models).
-pub(super) fn vendor_base(
-    name: &str,
-    base: &str,
-    extends: bool,
-    props: [bool; 3],
-) -> Option<String> {
-    let [table, fillable, guarded] = props;
-    let last = base.rsplit('\\').next().unwrap_or("");
-    let model = fillable || guarded || (table && last.ends_with("Model"));
-    (extends && model).then(|| format!("Class {name} declares model properties, but its base class {base} is not known (not Eloquent's Model, not a class of this project); its table is not read."))
-}
-
 /// The first `count` arguments of the call opened at `open`, read in a window of 512 bytes:
 /// a table name is short. An argument the window cuts is the last range (empty), with its
 /// offset and why it was cut. Never walks to the closing parenthesis.
