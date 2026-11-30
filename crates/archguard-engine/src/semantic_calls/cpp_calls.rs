@@ -194,23 +194,23 @@ mod tests {
 
     #[test]
     fn binding_many_definitions_is_not_quadratic() {
-        let ids: Vec<(String, String)> = (0..6_000)
-            .map(|n| (format!("a.h::ns::K{n}"), format!("ns::K{n}")))
-            .collect();
-        let classes: Vec<(&str, &str)> =
-            ids.iter().map(|(i, q)| (i.as_str(), q.as_str())).collect();
-        let methods: Vec<CallMethod> = (0..60_000)
-            .map(|n| definition("s.cpp", &format!("K{}", n % 6_000), &format!("f{n}")))
-            .collect();
-        let start = std::time::Instant::now();
-        let owners = owners(&classes, &methods);
-        assert_eq!(owners["s.cpp::K7::f7"], "a.h::ns::K7");
-        // Quadratic scanning took about 17 s here in a debug build.
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(3),
-            "{:?}",
-            start.elapsed()
-        );
+        let seconds = |classes_n: usize| {
+            let ids: Vec<(String, String)> = (0..classes_n)
+                .map(|n| (format!("a.h::ns::K{n}"), format!("ns::K{n}")))
+                .collect();
+            let classes: Vec<(&str, &str)> =
+                ids.iter().map(|(i, q)| (i.as_str(), q.as_str())).collect();
+            let methods: Vec<CallMethod> = (0..10 * classes_n)
+                .map(|n| definition("s.cpp", &format!("K{}", n % classes_n), &format!("f{n}")))
+                .collect();
+            crate::test_clock::fastest(3, || {
+                let owners = owners(&classes, &methods);
+                assert_eq!(owners["s.cpp::K7::f7"], "a.h::ns::K7");
+            })
+        };
+        // 4x the definitions: linear is about 4, the former quadratic scan about 16.
+        let ratio = seconds(6_000) / seconds(1_500);
+        assert!(ratio < 8.0, "ratio {ratio:.1}");
     }
 
     #[test]

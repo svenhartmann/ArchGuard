@@ -1,7 +1,6 @@
 // Unit tests of the liquibase reader (ticket 10): hostile input and growth.
 use super::liquibase::read;
 use super::sql_ddl::{Mention, Note};
-use std::time::Instant;
 
 fn run(file: &str, text: &str) -> (Vec<Mention>, Vec<(String, Note)>) {
     let (mut found, mut notes) = (Vec::new(), Vec::new());
@@ -35,16 +34,23 @@ fn a_full_megabyte_of_createtable_entries_reads_linearly() {
     assert!(ratio < 8.0, "ratio {ratio}");
 }
 
-#[test]
-fn an_alias_bomb_neither_stalls_nor_blows_up() {
+fn alias_bomb(depth: usize) -> String {
     let mut text = String::from("databaseChangeLog:\n  - &a0 [x, x, x, x, x, x, x, x, x]\n");
-    for i in 1..10 {
+    for i in 1..depth {
         let refs = vec![format!("*a{}", i - 1); 9].join(", ");
         text.push_str(&format!("  - &a{i} [{refs}]\n"));
     }
-    let start = Instant::now();
+    text
+}
+
+#[test]
+fn an_alias_bomb_neither_stalls_nor_blows_up() {
+    // One more level multiplies the expansion by 9; refused early, it costs about the same.
+    let text = alias_bomb(10);
+    let ratio = best_of_three("bomb.yaml", &alias_bomb(10)).max(1_000) as f64
+        / best_of_three("bomb.yaml", &alias_bomb(9)).max(1_000) as f64;
+    assert!(ratio < 3.0, "ratio {ratio:.2}");
     let (found, notes) = run("bomb.yaml", &text);
-    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     assert!(found.is_empty());
     assert_eq!(
         notes.len(),
@@ -137,15 +143,20 @@ fn flow_nesting_hidden_behind_quoted_brackets_and_comments_is_refused_in_linear_
 
 #[test]
 fn other_deep_flow_shapes_are_refused_quickly() {
-    for text in [
-        format!("{HEADER}{}", "{a: ".repeat(100_000)),
-        format!("{HEADER}{}", "[{".repeat(100_000)),
-        format!("{HEADER}{}", "[&a ']',".repeat(30_000)),
-    ] {
-        let start = Instant::now();
-        let notes = run("g.yaml", &text).1;
-        assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
-        assert_eq!(notes.len(), 1);
+    let shapes: [Shape; 3] = [
+        ("{a: ", |n| format!("{HEADER}{}", "{a: ".repeat(n)), 600_000),
+        ("[{", |n| format!("{HEADER}{}", "[{".repeat(n)), 1_600_000),
+        (
+            "[&a ']',",
+            |n| format!("{HEADER}{}", "[&a ']',".repeat(n)),
+            300_000,
+        ),
+    ];
+    for (name, make, n) in shapes {
+        let ratio = growth(make, n);
+        eprintln!("RATIO {name} {ratio:.2}");
+        assert!(ratio < 8.0, "{name}: ratio {ratio}");
+        assert_eq!(run("g.yaml", &make(100_000)).1.len(), 1, "{name}");
     }
 }
 
