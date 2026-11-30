@@ -1,0 +1,113 @@
+//! The head check of the Liquibase reader: a file is a changelog (or mapper) by the first 8 KiB
+//! of its text. A prolog that does not end inside the head (licence header, comments) says
+//! nothing about the root: under the size limit the whole text decides, over it the file is an
+//! error, never an empty read. Later YAML documents with a `databaseChangeLog` are not read.
+use crate::project_files::read_repo_file;
+use std::path::Path;
+
+pub(super) const HEAD: usize = 8192;
+
+/// Index after the `>` that ends a DOCTYPE (an internal subset in `[…]` may hold `>`).
+pub(super) fn doctype_end(text: &str) -> Option<usize> {
+    let mut subset = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            '[' => subset = true,
+            ']' => subset = false,
+            '>' if !subset => return Some(i + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the head ends before the root is known: only prolog (XML), only comments and
+/// directives (YAML) or only `{` (JSON) was read, or a prolog part or the root's name is cut off.
+pub(super) fn open(ext: &str, head: &str) -> bool {
+    let head = head.trim_start_matches('\u{feff}');
+    match ext {
+        "xml" => xml_open(head),
+        "json" => matches!(head.trim(), "" | "{"),
+        "yaml" | "yml" => head.lines().all(|l| {
+            let l = l.trim();
+            l.is_empty() || l.starts_with(['#', '%']) || l == "---" || l == "..."
+        }),
+        _ => false,
+    }
+}
+
+fn xml_open(head: &str) -> bool {
+    let mut rest = head.trim_start();
+    loop {
+        let skipped = if let Some(t) = rest.strip_prefix("<?") {
+            t.split_once("?>").map(|(_, r)| r)
+        } else if let Some(t) = rest.strip_prefix("<!--") {
+            t.split_once("-->").map(|(_, r)| r)
+        } else if let Some(t) = rest.strip_prefix("<!DOCTYPE") {
+            doctype_end(t).map(|n| &t[n..])
+        } else {
+            break;
+        };
+        match skipped {
+            Some(r) => rest = r.trim_start(),
+            None => return true,
+        }
+    }
+    rest.is_empty()
+        || (rest.starts_with('<')
+            && !rest.contains(|c: char| c.is_whitespace() || c == '>' || c == '/'))
+}
+
+/// The text the root is decided from: the head, or the whole text when the head is still prolog.
+pub(super) fn scanned<'a>(ext: &str, text: &'a str) -> &'a str {
+    let head = &text[..text.floor_char_boundary(HEAD)];
+    if open(ext, head) { text } else { head }
+}
+
+/// A line that is a top-level `databaseChangeLog:` key.
+pub(super) fn is_root_key(line: &str) -> bool {
+    let key = line.trim_end();
+    [
+        "databaseChangeLog:",
+        "\"databaseChangeLog\":",
+        "'databaseChangeLog':",
+    ]
+    .iter()
+    .any(|k| key.starts_with(k))
+}
+
+/// The line of a `databaseChangeLog` key in a YAML document after the first one.
+pub(super) fn later_changelog(ext: &str, text: &str) -> Option<u32> {
+    if !matches!(ext, "yaml" | "yml") {
+        return None;
+    }
+    let (mut content, mut later) = (false, false);
+    for (n, line) in text.lines().enumerate() {
+        later |= line.starts_with("---") && content;
+        content |= !line.trim().is_empty() && !line.starts_with(['#', '%', '-']);
+        if later && is_root_key(line) {
+            return Some(n as u32 + 1);
+        }
+    }
+    None
+}
+
+/// The bytes the reader needs of a file whose head is no changelog: the whole file when the
+/// head is still prolog (an error over `limit`), or a YAML stream with a later changelog.
+pub(super) fn source(
+    root: &Path,
+    rel: &str,
+    ext: &str,
+    limit: u64,
+    head: &[u8],
+) -> Option<std::io::Result<Vec<u8>>> {
+    let text = String::from_utf8_lossy(head);
+    if open(ext, &text) {
+        return Some(read_repo_file(root, Path::new(rel), limit));
+    }
+    if !matches!(ext, "yaml" | "yml") {
+        return None;
+    }
+    let whole = read_repo_file(root, Path::new(rel), limit).unwrap_or_else(|_| head.to_vec());
+    later_changelog(ext, &String::from_utf8_lossy(&whole)).map(|_| Ok(whole))
+}

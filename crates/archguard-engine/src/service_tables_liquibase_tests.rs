@@ -228,7 +228,8 @@ fn many_quotes_and_equals_signs_in_text_and_cdata_are_no_attributes() {
     let text = format!(
         "<databaseChangeLog><changeSet id=\"1\"><sql><![CDATA[ a<b {sql} ]]></sql><!-- <c {sql} --><createTable tableName=\"t\"/></changeSet></databaseChangeLog>"
     );
-    assert_eq!(names("g.xml", &text), (vec!["t".to_owned()], 0));
+    // the `<sql>` change is the one diagnostic (ticket 11); its text is no attribute count
+    assert_eq!(names("g.xml", &text), (vec!["t".to_owned()], 1));
 }
 
 #[test]

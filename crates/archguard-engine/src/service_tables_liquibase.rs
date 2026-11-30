@@ -1,26 +1,30 @@
 //! Table reader for Liquibase changelogs (YAML, JSON, XML). A file is a changelog when its
-//! root is `databaseChangeLog`, decided from the first 8 KiB; every other file is not read.
+//! root is `databaseChangeLog`, decided from the first 8 KiB (`liquibase_head`); every other file is not read.
 //! `createTable`, `renameTable` (old and new name) and `dropTable` name tables. The final
 //! state across files is not derivable from one file, so dropped tables stay named.
 use super::access_mapper;
+use super::liquibase_head::{self as head, HEAD};
 use super::sql_ddl::{Mention, Note, table};
 use crate::project_files::read_repo_file;
 use crate::services::service_yaml_limit::{FLOW_BYTES, too_many_flow_bytes};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 
-const HEAD: u64 = 8192;
 const ATTRIBUTES: usize = 2000;
 const OPS: [&str; 3] = ["createTable", "renameTable", "dropTable"];
 /// The keys whose source line is needed: the three operations, then the three name keys.
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 8] = [
     "createTable",
     "renameTable",
     "dropTable",
     "tableName",
     "oldTableName",
     "newTableName",
+    "sql",
+    "sqlFile",
 ];
+/// Index of the first change type whose SQL is not read.
+const SQL: usize = 6;
 
 /// Reads the tables one changelog names; any other file is left alone.
 pub(super) fn read(
@@ -30,14 +34,26 @@ pub(super) fn read(
     notes: &mut Vec<(String, Note)>,
 ) {
     let ext = file.rsplit('.').next().unwrap_or("");
-    if !is_changelog(ext, &text[..text.floor_char_boundary(HEAD as usize)]) {
+    if let Some(line) = head::later_changelog(ext, text) {
+        let message = format!(
+            "line {line}: Liquibase changelog not read: `databaseChangeLog` in a later YAML document"
+        );
+        notes.push((file.to_owned(), Note { message, gap: true }));
+    }
+    if !is_changelog(ext, head::scanned(ext, text)) {
         return;
     }
+    let mut sql = Vec::new();
     let result = if ext == "xml" {
-        xml(text, found)
+        xml(text, found, &mut sql)
     } else {
-        tree(ext, text, found)
+        tree(ext, text, found, &mut sql)
     };
+    for (line, key) in sql {
+        let message =
+            format!("line {line}: Liquibase `{key}` change not read: its SQL is not parsed");
+        notes.push((file.to_owned(), Note { message, gap: true }));
+    }
     if let Err((line, message)) = result {
         let message = format!("line {line}: Liquibase changelog not read: {message}");
         notes.push((file.to_owned(), Note { message, gap: true }));
@@ -62,11 +78,17 @@ pub(super) fn read_source(
         return bytes;
     }
     let mut head = Vec::new();
-    let open = File::open(root.join(rel)).and_then(|f| f.take(HEAD).read_to_end(&mut head));
+    let open = File::open(root.join(rel)).and_then(|f| f.take(HEAD as u64).read_to_end(&mut head));
     if open.is_ok() && is_changelog(ext, &String::from_utf8_lossy(&head)) {
         return read_repo_file(root, Path::new(rel), limit);
     }
-    bytes
+    match open
+        .is_ok()
+        .then(|| head::source(root, rel, ext, limit, &head))
+    {
+        Some(Some(source)) => source,
+        _ => bytes,
+    }
 }
 
 /// Ownership from the head of the file.
@@ -124,15 +146,7 @@ fn yaml_root(head: &str) -> bool {
             return false;
         }
         content |= !line.trim().is_empty() && !line.starts_with(['#', '%', '-']);
-        let key = line.trim_end();
-        if [
-            "databaseChangeLog:",
-            "\"databaseChangeLog\":",
-            "'databaseChangeLog':",
-        ]
-        .iter()
-        .any(|k| key.starts_with(k))
-        {
+        if head::is_root_key(line) {
             return true;
         }
     }
@@ -242,6 +256,7 @@ struct Walk<'a> {
     queues: Vec<VecDeque<u32>>,
     root: u32,
     found: &'a mut Vec<Mention>,
+    sql: &'a mut Vec<(u32, &'static str)>,
 }
 
 /// Visits every map in document order; the direct children of an operation map (`op`: its
@@ -255,8 +270,11 @@ fn walk(node: &Node, op: Option<(usize, u32)>, w: &mut Walk) {
             for (key, value) in entries {
                 let at = KEYS.iter().position(|k| k == key);
                 let line = at.and_then(|i| w.queues[i].pop_front()).unwrap_or(w.root);
-                if let Some((op, at)) = op.zip(at).filter(|(_, at)| *at >= OPS.len()) {
+                if let Some((op, at)) = op.zip(at).filter(|(_, at)| (OPS.len()..SQL).contains(at)) {
                     w.found.push(mention(op.0, at, value, (line, &schema)));
+                }
+                if let (Some(i @ SQL..), Node::Map(_)) = (at, value) {
+                    w.sql.push((line, KEYS[i]));
                 }
                 let child = at.filter(|i| *i < OPS.len()).map(|i| (i, line));
                 if let (Some((i, _)), false) = (child, matches!(value, Node::Map(_))) {
@@ -264,12 +282,13 @@ fn walk(node: &Node, op: Option<(usize, u32)>, w: &mut Walk) {
                 }
                 if key == "rollback" {
                     // Read for the line queues only: what a rollback names is no table of the changeSet.
-                    let mut ignored = Vec::new();
+                    let (mut ignored, mut ignored_sql) = (Vec::new(), Vec::new());
                     let queues = std::mem::take(&mut w.queues);
                     let mut inner = Walk {
                         queues,
                         root: w.root,
                         found: &mut ignored,
+                        sql: &mut ignored_sql,
                     };
                     walk(value, None, &mut inner);
                     w.queues = inner.queues;
@@ -334,7 +353,12 @@ fn mention_of(
 }
 
 /// YAML (first document) or JSON: parse, then walk.
-fn tree(ext: &str, text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
+fn tree(
+    ext: &str,
+    text: &str,
+    found: &mut Vec<Mention>,
+    sql: &mut Vec<(u32, &'static str)>,
+) -> Result<(), (u32, String)> {
     let yaml = ext != "json";
     let root = if yaml {
         if too_many_flow_bytes(text) {
@@ -363,6 +387,7 @@ fn tree(ext: &str, text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, Str
         queues,
         root,
         found,
+        sql,
     };
     top.iter().for_each(|(_, v)| walk(v, None, &mut w));
     Ok(())
@@ -406,7 +431,11 @@ fn too_many_attributes(text: &str) -> Option<u32> {
 }
 
 /// XML: every `createTable`, `renameTable`, `dropTable` element below the root.
-fn xml(text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
+fn xml(
+    text: &str,
+    found: &mut Vec<Mention>,
+    sql: &mut Vec<(u32, &'static str)>,
+) -> Result<(), (u32, String)> {
     if let Some(line) = too_many_attributes(text) {
         return Err((
             line,
@@ -429,13 +458,18 @@ fn xml(text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
             skip_until = node.range().end;
             continue;
         }
-        let Some(op) = OPS.iter().position(|o| *o == node.tag_name().name()) else {
+        let name = node.tag_name().name();
+        if let Some(key) = KEYS[SQL..].iter().find(|k| **k == name) {
+            sql.push((line_of(node.range().start), *key));
+            continue;
+        }
+        let Some(op) = OPS.iter().position(|o| *o == name) else {
             continue;
         };
         let before = found.len();
         let schema = node.attribute("schemaName").and_then(table);
         for attr in node.attributes() {
-            let which = KEYS[3..].iter().position(|k| *k == attr.name());
+            let which = KEYS[3..SQL].iter().position(|k| *k == attr.name());
             if let Some(which) = which {
                 let name = table(attr.value());
                 found.push(mention_of(
