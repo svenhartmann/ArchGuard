@@ -17,6 +17,9 @@ mod architecture;
 mod calls;
 mod config;
 mod diagrams;
+#[cfg(test)]
+#[path = "../../archguard-engine/tests/support/test_clock.rs"]
+mod test_clock;
 pub use diagrams::{
     Arc42Config, Diagram, DiagramElement, DiagramFormat, DiagramKind, DiagramRelation, DocLang,
     ElementKind, RelationKind, SequenceStep, sequence_steps,
