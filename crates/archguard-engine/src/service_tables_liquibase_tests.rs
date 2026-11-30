@@ -454,11 +454,19 @@ fn only_ddl_words_make_a_sql_change_a_diagnostic() {
         );
         assert_eq!(sql_notes("a.xml", &format!("<sql>{dml}</sql>")), 0, "{dml}");
     }
-    // accepted false positive: the words inside a string literal of an INSERT
+    // the statement must begin with the verb: words inside a string literal are silent,
+    // unless a `;` in the literal starts a "statement" (accepted false positive)
     assert_eq!(
         sql_notes(
             "a.xml",
             "<sql>INSERT INTO log VALUES ('create table x')</sql>"
+        ),
+        0
+    );
+    assert_eq!(
+        sql_notes(
+            "a.xml",
+            "<sql>INSERT INTO log VALUES ('a; create table x')</sql>"
         ),
         1
     );
@@ -505,4 +513,84 @@ fn the_later_document_scan_grows_linearly() {
     eprintln!("RATIO later-documents {:.2} (small {s:.4}s)", l / s);
     assert!(s >= 0.02, "small run {s}");
     assert!(l / s < 8.0, "ratio {}", l / s);
+}
+
+#[test]
+fn sql_text_that_only_mentions_ddl_words_is_silent() {
+    for text in [
+        "CREATE POLICY p ON view_t USING (true)",
+        "GRANT CREATE SESSION, CREATE TABLE TO u",
+        "GRANT ALTER ON TABLE t TO u",
+        "CREATE PUBLICATION p FOR TABLE t",
+        "ALTER PUBLICATION p ADD TABLE t",
+    ] {
+        assert_eq!(
+            sql_notes("a.xml", &format!("<sql>{text}</sql>")),
+            0,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn ddl_is_found_at_a_statement_start_after_comments_and_other_statements() {
+    for text in [
+        "CREATE TABLE a (id int)",
+        "create or replace view v as select 1",
+        "DROP INDEX IF EXISTS i",
+        "ALTER TABLE a ADD c int",
+        "INSERT INTO a VALUES (1); CREATE TABLE b (id int)",
+        "-- header\n/* more */ create table c (id int)",
+        "CREATE UNIQUE INDEX i ON a (c)",
+        "create global temporary table t (id int)",
+    ] {
+        assert_eq!(
+            sql_notes("a.xml", &format!("<sql>{text}</sql>")),
+            1,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_nested_comment_element_or_xml_comment_in_a_sql_change_is_no_ddl() {
+    assert_eq!(
+        sql_notes(
+            "a.xml",
+            "<sql><comment>create table later</comment>INSERT INTO a VALUES (1)</sql>"
+        ),
+        0
+    );
+    assert_eq!(
+        sql_notes(
+            "a.xml",
+            "<sql><!-- drop table old --> INSERT INTO a VALUES (1)</sql>"
+        ),
+        0
+    );
+}
+
+#[test]
+fn a_later_document_that_is_a_block_scalar_is_no_changelog() {
+    let text = "service: demo\n--- |\ndatabaseChangeLog:\n  - x\n";
+    assert!(run("a.yaml", text).1.is_empty());
+    let folded = "service: demo\n--- >\ndatabaseChangeLog:\n";
+    assert!(run("a.yaml", folded).1.is_empty());
+}
+
+#[test]
+fn an_open_yaml_or_json_head_over_the_limit_stays_silent_and_xml_is_an_error() {
+    let padding = "# padding\n".repeat(2000);
+    assert!(
+        on_disk("a.yaml", &padding, "yaml", 1000)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        on_disk("a.json", &" ".repeat(20_000), "json", 1000)
+            .unwrap()
+            .is_empty()
+    );
+    let xml = format!("<!--\n{}-->\n<a/>", "x\n".repeat(9000));
+    assert!(on_disk("a.xml", &xml, "xml", 1000).is_err());
 }
