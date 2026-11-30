@@ -24,6 +24,8 @@ mod service_datastore_tns;
 #[cfg(test)]
 #[path = "service_datastore_tns_tests.rs"]
 mod service_datastore_tns_tests;
+#[path = "service_datastore_unread.rs"]
+mod service_datastore_unread;
 #[path = "service_datastores.rs"]
 mod service_datastores;
 #[path = "service_deployments.rs"]

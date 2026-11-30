@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      ELASTICSEARCH_URL: http://es:9200

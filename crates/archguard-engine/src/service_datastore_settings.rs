@@ -79,10 +79,12 @@ fn role(key: &str) -> Option<(Role, String)> {
     Some((role, tokens[..tokens.len() - 1].join("_")))
 }
 
-/// Whether a setting is kept for datastore resolution: a datastore setting name, or
-/// any value that is a datastore connection URL.
-pub(super) fn relevant(key: &str, value: &str) -> bool {
-    value.len() <= 2048 && (role(key).is_some() || parse_url(value).is_some())
+/// Longest value kept for datastore resolution, in bytes.
+pub(super) const MAX_VALUE: usize = 2048;
+
+/// A datastore URL setting name (`DATABASE_URL`, `REDIS_URI`, ...).
+pub(super) fn url_key(key: &str) -> bool {
+    role(key).is_some_and(|(role, _)| role == Role::Url)
 }
 
 /// A datastore setting name, used to report values that come from Secrets.
@@ -183,6 +185,26 @@ fn scheme_engine(scheme: &str) -> Option<&'static str> {
     })
 }
 
+/// `<engine>[+<driver>]://rest` (SQLAlchemy names a driver): the engine and the rest, or
+/// the finished reference of an embedded or Oracle store.
+fn scheme_url<'a>(
+    value: &'a str,
+    lower: &str,
+    start: usize,
+) -> Option<Result<(&'static str, &'a str), Reference>> {
+    let (scheme, _) = lower[start..].split_once("://")?;
+    let after = &value[start + scheme.len() + 3..];
+    let base = match scheme_engine(scheme) {
+        Some(_) => scheme,
+        None => scheme.split_once('+').map_or(scheme, |(engine, _)| engine),
+    };
+    Some(match base {
+        "sqlite" => Err(embedded("sqlite", after.strip_prefix('/').unwrap_or(after))),
+        "oracle" => Err(oracle(after)),
+        _ => Ok((scheme_engine(base)?, after)),
+    })
+}
+
 /// Engine, host, port and database of a connection URL; `None` if it is no datastore URL.
 pub(super) fn parse_url(raw: &str) -> Option<Reference> {
     let value = raw.trim();
@@ -216,12 +238,10 @@ pub(super) fn parse_url(raw: &str) -> Option<Reference> {
         }
     } else {
         let start = if lower.starts_with("r2dbc:") { 6 } else { 0 };
-        let (scheme, _) = lower[start..].split_once("://")?;
-        if scheme == "sqlite" {
-            let path = &value[start + 9..];
-            return Some(embedded("sqlite", path.strip_prefix('/').unwrap_or(path)));
+        match scheme_url(value, &lower, start)? {
+            Ok(parts) => parts,
+            Err(reference) => return Some(reference),
         }
-        (scheme_engine(scheme)?, &value[start + scheme.len() + 3..])
     };
     // Only the part after the last `@` names the server; user information is dropped.
     let before_query = rest.split(['?', '#']).next().unwrap_or("");
@@ -332,6 +352,9 @@ pub(super) fn references(settings: &Settings) -> Vec<(Reference, Vec<String>)> {
     let mut out = Vec::new();
     let mut roles: Vec<(Role, String, &str, &str)> = Vec::new();
     for (key, (value, _)) in settings {
+        if value.len() > MAX_VALUE {
+            continue; // reported by `service_datastore_unread`
+        }
         if let Some(reference) = parse_url(value) {
             out.push((reference, vec![key.clone()]));
         } else if let Some((role, prefix)) = role(key)

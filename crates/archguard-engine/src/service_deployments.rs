@@ -2,6 +2,7 @@
 //! Helm charts and Kustomize overlays are rendered only after opt-in (`manifest_render`).
 use super::manifest_render::{self as render, Tools};
 use super::service_datastore_settings::{self as datastores, Settings};
+use super::service_datastore_unread as unread;
 use super::service_yaml_limit::too_many_flow_bytes;
 use archguard_core::{
     Service, ServiceDependency, ServiceDependencyKind as Kind, ServiceEvidence, ServiceProject,
@@ -228,7 +229,7 @@ impl Env {
     pub(super) fn insert(&mut self, key: String, value: &str, origin: Vec<ServiceEvidence>) {
         self.origins.remove(&key);
         self.datastore.remove(&key);
-        if datastores::relevant(&key, value) {
+        if unread::relevant(&key, value) {
             self.datastore
                 .insert(key.clone(), (value.into(), origin.clone()));
         }
@@ -311,7 +312,7 @@ fn compose_datastore_env(raw: &Value, vars: &BTreeMap<String, String>) -> Settin
         } else {
             value
         };
-        if datastores::relevant(&key, &value) {
+        if unread::relevant(&key, &value) {
             env.insert(key, (value, Vec::new()));
         }
     }

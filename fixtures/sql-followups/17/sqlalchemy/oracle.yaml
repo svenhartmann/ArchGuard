@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      DATABASE_URL: oracle://u:hunter9@dbhost:1521/shop
