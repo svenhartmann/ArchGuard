@@ -3,14 +3,13 @@
 //! `createTable`, `renameTable` (old and new name) and `dropTable` name tables. The final
 //! state across files is not derivable from one file, so dropped tables stay named.
 use super::access_mapper;
-use super::liquibase_head::{self as head, HEAD};
+use super::liquibase_head::{self as head, ATTRIBUTES, HEAD, too_many_attributes};
 use super::sql_ddl::{Mention, Note, table};
 use crate::project_files::read_repo_file;
 use crate::services::service_yaml_limit::{FLOW_BYTES, too_many_flow_bytes};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 
-const ATTRIBUTES: usize = 2000;
 const OPS: [&str; 3] = ["createTable", "renameTable", "dropTable"];
 /// The keys whose source line is needed: the three operations, then the three name keys.
 const KEYS: [&str; 7] = [
@@ -392,43 +391,6 @@ fn tree(
     };
     top.iter().for_each(|(_, v)| walk(v, None, &mut w));
     Ok(())
-}
-
-/// The line of the first element with more than `ATTRIBUTES` attributes (counted by their quoted
-/// values; comments, CDATA and processing instructions are skipped). roxmltree checks the
-/// attributes of one element against each other (measured: 235 KB of attributes 0.7 s, 470 KB 2.7 s).
-fn too_many_attributes(text: &str) -> Option<u32> {
-    let b = text.as_bytes();
-    let (mut i, mut count, mut quote, mut tag) = (0, 0usize, None, false);
-    while i < b.len() {
-        let c = b[i];
-        if let Some(q) = quote {
-            quote = (c != q).then_some(q);
-        } else if tag {
-            match c {
-                b'"' | b'\'' => (quote, count) = (Some(c), count + 1),
-                b'>' => tag = false,
-                _ => {}
-            }
-        } else if c == b'<' {
-            let rest = &text[i..];
-            let skip = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
-                .iter()
-                .find(|(open, _)| rest.starts_with(open));
-            if let Some((open, close)) = skip {
-                i += rest[open.len()..]
-                    .find(close)
-                    .map_or(rest.len(), |n| n + open.len());
-            } else {
-                (tag, count) = (true, 0);
-            }
-        }
-        if count > ATTRIBUTES {
-            return Some(text[..i].matches('\n').count() as u32 + 1);
-        }
-        i += 1;
-    }
-    None
 }
 
 /// XML: every `createTable`, `renameTable`, `dropTable` element below the root.
