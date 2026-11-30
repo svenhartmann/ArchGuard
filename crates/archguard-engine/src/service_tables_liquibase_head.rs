@@ -126,8 +126,8 @@ pub(super) fn source(
 /// function|sequence`. A bounded word scan, no parser; a `;` inside a string literal is an
 /// accepted false positive.
 pub(super) fn is_ddl(sql: &str) -> bool {
-    sql.split(';').any(|statement| {
-        let mut words = skip_comments(statement)
+    strip_comments(sql).split(';').any(|statement| {
+        let mut words = statement
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase);
@@ -162,16 +162,23 @@ pub(super) fn is_ddl(sql: &str) -> bool {
     })
 }
 
-/// The statement without leading whitespace, `-- …` lines and `/* … */` comments.
-fn skip_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_start();
-        if let Some(t) = s.strip_prefix("--") {
-            s = t.split_once('\n').map_or("", |(_, r)| r);
-        } else if let Some(t) = s.strip_prefix("/*") {
-            s = t.split_once("*/").map_or("", |(_, r)| r);
+/// The text without `-- …` to line end and `/* … */` comments (an unclosed one runs to the end).
+fn strip_comments(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while let Some(i) = rest.find(['-', '/']) {
+        let (head, tail) = rest.split_at(i);
+        out.push_str(head);
+        rest = if let Some(t) = tail.strip_prefix("--") {
+            t.find('\n').map_or("", |n| &t[n..])
+        } else if let Some(t) = tail.strip_prefix("/*") {
+            out.push(' ');
+            t.split_once("*/").map_or("", |(_, r)| r)
         } else {
-            return s;
-        }
+            out.push_str(&tail[..1]);
+            &tail[1..]
+        };
     }
+    out.push_str(rest);
+    out
 }
