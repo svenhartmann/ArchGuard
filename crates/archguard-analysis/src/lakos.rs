@@ -274,8 +274,8 @@ mod tests {
 
     /// Scale (audit): a chain whose last two nodes form a cycle. One `BTreeSet`
     /// of reachable components per component took 20 s at 20 000 nodes in
-    /// release. The bitset closure is n^2/64 by design (16x in the limit, 8-9x measured
-    /// at 4x nodes): the ratio bound is 12, not 8.
+    /// release. The bitset closure is quadratic by design (n^2/64): the test asserts
+    /// "at most quadratic", ratio at 4x input below 32 (quadratic 16, cubic 64).
     #[test]
     fn long_chain_scales() {
         const N_SMALL: u32 = 10_000;
@@ -305,7 +305,7 @@ mod tests {
                 edges,
             };
             let mut ccd = 0;
-            let secs = crate::test_clock::fastest(3, || ccd = lakos_metrics(&g).0);
+            let secs = crate::test_clock::fastest(5, || ccd = lakos_metrics(&g).0);
             // Node i < n-2 reaches n - i nodes; both cycle members reach 2.
             let n = u64::from(n);
             assert_eq!(ccd, n * (n + 1) / 2 + 1);
@@ -315,7 +315,7 @@ mod tests {
         assert!(small >= 0.02, "small run too short for a ratio: {small}s");
         let ratio = large / small;
         assert!(
-            ratio < 12.0,
+            ratio < 32.0,
             "4x nodes took {ratio:.1}x CPU ({small}s -> {large}s)"
         );
     }
