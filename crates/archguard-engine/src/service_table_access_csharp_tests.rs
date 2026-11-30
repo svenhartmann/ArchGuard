@@ -75,3 +75,40 @@ fn unparsable_statement_text_in_a_call_says_not_read() {
     let (_, notes) = one("class R { var q = conn.Query(\"SELECT id, FROM WHERE (\"); }\n");
     assert!(notes[0].contains("SQL string not read"), "{notes:?}");
 }
+
+fn followup(path: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sql-followups/13")
+        .join(path)
+}
+
+#[test]
+fn a_hole_in_table_position_is_a_diagnostic_and_no_access() {
+    let (got, notes) = one(&fs::read_to_string(followup("unread/table_hole.cs")).unwrap());
+    assert!(got.is_empty(), "{got:?}");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("line 2:"), "{notes:?}");
+    assert!(notes[0].contains("table name is interpolated"), "{notes:?}");
+}
+
+#[test]
+fn holes_in_values_columns_and_order_by_name_no_table_and_stay_silent() {
+    let (got, notes) = one(&fs::read_to_string(followup("lookalike/holes.cs")).unwrap());
+    assert_eq!(got, ["orders read @2,3,4", "orders write @5"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn the_cap_line_names_how_many_diagnostics_were_left_out() {
+    let (_, notes) = one(&fs::read_to_string(followup("unread/cap.cs")).unwrap());
+    assert_eq!(notes.len(), 20, "{notes:?}");
+    assert!(notes[19].starts_with("6 further SQL strings"), "{notes:?}");
+}
+
+#[test]
+fn named_literals_over_the_limit_are_one_diagnostic_with_their_count() {
+    let (_, notes) = one(&fs::read_to_string(followup("unread/over_200.cs")).unwrap());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("limit of 200"), "{notes:?}");
+    assert!(notes[0].contains("the 50 later ones"), "{notes:?}");
+}

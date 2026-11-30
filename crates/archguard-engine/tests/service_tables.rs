@@ -2234,3 +2234,26 @@ fn ddl_lookalikes_get_no_diagnostic() {
     kinds.sort();
     assert_eq!(kinds, ["ix_u", "mv_ok", "v_ok"], "{kinds:?}");
 }
+
+/// Diagnostics about `Repo.cs` in a source directory two services share (ticket 13).
+fn shared_dir_notes(dir: &str) -> usize {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sql-followups/13")
+        .join(dir);
+    analyze_services(&root)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.file == "Repo.cs" && d.message.contains("same source directory"))
+        .count()
+}
+
+#[test]
+fn a_sql_literal_in_a_file_two_services_share_is_a_diagnostic_for_each() {
+    assert_eq!(shared_dir_notes("unread/shared"), 2);
+}
+
+#[test]
+fn a_shared_file_without_a_sql_literal_stays_silent() {
+    assert_eq!(shared_dir_notes("lookalike/shared"), 0);
+}
