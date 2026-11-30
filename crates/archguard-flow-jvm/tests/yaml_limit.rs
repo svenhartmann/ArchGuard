@@ -29,7 +29,9 @@ fn site(pom: &str, deep: usize) -> tempfile::TempDir {
     std::fs::write(res.join("application.yml"), text).unwrap();
     // Linear padding keeps the run above the clock's noise once the deep file is skipped.
     let pad = format!("x: 1\n{}", "# x\n".repeat(200_000));
-    std::fs::write(res.join("application-pad.yml"), pad).unwrap();
+    for i in 0..4 {
+        std::fs::write(res.join(format!("application-pad{i}.yml")), &pad).unwrap();
+    }
     dir
 }
 

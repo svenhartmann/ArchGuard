@@ -49,6 +49,15 @@ pub(super) fn oathkeeper(ctx: &ExtractContext, files: &[String], flow: &mut UiFl
         {
             continue;
         }
+        if archguard_core::yaml_limit::too_many_flow_bytes(&text) {
+            flow.diagnostics.push(UiFlowDiagnostic {
+                file: rel.clone(),
+                line: 0,
+                message: "File not read (too many flow brackets); an Oathkeeper rule in it would be unknown.".into(),
+                severity: DiagnosticSeverity::Note,
+            });
+            continue;
+        }
         let Ok(doc) = serde_yaml_ng::from_str::<Y>(&text) else {
             continue;
         };
