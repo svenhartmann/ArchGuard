@@ -20,6 +20,7 @@ fn chain_file(kind: &str) -> String {
             "+1".repeat(9_000)
         ),
         k if k.starts_with("probe|") => probe_file(k),
+        k if k.starts_with("inline|") => inline_file(k),
         "deep_pg" | "deep_oracle" => format!("CREATE TABLE t (a int{});\n", "[]".repeat(9_990)),
         _ => {
             let cols: String = (0..5_000).map(|i| format!("c{i} int, ")).collect();
@@ -69,6 +70,49 @@ fn wrapped(shape: &str) -> String {
     }
 }
 
+/// Files at the inline limit of the reader. Files up to the reader's `INLINE_BYTES` are read
+/// on the caller's stack; the test fills every shape to 1 000 bytes, so it covers any limit
+/// at or below that (a larger file only goes to the big thread).
+const INLINE_FILL: usize = 1_000;
+
+/// `inline|<shape>`: `open` nested `n` times around `core`, then `close`, filled to the limit.
+fn inline_file(kind: &str) -> String {
+    let (head, open, core, close, tail) = match kind.trim_start_matches("inline|") {
+        "calls_key" => (
+            "CREATE TABLE t (a int, PRIMARY KEY (",
+            "f(",
+            "a",
+            ")",
+            "));\n",
+        ),
+        "select_check" => (
+            "CREATE TABLE t (a int CHECK (a > ",
+            "(SELECT ",
+            "1",
+            ")",
+            "));\n",
+        ),
+        "case_check" => (
+            "CREATE TABLE t (a int CHECK (",
+            "CASE WHEN a THEN ",
+            "1",
+            " END",
+            "));\n",
+        ),
+        "case_alter_key" => (
+            "CREATE TABLE t (a int);\nALTER TABLE t ADD PRIMARY KEY (",
+            "CASE WHEN a THEN ",
+            "1",
+            " END",
+            ");\n",
+        ),
+        other => panic!("{other}"),
+    };
+    let fixed = head.len() + core.len() + tail.len();
+    let n = (INLINE_FILL - fixed) / (open.len() + close.len());
+    format!("{head}{}{core}{}{tail}", open.repeat(n), close.repeat(n))
+}
+
 /// Child side: reads one generated file on a thread with a 2 MB stack.
 #[test]
 fn child_reads_one_file() {
@@ -76,12 +120,16 @@ fn child_reads_one_file() {
         return;
     };
     std::thread::Builder::new()
-        .stack_size(2 << 20)
+        .stack_size(match std::env::var("SQL_DEEP_CHAINS_STACK_KB") {
+            Ok(kb) => kb.parse::<usize>().unwrap() << 10,
+            Err(_) if kind.starts_with("inline|") => 256 << 10,
+            Err(_) => 2 << 20,
+        })
         .spawn(move || {
             let dir = tempfile::tempdir().unwrap();
             put(dir.path(), "a/db/x.sql", &chain_file(&kind));
             let (url, image) = match kind.as_str() {
-                k if k.starts_with("probe|pg") => ("postgres://u:p@db:5432/shop", "postgres:16"),
+                k if k.starts_with("probe|pg") || k.starts_with("inline|") => ("postgres://u:p@db:5432/shop", "postgres:16"),
                 "deep_pg" => ("postgres://u:p@db:5432/shop", "postgres:16"),
                 "deep_oracle" => ("oracle://u:p@db:1521/shop", "gvenzl/oracle-free"),
                 _ => ("sqlserver://u:p@db:1433/shop", "mcr.microsoft.com/mssql/server:2022"),
@@ -92,7 +140,7 @@ fn child_reads_one_file() {
                 &format!("services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: {url}\n  db:\n    image: {image}\n"),
             );
             let report = analyze_services(dir.path()).unwrap();
-            if kind.starts_with("probe|") {
+            if kind.starts_with("probe|") || kind.starts_with("inline|") {
                 println!("CHILD-OK");
                 return;
             }
@@ -271,4 +319,13 @@ fn deep_chains_wrapped_in_other_forms_in_keys_do_not_abort() {
         }
     }
     assert!(aborted.is_empty(), "aborted: {aborted:#?}");
+}
+
+/// Small files are read on the caller's stack (a Windows main thread has 1 MiB): the worst
+/// shapes at the inline limit must survive 256 KiB.
+#[test]
+fn files_at_the_inline_limit_survive_a_small_stack() {
+    for shape in ["calls_key", "select_check", "case_check", "case_alter_key"] {
+        run_child(&format!("inline|{shape}"));
+    }
 }
