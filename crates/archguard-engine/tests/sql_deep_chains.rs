@@ -15,6 +15,7 @@ fn chain_file(kind: &str) -> String {
             "CREATE PROCEDURE p AS BEGIN SELECT 1{} END;\n",
             " AND 1".repeat(DEPTH)
         ),
+        "deep_pg" | "deep_oracle" => format!("CREATE TABLE t (a int{});\n", "[]".repeat(9_990)),
         _ => {
             let cols: String = (0..5_000).map(|i| format!("c{i} int, ")).collect();
             format!("CREATE TABLE wide ({cols} last int);\n")
@@ -33,15 +34,21 @@ fn child_reads_one_file() {
         .spawn(move || {
             let dir = tempfile::tempdir().unwrap();
             put(dir.path(), "a/db/x.sql", &chain_file(&kind));
+            let (url, image) = match kind.as_str() {
+                "deep_pg" => ("postgres://u:p@db:5432/shop", "postgres:16"),
+                "deep_oracle" => ("oracle://u:p@db:1521/shop", "gvenzl/oracle-free"),
+                _ => ("sqlserver://u:p@db:1433/shop", "mcr.microsoft.com/mssql/server:2022"),
+            };
             put(
                 dir.path(),
                 "compose.yaml",
-                "services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: sqlserver://u:p@db:1433/shop\n  db:\n    image: mcr.microsoft.com/mssql/server:2022\n",
+                &format!("services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: {url}\n  db:\n    image: {image}\n"),
             );
             let report = analyze_services(dir.path()).unwrap();
             let want: &[&str] = match kind.as_str() {
                 "ctas" => &["t"],
                 "proc" => &[],
+                "deep_pg" | "deep_oracle" => &["t"],
                 _ => &["wide"],
             };
             assert_eq!(tables(&report, "compose.yaml::a"), want);
@@ -50,7 +57,12 @@ fn child_reads_one_file() {
                 .iter()
                 .find(|d| d.file == "a/db/x.sql")
                 .map(|d| d.message.clone());
-            if kind == "wide" {
+            if kind.starts_with("deep_") {
+                let t = report.datastores.tables.iter().find(|t| t.name == "t").unwrap();
+                assert_eq!(t.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["a"]);
+                let m = note.expect("diagnostic for the nested type");
+                assert!(m.contains("nested"), "{m}");
+            } else if kind == "wide" {
                 let m = note.expect("diagnostic for the capped statement");
                 assert!(m.contains("more than") && m.contains("columns"), "{m}");
             } else if kind == "ctas" {
@@ -112,4 +124,29 @@ fn two_thousand_columns_are_still_read() {
 #[test]
 fn a_statement_over_the_token_cap_keeps_its_table_and_says_columns_were_not_read() {
     run_child("wide");
+}
+
+#[test]
+fn deeply_nested_array_type_keeps_table_and_column_in_postgres() {
+    run_child("deep_pg");
+}
+
+#[test]
+fn deeply_nested_array_type_keeps_table_and_column_in_oracle() {
+    run_child("deep_oracle");
+}
+
+#[test]
+fn a_shallow_array_type_is_rendered_as_before() {
+    let dir = pg_site(&[]);
+    put(dir.path(), "a/db/x.sql", "CREATE TABLE t (a int[][]);\n");
+    let report = analyze_services(dir.path()).unwrap();
+    let t = report
+        .datastores
+        .tables
+        .iter()
+        .find(|t| t.name == "t")
+        .unwrap();
+    assert_eq!(t.columns[0].data_type, "INT[][]");
+    assert!(report.diagnostics.iter().all(|d| d.file != "a/db/x.sql"));
 }
