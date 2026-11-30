@@ -555,6 +555,21 @@ fn ddl_is_found_at_a_statement_start_after_comments_and_other_statements() {
 }
 
 #[test]
+fn a_semicolon_inside_a_sql_comment_does_not_start_a_statement() {
+    for text in [
+        "INSERT INTO t VALUES (1); -- done; drop table x",
+        "INSERT INTO t VALUES (1); /* ; drop table x */",
+    ] {
+        assert_eq!(
+            sql_notes("a.xml", &format!("<sql>{text}</sql>")),
+            0,
+            "{text}"
+        );
+    }
+    assert_eq!(sql_notes("a.xml", "<sql>-- c\nDROP TABLE x</sql>"), 1);
+}
+
+#[test]
 fn a_nested_comment_element_or_xml_comment_in_a_sql_change_is_no_ddl() {
     assert_eq!(
         sql_notes(
