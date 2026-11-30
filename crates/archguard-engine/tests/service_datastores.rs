@@ -585,7 +585,7 @@ fn unknown_datastore_urls_yield_a_diagnostic_with_the_key_and_never_the_value() 
         ("cosmosdb-url", "DATABASE_URL"),
         ("r2dbc-h2-mem", "DB_URL"),
         ("r2dbc-h2-file", "DB_URL"),
-        ("sqlalchemy-sqlite", "DATABASE_URL"),
+        ("foodb-driver", "DATABASE_URL"),
         ("prefix-under-other-key", "APP_SETTING"),
     ];
     for (name, key) in forms {
@@ -655,6 +655,8 @@ fn lookalikes_of_unread_datastore_urls_stay_silent() {
         "elasticsearch-http",
         "interpolated",
         "redis",
+        "https-under-url-key",
+        "dollar-under-url-key",
     ] {
         let report = unread_fixture(&format!("lookalike/{name}.yaml"));
         assert!(
@@ -663,4 +665,45 @@ fn lookalikes_of_unread_datastore_urls_stay_silent() {
             diag_texts(&report)
         );
     }
+}
+
+#[test]
+fn sqlalchemy_urls_of_known_engines_are_read_without_a_diagnostic() {
+    for (name, engine, host) in [
+        ("oracle", "oracle", Some("dbhost")),
+        ("postgres-psycopg2", "postgresql", Some("dbhost")),
+        ("sqlite-pysqlite", "sqlite", None),
+    ] {
+        let report = unread_fixture(&format!("sqlalchemy/{name}.yaml"));
+        let node = report
+            .datastores
+            .nodes
+            .iter()
+            .find(|n| n.engine.as_deref() == Some(engine) && n.host.as_deref() == host)
+            .unwrap_or_else(|| panic!("{name}: {:?}", report.datastores.nodes));
+        assert!(!node.id.contains("hunter9"));
+        assert!(
+            !diag_texts(&report).iter().any(|m| m.contains("not read")),
+            "{name}: {:?}",
+            diag_texts(&report)
+        );
+        assert!(!serde_json::to_string(&report).unwrap().contains("hunter9"));
+    }
+}
+
+#[test]
+fn a_sqlalchemy_spring_url_is_read_without_a_diagnostic() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sql-followups/17/spring-sqlalchemy");
+    let report = analyze_services(&path).unwrap();
+    assert!(
+        report
+            .datastores
+            .nodes
+            .iter()
+            .any(|n| n.host.as_deref() == Some("dbhost")),
+        "{:?}",
+        report.datastores.nodes
+    );
+    assert!(!diag_texts(&report).iter().any(|m| m.contains("not read")));
 }
