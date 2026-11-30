@@ -326,15 +326,8 @@ fn statement(
 ) -> bool {
     let mut deep = false;
     let (name, pointer, mut def) = match s {
-        // Deliberate: temporary tables are no schema (E7); the word scan decides as before.
-        Statement::CreateTable(c) if c.temporary => {
-            let message = format!("line {line}: temporary table not listed; it is no schema.");
-            notes.push(Note {
-                message,
-                gap: false,
-            });
-            return false;
-        }
+        // Deliberate, no diagnostic (it would clear `complete`): temporary tables are no schema.
+        Statement::CreateTable(c) if c.temporary => return false,
         Statement::CreateTable(c) => {
             let mut def = TableDef::default();
             for col in &c.columns {

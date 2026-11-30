@@ -2197,15 +2197,12 @@ fn a_foreign_key_to_a_non_plain_target_is_a_diagnostic_with_its_line() {
 }
 
 #[test]
-fn a_temp_table_is_a_note_and_no_table() {
-    let (report, d) = ddl_diagnostics("temp_table");
-    assert_eq!(d.len(), 1, "{d:?}");
-    assert!(
-        d[0].starts_with("line 2:") && d[0].contains("temporary table"),
-        "{d:?}"
-    );
-    // Non-gap (`gap: false`): any diagnostic clears `complete`, only a gap marks the tables disjoint.
+fn a_temp_table_is_no_table_and_no_diagnostic() {
+    let dir = pg_site(&[("db/x.sql", "../../sql-followups/10/temp_table.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
     assert!(tables(&report, "compose.yaml::a").is_empty());
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    assert!(report.complete);
 }
 
 #[test]
