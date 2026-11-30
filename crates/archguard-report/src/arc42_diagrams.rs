@@ -13,6 +13,8 @@ mod scenarios;
 pub use scenarios::class_sequence;
 mod sequences;
 mod services;
+#[cfg(test)]
+mod services_growth_tests;
 
 use archguard_core::{Arc42Config, Diagram, DiagramFormat};
 

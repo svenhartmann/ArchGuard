@@ -7,7 +7,7 @@ use archguard_core::{
     DbObjectKind, Diagram, DiagramElement, DiagramKind, DiagramRelation, DocLang, ElementKind,
     RelationKind, Service, ServiceDependencyKind, ServiceTopology,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub fn diagrams(l: DocLang, t: &ServiceTopology) -> Vec<Diagram> {
     let files: BTreeSet<&str> = t
@@ -43,16 +43,80 @@ struct Builder<'a> {
     elements: Vec<DiagramElement>,
     ids: BTreeMap<String, String>,
     relations: BTreeMap<(String, String, RelationKind), usize>,
+    /// Relational datastore id -> services using it; service -> its relational datastores;
+    /// service -> its SQL objects by kind (built once, `objects` only looks up).
+    store_services: HashMap<&'a str, BTreeSet<&'a str>>,
+    service_stores: HashMap<&'a str, BTreeSet<&'a str>>,
+    service_objects: HashMap<&'a str, BTreeMap<DbObjectKind, usize>>,
+    /// Datastore id -> tables its services name.
+    store_tables: HashMap<&'a str, BTreeSet<&'a str>>,
+    /// First node by id, first node by service id, first service by id (what `find` returned).
+    node_by_id: HashMap<&'a str, &'a archguard_core::Datastore>,
+    node_by_service: HashMap<&'a str, &'a archguard_core::Datastore>,
+    service_by_id: HashMap<&'a str, &'a Service>,
 }
 
 impl<'a> Builder<'a> {
     fn new(l: DocLang, t: &'a ServiceTopology) -> Self {
+        let mut engines: HashMap<&str, Option<&str>> = HashMap::new();
+        for n in &t.datastores.nodes {
+            engines.entry(n.id.as_str()).or_insert(n.engine.as_deref());
+        }
+        let mut store_services: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        let mut service_stores: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for u in &t.datastores.usages {
+            let engine = engines.get(u.datastore.as_str()).copied().flatten();
+            if archguard_core::engine_has_tables(engine) {
+                store_services
+                    .entry(&u.datastore)
+                    .or_default()
+                    .insert(&u.service);
+                service_stores
+                    .entry(&u.service)
+                    .or_default()
+                    .insert(&u.datastore);
+            }
+        }
+        let mut node_by_id = HashMap::new();
+        let mut node_by_service = HashMap::new();
+        for n in &t.datastores.nodes {
+            node_by_id.entry(n.id.as_str()).or_insert(n);
+            if let Some(s) = n.service.as_deref() {
+                node_by_service.entry(s).or_insert(n);
+            }
+        }
+        let mut service_by_id = HashMap::new();
+        for s in &t.services {
+            service_by_id.entry(s.id.as_str()).or_insert(s);
+        }
+        let mut store_tables: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for u in &t.datastores.usages {
+            store_tables
+                .entry(&u.datastore)
+                .or_default()
+                .extend(u.tables.iter().map(String::as_str));
+        }
+        let mut service_objects: HashMap<&str, BTreeMap<DbObjectKind, usize>> = HashMap::new();
+        for o in &t.datastores.objects {
+            *service_objects
+                .entry(&o.service)
+                .or_default()
+                .entry(o.kind)
+                .or_default() += 1;
+        }
         Builder {
             l,
             t,
             elements: Vec::new(),
             ids: BTreeMap::new(),
             relations: BTreeMap::new(),
+            store_services,
+            service_stores,
+            service_objects,
+            store_tables,
+            node_by_id,
+            node_by_service,
+            service_by_id,
         }
     }
 
@@ -62,12 +126,7 @@ impl<'a> Builder<'a> {
         if let Some(id) = self.ids.get(&s.id) {
             return id.clone();
         }
-        let store = self
-            .t
-            .datastores
-            .nodes
-            .iter()
-            .find(|d| d.service.as_deref() == Some(&s.id));
+        let store = self.node_by_service.get(s.id.as_str()).copied();
         let kind = match (store, external) {
             (Some(_), _) => ElementKind::Database,
             (None, true) => ElementKind::External,
@@ -105,11 +164,11 @@ impl<'a> Builder<'a> {
 
     /// The element of datastore `id`: its service's element, else its own.
     fn datastore(&mut self, id: &str, group: Option<&str>) -> Option<String> {
-        let d = self.t.datastores.nodes.iter().find(|d| d.id == id)?;
+        let d = *self.node_by_id.get(id)?;
         if let Some(s) = d
             .service
             .as_ref()
-            .and_then(|s| self.t.services.iter().find(|x| &x.id == s))
+            .and_then(|s| self.service_by_id.get(s.as_str()).copied())
         {
             let inside = group.is_some_and(|g| g == s.compose_file);
             return Some(self.service(s, inside.then_some(s.compose_file.as_str()), false));
@@ -140,16 +199,9 @@ impl<'a> Builder<'a> {
 
     /// The tables the services using datastore `id` name in their source (ADR 0012).
     fn tables(&self, id: &str) -> Option<String> {
-        let names: BTreeSet<&str> = self
-            .t
-            .datastores
-            .usages
-            .iter()
-            .filter(|u| u.datastore == id)
-            .flat_map(|u| u.tables.iter().map(String::as_str))
-            .collect();
+        let names = self.store_tables.get(id)?;
         (!names.is_empty()).then(|| {
-            let names = names.into_iter().collect::<Vec<_>>().join(", ");
+            let names = names.iter().copied().collect::<Vec<_>>().join(", ");
             format!("{}: {names}", self.l.pick("Tables", "Tabellen"))
         })
     }
@@ -157,34 +209,13 @@ impl<'a> Builder<'a> {
     /// SQL objects by kind: a service's objects belong to its only relational datastore,
     /// with or without tables; with several relational ones, or only non-relational, to none.
     fn objects(&self, id: &str) -> Option<String> {
-        let relational = |u: &&archguard_core::DatastoreUsage| {
-            let engine = self
-                .t
-                .datastores
-                .nodes
-                .iter()
-                .find(|n| n.id == u.datastore)
-                .and_then(|n| n.engine.as_deref());
-            archguard_core::engine_has_tables(engine)
-        };
-        let usages = &self.t.datastores.usages;
-        let services: BTreeSet<&str> = usages
-            .iter()
-            .filter(|u| u.datastore == id && relational(u))
-            .map(|u| u.service.as_str())
-            .filter(|s| {
-                let own: BTreeSet<&str> = usages
-                    .iter()
-                    .filter(|u| u.service == *s && relational(u))
-                    .map(|u| u.datastore.as_str())
-                    .collect();
-                own.len() == 1
-            })
-            .collect();
         let mut counts: BTreeMap<DbObjectKind, usize> = BTreeMap::new();
-        for o in &self.t.datastores.objects {
-            if services.contains(o.service.as_str()) {
-                *counts.entry(o.kind).or_default() += 1;
+        for s in self.store_services.get(id)? {
+            if self.service_stores[s].len() != 1 {
+                continue;
+            }
+            for (k, n) in self.service_objects.get(s).into_iter().flatten() {
+                *counts.entry(*k).or_default() += n;
             }
         }
         let parts: Vec<String> = counts
@@ -288,19 +319,19 @@ fn deployment(l: DocLang, t: &ServiceTopology, file: &str) -> Diagram {
         b.service(s, Some(file), false);
     }
     let inside: BTreeSet<&str> = local.iter().map(|s| s.id.as_str()).collect();
+    let mut local_by_id: HashMap<&str, &Service> = HashMap::new();
+    for s in &local {
+        local_by_id.entry(s.id.as_str()).or_insert(s);
+    }
     for d in t
         .dependencies
         .iter()
         .filter(|d| inside.contains(d.from.as_str()))
     {
-        let Some(to) = t.services.iter().find(|s| s.id == d.to) else {
+        let Some(to) = b.service_by_id.get(d.to.as_str()).copied() else {
             continue;
         };
-        let from = b.service(
-            local.iter().find(|s| s.id == d.from).unwrap(),
-            Some(file),
-            false,
-        );
+        let from = b.service(local_by_id[d.from.as_str()], Some(file), false);
         let local_target = to.compose_file == file;
         let to = b.service(to, local_target.then_some(file), !local_target);
         b.relate(from, to, kind_of(d.kind), d.evidence.len());
@@ -337,7 +368,7 @@ fn communication(l: DocLang, t: &ServiceTopology) -> Option<Diagram> {
         .iter()
         .filter(|d| d.kind != ServiceDependencyKind::Startup)
     {
-        let find = |id: &str| t.services.iter().find(|s| s.id == id);
+        let find = |id: &str| b.service_by_id.get(id).copied();
         let (Some(from), Some(to)) = (find(&d.from), find(&d.to)) else {
             continue;
         };
@@ -345,7 +376,7 @@ fn communication(l: DocLang, t: &ServiceTopology) -> Option<Diagram> {
         b.relate(from, to, kind_of(d.kind), d.evidence.len());
     }
     for u in &t.datastores.usages {
-        let Some(s) = t.services.iter().find(|s| s.id == u.service) else {
+        let Some(s) = b.service_by_id.get(u.service.as_str()).copied() else {
             continue;
         };
         let from = b.service(s, None, false);
