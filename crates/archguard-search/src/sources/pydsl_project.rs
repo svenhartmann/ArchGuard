@@ -82,7 +82,7 @@ impl<'a> Project<'a> {
     fn import_target(&self, f: usize, name: &str) -> Option<(usize, String)> {
         let (rel, m) = &self.files[f];
         let (head, rest) = name.split_once('.').unzip();
-        let imp = (m.imports.iter()).find(|i| i.local == head.unwrap_or(name))?;
+        let imp = &m.imports[*m.import_at.get(head.unwrap_or(name))?];
         let (file, symbol) = resolve_import(rel, imp, &self.set)?;
         let symbol = symbol
             .into_iter()
