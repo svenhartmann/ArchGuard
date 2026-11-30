@@ -17,6 +17,9 @@ mod architecture;
 mod calls;
 mod config;
 mod diagrams;
+#[cfg(test)]
+#[path = "../../archguard-engine/tests/support/test_clock.rs"]
+mod test_clock;
 pub use diagrams::{
     Arc42Config, Diagram, DiagramElement, DiagramFormat, DiagramKind, DiagramRelation, DocLang,
     ElementKind, RelationKind, SequenceStep, sequence_steps,
@@ -63,6 +66,7 @@ pub use staged::{
     ArchitectureDiffDetails, ArchitectureEdgeChange, BranchArchitectureDiff, StagedArchitectureDiff,
 };
 mod access_layers;
+pub mod display;
 pub mod domain_model;
 mod ui_flow;
 mod ui_flow_conventions;

@@ -830,48 +830,56 @@ mod tests {
         assert!(!ids.is_empty() && ids.windows(2).all(|w| w[0] < w[1]));
     }
 
-    /// Scale (audit): 20 000 files in a 3-level tree. Node lookups by id
+    /// Scale (audit): files in a 3-level tree (m x 20 x 20). Node lookups by id
     /// used to scan the node list, making `at_depth` and `aggregate`
-    /// quadratic (1.75 s and 5.35 s in release); with dense ids both
-    /// are linear and finish in milliseconds even in a debug build.
+    /// quadratic (1.75 s and 5.35 s at 20 000 files in release); with dense ids
+    /// both are linear: 4x the files must cost under 8x CPU.
     #[test]
     fn at_depth_and_aggregate_scale_linearly() {
-        let mut builder = GraphBuilder::new();
-        let mut files = Vec::new();
-        for m in 0..50 {
-            for s in 0..20 {
-                for f in 0..20 {
-                    files.push(builder.ensure_path(&format!("m{m}/s{s}/f{f}.ts"), Some("ts")));
+        let run = |modules: u32| {
+            let mut builder = GraphBuilder::new();
+            let mut files = Vec::new();
+            for m in 0..modules {
+                for s in 0..20 {
+                    for f in 0..20 {
+                        files.push(builder.ensure_path(&format!("m{m}/s{s}/f{f}.ts"), Some("ts")));
+                    }
                 }
             }
-        }
-        for pair in files.windows(2) {
-            builder
-                .edge(
-                    pair[1],
-                    pair[0],
-                    Ref {
-                        file: "x.ts".to_string(),
-                        line: 1,
-                        raw: "import".to_string(),
-                    },
-                )
-                .expect("test: valid edge");
-        }
-        let g = builder.build("/abs/scale".to_string());
-        assert_eq!(files.len(), 20_000);
+            for pair in files.windows(2) {
+                builder
+                    .edge(
+                        pair[1],
+                        pair[0],
+                        Ref {
+                            file: "x.ts".to_string(),
+                            line: 1,
+                            raw: "import".to_string(),
+                        },
+                    )
+                    .expect("test: valid edge");
+            }
+            let g = builder.build("/abs/scale".to_string());
+            assert_eq!(files.len(), modules as usize * 400);
 
-        let started = std::time::Instant::now();
-        let cut = Cut::at_depth(&g, 1);
-        let view = aggregate(&g, &cut);
-        let elapsed = started.elapsed();
-
-        assert_eq!(cut.len(), 50 * 20);
-        assert_eq!(view.nodes.len(), 50 * 20);
-        assert_eq!(view.edges.len(), 50 * 20 - 1);
+            let mut cut = Cut::at_depth(&g, 1);
+            let mut view = aggregate(&g, &cut);
+            let secs = crate::test_clock::fastest(3, || {
+                cut = Cut::at_depth(&g, 1);
+                view = aggregate(&g, &cut);
+            });
+            let m = modules as usize;
+            assert_eq!(cut.len(), m * 20);
+            assert_eq!(view.nodes.len(), m * 20);
+            assert_eq!(view.edges.len(), m * 20 - 1);
+            secs
+        };
+        let (small, large) = (run(25), run(100));
+        assert!(small >= 0.02, "small run too short for a ratio: {small}s");
+        let ratio = large / small;
         assert!(
-            elapsed < std::time::Duration::from_secs(1),
-            "at_depth + aggregate on 20k files took {elapsed:?}"
+            ratio < 8.0,
+            "4x files took {ratio:.1}x CPU ({small}s -> {large}s)"
         );
     }
 }

@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      DATABASE_URL: postgresql+psycopg2://u:hunter9@dbhost:5432/shop

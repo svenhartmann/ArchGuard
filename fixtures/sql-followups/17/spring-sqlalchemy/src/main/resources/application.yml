@@ -1,0 +1,5 @@
+spring:
+  application:
+    name: orders
+  datasource:
+    url: postgresql+psycopg2://u:hunter5@dbhost:5432/shop

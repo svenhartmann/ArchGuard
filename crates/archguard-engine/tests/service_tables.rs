@@ -2124,3 +2124,113 @@ fn sql_ddl_files_leave_no_definitions_behind() {
         "1 file peaks at {one} B, 60 files at {many} B"
     );
 }
+
+// ---- sql-followups 03: line numbers from a table built once per file ----
+
+#[test]
+fn python_tablename_reading_grows_linearly_and_keeps_wrapped_lines() {
+    let source = |n: usize, head: &str| -> String {
+        (0..n)
+            .map(|i| format!("{head}__tablename__ =\n        \"t{i}\"\n"))
+            .collect()
+    };
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        // No class lines: the python reader scans to the next `class`, and a class-free file is its worst case.
+        put(dir.path(), "a/m.py", &source(n, ""));
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(1_500), run(6_000));
+    assert!(
+        small >= 0.02,
+        "small run {small} s is below the clock floor"
+    );
+    assert!(large / small < 8.0, "ratio {}", large / small);
+
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+    put(dir.path(), "a/m.py", &source(3, "class C(Base):\n    "));
+    let report = analyze_services(dir.path()).unwrap();
+    let lines: Vec<u64> = report
+        .datastores
+        .tables
+        .iter()
+        .flat_map(|t| {
+            t.evidence
+                .iter()
+                .filter(|e| e.file.ends_with("m.py"))
+                .map(|e| e.line.unwrap_or(0) as u64)
+        })
+        .collect();
+    assert_eq!(lines, [2, 5, 8], "{lines:?}");
+}
+
+// ---- sql-followups 10: DDL forms that were dropped without a word ----
+
+fn ddl_diagnostics(file: &str) -> (ServiceTopology, Vec<String>) {
+    let dir = pg_site(&[(
+        "db/x.sql",
+        &format!("../../sql-followups/10/unread/{file}.sql"),
+    )]);
+    let report = analyze_services(dir.path()).unwrap();
+    let d = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.file == "a/db/x.sql")
+        .map(|d| d.message.clone())
+        .collect();
+    (report, d)
+}
+
+#[test]
+fn a_foreign_key_to_a_non_plain_target_is_a_diagnostic_with_its_line() {
+    let (report, d) = ddl_diagnostics("fk_target");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(
+        d[0].starts_with("line 2:") && d[0].contains("foreign key target not read"),
+        "{d:?}"
+    );
+    assert_eq!(tables(&report, "compose.yaml::a"), ["child"]);
+}
+
+#[test]
+fn a_temp_table_is_no_table_and_no_diagnostic() {
+    let dir = pg_site(&[("db/x.sql", "../../sql-followups/10/temp_table.sql")]);
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(tables(&report, "compose.yaml::a").is_empty());
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    assert!(report.complete);
+}
+
+#[test]
+fn a_head_with_an_unknown_word_is_a_diagnostic_naming_the_word() {
+    for (file, word) in [
+        ("algorithm_view", "SECURITY"),
+        ("force_view", "FORCE"),
+        ("fulltext_index", "FULLTEXT"),
+        ("spatial_index", "SPATIAL"),
+        ("bitmap_index", "BITMAP"),
+        ("constraint_trigger", "CONSTRAINT"),
+    ] {
+        let (report, d) = ddl_diagnostics(file);
+        assert_eq!(d.len(), 1, "{file}: {d:?}");
+        assert!(
+            d[0].starts_with("line 2:") && d[0].contains(&format!("`{word}`")),
+            "{file}: {d:?}"
+        );
+        assert!(objects(&report).is_empty(), "{file}: not read");
+    }
+}
+
+#[test]
+fn ddl_lookalikes_get_no_diagnostic() {
+    let (report, d) = ddl_diagnostics("lookalikes");
+    assert!(d.is_empty(), "{d:?}");
+    assert!(report.complete);
+    let mut kinds: Vec<_> = objects(&report).into_iter().map(|o| o.2).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["ix_u", "mv_ok", "v_ok"], "{kinds:?}");
+}

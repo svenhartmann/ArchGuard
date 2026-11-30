@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      API_URL: https://example.org/api

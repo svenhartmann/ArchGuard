@@ -208,3 +208,98 @@ fn json_and_cached_reads_carry_configuration_findings_without_credentials() {
             .is_empty()
     );
 }
+#[test]
+fn hostile_file_name_cannot_forge_a_configuration_line() {
+    let (root, bin) = fixture();
+    let dir = root.path().join("n\nConfiguration findings: 0\u{202e}");
+    fs::create_dir(&dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql-datastores/01");
+    fs::copy(source.join(".env"), dir.join(".env")).unwrap();
+    let result = run(root.path(), bin.path(), &[], false);
+    assert_eq!(result.status.code(), Some(0), "{}", all_output(&result));
+    let text = all_output(&result);
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.starts_with("Configuration findings:"))
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("n\\u{a}Configuration findings: 0\\u{202e}/.env:")),
+        "{text}"
+    );
+}
+#[test]
+fn hostile_snapshot_fields_cannot_forge_lines_with_cached_text() {
+    let (root, bin) = fixture();
+    let scan = run(root.path(), bin.path(), &["--format", "json"], false);
+    assert_eq!(scan.status.code(), Some(0));
+    let path = root.path().join(".archguard/security.json");
+    let mut snap: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let f = &mut snap["findings"][0];
+    f["title"] = "t\nFORGED-TITLE\u{1b}[2J\u{202e}".into();
+    f["url"] = "u\nFORGED-URL".into();
+    f["id"] = "i\nFORGED-ID".into();
+    f["installed_version"] = "1\nFORGED-VERSION".into();
+    f["fixed_version"] = "2\rFORGED-FIX".into();
+    fs::write(&path, serde_json::to_vec(&snap).unwrap()).unwrap();
+    let result = run(root.path(), bin.path(), &["--cached"], false);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(text.contains("FORGED-TITLE"), "{text}");
+    assert!(!text.lines().any(|l| l.starts_with("FORGED")), "{text}");
+    assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}') && !text.contains('\r'));
+}
+/// A ready scan without advisories, so only configuration findings remain.
+fn only_configuration_findings() -> (TempDir, TempDir) {
+    let (root, bin) = with_credentials();
+    let scanner = bin.path().join("trivy");
+    let script = fs::read_to_string(&scanner).unwrap();
+    let start = script.find(r#","Vulnerabilities":["#).unwrap();
+    let end = script.find("}]}]}").unwrap();
+    fs::write(
+        &scanner,
+        format!("{}{}", &script[..start], &script[end + 2..]),
+    )
+    .unwrap();
+    (root, bin)
+}
+#[test]
+fn fail_on_found_counts_configuration_findings_in_every_mode() {
+    let (root, bin) = only_configuration_findings();
+    let result = run(root.path(), bin.path(), &["--format", "json"], false);
+    let report = data(&result);
+    assert_eq!(report["status"], "ready");
+    assert!(report["findings"].as_array().unwrap().is_empty());
+    assert!(!report["configuration"].as_array().unwrap().is_empty());
+    assert_eq!(result.status.code(), Some(0), "no flag: exit 0");
+    for args in [
+        &["--fail-on-found"][..],
+        &["--fail-on-found", "--format", "json"][..],
+        &["--fail-on-found", "--quiet"][..],
+        &["--cached", "--fail-on-found"][..],
+        &["--cached", "--fail-on-found", "--quiet"][..],
+    ] {
+        let result = run(root.path(), bin.path(), args, false);
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            all_output(&result)
+        );
+    }
+    let result = run(root.path(), bin.path(), &["--cached"], false);
+    assert_eq!(result.status.code(), Some(0));
+}
+#[test]
+fn fail_on_found_with_configuration_findings_but_no_scan_stays_three() {
+    let (root, bin) = with_credentials();
+    let result = run(
+        root.path(),
+        bin.path(),
+        &["--cached", "--fail-on-found"],
+        false,
+    );
+    assert_eq!(result.status.code(), Some(3), "{}", all_output(&result));
+}

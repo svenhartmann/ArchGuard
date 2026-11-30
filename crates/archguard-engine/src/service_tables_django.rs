@@ -28,7 +28,16 @@ impl Orm {
     fn of(masked: &str) -> Orm {
         let mut orm = Orm::default();
         for im in lang_python::imports(masked) {
-            match (im.module.as_str(), im.name.as_deref()) {
+            // GeoDjango re-exports the ORM: `django.contrib.gis.db` reads like `django.db` (ticket 16).
+            let module = match im
+                .module
+                .strip_prefix("django.contrib.gis.db")
+                .filter(|r| r.is_empty() || r.starts_with('.'))
+            {
+                Some(rest) => format!("django.db{rest}"),
+                None => im.module.clone(),
+            };
+            match (module.as_str(), im.name.as_deref()) {
                 ("django.db", Some("models")) => orm.mods.push(im.local),
                 ("django.db.models", Some(n)) => match n {
                     "Model" => orm.model.push(im.local),
@@ -41,7 +50,7 @@ impl Orm {
                     _ => {}
                 },
                 ("django.db.models", None) => orm.mods.push(match im.local.as_str() {
-                    "django" => "django.db.models".to_owned(),
+                    "django" => im.module.clone(),
                     _ => im.local,
                 }),
                 _ => continue,

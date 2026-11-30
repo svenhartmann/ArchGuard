@@ -184,7 +184,7 @@ pub(crate) enum Command {
         /// Override Trivy's database cache directory.
         #[arg(long, value_name = "PFAD")]
         cache_dir: Option<PathBuf>,
-        /// Exit 1 for advisories; exit 3 if the scan is missing, stale or incomplete.
+        /// Exit 1 for advisories or configuration findings; exit 3 if the scan is missing, stale or incomplete.
         #[arg(long)]
         fail_on_found: bool,
     },

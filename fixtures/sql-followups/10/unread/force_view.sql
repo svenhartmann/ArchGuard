@@ -1,0 +1,2 @@
+-- head
+CREATE OR REPLACE FORCE VIEW v_force AS SELECT id FROM base;

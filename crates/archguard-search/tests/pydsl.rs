@@ -320,3 +320,37 @@ fn non_literal_parts_are_gaps_that_name_the_attribute() {
     let partial = artifact(&report, "partial");
     assert!(partial.detail.is_none(), "all or nothing per attribute");
 }
+
+/// CPU time of `analyze` over one `.py` file made by `body(n)`; the file imports the DSL so every
+/// class is classified.
+fn analyze_secs(n: usize, body: impl Fn(usize) -> String) -> f64 {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = format!("from elasticsearch_dsl import Document\n\n{}", body(n));
+    std::fs::write(dir.path().join("models.py"), src).expect("file");
+    let mut report = ServiceTopology::default();
+    let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
+    let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
+    super::json::test_clock::fastest(3, || {
+        let mut report = ServiceTopology::default();
+        archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
+    })
+}
+
+/// Ratio only: four times the classes must stay below 8x (linear ~4x, quadratic ~16x).
+fn assert_linear(n: usize, body: impl Fn(usize) -> String + Copy) {
+    let (small, large) = (analyze_secs(n, body), analyze_secs(4 * n, body));
+    assert!(small >= 0.02, "small run too short for a ratio: {small}s");
+    assert!(
+        large < small * 8.0,
+        "4n classes took {large}s, n classes {small}s"
+    );
+}
+
+#[test]
+fn many_classes_with_a_base_that_is_no_class_of_the_module_grow_linearly() {
+    assert_linear(3_000, |n| {
+        (0..n)
+            .map(|i| format!("class C{i}(Base):\n    __tablename__ = \"t{i}\"\n\n"))
+            .collect()
+    });
+}

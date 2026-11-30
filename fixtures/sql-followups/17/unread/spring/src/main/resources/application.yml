@@ -1,0 +1,6 @@
+spring:
+  application:
+    name: orders
+  datasource:
+    url: jdbc:foodb://secrethost/shop
+    password: hunter5

@@ -92,3 +92,8 @@ path = "tests/service_tables.rs"
 [[test]]
 name = "service_readers"
 path = "tests/service_readers.rs"
+
+# Own binary: a stack overflow aborts the process, so the test runs a child (E11).
+[[test]]
+name = "sql_deep_chains"
+path = "tests/sql_deep_chains.rs"

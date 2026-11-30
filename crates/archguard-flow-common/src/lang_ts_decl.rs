@@ -4,20 +4,30 @@ use crate::lang_ts::{
     Item, Parser, Value, close, dir, ident_at, is_name, join, skip_ws, trailing_ident, words,
 };
 
+/// Like [`mask`] for Go: a backtick string is raw, `\` in it is no escape.
+pub fn mask_go(src: &str) -> String {
+    mask_with(src, false, true)
+}
+
 /// `src` with comments and template-literal contents blanked, and string
 /// contents too unless `keep_strings`; offsets and lines unchanged (the
 /// domain extractor's view of a file, ADR 0022).
 // shortcut: regular-expression literals are not recognized; a quote or
 // bracket inside one can shift the blanking. Upgrade when a project needs it.
 pub fn mask(src: &str, keep_strings: bool) -> String {
+    mask_with(src, keep_strings, false)
+}
+
+fn mask_with(src: &str, keep_strings: bool, raw_backtick: bool) -> String {
     use crate::lang_blank::{blank_regions, find, line_end};
     // The closing quote of the literal opened at `i`, with `\` escapes;
     // `one_line` stops at a line break.
     let closing = |b: &[u8], i: usize, one_line: bool| {
         let q = b[i];
+        let raw = raw_backtick && q == b'`';
         let mut j = i + 1;
         while j < b.len() && b[j] != q && !(one_line && b[j] == b'\n') {
-            j += if b[j] == b'\\' { 2 } else { 1 };
+            j += if b[j] == b'\\' && !raw { 2 } else { 1 };
         }
         j.min(b.len())
     };

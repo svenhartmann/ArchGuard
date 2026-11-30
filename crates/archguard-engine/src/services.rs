@@ -24,10 +24,15 @@ mod service_datastore_tns;
 #[cfg(test)]
 #[path = "service_datastore_tns_tests.rs"]
 mod service_datastore_tns_tests;
+#[path = "service_datastore_unread.rs"]
+mod service_datastore_unread;
 #[path = "service_datastores.rs"]
 mod service_datastores;
 #[path = "service_deployments.rs"]
 mod service_deployments;
+#[cfg(test)]
+#[path = "service_deployments_tests.rs"]
+mod service_deployments_tests;
 #[path = "service_spring.rs"]
 mod service_spring;
 #[path = "service_tables.rs"]
@@ -36,6 +41,8 @@ mod service_tables;
 mod service_terraform;
 #[path = "service_traces.rs"]
 mod service_traces;
+#[path = "service_yaml_limit.rs"]
+mod service_yaml_limit;
 
 const COMPOSE_NAMES: [&str; 4] = [
     "compose.yaml",

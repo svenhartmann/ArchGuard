@@ -1,0 +1,5 @@
+services:
+  orders:
+    image: demo/orders
+    environment:
+      JDBC_URL: jdbc:foodb://secrethost/shop
