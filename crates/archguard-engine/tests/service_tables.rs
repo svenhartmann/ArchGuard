@@ -2124,3 +2124,40 @@ fn sql_ddl_files_leave_no_definitions_behind() {
         "1 file peaks at {one} B, 60 files at {many} B"
     );
 }
+
+// ---- sql-followups 03: line numbers from a table built once per file ----
+
+#[test]
+fn python_tablename_reading_grows_linearly_and_keeps_wrapped_lines() {
+    let source = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("class C{i}(Base):\n    __tablename__ = (\n        \"t{i}\"\n    )\n"))
+            .collect()
+    };
+    let run = |n: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+        put(dir.path(), "a/m.py", &source(n));
+        min_of_3(|| {
+            analyze_services(dir.path()).unwrap();
+        })
+    };
+    let (small, large) = (run(1_500), run(6_000));
+    assert!(
+        small >= 0.02,
+        "small run {small} s is below the clock floor"
+    );
+    assert!(large / small < 8.0, "ratio {}", large / small);
+
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
+    put(dir.path(), "a/m.py", &source(3));
+    let report = analyze_services(dir.path()).unwrap();
+    let lines: Vec<u64> = report
+        .datastores
+        .tables
+        .iter()
+        .flat_map(|t| t.evidence.iter().map(|e| e.line.unwrap_or(0) as u64))
+        .collect();
+    assert_eq!(lines, [2, 6, 10], "{lines:?}");
+}
