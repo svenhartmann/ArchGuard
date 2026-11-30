@@ -1,3 +1,4 @@
+use crate::test_clock;
 use archguard_core::ServiceDependencyKind;
 use archguard_engine::{analyze_services, read_api_contracts, save_graphql_baseline};
 use serde_json::Value;
@@ -189,12 +190,7 @@ fn removed_fields_and_stricter_arguments_are_breaking_against_the_saved_baseline
     assert_eq!(find("type_removed", "Node")["severity"], "breaking");
 }
 
-#[test]
-fn many_schemas_and_operations_link_without_rescanning_every_source() {
-    // Linking used to rescan all sources per operation and schema: n³ steps.
-    let n = 1000;
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+fn many(root: &Path, n: usize) {
     let mut ops = String::new();
     for i in 0..n {
         fs::write(
@@ -205,13 +201,28 @@ fn many_schemas_and_operations_link_without_rescanning_every_source() {
         ops.push_str(&format!("query Q{i} {{ f{i} }}\n"));
     }
     fs::write(root.join("ops.graphql"), ops).unwrap();
-    let start = std::time::Instant::now();
-    let report = graphql(root);
-    let elapsed = start.elapsed();
-    assert_eq!(report["schemas"].as_array().unwrap().len(), n);
-    assert_eq!(report["unresolved"].as_array().unwrap().len(), n);
+}
+/// CPU seconds of `read_api_contracts` alone, topology built outside the clock.
+fn linking_cpu(n: usize) -> f64 {
+    let dir = tempfile::tempdir().unwrap();
+    many(dir.path(), n);
+    let topology = analyze_services(dir.path()).unwrap();
+    test_clock::fastest(3, || {
+        let report = serde_json::to_value(read_api_contracts(dir.path(), &topology)).unwrap();
+        let graphql = &report["graphql"];
+        assert_eq!(graphql["schemas"].as_array().unwrap().len(), n);
+        assert_eq!(graphql["unresolved"].as_array().unwrap().len(), n);
+    })
+}
+
+#[test]
+fn many_schemas_and_operations_link_without_rescanning_every_source() {
+    // Linking used to rescan all sources per operation and schema: n³ steps.
+    let small = linking_cpu(1000);
+    assert!(small >= 0.02, "small run too short to measure: {small}s");
+    let ratio = linking_cpu(4000) / small;
     assert!(
-        elapsed < std::time::Duration::from_secs(10),
-        "linking took {elapsed:?}"
+        ratio < 8.0,
+        "4x schemas took {ratio:.1}x as long; linear is about 4, quadratic 16"
     );
 }

@@ -125,10 +125,43 @@ fn contract_roots(scan: &Scan, schemas: &[GraphqlContract]) -> Vec<BTreeMap<Stri
     roots
 }
 
+/// For one operation kind: each schema's root type name and, per field name,
+/// the schemas (ascending) whose root type declares it. Built once per run.
+struct KindIndex<'a> {
+    roots: Vec<String>,
+    fields: BTreeMap<&'a str, Vec<usize>>,
+}
+impl<'a> KindIndex<'a> {
+    fn new(kind: &str, roots: &[BTreeMap<String, String>], schemas: &'a [GraphqlContract]) -> Self {
+        let roots: Vec<String> = roots.iter().map(|r| root_type(r, kind)).collect();
+        let mut fields: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, (c, root)) in schemas.iter().zip(&roots).enumerate() {
+            for f in c.types.get(root).into_iter().flat_map(|t| t.fields.keys()) {
+                fields.entry(f).or_default().push(i);
+            }
+        }
+        Self { roots, fields }
+    }
+    /// Schemas whose root type declares every field, in schema order.
+    fn candidates(&self, wanted: &[String]) -> Vec<usize> {
+        let lists: Option<Vec<&Vec<usize>>> =
+            wanted.iter().map(|f| self.fields.get(f.as_str())).collect();
+        let Some(lists) = lists else { return vec![] };
+        let Some(first) = lists.iter().min_by_key(|l| l.len()) else {
+            return vec![];
+        };
+        first
+            .iter()
+            .copied()
+            .filter(|i| lists.iter().all(|l| l.binary_search(i).is_ok()))
+            .collect()
+    }
+}
+
 /// The link for one operation, `Ok(None)` for a service's use of its own
 /// schema, or the reason it stays unresolved.
 fn link_one(
-    roots: &[BTreeMap<String, String>],
+    index: &KindIndex,
     schemas: &[GraphqlContract],
     s: &Source,
     op: &graphql::Operation,
@@ -143,17 +176,10 @@ fn link_one(
         return Err("Operation selects no root field.".into());
     }
     let fields: Vec<_> = op.root_fields.iter().cloned().collect();
-    let candidates: Vec<(&GraphqlContract, String)> = schemas
-        .iter()
-        .zip(roots)
-        .filter_map(|(c, roots)| {
-            let root = root_type(roots, &op.kind);
-            let t = c.types.get(&root)?;
-            fields
-                .iter()
-                .all(|f| t.fields.contains_key(f))
-                .then_some((c, root))
-        })
+    let candidates: Vec<(&GraphqlContract, String)> = index
+        .candidates(&fields)
+        .into_iter()
+        .map(|i| (&schemas[i], index.roots[i].clone()))
         .collect();
     let names = candidates
         .iter()
@@ -204,9 +230,13 @@ fn label(op: &graphql::Operation) -> String {
 fn link(scan: &Scan, schemas: &[GraphqlContract]) -> (Vec<GraphqlLink>, Vec<GraphqlUnresolved>) {
     let (mut links, mut unresolved) = (vec![], vec![]);
     let roots = contract_roots(scan, schemas);
+    let mut indexes: BTreeMap<&str, KindIndex> = BTreeMap::new();
     for s in &scan.sources {
         for op in &s.doc.operations {
-            match link_one(&roots, schemas, s, op) {
+            let index = indexes
+                .entry(op.kind.as_str())
+                .or_insert_with(|| KindIndex::new(&op.kind, &roots, schemas));
+            match link_one(index, schemas, s, op) {
                 Ok(found) => links.extend(found),
                 Err(reason) => unresolved.push(GraphqlUnresolved {
                     consumer: s.owner.clone(),
