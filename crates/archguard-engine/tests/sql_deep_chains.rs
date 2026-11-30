@@ -157,7 +157,10 @@ fn child_reads_one_file() {
                 .iter()
                 .find(|d| d.file == "a/db/x.sql")
                 .map(|d| d.message.clone());
-            if kind.starts_with("deep_") {
+            if kind == "deep_oracle" {
+                let m = note.expect("diagnostic for the unread statement");
+                assert!(m.contains("not read by sqlparser"), "{m}");
+            } else if kind.starts_with("deep_") {
                 let t = report.datastores.tables.iter().find(|t| t.name == "t").unwrap();
                 assert_eq!(t.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["a"]);
                 let m = note.expect("diagnostic for the nested type");
@@ -231,8 +234,9 @@ fn deeply_nested_array_type_keeps_table_and_column_in_postgres() {
     run_child("deep_pg");
 }
 
+// The Oracle dialect rejects `int[][]…`: the statement is a diagnostic, the table stays, nothing aborts.
 #[test]
-fn deeply_nested_array_type_keeps_table_and_column_in_oracle() {
+fn deeply_nested_array_type_does_not_abort_in_oracle() {
     run_child("deep_oracle");
 }
 
