@@ -19,11 +19,36 @@ fn chain_file(kind: &str) -> String {
             "CREATE TABLE t (a int, PRIMARY KEY (a{}));\n",
             "+1".repeat(9_000)
         ),
+        k if k.starts_with("probe|") => probe_file(k),
         "deep_pg" | "deep_oracle" => format!("CREATE TABLE t (a int{});\n", "[]".repeat(9_990)),
         _ => {
             let cols: String = (0..5_000).map(|i| format!("c{i} int, ")).collect();
             format!("CREATE TABLE wide ({cols} last int);\n")
         }
+    }
+}
+
+/// `probe|<dialect>|<context>|<shape>`: a postfix chain just under the 20 000-token cap.
+fn probe_file(kind: &str) -> String {
+    let [_, _, ctx, shape] = kind.split('|').collect::<Vec<_>>()[..] else {
+        panic!("{kind}");
+    };
+    let chain = match shape {
+        "collate" => "a".to_owned() + &" COLLATE x".repeat(4_500),
+        "at_time_zone" => "a".to_owned() + &" AT TIME ZONE 'x'".repeat(2_300),
+        "subscript" => "a".to_owned() + &"[1]".repeat(6_000),
+        "cast" => "a".to_owned() + &"::int".repeat(9_000),
+        "is_null" => "a".to_owned() + &" IS NULL".repeat(4_500),
+        "dots" => "a".to_owned() + &".b".repeat(9_000),
+        "arrows" => "a".to_owned() + &"->'x'".repeat(6_000),
+        "calls" => format!("{}a{}", "f(".repeat(6_000), ")".repeat(6_000)),
+        _ => panic!("{shape}"),
+    };
+    match ctx {
+        "key" => format!("CREATE TABLE t (a int, PRIMARY KEY ({chain}));\n"),
+        "index" => format!("CREATE TABLE t (a int);\nCREATE INDEX i ON t (({chain}));\n"),
+        "default" => format!("CREATE TABLE t (a int DEFAULT {chain});\n"),
+        _ => format!("CREATE TABLE t (a int CHECK ({chain}));\n"),
     }
 }
 
@@ -39,6 +64,7 @@ fn child_reads_one_file() {
             let dir = tempfile::tempdir().unwrap();
             put(dir.path(), "a/db/x.sql", &chain_file(&kind));
             let (url, image) = match kind.as_str() {
+                k if k.starts_with("probe|pg") => ("postgres://u:p@db:5432/shop", "postgres:16"),
                 "deep_pg" => ("postgres://u:p@db:5432/shop", "postgres:16"),
                 "deep_oracle" => ("oracle://u:p@db:1521/shop", "gvenzl/oracle-free"),
                 _ => ("sqlserver://u:p@db:1433/shop", "mcr.microsoft.com/mssql/server:2022"),
@@ -49,6 +75,10 @@ fn child_reads_one_file() {
                 &format!("services:\n  a:\n    build: ./a\n    environment:\n      DATABASE_URL: {url}\n  db:\n    image: {image}\n"),
             );
             let report = analyze_services(dir.path()).unwrap();
+            if kind.starts_with("probe|") {
+                println!("CHILD-OK");
+                return;
+            }
             let want: &[&str] = match kind.as_str() {
                 "ctas" => &["t"],
                 "proc" => &[],
@@ -159,4 +189,39 @@ fn a_shallow_array_type_is_rendered_as_before() {
 #[test]
 fn deep_chain_in_a_primary_key_expression_does_not_abort() {
     run_child("pk");
+}
+
+const CONTEXTS: [&str; 4] = ["key", "index", "default", "check"];
+const SHAPES: [&str; 8] = [
+    "collate",
+    "at_time_zone",
+    "subscript",
+    "cast",
+    "is_null",
+    "dots",
+    "arrows",
+    "calls",
+];
+
+/// Postfix and call chains in every place an expression is kept; one child per shape.
+#[test]
+fn deep_postfix_chains_in_expressions_do_not_abort() {
+    let mut aborted = Vec::new();
+    for dialect in ["pg", "mssql"] {
+        for ctx in CONTEXTS {
+            for shape in SHAPES {
+                let kind = format!("probe|{dialect}|{ctx}|{shape}");
+                let out = Command::new(std::env::current_exe().unwrap())
+                    .args(["child_reads_one_file", "--exact", "--nocapture"])
+                    .env("SQL_DEEP_CHAINS_KIND", &kind)
+                    .output()
+                    .unwrap();
+                eprintln!("PROBE {kind} {:?}", out.status);
+                if !out.status.success() {
+                    aborted.push(kind);
+                }
+            }
+        }
+    }
+    assert!(aborted.is_empty(), "aborted: {aborted:#?}");
 }
