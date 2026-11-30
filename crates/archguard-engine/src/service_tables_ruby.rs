@@ -35,6 +35,7 @@ pub(super) fn read(
     for i in 0..toks.len() {
         walk.step(i);
     }
+    walk.nest.finish(file, walk.notes);
     if let (true, Some(line)) = (migration, lexed.broken) {
         notes.push((
             file.to_owned(),
@@ -88,7 +89,8 @@ impl Walk<'_> {
             }
             "end" if !dotted => {
                 let before = prev.map(|p| self.toks[p].line);
-                self.nest.end(self.toks[i].line, before)
+                self.nest
+                    .end(self.file, self.toks[i].line, before, self.notes)
             }
             "self" if !after_def => self.self_table_name(i),
             "def" if self.id(i + 1) == Some("self") => self.def_table_name(i + 2),

@@ -62,16 +62,48 @@ impl Nesting {
     }
 
     /// An `end` on `line` after a token on line `before`. It closes the innermost frame when it
-    /// starts its line at the frame's indentation or stands on the frame's opening line.
-    pub(super) fn end(&mut self, line: u32, before: Option<u32>) {
+    /// starts its line at the frame's indentation or stands on the frame's opening line. An `end`
+    /// dedented below the innermost frame is a diagnostic when it matches no frame and a model
+    /// is open: where that model ends is not guessed.
+    pub(super) fn end(
+        &mut self,
+        file: &str,
+        line: u32,
+        before: Option<u32>,
+        notes: &mut Vec<(String, Note)>,
+    ) {
         let first = before.is_none_or(|b| b < line);
         let at = self.indent(line);
-        let closes = self
-            .frames
-            .last()
-            .is_some_and(|f| f.line == line || (first && f.indent == at));
-        if closes {
+        let Some(top) = self.frames.last() else {
+            return;
+        };
+        if top.line == line || (first && top.indent == at) {
             self.frames.pop();
+        } else if first && at < top.indent {
+            let found = self.frames.iter().rposition(|f| f.indent == at);
+            // Frames above the matching one were never closed; a model among the others may
+            // have lost a `table_name` to them.
+            let skipped = found.is_none_or(|i| i + 1 < self.frames.len());
+            let kept = &self.frames[..found.map_or(self.frames.len(), |i| i + 1)];
+            if let Some(m) = kept.iter().find(|f| f.model).filter(|_| skipped) {
+                let message = format!(
+                    "Ruby `end` on line {line} does not close the innermost open class or module; where the model on line {} ends is not guessed, so its table_name may not be read.",
+                    m.line
+                );
+                notes.push((file.to_owned(), Note { message, gap: true }));
+            }
+            self.frames.truncate(found.unwrap_or(0));
+        }
+    }
+
+    /// End of file: a model that is still open has no `end` at its indentation.
+    pub(super) fn finish(&mut self, file: &str, notes: &mut Vec<(String, Note)>) {
+        if let Some(m) = self.frames.iter().find(|f| f.model) {
+            let message = format!(
+                "Ruby model on line {} is not closed by an `end` at its indentation; where it ends is not guessed, so its table_name may not be read.",
+                m.line
+            );
+            notes.push((file.to_owned(), Note { message, gap: true }));
         }
     }
 }
