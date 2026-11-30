@@ -2,6 +2,7 @@
 //! `<insert>`, `<update>` and `<delete>` in a file whose root element is `mapper` is SQL by
 //! definition. Dynamic tags and `${…}` are not evaluated: the statement is built at run time.
 use super::access::{Accesses, Outcome, Reader, is_procedure_call};
+use super::liquibase_head::{self as head, doctype_end};
 use super::sql_ddl::{Dialect, Note};
 use crate::project_files::read_repo_file;
 use roxmltree::{Document, Node, ParsingOptions};
@@ -96,7 +97,8 @@ fn statement(reader: &Reader, node: Node) -> Outcome {
 }
 
 /// A source file as `read_repo_file` reads it. An XML file over the limit that does not
-/// start like a mapper (its first 8 KiB) reads as empty: it is no finding.
+/// start like a mapper (its first 8 KiB) reads as empty: it is no finding. A head that is
+/// still prolog (comments) cannot tell: that file stays an error.
 pub(super) fn read_source(
     root: &Path,
     rel: &str,
@@ -109,7 +111,8 @@ pub(super) fn read_source(
     }
     let mut head = Vec::new();
     let open = File::open(root.join(rel)).and_then(|f| f.take(8192).read_to_end(&mut head));
-    if open.is_ok() && !is_mapper(&String::from_utf8_lossy(&head)) {
+    let head = String::from_utf8_lossy(&head);
+    if open.is_ok() && !is_mapper(&head) && !head::open(ext, &head) {
         return Ok(Vec::new());
     }
     bytes
@@ -135,18 +138,4 @@ fn is_mapper(text: &str) -> bool {
     }
     rest.strip_prefix("<mapper")
         .is_some_and(|t| t.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/'))
-}
-
-/// Index after the `>` that ends a DOCTYPE (an internal subset in `[…]` may hold `>`).
-fn doctype_end(text: &str) -> Option<usize> {
-    let mut subset = false;
-    for (i, c) in text.char_indices() {
-        match c {
-            '[' => subset = true,
-            ']' => subset = false,
-            '>' if !subset => return Some(i + 1),
-            _ => {}
-        }
-    }
-    None
 }

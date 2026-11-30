@@ -45,7 +45,16 @@ fn xml_changelog_names_created_and_renamed_tables_and_not_views_or_raw_sql() {
             "legacy dropTable@21"
         ]
     );
-    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    // ticket 11: the raw `sql` change is one diagnostic with its line
+    let got: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        got.len() == 1 && got[0].starts_with("line 22:") && got[0].contains("`sql` change"),
+        "{got:?}"
+    );
 }
 
 #[test]
@@ -71,7 +80,16 @@ fn yaml_changelog_lines_follow_the_declaring_key() {
             "legacy dropTable@30"
         ]
     );
-    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    // ticket 11: the raw `sql` change is one diagnostic with its line
+    let got: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        got.len() == 1 && got[0].starts_with("line 31:") && got[0].contains("`sql` change"),
+        "{got:?}"
+    );
 }
 
 #[test]
@@ -104,7 +122,6 @@ fn files_of_another_vocabulary_give_nothing_and_no_diagnostic() {
         ("json", "package.json"),
         ("xml", "other.xml"),
         ("xml", "mapper.xml"),
-        ("yaml", "stream.yaml"),
     ] {
         let report = read(ext, &format!("lookalike/{name}"));
         assert!(
@@ -246,6 +263,17 @@ fn a_sql_definition_decides_the_schema_of_a_changelog_table() {
     assert_eq!(
         got.iter().filter(|s| s.starts_with("customers=")).count(),
         1,
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_changelog_in_the_second_yaml_document_is_a_diagnostic_and_names_no_table() {
+    let report = read("yaml", "lookalike/stream.yaml");
+    assert!(evidence(&report).is_empty(), "{:?}", evidence(&report));
+    let got = diagnostics_of(&report, "a/db/x.yaml");
+    assert!(
+        got.len() == 1 && got[0].starts_with("line 4:") && got[0].contains("later YAML document"),
         "{got:?}"
     );
 }

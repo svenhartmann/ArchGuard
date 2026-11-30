@@ -1,0 +1,12 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1
+      author: a
+      changes:
+        - createTable:
+            tableName: t
+            columns:
+              - column: {name: sql, type: text}
+              - column: {name: sqlFile, type: text}
+        - sqlCheck:
+            expectedResult: 0
