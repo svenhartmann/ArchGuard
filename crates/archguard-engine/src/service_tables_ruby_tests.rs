@@ -232,3 +232,22 @@ fn unclear_indentation_is_a_diagnostic_not_a_guess() {
     assert!(found.is_empty(), "{found:?}");
     assert!(notes.len() == 1 && notes[0].contains("line 2"), "{notes:?}");
 }
+
+#[test]
+fn an_end_that_matches_no_open_frame_is_a_diagnostic_not_a_guess() {
+    let dedented = include_str!("../../../fixtures/sql-followups/16/unread/dedented_end.rb");
+    let mixed = include_str!("../../../fixtures/sql-followups/16/unread/mixed_indent.rb");
+    for text in [dedented, mixed] {
+        let (found, notes) = run(text);
+        assert!(
+            found.is_empty() && notes.len() == 1,
+            "{text}: {found:?} {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn blocks_deeper_than_the_model_do_not_trigger_the_diagnostic() {
+    let text = "class A < ApplicationRecord\n  if x\n    y\n  end\n  items.each do |i|\n  end\n  self.table_name = \"a\"\nend\n";
+    assert_eq!(run(text), (vec![(Some("a".into()), None, 7)], vec![]));
+}
