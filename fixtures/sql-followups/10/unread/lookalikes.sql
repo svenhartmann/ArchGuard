@@ -1,0 +1,9 @@
+-- lookalikes: none of these may be diagnosed
+CREATE OR REPLACE VIEW v_ok AS SELECT id FROM base;
+CREATE UNIQUE INDEX ix_u ON base (id);
+CREATE MATERIALIZED VIEW mv_ok AS SELECT id FROM base;
+CREATE TABLE fk_ok (id int, a int REFERENCES other.parent (id), b int REFERENCES "Parent Table" (id));
+CREATE TABLE like_ok (LIKE base);
+CREATE TABLE fulltext_index (id int);
+CREATE TABLE view (id int);
+CREATE TABLE index (id int);
