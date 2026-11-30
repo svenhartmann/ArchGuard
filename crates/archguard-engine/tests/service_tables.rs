@@ -2229,6 +2229,7 @@ fn a_head_with_an_unknown_word_is_a_diagnostic_naming_the_word() {
 fn ddl_lookalikes_get_no_diagnostic() {
     let (report, d) = ddl_diagnostics("lookalikes");
     assert!(d.is_empty(), "{d:?}");
+    assert!(report.complete);
     let mut kinds: Vec<_> = objects(&report).into_iter().map(|o| o.2).collect();
     kinds.sort();
     assert_eq!(kinds, ["ix_u", "mv_ok", "v_ok"], "{kinds:?}");

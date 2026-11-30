@@ -7,3 +7,6 @@ CREATE TABLE like_ok (LIKE base);
 CREATE TABLE fulltext_index (id int);
 CREATE TABLE view (id int);
 CREATE TABLE index (id int);
+CREATE PARTITION FUNCTION pf (int) AS RANGE LEFT FOR VALUES (1, 100);
+CREATE SERVER index FOREIGN DATA WRAPPER w;
+CREATE LOGIN index WITH PASSWORD = 'x';
