@@ -608,8 +608,8 @@ fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
             (Base::Local, _) if mapped_in_app(cx, c) => cx.note(notes, i.kw, format!(
                 "Class {name} looks like an Eloquent model but extends a class of this project from another file; its table is not read.")),
             (Base::Other(fq), _) => {
-                let props = [prop(cx, c, "$table"), prop(cx, c, "$fillable")];
-                let msg = window::vendor_base(name, &fq, i.parent.is_some(), props.iter().any(Option::is_some));
+                let props = ["$table", "$fillable", "$guarded"].map(|n| prop(cx, c, n).is_some());
+                let msg = window::vendor_base(name, &fq, i.parent.is_some(), props);
                 msg.into_iter().for_each(|m| cx.note(notes, i.kw, m));
             }
             _ => {}

@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Relations\MorphPivot;
+use Vendor\Pkg\BaseModel;
 
-class Tagging extends MorphPivot
+class Tagging extends BaseModel
 {
     protected $table = 'taggings';
 }

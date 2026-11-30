@@ -170,14 +170,7 @@ fn lookalikes_name_nothing_and_say_nothing() {
         ("resources/page.php", "lookalike/page.php"),
     ]);
     assert_eq!(tables(&report, SERVICE), Vec::<String>::new());
-    // Ticket 15 (E7): a `$table` on a foreign base is not read, but said so; nothing else is.
-    let d = diagnostics(&report);
-    assert_eq!(d.len(), 2, "{d:?}");
-    assert!(
-        d.iter()
-            .all(|m| m.starts_with("a/app/Livewire/Component.php: "))
-    );
-    assert!(d.iter().all(|m| m.contains("is not known")), "{d:?}");
+    assert_eq!(diagnostics(&report), Vec::<String>::new());
 }
 
 #[test]

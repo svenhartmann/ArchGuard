@@ -87,18 +87,12 @@ fn doctrine_non_literal_and_dotted_names() {
 fn eloquent_lookalikes() {
     // `$table` in a class of a library the project does not own.
     let src = "<?php\nnamespace App\\Http;\nuse Livewire\\Component;\nclass T extends Component { protected $table = 'x'; }\n";
-    // Ticket 15 (E7): not read, but no longer silent.
     let out = run("app/Http/T.php", src);
-    assert_eq!((out.0.len(), out.1.len()), (0, 1));
-    assert!(
-        out.1[0].contains("base class Livewire\\Component is not known"),
-        "{out:?}"
-    );
-    // A class without any parent is silent; a Model that is not Eloquent's is diagnosed too.
+    assert_eq!((out.0.len(), out.1.len()), (0, 0));
+    // The same class without any parent, and a Model that is not Eloquent's.
     let src = "<?php\nnamespace App;\nuse Acme\\Model;\nclass T extends Model { protected $table = 'x'; }\nclass U { protected $table = 'y'; }\n";
     let out = run("app/Models/T.php", src);
-    assert_eq!((out.0.len(), out.1.len()), (0, 1));
-    assert!(out.1[0].starts_with("line 4:"), "{out:?}");
+    assert_eq!((out.0.len(), out.1.len()), (0, 0));
     // A local `$table` inside a method of a real model is not the property.
     let src = "<?php\nuse Illuminate\\Database\\Eloquent\\Model;\nclass T extends Model { protected $table = 'real'; function f() { $table = 'local'; } }\n";
     assert_eq!(names(&run("T.php", src)), ["real"]);
@@ -403,11 +397,24 @@ fn vendor_base_class_with_table_is_diagnosed() {
     let out = unread("eloquent_vendor_base.php");
     assert!(out.0.is_empty(), "{out:?}");
     assert_eq!(out.1.len(), 1, "{out:?}");
-    let want = "base class Illuminate\\Database\\Eloquent\\Relations\\MorphPivot is not known";
+    let want = "base class Vendor\\Pkg\\BaseModel is not known";
     assert!(
         out.1[0].starts_with("line 7:") && out.1[0].contains(want),
         "{out:?}"
     );
+    // (a) `$fillable` on any foreign base fires.
+    let out = unread("eloquent_vendor_base_fillable.php");
+    assert!(
+        out.1.len() == 1 && out.1[0].contains("MorphPivot is not known"),
+        "{out:?}"
+    );
+    // Lookalikes: `$table` alone on a base that does not end in `Model` (Livewire, plural `Models`).
+    for base in ["Livewire\\Component", "Foo\\Models"] {
+        let src = format!(
+            "<?php\nnamespace App;\nuse {base} as B;\nclass T extends B {{ protected $table = 'x'; }}\n"
+        );
+        assert_eq!(run("app/T.php", &src), (vec![], vec![]), "{base}");
+    }
     // Lookalike: a foreign base without `$table`/`$fillable` is no model evidence.
     assert_eq!(
         unread("eloquent_vendor_base_lookalike.php"),
