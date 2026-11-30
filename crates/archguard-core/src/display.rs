@@ -6,10 +6,18 @@ use std::borrow::Cow;
 /// Newlines, other control characters and bidi controls become `\u{..}`; tab,
 /// umlauts and emoji stay. A backslash is left alone (ordinary Windows paths
 /// stay byte-identical), so the escape is not reversible, which is fine for display.
+/// Zero-width characters are escaped too: a ZWJ inside an emoji sequence becomes
+/// visible, which is accepted.
 pub fn one_line(text: &str) -> Cow<'_, str> {
     let hostile = |c: char| {
         (c.is_control() && c != '\t')
-            || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(c, '\u{61c}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{2060}'
+                    | '\u{feff}'
+                    | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
     if !text.chars().any(hostile) {
         return Cow::Borrowed(text);

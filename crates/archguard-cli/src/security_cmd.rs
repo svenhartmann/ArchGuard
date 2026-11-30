@@ -9,6 +9,13 @@ use archguard_engine::{
 use crate::args::{Cli, Format};
 use crate::output::{EXIT_ERROR, EXIT_FOUND, EXIT_OK, analysis_error, emit, usage};
 
+/// A line of text output; the whole line, repository share included, passes `one_line`.
+macro_rules! line {
+    ($($arg:tt)*) => {
+        outln!("{}", one_line(&format!($($arg)*)))
+    };
+}
+
 pub(crate) fn run(
     cli: &Cli,
     root: &Path,
@@ -54,13 +61,13 @@ pub(crate) fn run(
 }
 
 fn print_report(report: &SecurityReport) {
-    outln!(
+    line!(
         "Dependency security: {} · {} packages · {} advisories",
         report.status,
         report.packages_scanned,
         report.findings.len()
     );
-    outln!(
+    line!(
         "Scanner: {} {} · scanned: {} · database: {}",
         report.scanner,
         report.scanner_version.as_deref().unwrap_or("unknown"),
@@ -70,7 +77,7 @@ fn print_report(report: &SecurityReport) {
             .as_deref()
             .unwrap_or("not available")
     );
-    outln!(
+    line!(
         "{}",
         ["critical", "high", "medium", "low", "unknown"]
             .map(|severity| format!(
@@ -84,7 +91,7 @@ fn print_report(report: &SecurityReport) {
             .join(" · ")
     );
     for target in &report.targets {
-        outln!(
+        line!(
             "  {} ({}, {} packages)",
             one_line(&target.path),
             target.ecosystem,
@@ -92,7 +99,7 @@ fn print_report(report: &SecurityReport) {
         );
     }
     for finding in &report.findings {
-        outln!(
+        line!(
             "{} {} · {} {} · fix: {}",
             finding.severity.to_uppercase(),
             finding.id,
@@ -100,8 +107,8 @@ fn print_report(report: &SecurityReport) {
             finding.installed_version,
             finding.fixed_version.as_deref().unwrap_or("not reported")
         );
-        outln!("  {}", finding.title);
-        outln!(
+        line!("  {}", finding.title);
+        line!(
             "  {}",
             finding
                 .targets
@@ -111,12 +118,12 @@ fn print_report(report: &SecurityReport) {
                 .join(", ")
         );
         if let Some(url) = &finding.url {
-            outln!("  {url}");
+            line!("  {url}");
         }
     }
-    outln!("Configuration findings: {}", report.configuration.len());
+    line!("Configuration findings: {}", report.configuration.len());
     for row in &report.configuration {
-        outln!(
+        line!(
             "{}:{}  {}  {}{}",
             one_line(&row.file),
             row.line,
@@ -128,9 +135,9 @@ fn print_report(report: &SecurityReport) {
         );
     }
     for diagnostic in &report.diagnostics {
-        outln!("Note: {diagnostic}");
+        line!("Note: {diagnostic}");
     }
-    outln!(
+    line!(
         "Known dependency advisories at the recorded database date; runtime exploitability and application code are not assessed."
     );
 }

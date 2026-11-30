@@ -14,6 +14,13 @@ use crate::args::{Cli, Command, Format};
 use crate::output::{EXIT_FOUND, EXIT_OK, analysis_error, emit_json, usage};
 
 /// One path or none: the classic analysis; several paths or `--set`: the merged project set.
+/// A line of text output; the whole line, repository share included, passes `one_line`.
+macro_rules! line {
+    ($($arg:tt)*) => {
+        outln!("{}", one_line(&format!($($arg)*)))
+    };
+}
+
 fn load(cli: &Cli, root: &Path) -> Result<ServiceTopology, ArchguardError> {
     match &cli.command {
         Command::Services {
@@ -55,19 +62,19 @@ pub(crate) fn run(cli: &Cli, root: &Path, fail_on_found: bool) -> i32 {
 }
 
 fn print_text(topology: &ServiceTopology, http_cycles: usize) {
-    outln!(
+    line!(
         "Services: {} · Compose files: {}",
         topology.services.len(),
         topology.compose_files.len()
     );
-    outln!(
+    line!(
         "Monorepo: {} — {}",
         topology.monorepo,
         topology.monorepo_reason
     );
     print_projects(topology);
-    outln!("Configured HTTP cycle groups: {http_cycles}");
-    outln!(
+    line!("Configured HTTP cycle groups: {http_cycles}");
+    line!(
         "Startup cycle groups: {}",
         topology
             .cycles
@@ -75,15 +82,15 @@ fn print_text(topology: &ServiceTopology, http_cycles: usize) {
             .filter(|cycle| cycle.kind == ServiceDependencyKind::Startup)
             .count()
     );
-    outln!(
+    line!(
         "HTTP edges are configured endpoints, not observed runtime calls. Startup edges are depends_on declarations."
     );
-    outln!(
+    line!(
         "Supported static input coverage complete: {}",
         topology.complete
     );
     for service in &topology.services {
-        outln!(
+        line!(
             "service {}{}",
             one_line(&service.id),
             service
@@ -95,9 +102,9 @@ fn print_text(topology: &ServiceTopology, http_cycles: usize) {
     }
     for edge in &topology.dependencies {
         let kind = kind_label(edge.kind);
-        outln!("{kind}: {} -> {}", one_line(&edge.from), one_line(&edge.to));
+        line!("{kind}: {} -> {}", one_line(&edge.from), one_line(&edge.to));
         for evidence in &edge.evidence {
-            outln!(
+            line!(
                 "  {}{} {}: {}",
                 one_line(&evidence.file),
                 evidence
@@ -112,11 +119,11 @@ fn print_text(topology: &ServiceTopology, http_cycles: usize) {
     for cycle in &topology.cycles {
         // These are SCC members, not a fabricated ordered cycle path.
         let kind = kind_label(cycle.kind);
-        outln!("{kind} cyclic group: {}", joined(&cycle.nodes));
+        line!("{kind} cyclic group: {}", joined(&cycle.nodes));
     }
     print_datastores_and_search(topology);
     for diagnostic in &topology.diagnostics {
-        outln!(
+        line!(
             "coverage: {}{}: {}",
             one_line(&diagnostic.file),
             diagnostic
@@ -144,7 +151,7 @@ fn kind_label(kind: ServiceDependencyKind) -> &'static str {
 fn print_datastores_and_search(topology: &archguard_engine::core::ServiceTopology) {
     print_datastores(&topology.datastores);
     for line in elasticsearch_lines(&topology.elasticsearch) {
-        outln!("{line}");
+        line!("{line}");
     }
 }
 
@@ -153,20 +160,20 @@ fn print_datastores(datastores: &ServiceDatastores) {
     if datastores.nodes.is_empty() {
         return;
     }
-    outln!(
+    line!(
         "Datastores: {} · usages: {}",
         datastores.nodes.len(),
         datastores.usages.len()
     );
     for node in &datastores.nodes {
-        outln!(
+        line!(
             "datastore [{}] {}",
             one_line(node.engine.as_deref().unwrap_or("unknown")),
             one_line(&node.id)
         );
     }
     for usage in &datastores.usages {
-        outln!(
+        line!(
             "datastore usage: {} -> {}{}",
             one_line(&usage.service),
             one_line(&usage.datastore),
@@ -177,7 +184,7 @@ fn print_datastores(datastores: &ServiceDatastores) {
                 .unwrap_or_default()
         );
         for evidence in &usage.evidence {
-            outln!(
+            line!(
                 "  {} {}: {}",
                 one_line(&evidence.file),
                 one_line(&evidence.pointer),
@@ -186,11 +193,11 @@ fn print_datastores(datastores: &ServiceDatastores) {
         }
     }
     for line in table_lines(datastores) {
-        outln!("{line}");
+        line!("{line}");
     }
     for shared in &datastores.shared {
         match shared.scope {
-            SharedDatastoreScope::Database => outln!(
+            SharedDatastoreScope::Database => line!(
                 "shared database{}: {} database {}: {}",
                 if shared.disjoint_tables {
                     " (disjoint tables)"
@@ -201,7 +208,7 @@ fn print_datastores(datastores: &ServiceDatastores) {
                 one_line(shared.database.as_deref().unwrap_or("?")),
                 joined(&shared.services)
             ),
-            SharedDatastoreScope::Table => outln!(
+            SharedDatastoreScope::Table => line!(
                 "shared table: {} database {}, tables {}: {}{}",
                 one_line(&shared.datastore),
                 one_line(shared.database.as_deref().unwrap_or("?")),
@@ -209,14 +216,14 @@ fn print_datastores(datastores: &ServiceDatastores) {
                 joined(&shared.services),
                 writers_suffix(shared)
             ),
-            SharedDatastoreScope::Server => outln!(
+            SharedDatastoreScope::Server => line!(
                 "shared server only (database names differ or are unknown): {}: {}",
                 one_line(&shared.datastore),
                 joined(&shared.services)
             ),
         }
     }
-    outln!("{}", datastores.note);
+    line!("{}", datastores.note);
 }
 
 /// ` (writers: orders by a, b; items by c)`; empty when nobody writes a shared table.
@@ -388,9 +395,9 @@ fn access_lines(datastores: &ServiceDatastores) -> Vec<String> {
 }
 
 fn print_projects(topology: &archguard_engine::core::ServiceTopology) {
-    outln!("Projects: {}", topology.projects.len());
+    line!("Projects: {}", topology.projects.len());
     for project in &topology.projects {
-        outln!(
+        line!(
             "project [{}] {} · {} · {}{}",
             one_line(&project.kind),
             one_line(&project.name),
