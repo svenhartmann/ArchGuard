@@ -272,47 +272,52 @@ mod tests {
         assert_eq!(acd, 1.0);
     }
 
-    /// Scale (audit): a 20 000-node chain whose last two nodes form a
-    /// cycle. One `BTreeSet` of reachable components per component took
-    /// 20 s in release; bitsets finish well inside a second in debug.
+    /// Scale (audit): a chain whose last two nodes form a cycle. One `BTreeSet`
+    /// of reachable components per component took 20 s at 20 000 nodes in
+    /// release. The bitset closure is inherently n^2/64 word operations, so 4x the
+    /// nodes costs 8-9x CPU here (16x in the limit): the ratio bound is 12, not
+    /// the linear-code bound 8, and still fails once an extra quadratic pass dominates.
     #[test]
     fn long_chain_scales() {
-        let n: u32 = 20_000;
-        let edge = |from: u32, to: u32| Edge {
-            from: NodeId(from),
-            to: NodeId(to),
-            refs: Vec::new(),
-            count: None,
+        const N_SMALL: u32 = 10_000;
+        let run = |n: u32| {
+            let edge = |from: u32, to: u32| Edge {
+                from: NodeId(from),
+                to: NodeId(to),
+                refs: Vec::new(),
+                count: None,
+            };
+            let mut edges: Vec<Edge> = (1..n).map(|i| edge(i - 1, i)).collect();
+            edges.push(edge(n - 1, n - 2));
+            let g = Graph {
+                review_kpis: None,
+                semantic: None,
+                schema_version: 1,
+                root: "/abs".to_string(),
+                nodes: (0..n)
+                    .map(|i| Node {
+                        id: NodeId(i),
+                        name: format!("n{i:05}"),
+                        kind: NodeKind::File,
+                        parent: None,
+                        lang: None,
+                    })
+                    .collect(),
+                edges,
+            };
+            let mut ccd = 0;
+            let secs = crate::test_clock::fastest(3, || ccd = lakos_metrics(&g).0);
+            // Node i < n-2 reaches n - i nodes; both cycle members reach 2.
+            let n = u64::from(n);
+            assert_eq!(ccd, n * (n + 1) / 2 + 1);
+            secs
         };
-        let mut edges: Vec<Edge> = (1..n).map(|i| edge(i - 1, i)).collect();
-        edges.push(edge(n - 1, n - 2));
-        let g = Graph {
-            review_kpis: None,
-            semantic: None,
-            schema_version: 1,
-            root: "/abs".to_string(),
-            nodes: (0..n)
-                .map(|i| Node {
-                    id: NodeId(i),
-                    name: format!("n{i:05}"),
-                    kind: NodeKind::File,
-                    parent: None,
-                    lang: None,
-                })
-                .collect(),
-            edges,
-        };
-
-        let started = std::time::Instant::now();
-        let (ccd, _acd, _nccd) = lakos_metrics(&g);
-        let elapsed = started.elapsed();
-
-        // Node i < n-2 reaches n - i nodes; both cycle members reach 2.
-        let n = u64::from(n);
-        assert_eq!(ccd, n * (n + 1) / 2 + 1);
+        let (small, large) = (run(N_SMALL), run(4 * N_SMALL));
+        assert!(small >= 0.02, "small run too short for a ratio: {small}s");
+        let ratio = large / small;
         assert!(
-            elapsed < std::time::Duration::from_secs(2),
-            "lakos on a 20k chain took {elapsed:?}"
+            ratio < 12.0,
+            "4x nodes took {ratio:.1}x CPU ({small}s -> {large}s)"
         );
     }
 }
