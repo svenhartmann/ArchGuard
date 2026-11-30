@@ -135,17 +135,8 @@ impl TableDef {
     }
 }
 
-/// Stack of the thread that reads one file. sqlparser nodes are dropped, cloned and
-/// rendered recursively; depth ≤ 20 000 tokens (`MAX_VIEW_TOKENS`) keeps this enough.
-const READ_STACK: usize = 64 << 20;
-
-/// A file this small has at most this many tokens, so nodes nest at most this deep and the
-/// caller's stack suffices; a thread per tiny file cost about 15 % on 2 000 files.
-const INLINE_BYTES: usize = 1_000;
-
 /// Reads one `.sql` file: mentions (with the table name), definitions, diagnostics.
-/// Everything that touches sqlparser nodes runs on a thread with a large stack; a panic
-/// there or a failed spawn is a diagnostic for the file, never an abort.
+/// A panic in the reader is a diagnostic for the file, never an abort.
 pub(super) fn read(
     text: &str,
     dialect: Dialect,
@@ -154,18 +145,16 @@ pub(super) fn read(
     notes: &mut Vec<Note>,
     objs: &mut Vec<Found>,
 ) {
-    if text.len() <= INLINE_BYTES {
-        return read_on_thread(text, dialect, (found, defs), notes, objs);
-    }
-    let failed = std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(READ_STACK)
-            .spawn_scoped(s, || {
-                read_on_thread(text, dialect, (&mut *found, &mut *defs), &mut *notes, objs);
-            })
-            .map_or(true, |job| job.join().is_err())
+    let run = std::panic::AssertUnwindSafe(|| {
+        read_on_thread(
+            text,
+            dialect,
+            (&mut *found, &mut *defs),
+            &mut *notes,
+            &mut *objs,
+        );
     });
-    if failed {
+    if std::panic::catch_unwind(run).is_err() {
         let message =
             "SQL file not read: the reader failed on it; table names are unknown.".to_owned();
         notes.push(Note { message, gap: true });

@@ -120,7 +120,7 @@ struct Scan {
 }
 
 pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTopology) {
-    let (scans, skipped) = walk(root, discovery, report);
+    let (scans, skipped) = dispatch::on_big_stack(|| walk(root, discovery, report));
     let mut tables: BTreeMap<(String, String), Vec<ServiceEvidence>> = BTreeMap::new();
     let mut gaps = BTreeSet::new();
     let mut schemas = BTreeMap::new();
