@@ -273,3 +273,10 @@ fn tsconfig_extends_is_followed_up_to_five_hops_and_the_nearest_wins() {
     assert!(aliases("c0.json", &refs).is_empty());
     assert_eq!(aliases("c1.json", &refs), vec![alias("@/*", &["*"])]);
 }
+
+#[test]
+fn backslash_before_a_closing_backtick_escapes_it_in_ts_but_not_in_go() {
+    let src = "x = `C:\\`; y = 1; z = `q`;";
+    assert_eq!(mask(src, false), "x = `                 `q` ");
+    assert_eq!(mask_go(src), "x = `   `; y = 1; z = ` `;");
+}

@@ -613,3 +613,21 @@ fn one_long_line_of_literals_grows_linearly_with_the_gate_open_and_closed() {
         assert!(ratio < 8.0, "{file} {what}: ratio {ratio}");
     }
 }
+
+#[test]
+fn go_raw_string_ending_in_a_backslash_does_not_swallow_later_code() {
+    let q = "db.Query(\"SELECT id FROM orders\")";
+    for (what, lead) in [
+        ("raw backslash end", "x := `C:\\`"),
+        ("raw double backslash", "x := `C:\\\\dir`"),
+        ("multi-line raw with quote", "x := `a \"\n b\\`"),
+        ("rune quote", "r := '\\''; s := \"a\\\"b\""),
+        ("backtick rune", "r := '`'; s := \"a\""),
+    ] {
+        let (got, notes) = go(&format!("{lead}\n{q}"));
+        assert_eq!(got, ["orders read @8"], "{what}: {notes:?}");
+        assert!(notes.is_empty(), "{what}: {notes:?}");
+    }
+    let (got, _) = go(&format!("x := `C:\\`; {q}"));
+    assert_eq!(got, ["orders read @6"], "same line");
+}

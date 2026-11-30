@@ -4,6 +4,11 @@ use crate::lang_ts::{
     Item, Parser, Value, close, dir, ident_at, is_name, join, skip_ws, trailing_ident, words,
 };
 
+/// Like [`mask`] for Go: a backtick string is raw, `\` in it is no escape.
+pub fn mask_go(src: &str) -> String {
+    mask(src, false)
+}
+
 /// `src` with comments and template-literal contents blanked, and string
 /// contents too unless `keep_strings`; offsets and lines unchanged (the
 /// domain extractor's view of a file, ADR 0022).
