@@ -2,6 +2,10 @@
 use super::service_table_access_jvm_tests::run;
 use crate::test_clock;
 
+const MANY: &str = include_str!("../../../fixtures/sql-followups/12/unread/many_attributes.xml");
+const AT_CAP: &str =
+    include_str!("../../../fixtures/sql-followups/12/lookalike/attributes_at_cap.xml");
+
 fn mapper(body: &str) -> (Vec<String>, Vec<String>) {
     run(
         "M.xml",
@@ -141,16 +145,12 @@ fn a_select_key_lookalike_outside_a_statement_is_no_sql() {
 
 #[test]
 fn an_element_with_too_many_attributes_is_one_diagnostic_and_not_read() {
-    let attrs: String = (0..2001).map(|i| format!(" a{i}=\"x\"")).collect();
-    let (got, notes) = mapper(&format!(
-        "<select id=\"a\">SELECT * FROM a</select>\n<select{attrs}>SELECT * FROM b</select>"
-    ));
+    let (got, notes) = run("M.xml", MANY);
     assert!(got.is_empty(), "{got:?}");
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with("line 3:"), "{notes:?}");
-    let attrs: String = (0..2000).map(|i| format!(" a{i}=\"x\"")).collect();
-    let (got, notes) = mapper(&format!("<select{attrs}>SELECT * FROM b</select>"));
-    assert_eq!(got, ["b read @2"]);
+    let (got, notes) = run("M.xml", AT_CAP);
+    assert_eq!(got, ["b read @3"]);
     assert!(notes.is_empty(), "{notes:?}");
 }
 
