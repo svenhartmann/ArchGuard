@@ -472,7 +472,7 @@ The command catalog is in [site/docs/cli.html](site/docs/cli.html); the
 everyday commands are in [README.md](README.md#common-workflows).
 `archguard --help` and `archguard <command> --help` show the exact arguments.
 
-**Exit codes:** `0` success · `1` violations found (`check`, `cycles --fail-on-found`)
+**Exit codes:** `0` success · `1` violations found (`check`, `cycles --fail-on-found`; `security --fail-on-found` also counts configuration findings)
 · `2` usage error · `3` analysis error, such as an unreadable path.
 
 CI example: `archguard check . --baseline --format sarif > archguard.sarif`

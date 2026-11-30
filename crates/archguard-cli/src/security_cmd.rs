@@ -49,11 +49,17 @@ pub(crate) fn run(
             print_report(&report);
         }
     }
+    exit_code(&report, fail_on_found)
+}
+
+/// Advisories and configuration findings both fail the gate; unready evidence is an error.
+fn exit_code(report: &SecurityReport, fail_on_found: bool) -> i32 {
+    let found = !(report.findings.is_empty() && report.configuration.is_empty());
     if matches!(report.status.as_str(), "not_scanned" | "error")
         || (fail_on_found && report.status != "ready")
     {
         EXIT_ERROR
-    } else if fail_on_found && !report.findings.is_empty() {
+    } else if fail_on_found && found {
         EXIT_FOUND
     } else {
         EXIT_OK
