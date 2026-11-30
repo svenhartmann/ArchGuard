@@ -24,7 +24,11 @@ fn cpu(deep: usize, pad: usize) -> f64 {
     let seconds = test_clock::fastest(3, || {
         let mut out = ServiceTopology::default();
         archguard_search::analyze(dir.path(), &discovery, &read, &mut out);
-        assert!(out.diagnostics.iter().any(|d| d.file == "elasticsearch/m.yaml"));
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.file == "elasticsearch/m.yaml")
+        );
     });
     drop(report);
     seconds

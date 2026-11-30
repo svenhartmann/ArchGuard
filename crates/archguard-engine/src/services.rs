@@ -41,8 +41,6 @@ mod service_tables;
 mod service_terraform;
 #[path = "service_traces.rs"]
 mod service_traces;
-#[path = "service_yaml_limit.rs"]
-mod service_yaml_limit;
 
 const COMPOSE_NAMES: [&str; 4] = [
     "compose.yaml",
@@ -372,7 +370,7 @@ fn parse_compose(
         );
         return Ok(());
     }
-    let mut doc: Value = match serde_yaml_ng::from_str(&source) {
+    let mut doc: Value = match crate::yaml_guarded::from_str(&source) {
         Ok(v) => v,
         Err(_) => {
             diagnostic(

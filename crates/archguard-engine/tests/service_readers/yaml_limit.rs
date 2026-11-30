@@ -12,7 +12,8 @@ fn a_compose_file_over_the_flow_limit_is_a_diagnostic() {
         report
             .diagnostics
             .iter()
-            .any(|d| d.file == "extra/compose.yaml" && d.message.contains("`[` or `{`")),
+            .any(|d| d.file == "extra/compose.yaml"
+                && d.message.contains("Invalid or unsupported YAML")),
         "{:?}",
         report.diagnostics
     );
@@ -21,8 +22,20 @@ fn a_compose_file_over_the_flow_limit_is_a_diagnostic() {
 fn cpu_services(deep: usize) -> f64 {
     let dir = pg_site(&[]);
     let text = format!("x: {}{}\n", "[".repeat(deep), "]".repeat(deep));
-    for name in ["deploy.yaml", "compose.yaml", "src/main/resources/application.yml"] {
+    for name in [
+        "deploy.yaml",
+        "compose.yaml",
+        "src/main/resources/application.yml",
+    ] {
         put(dir.path(), &format!("extra/{name}"), &text);
+    }
+    // Linear padding keeps the run above the clock's noise once the deep files are skipped.
+    for i in 0..8 {
+        put(
+            dir.path(),
+            &format!("pad{i}/compose.yaml"),
+            &format!("x: 1\n{}", "# x\n".repeat(200_000)),
+        );
     }
     crate::test_clock::fastest(3, || {
         analyze_services(dir.path()).unwrap();

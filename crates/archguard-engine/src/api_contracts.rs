@@ -610,7 +610,7 @@ pub fn import_api_contract(
         return Err(error("A nonempty service identity is required"));
     }
     let (source_path, bytes) = input(root, report)?;
-    let doc: Value = serde_yaml_ng::from_slice(&bytes)
+    let doc: Value = crate::yaml_guarded::from_slice(&bytes)
         .map_err(|_| error("Invalid JSON/YAML OpenAPI document"))?;
     check_budget(&doc)?;
     let version = doc

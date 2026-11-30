@@ -253,6 +253,9 @@ pub(crate) fn inspect(
     }
     let text = read(root, file)
         .ok_or_else(|| format!("{file} could not be read within the safe file limits."))?;
+    if archguard_core::yaml_limit::too_many_flow_bytes(&text) {
+        return Err(format!("{file} has too many `[` or `{{` bytes."));
+    }
     let doc: Value =
         serde_yaml_ng::from_str(&text).map_err(|_| format!("{file} is not valid YAML."))?;
     let dir = parent(file);
@@ -429,6 +432,7 @@ fn helm(root: &Path, chart: &str, helm: Option<&Path>) -> Result<Render, String>
     let helm = helm.ok_or(format!("helm was not found. {HELM_HINT}"))?;
     let dir = parent(chart);
     let name = read(root, chart)
+        .filter(|text| !archguard_core::yaml_limit::too_many_flow_bytes(text))
         .and_then(|text| serde_yaml_ng::from_str::<Value>(&text).ok())
         .and_then(|doc| doc["name"].as_str().map(str::to_owned))
         .ok_or("Chart.yaml has no readable name.")?;
@@ -525,6 +529,11 @@ pub(crate) fn documents(
             chunk.push_str(line);
             chunk.push('\n');
             continue;
+        }
+        if archguard_core::yaml_limit::too_many_flow_bytes(&chunk) {
+            return Err(
+                "Rendered output has too many `[` or `{` bytes; nothing from it is used.".into(),
+            );
         }
         let doc: Value = serde_yaml_ng::from_str(&chunk)
             .map_err(|_| "Rendered output is not valid YAML; nothing from it is used.")?;

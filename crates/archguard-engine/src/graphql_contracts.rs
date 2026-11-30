@@ -259,6 +259,7 @@ fn graphql_endpoint(
     let doc = documents.entry(e.file.clone()).or_insert_with(|| {
         crate::project_files::read_repo_file(root, Path::new(&e.file), MAX_BYTES)
             .ok()
+            .filter(|b| !archguard_core::yaml_limit::too_many_flow_bytes_in(b))
             .and_then(|b| serde_yaml_ng::from_slice(&b).ok())
     });
     // The value is only searched, never reported.

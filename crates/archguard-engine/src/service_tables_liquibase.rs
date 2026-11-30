@@ -5,7 +5,7 @@
 use super::access_mapper;
 use super::sql_ddl::{Mention, Note, table};
 use crate::project_files::read_repo_file;
-use crate::services::service_yaml_limit::{FLOW_BYTES, too_many_flow_bytes};
+use archguard_core::yaml_limit::{FLOW_BYTES, too_many_flow_bytes};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 

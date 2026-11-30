@@ -100,6 +100,7 @@ pub use ui_flow::{
 };
 mod view;
 mod workspace;
+pub mod yaml_limit;
 
 pub use architecture::{
     AmbiguousArchitectureNode, ArchitectureComponent, ArchitectureConfig, ArchitectureConstraint,
