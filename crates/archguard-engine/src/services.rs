@@ -39,6 +39,8 @@ mod service_tables;
 mod service_terraform;
 #[path = "service_traces.rs"]
 mod service_traces;
+#[path = "service_yaml_limit.rs"]
+mod service_yaml_limit;
 
 const COMPOSE_NAMES: [&str; 4] = [
     "compose.yaml",

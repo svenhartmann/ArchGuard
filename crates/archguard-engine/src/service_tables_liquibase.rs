@@ -5,14 +5,11 @@
 use super::access_mapper;
 use super::sql_ddl::{Mention, Note, table};
 use crate::project_files::read_repo_file;
+use crate::services::service_yaml_limit::{FLOW_BYTES, too_many_flow_bytes};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 
 const HEAD: u64 = 8192;
-/// libyaml reads nested flow collections in quadratic time (32 000 levels 3.7 s, 100 000 levels
-/// 14 s) and nothing short of its own lexer tells real nesting from quoted text: a YAML file
-/// with more `[`/`{` bytes than this, wherever they stand, is not read.
-const FLOW_BYTES: usize = 10_000;
 const ATTRIBUTES: usize = 2000;
 const OPS: [&str; 3] = ["createTable", "renameTable", "dropTable"];
 /// The keys whose source line is needed: the three operations, then the three name keys.
@@ -340,7 +337,7 @@ fn mention_of(
 fn tree(ext: &str, text: &str, found: &mut Vec<Mention>) -> Result<(), (u32, String)> {
     let yaml = ext != "json";
     let root = if yaml {
-        if text.bytes().filter(|b| matches!(b, b'[' | b'{')).count() > FLOW_BYTES {
+        if too_many_flow_bytes(text) {
             return Err((1, format!("more than {FLOW_BYTES} `[` or `{{` bytes")));
         }
         let de = serde_yaml_ng::Deserializer::from_str(text);

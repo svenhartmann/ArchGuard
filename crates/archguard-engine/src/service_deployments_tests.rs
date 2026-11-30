@@ -3,7 +3,7 @@ use super::service_deployments::yaml;
 use archguard_core::ServiceTopology;
 
 const LIMIT: usize = 10_000;
-const REPEATS: usize = 40;
+const REPEATS: usize = 400;
 const MESSAGE: &str = "YAML deployment input could not be read within the safe file limits.";
 
 fn run(text: &str) -> (usize, ServiceTopology) {
@@ -18,9 +18,9 @@ fn brackets(n: usize) -> String {
     format!("a: [{}]\n", "[],".repeat(n - 1))
 }
 
-/// Nested quoted brackets: the form libyaml reads in quadratic time.
+/// Nested brackets: the form libyaml reads in quadratic time.
 fn nested(n: usize) -> String {
-    format!("a: {}1{}\n", "[x 'y, \"']\", ".repeat(n), "]".repeat(n))
+    format!("a: {}1{}\n", "[".repeat(n), "]".repeat(n))
 }
 
 fn best_of_three(text: &str) -> f64 {
@@ -64,7 +64,7 @@ fn a_normal_file_with_many_empty_mappings_is_read_as_before() {
 /// measured above it: the count is linear and nothing is parsed.
 #[test]
 fn growth_above_the_limit_is_linear() {
-    let (small, large) = (nested(LIMIT * 4), nested(LIMIT * 16));
+    let (small, large) = (nested(LIMIT * 2), nested(LIMIT * 8));
     assert_eq!(run(&large).0, 0);
     let (small_s, large_s) = (best_of_three(&small), best_of_three(&large));
     let ratio = large_s / small_s.max(1e-9);
