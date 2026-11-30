@@ -79,3 +79,23 @@ pub(super) fn more(
         _ => {}
     }
 }
+
+/// Runs `f` on a thread with a 64 MiB stack and returns its result; a failed spawn runs it
+/// here, a panic goes on to the caller. sqlparser nodes are dropped, cloned and rendered
+/// recursively, so their depth (≤ 20 000 tokens, `MAX_VIEW_TOKENS`) must fit the stack: 4 MiB
+/// was the smallest that survived the worst probes. One thread per scan, not per file (a
+/// thread per file cost about 15 % on 2 000 tiny files).
+pub(super) fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    let mut f = Some(f);
+    let spawned = std::thread::scope(|s| {
+        let job = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn_scoped(s, || (f.take().unwrap())());
+        job.map(|j| j.join())
+    });
+    match spawned {
+        Ok(Ok(value)) => value,
+        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        Err(_) => (f.take().expect("not started"))(),
+    }
+}

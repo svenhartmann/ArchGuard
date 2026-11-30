@@ -3,8 +3,8 @@
 //! diagnostic; its table name still comes from the word scan, which is the old reader.
 use archguard_core::{ServiceDatastores, TableColumn, TableForeignKey};
 use sqlparser::ast::{
-    AlterTableOperation, ColumnDef, ColumnOption, Expr, ForeignKeyConstraint, Ident, ObjectName,
-    Statement, TableConstraint,
+    AlterTableOperation, ArrayElemTypeDef, ColumnDef, ColumnOption, DataType, Expr,
+    ForeignKeyConstraint, Ident, ObjectName, Statement, TableConstraint,
 };
 use sqlparser::dialect::{
     Dialect as Parsing, GenericDialect, MsSqlDialect, MySqlDialect, OracleDialect,
@@ -136,11 +136,35 @@ impl TableDef {
 }
 
 /// Reads one `.sql` file: mentions (with the table name), definitions, diagnostics.
+/// A panic in the reader is a diagnostic for the file, never an abort.
 pub(super) fn read(
     text: &str,
     dialect: Dialect,
     found: &mut Vec<Mention>,
     defs: &mut Vec<TableDef>,
+    notes: &mut Vec<Note>,
+    objs: &mut Vec<Found>,
+) {
+    let run = std::panic::AssertUnwindSafe(|| {
+        read_on_thread(
+            text,
+            dialect,
+            (&mut *found, &mut *defs),
+            &mut *notes,
+            &mut *objs,
+        );
+    });
+    if std::panic::catch_unwind(run).is_err() {
+        let message =
+            "SQL file not read: the reader failed on it; table names are unknown.".to_owned();
+        notes.push(Note { message, gap: true });
+    }
+}
+
+fn read_on_thread(
+    text: &str,
+    dialect: Dialect,
+    (found, defs): (&mut Vec<Mention>, &mut Vec<TableDef>),
     notes: &mut Vec<Note>,
     objs: &mut Vec<Found>,
 ) {
@@ -182,11 +206,16 @@ pub(super) fn read(
         let before = found.len();
         // A view was parsed by the object reader; parsing it again would only repeat that.
         if ddl && !record_object(stmt, line, &*parsing, objs, notes) {
+            if too_long(stmt, line, found, notes) {
+                continue;
+            }
             match Parser::new(&*parsing)
                 .with_tokens_with_locations(stmt.to_vec())
                 .parse_statements()
             {
-                Ok(parsed) if parsed.len() == 1 && statement(&parsed[0], line, found, defs) => {
+                Ok(parsed)
+                    if parsed.len() == 1 && statement(&parsed[0], line, found, (defs, notes)) =>
+                {
                     continue;
                 }
                 Ok(_) => {}
@@ -207,6 +236,29 @@ pub(super) fn read(
         }
         scan_statement(stmt, found);
     }
+}
+
+/// A statement over the token cap is not handed to sqlparser (deep chains overflow its
+/// stack); the table name comes from the word scan, with a diagnostic.
+fn too_long(
+    stmt: &[TokenWithSpan],
+    line: u32,
+    found: &mut Vec<Mention>,
+    notes: &mut Vec<Note>,
+) -> bool {
+    let max = objects::MAX_VIEW_TOKENS;
+    if stmt.len() <= max {
+        return false;
+    }
+    scan_statement(stmt, found);
+    let message = format!(
+        "line {line}: statement has more than {max} tokens; columns were not read, table name comes from the word scan."
+    );
+    notes.push(Note {
+        message,
+        gap: false,
+    });
+    true
 }
 
 /// The object a `CREATE` statement makes, or the diagnostic for a head without a name;
@@ -264,15 +316,21 @@ fn mask_go(text: &str) -> String {
 
 /// Records a parsed `CREATE TABLE` / `ALTER TABLE`; false when it is neither or its name is
 /// not a plain identifier (the word scan then decides, as before).
-fn statement(s: &Statement, line: u32, found: &mut Vec<Mention>, defs: &mut Vec<TableDef>) -> bool {
+fn statement(
+    s: &Statement,
+    line: u32,
+    found: &mut Vec<Mention>,
+    (defs, notes): (&mut Vec<TableDef>, &mut Vec<Note>),
+) -> bool {
+    let mut deep = false;
     let (name, pointer, mut def) = match s {
         Statement::CreateTable(c) if !c.temporary => {
             let mut def = TableDef::default();
             for col in &c.columns {
-                column(col, &mut def);
+                deep |= column(col, &mut def);
             }
             for k in &c.constraints {
-                constraint(k, &mut def);
+                deep |= constraint(k, &mut def);
             }
             (&c.name, "CREATE TABLE", def)
         }
@@ -281,10 +339,10 @@ fn statement(s: &Statement, line: u32, found: &mut Vec<Mention>, defs: &mut Vec<
             for op in &a.operations {
                 match op {
                     AlterTableOperation::AddConstraint { constraint: k, .. } => {
-                        constraint(k, &mut def)
+                        deep |= constraint(k, &mut def)
                     }
                     AlterTableOperation::AddColumn { column_def, .. } => {
-                        column(column_def, &mut def)
+                        deep |= column(column_def, &mut def)
                     }
                     _ => {}
                 }
@@ -296,6 +354,15 @@ fn statement(s: &Statement, line: u32, found: &mut Vec<Mention>, defs: &mut Vec<
     let Some((schema, table)) = object(name) else {
         return false;
     };
+    if deep {
+        let message = format!(
+            "line {line}: a column type or key expression is nested more than {MAX_TYPE_DEPTH} levels; it was not read."
+        );
+        notes.push(Note {
+            message,
+            gap: false,
+        });
+    }
     def.name = table.clone();
     def.schema = schema;
     defs.push(def);
@@ -309,7 +376,45 @@ fn statement(s: &Statement, line: u32, found: &mut Vec<Mention>, defs: &mut Vec<
     true
 }
 
-fn column(c: &ColumnDef, def: &mut TableDef) {
+/// Deepest nesting allowed before a column type is rendered (its `Display` recurses).
+const MAX_TYPE_DEPTH: usize = 32;
+
+/// Whether a type nests deeper than `MAX_TYPE_DEPTH`; counted with a stack, not recursion.
+fn too_deep(root: &DataType) -> bool {
+    let mut todo = vec![(root, 1)];
+    while let Some((t, depth)) = todo.pop() {
+        if depth > MAX_TYPE_DEPTH {
+            return true;
+        }
+        let d = depth + 1;
+        match t {
+            DataType::Zerofill(i)
+            | DataType::Collate(i, _)
+            | DataType::Nullable(i)
+            | DataType::LowCardinality(i) => todo.push((i, d)),
+            DataType::Map(k, v, _) => todo.extend([(&**k, d), (&**v, d)]),
+            DataType::Array(
+                ArrayElemTypeDef::AngleBracket(i)
+                | ArrayElemTypeDef::SquareBracket(i, _)
+                | ArrayElemTypeDef::Parenthesis(i)
+                | ArrayElemTypeDef::ParenthesisNotNull(i)
+                | ArrayElemTypeDef::Qualified(i, _),
+            ) => todo.push((i, d)),
+            DataType::Tuple(f) | DataType::Struct(f, _) => {
+                todo.extend(f.iter().map(|f| (&f.field_type, d)));
+            }
+            DataType::Nested(c) | DataType::Object(c) | DataType::Table(Some(c)) => {
+                todo.extend(c.iter().map(|c| (&c.data_type, d)));
+            }
+            DataType::Union(f) => todo.extend(f.iter().map(|f| (&f.field_type, d))),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Adds the column; true when its type was too deeply nested to render (left empty).
+fn column(c: &ColumnDef, def: &mut TableDef) -> bool {
     let mut nullable = true;
     for o in &c.options {
         match &o.option {
@@ -322,25 +427,39 @@ fn column(c: &ColumnDef, def: &mut TableDef) {
             _ => {}
         }
     }
+    let deep = too_deep(&c.data_type);
     def.columns.push(TableColumn {
         name: c.name.value.clone(),
-        data_type: c.data_type.to_string(),
+        data_type: if deep {
+            String::new()
+        } else {
+            c.data_type.to_string()
+        },
         nullable,
     });
+    deep
 }
 
-fn constraint(k: &TableConstraint, def: &mut TableDef) {
+/// Adds the constraint; true when a primary key expression was too deeply nested to render.
+fn constraint(k: &TableConstraint, def: &mut TableDef) -> bool {
+    let mut deep = false;
     match k {
         TableConstraint::PrimaryKey(p) => {
             def.primary_key = p
                 .columns
                 .iter()
-                .map(|c| expr_name(&c.column.expr))
+                .map(|c| {
+                    expr_name(&c.column.expr).unwrap_or_else(|| {
+                        deep = true;
+                        "(expression)".to_owned()
+                    })
+                })
                 .collect();
         }
         TableConstraint::ForeignKey(fk) => foreign_key(fk, None, def),
         _ => {}
     }
+    deep
 }
 
 fn foreign_key(fk: &ForeignKeyConstraint, inline: Option<&Ident>, def: &mut TableDef) {
@@ -363,11 +482,32 @@ fn foreign_key(fk: &ForeignKeyConstraint, inline: Option<&Ident>, def: &mut Tabl
     });
 }
 
-fn expr_name(e: &Expr) -> String {
-    match e {
-        Expr::Identifier(i) => i.value.clone(),
-        other => other.to_string(),
+/// The expression as text; `None` when its operator chain nests deeper than
+/// `MAX_TYPE_DEPTH` (`Display` recurses). Counted with a stack over the unary and binary
+/// forms; shortcut: other postfix chains (`COLLATE`, `AT TIME ZONE`, subscripts) are not
+/// counted, upgrade when a probe aborts.
+fn expr_name(e: &Expr) -> Option<String> {
+    if let Expr::Identifier(i) = e {
+        return Some(i.value.clone());
     }
+    let mut todo = vec![(e, 1)];
+    while let Some((e, depth)) = todo.pop() {
+        if depth > MAX_TYPE_DEPTH {
+            return None;
+        }
+        match e {
+            Expr::BinaryOp { left, right, .. } => {
+                todo.extend([(&**left, depth + 1), (&**right, depth + 1)]);
+            }
+            Expr::UnaryOp { expr, .. }
+            | Expr::Cast { expr, .. }
+            | Expr::Nested(expr)
+            | Expr::IsNull(expr)
+            | Expr::IsNotNull(expr) => todo.push((expr, depth + 1)),
+            _ => {}
+        }
+    }
+    Some(e.to_string())
 }
 
 /// (schema, table) lowercased; `None` unless every part is a plain identifier, so
@@ -452,8 +592,4 @@ pub(super) fn settle(
     name: &str,
 ) -> Option<String> {
     def.or_else(|| schemas.remove(&(service.to_owned(), name.to_owned())))
-}
-
-pub(super) fn line(text: &str, at: usize) -> u32 {
-    text[..at].matches('\n').count() as u32 + 1
 }
