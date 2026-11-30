@@ -15,6 +15,10 @@ fn chain_file(kind: &str) -> String {
             "CREATE PROCEDURE p AS BEGIN SELECT 1{} END;\n",
             " AND 1".repeat(DEPTH)
         ),
+        "pk" => format!(
+            "CREATE TABLE t (a int, PRIMARY KEY (a{}));\n",
+            "+1".repeat(9_000)
+        ),
         "deep_pg" | "deep_oracle" => format!("CREATE TABLE t (a int{});\n", "[]".repeat(9_990)),
         _ => {
             let cols: String = (0..5_000).map(|i| format!("c{i} int, ")).collect();
@@ -48,6 +52,7 @@ fn child_reads_one_file() {
             let want: &[&str] = match kind.as_str() {
                 "ctas" => &["t"],
                 "proc" => &[],
+                "pk" => &["t"],
                 "deep_pg" | "deep_oracle" => &["t"],
                 _ => &["wide"],
             };
@@ -149,4 +154,9 @@ fn a_shallow_array_type_is_rendered_as_before() {
         .unwrap();
     assert_eq!(t.columns[0].data_type, "INT[][]");
     assert!(report.diagnostics.iter().all(|d| d.file != "a/db/x.sql"));
+}
+
+#[test]
+fn deep_chain_in_a_primary_key_expression_does_not_abort() {
+    run_child("pk");
 }
