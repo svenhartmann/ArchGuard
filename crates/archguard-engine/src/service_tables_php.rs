@@ -10,6 +10,9 @@ use archguard_flow_common::lang_text::{ident_end, is_id, next_nonws, prev_nonws,
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+#[path = "service_tables_php_window.rs"]
+mod window;
+
 const ENTITY: &str = "Doctrine\\ORM\\Mapping\\Entity";
 const TABLE: &str = "Doctrine\\ORM\\Mapping\\Table";
 const INHERIT: &str = "Doctrine\\ORM\\Mapping\\InheritanceType";
@@ -89,6 +92,8 @@ struct Cls {
     /// From the end of the name to the opening brace.
     header: Range<usize>,
     body_end: Option<usize>,
+    /// The header ended further than 512 bytes from its `class` word: the `{` was not looked for.
+    long_header: bool,
     /// The `$name` words directly in the body (not in a method or a parameter list).
     props: Vec<(usize, usize)>,
 }
@@ -168,6 +173,7 @@ impl Scan {
     fn abandon(&mut self, k: usize) {
         if let Some(i) = self.pending.take() {
             let c = &mut self.classes[i];
+            c.long_header = k > c.header.start + 512;
             c.header.end = k.min(c.header.start + 512);
         }
     }
@@ -235,6 +241,7 @@ impl Scan {
             name: mask[from..to].into(),
             header: to..to,
             body_end: None,
+            long_header: false,
             props: vec![],
         });
         self.pending = Some(self.classes.len() - 1);
@@ -530,7 +537,7 @@ fn entities(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
     {
         let name = &i.name;
         if i.cls.body_end.is_none() {
-            let msg = format!("Doctrine entity {name} is not closed; its table is not read.");
+            let msg = window::not_closed(&format!("Doctrine entity {name}"), i.cls.long_header);
             cx.note(notes, i.kw, msg);
             continue;
         }
@@ -566,7 +573,8 @@ fn entities(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
 enum Base {
     Model,
     Local,
-    Other,
+    /// The fully qualified base that is neither Eloquent's nor this project's.
+    Other(String),
 }
 
 fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes) {
@@ -581,11 +589,8 @@ fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
         let c = i.cls;
         if c.body_end.is_none() {
             if matches!(base, Base::Model) {
-                cx.note(
-                    notes,
-                    i.kw,
-                    format!("Eloquent model {name} is not closed; its table is not read."),
-                );
+                let msg = window::not_closed(&format!("Eloquent model {name}"), c.long_header);
+                cx.note(notes, i.kw, msg);
             }
             continue;
         }
@@ -602,6 +607,11 @@ fn eloquent(cx: &Cx, infos: &[Info], found: &mut Vec<Mention>, notes: &mut Notes
                 "Eloquent model {name} has no $table; Laravel derives the name by pluralising the class name, which is not read, so the table is not read.")),
             (Base::Local, _) if mapped_in_app(cx, c) => cx.note(notes, i.kw, format!(
                 "Class {name} looks like an Eloquent model but extends a class of this project from another file; its table is not read.")),
+            (Base::Other(fq), _) => {
+                let props = [prop(cx, c, "$table"), prop(cx, c, "$fillable")];
+                let msg = window::vendor_base(name, &fq, i.parent.is_some(), props.iter().any(Option::is_some));
+                msg.into_iter().for_each(|m| cx.note(notes, i.kw, m));
+            }
             _ => {}
         }
     }
@@ -625,12 +635,12 @@ fn lineage(cx: &Cx, by_fq: &BTreeMap<String, &Info>, i: &Info) -> (Base, bool) {
                 true => !fq.contains('\\'),
                 false => root(&fq) == root(&cx.ns),
             };
-            return (if local { Base::Local } else { Base::Other }, inherits);
+            return (if local { Base::Local } else { Base::Other(fq) }, inherits);
         };
         cur = next;
         inherits |= prop(cx, cur.cls, "$table").is_some();
     }
-    (Base::Other, inherits)
+    (Base::Other(String::new()), inherits)
 }
 
 /// A class under `app/` that declares a model-only property.
@@ -690,13 +700,18 @@ fn migrations(cx: &Cx, found: &mut Vec<Mention>, notes: &mut Notes) {
             let sep =
                 next_nonws(b, k + name.len()).filter(|&p| facade && b[p..].starts_with(b"::"));
             match sep.and_then(|p| migration_call(cx, p + 2)) {
-                Some(Ok(call)) => found.extend(call.tables.into_iter().map(|(name, at)| Mention {
-                    name,
-                    schema: None,
-                    line: cx.line(at),
-                    pointer: call.pointer,
-                    description: "Laravel migration names the table.",
-                })),
+                Some(Ok(call)) => {
+                    found.extend(call.tables.into_iter().map(|(name, at)| Mention {
+                        name,
+                        schema: None,
+                        line: cx.line(at),
+                        pointer: call.pointer,
+                        description: "Laravel migration names the table.",
+                    }));
+                    if let Some((at, msg)) = call.cut {
+                        cx.note(notes, at, msg);
+                    }
+                }
                 Some(Err(at)) => {
                     let msg = "Schema call is not closed; the tables it names are not read.";
                     cx.note(notes, at, msg.into());
@@ -713,6 +728,8 @@ fn migrations(cx: &Cx, found: &mut Vec<Mention>, notes: &mut Notes) {
 struct Call {
     pointer: &'static str,
     tables: Vec<(Option<String>, usize)>,
+    /// The argument the 512-byte window cut: offset and diagnostic.
+    cut: Option<(usize, String)>,
 }
 
 /// The call at `from` (after `Schema::`); `Err(offset)` when its argument list does not close.
@@ -744,15 +761,26 @@ fn migration_call(cx: &Cx, from: usize) -> Option<Result<Call, usize>> {
     if close_of(open).is_none() {
         return Some(Err(s));
     }
-    let items = head_args(&cx.mask, open, count);
-    let tables = (0..count)
+    let (items, cut) = window::head_args(&cx.mask, open, count);
+    let kept = items.len() - usize::from(cut.is_some());
+    let cut = cut.map(|(at, why)| {
+        (
+            at,
+            format!("{pointer} argument {why}; the table it names is not read."),
+        )
+    });
+    let tables = (0..count.min(if cut.is_some() { kept } else { count }))
         .map(|i| {
             let r = items.get(i);
             let name = r.and_then(|r| lang_php::literal(&cx.text[r.clone()]));
             (name.and_then(|v| table(&v)), r.map_or(open, |r| r.start))
         })
         .collect();
-    Some(Ok(Call { pointer, tables }))
+    Some(Ok(Call {
+        pointer,
+        tables,
+        cut,
+    }))
 }
 
 /// An attribute or docblock of a file with Doctrine mappings that never closes: the class
@@ -771,32 +799,4 @@ fn unclosed(cx: &Cx, attribute: Option<usize>, notes: &mut Notes) {
         let msg = "Docblock is not closed; the class below it is not read.";
         cx.note(notes, open.unwrap_or(0), msg.into());
     }
-}
-
-/// The first `count` arguments of the call opened at `open`, read in a window of 512 bytes:
-/// a table name is short, so an argument that does not end in the window is not a literal
-/// (its range is empty). Never walks to the closing parenthesis.
-fn head_args(mask: &str, open: usize, count: usize) -> Vec<Range<usize>> {
-    let b = mask.as_bytes();
-    let mut lim = (open + 1 + 512).min(b.len());
-    while !mask.is_char_boundary(lim) {
-        lim -= 1;
-    }
-    let (mut out, mut depth, mut start) = (vec![], 0i32, open + 1);
-    for (k, &c) in b.iter().enumerate().take(lim).skip(open + 1) {
-        match c {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' if depth > 0 => depth -= 1,
-            b',' | b')' | b']' | b'}' => {
-                out.push(lang_php::trim(mask, start..k));
-                start = k + 1;
-                if out.len() == count || c != b',' {
-                    return out;
-                }
-            }
-            _ => {}
-        }
-    }
-    out.push(start..start);
-    out
 }
