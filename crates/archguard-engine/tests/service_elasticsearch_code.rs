@@ -226,8 +226,8 @@ fn script_non_literals_are_gaps_and_only_imports_and_name_positions_count() {
     assert!(!report.complete);
 }
 
-#[test]
-fn many_call_matches_do_not_scan_the_rest_of_the_file_each() {
+/// CPU seconds of the fastest of three runs over one file with `n` unrelated `d.get("k")` calls.
+fn call_matches_time(n: usize) -> f64 {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     put(
@@ -235,14 +235,19 @@ fn many_call_matches_do_not_scan_the_rest_of_the_file_each() {
         "compose.yaml",
         "services:\n  api:\n    build: ./api\n",
     );
-    let body = "d.get(\"k\")\n".repeat(15_000);
+    let body = "d.get(\"k\")\n".repeat(n);
     put(root, "api/big.py", &format!("import elasticsearch\n{body}"));
-    // Per-match cost must stop at the closing paren; quadratic scanning needs minutes here.
-    // A wall-clock bound is used because no work counter exists; 10 s is far above the linear cost.
-    let start = std::time::Instant::now();
-    let report = analyze_services(root).unwrap();
-    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
-    assert!(usages(&report, "api").is_empty());
+    test_clock::fastest(3, || {
+        let report = analyze_services(root).unwrap();
+        assert!(usages(&report, "api").is_empty());
+    })
+}
+
+#[test]
+fn many_call_matches_do_not_scan_the_rest_of_the_file_each() {
+    // Per-match cost must stop at the closing paren: 4x the calls cost about 4x, a rest-of-file scan 16x.
+    let ratio = call_matches_time(60_000) / call_matches_time(15_000);
+    assert!(ratio < 8.0, "4x calls took {ratio:.1}x as long");
 }
 
 const TWO_SERVICES: &str = "services:\n  api:\n    build: ./api\n  web:\n    build: ./web\n";
@@ -535,10 +540,8 @@ fn best_of_three(n: usize) -> std::time::Duration {
     let root = dir.path();
     put(root, "compose.yaml", API);
     let mut text = format!("{CLIENT}class Big {{ void f() {{\n");
-    for i in 0..n {
-        text.push_str(&format!(
-            "  var r{i} = new SearchRequest.Builder().index(C{i});\n"
-        ));
+    for _ in 0..n {
+        text.push_str("new SearchRequest.Builder().index(C);\n");
     }
     text.push_str("} }\n");
     put(root, "api/Big.java", &text);
@@ -555,11 +558,11 @@ fn best_of_three(n: usize) -> std::time::Duration {
 
 #[test]
 fn many_references_cost_linear_time() {
-    // Doubling the input doubles a linear scan (ratio near 2) and quadruples a quadratic one.
-    let (small, large) = (best_of_three(5_000), best_of_three(10_000));
+    // 4x the input: a linear scan costs about 4x, a quadratic one about 16x.
+    let (small, large) = (best_of_three(6_000), best_of_three(24_000));
     let ratio = large.as_secs_f64() / small.as_secs_f64();
     eprintln!("{small:?} -> {large:?}, ratio {ratio:.2}");
-    assert!(ratio < 3.0, "{small:?} -> {large:?}, ratio {ratio:.2}");
+    assert!(ratio < 8.0, "{small:?} -> {large:?}, ratio {ratio:.2}");
 }
 
 #[test]

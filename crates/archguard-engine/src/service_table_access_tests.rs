@@ -322,7 +322,7 @@ fn deeply_nested_brackets_and_one_huge_line_stay_linear() {
             ")".repeat(n)
         )
     };
-    let ratio = fastest(&file(400_000)) / fastest(&file(100_000));
+    let ratio = fastest(&file(1_200_000)) / fastest(&file(300_000));
     eprintln!("growth ratio {ratio}");
     assert!(ratio < 8.0, "ratio {ratio}");
 }

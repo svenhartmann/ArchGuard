@@ -335,7 +335,8 @@ fn read_all_attributes(methods: u32) -> std::time::Duration {
 #[test]
 fn reading_the_attributes_of_a_file_is_linear_in_its_methods() {
     let best = |n| (0..3).map(|_| read_all_attributes(n)).min().unwrap();
-    let (small, large) = (best(200), best(800));
+    // the small run must stay above timer noise (>= 20 ms CPU)
+    let (small, large) = (best(15_000), best(60_000));
     // 4x the methods: linear is about 4, a parse of the file per method about 16
     let ratio = large.as_secs_f64() / small.as_secs_f64().max(1e-9);
     assert!(ratio < 8.0, "ratio {ratio:.1} ({small:?} -> {large:?})");
