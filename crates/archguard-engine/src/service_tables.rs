@@ -20,6 +20,8 @@ mod access_gophp;
 mod access_jvm;
 #[path = "service_table_access_mapper.rs"]
 mod access_mapper;
+#[path = "service_table_access_pending.rs"]
+mod access_pending;
 #[path = "service_table_access_script.rs"]
 mod access_script;
 #[path = "service_tables_declared.rs"]
@@ -300,7 +302,7 @@ impl Scan {
     fn names_tables(file: &str, text: &str) -> bool {
         let mut probe = Scan::default();
         probe.file(file, text, Dialect::Generic);
-        !probe.mentions.is_empty() || !probe.sets.is_empty()
+        !probe.mentions.is_empty() || !probe.sets.is_empty() || probe.accesses.any()
     }
 
     /// The mentions; a DbSet names the table only when no [Table] or ToTable

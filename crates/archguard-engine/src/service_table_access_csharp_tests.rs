@@ -102,7 +102,10 @@ fn holes_in_values_columns_and_order_by_name_no_table_and_stay_silent() {
 fn the_cap_line_names_how_many_diagnostics_were_left_out() {
     let (_, notes) = one(&fs::read_to_string(followup("unread/cap.cs")).unwrap());
     assert_eq!(notes.len(), 20, "{notes:?}");
-    assert!(notes[19].starts_with("6 further SQL strings"), "{notes:?}");
+    assert!(
+        notes[19].contains("6 diagnostics are not listed"),
+        "{notes:?}"
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! the shared C# lexer. A literal is read when it sits in an SQL position
 //! ([`super::access_api`]); other literals only become candidates for known tables.
 use super::access::{
-    Accesses, MAX_LITERAL_BYTES, Outcome, Reader, escape, is_procedure_call, starts_like_dml,
+    Accesses, HOLE, MAX_LITERAL_BYTES, Outcome, Reader, escape, is_procedure_call, starts_like_dml,
 };
 use super::access_api::{CSHARP, Frame, Lead, Positions};
 use super::sql_ddl::{Dialect, Note};
@@ -114,6 +114,7 @@ impl Pass<'_> {
                 } else {
                     self.parse(content, form, false)
                 };
+                let outcome = self.interpolated(outcome, line);
                 self.reader.apply(outcome, line);
             }
             Lead::Named(name) if starts_like_dml(content) => {
@@ -128,6 +129,19 @@ impl Pass<'_> {
             }
             _ => {}
         }
+    }
+
+    /// A hole in table position names no table: it is dropped from the tables and reported.
+    fn interpolated(&mut self, outcome: Outcome, line: u32) -> Outcome {
+        let Outcome::Tables(mut touches) = outcome else {
+            return outcome;
+        };
+        let before = touches.len();
+        touches.retain(|(_, table, _)| table != HOLE);
+        if touches.len() < before {
+            self.reader.note(line, super::access::INTERPOLATED);
+        }
+        Outcome::Tables(touches)
     }
 
     /// Decodes the literal and parses it; run-time built text is `Built`.
@@ -187,7 +201,7 @@ fn holes_to_params(content: &str, dollars: usize, raw: bool) -> String {
                 depth == 0
             })
             .map_or(rest.len(), |p| open + p + 1);
-        out.push_str("@p");
+        out.push_str(HOLE);
         rest = &rest[close..];
     }
     out.push_str(rest);

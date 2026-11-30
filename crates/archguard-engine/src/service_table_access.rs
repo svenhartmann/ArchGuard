@@ -28,16 +28,32 @@ const TOO_MANY: &str =
     "More SQL-like strings than can be checked in this file; later ones are not read.";
 const BUILT: &str = "SQL string is built at run time; the tables it names are unknown.";
 const NOT_READ: &str = "SQL string not read: it does not parse as one statement, or it is too large or nested; the tables it names are unknown.";
-const OVER: &str =
-    "More SQL-like strings than the limit of 200 in this file; the later ones are not checked.";
-const MORE: &str =
-    "Further SQL strings in this file were not read or are built at run time; they are not listed.";
+const OVER: &str = "line {line}: More SQL-like strings than the limit of 200 in this file; the {n} later ones are not checked.";
+pub(super) const MORE: &str = "Further SQL strings in this file were not read or are built at run time; {n} diagnostics are not listed.";
+/// The parameter marker of an interpolation hole in `FromSql($"…")`; as a table it is no
+/// table but a diagnostic ([`touched`] keeps it for the reader to report).
+pub(super) const HOLE: &str = "@__hole";
+pub(super) const INTERPOLATED: &str =
+    "SQL table name is interpolated; the table it names is unknown.";
 
 /// (schema, table, mode) of one statement.
 pub(super) type Touch = (Option<String>, String, AccessMode);
 
+/// Slot of the per-file diagnostic cap in [`Reader::tally`].
+pub(super) const CAP: usize = 0;
+/// Slot of the limit of kept candidates in [`Reader::tally`].
+pub(super) const OVER_SLOT: usize = 1;
+
+/// One limit's diagnostic: where it stands in the notes, its first line, the cases so far.
+#[derive(Default)]
+pub(super) struct Tally {
+    pub(super) at: Option<usize>,
+    pub(super) line: u32,
+    pub(super) n: usize,
+}
+
 /// A literal outside an SQL position that parsed: only its tables, never its text.
-struct Candidate {
+pub(super) struct Candidate {
     file: String,
     line: u32,
     touches: Vec<Touch>,
@@ -54,8 +70,8 @@ pub(super) enum Outcome {
 /// The accesses of a service's files, and the candidates waiting for known tables.
 #[derive(Default)]
 pub(super) struct Accesses {
-    map: BTreeMap<Touch, Vec<ServiceEvidence>>,
-    candidates: Vec<Candidate>,
+    pub(super) map: BTreeMap<Touch, Vec<ServiceEvidence>>,
+    pub(super) candidates: Vec<Candidate>,
 }
 
 impl Accesses {
@@ -82,17 +98,18 @@ impl Accesses {
 
 /// Reads the literals of one file into a service's accesses and diagnostics.
 pub(super) struct Reader<'a> {
-    file: &'a str,
+    pub(super) file: &'a str,
     dialect: Dialect,
     found: &'a mut Accesses,
-    notes: &'a mut Vec<(String, Note)>,
-    budget: usize,
+    pub(super) notes: &'a mut Vec<(String, Note)>,
+    pub(super) budget: usize,
     /// Candidates kept for this file (at most [`MAX_CANDIDATES`]).
     kept: usize,
     /// Parse attempts of this file (at most [`MAX_ATTEMPTS`]).
     attempts: usize,
-    /// The limit of kept candidates was reported.
-    over: bool,
+    /// The diagnostics of the file's limits that count what they leave out: the cap
+    /// ([`CAP`]) and the limit of kept candidates ([`OVER_SLOT`]).
+    pub(super) tally: [Tally; 2],
 }
 
 impl<'a> Reader<'a> {
@@ -110,19 +127,20 @@ impl<'a> Reader<'a> {
             budget: MAX_NOTES,
             kept: 0,
             attempts: 0,
-            over: false,
+            tally: Default::default(),
         }
     }
 
-    fn note(&mut self, line: u32, message: &str) {
-        let message = match self.budget {
-            0 => return,
-            1 => MORE.to_owned(),
-            _ => format!("line {line}: {message}"),
-        };
+    pub(super) fn note(&mut self, line: u32, message: &str) {
+        if self.budget <= 1 {
+            return self.count(CAP, line, MORE);
+        }
         self.budget -= 1;
         // SQL that was not read may name any table: the service's tables stay incomplete.
-        let note = Note { message, gap: true };
+        let note = Note {
+            message: format!("line {line}: {message}"),
+            gap: true,
+        };
         self.notes.push((self.file.to_owned(), note));
     }
 
@@ -183,11 +201,7 @@ impl<'a> Reader<'a> {
             return;
         };
         if self.kept == MAX_CANDIDATES {
-            if !self.over {
-                self.over = true;
-                self.note(line, OVER);
-            }
-            return;
+            return self.count(OVER_SLOT, line, OVER);
         }
         self.kept += 1;
         let file = self.file.to_owned();
@@ -382,7 +396,7 @@ fn touched(s: &Statement) -> Option<Vec<Touch>> {
             .filter(|r| !writes.contains(r) && !shadows.contains(r))
             .map(|(s, t)| (s, t, AccessMode::Read)),
     );
-    out.retain(|(_, t, _)| !t.starts_with(['#', '@']));
+    out.retain(|(_, t, _)| t == HOLE || !t.starts_with(['#', '@']));
     Some(out)
 }
 
