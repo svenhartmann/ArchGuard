@@ -295,10 +295,12 @@ dependencies = [
  "archguard-core",
  "globset",
  "petgraph",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -322,10 +324,12 @@ name = "archguard-core"
 version = "0.3.5"
 dependencies = [
  "globset",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -444,6 +448,7 @@ dependencies = [
  "rustix 1.1.6",
  "tempfile",
  "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -541,9 +546,11 @@ version = "0.3.5"
 dependencies = [
  "archguard-core",
  "pulldown-cmark",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tracing",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -555,9 +562,11 @@ dependencies = [
  "archguard-flow-common",
  "archguard-terraform",
  "hcl-edit",
+ "rustix 1.1.6",
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 //! CPU time of the calling thread, so growth-ratio tests do not depend on machine load.
-//! One file: `src/lib.rs` (unit tests) and the integration targets include it by `#[path]`.
+//! One file: the engine (`src/lib.rs`, integration targets) and archguard-search, -analysis, -core
+//! include it by `#[path]`; flow-common and report carry the dev-dependencies for it.
 //! Only the calling thread counts: do not measure code that starts worker threads.
 #![allow(dead_code)]
 

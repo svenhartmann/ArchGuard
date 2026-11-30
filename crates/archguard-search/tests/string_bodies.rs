@@ -195,15 +195,24 @@ fn hostile_unclosed_calls_end_as_gaps_without_panic() {
 
 #[test]
 fn hostile_nested_java_calls_do_not_scan_quadratically() {
-    let root = scratch("hostile-java");
-    let text = "c.indices().create(".repeat(30_000) + &")".repeat(30_000);
-    std::fs::write(root.join("svc/Hostile.java"), text).unwrap();
-    let start = std::time::Instant::now();
-    let report = analyze(&root, &["svc"]);
-    let took = start.elapsed();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert!(code(&report).is_empty());
-    assert!(took.as_secs() < 10, "took {took:?}");
+    let time = |n: usize| {
+        let root = scratch(&format!("hostile-java-{n}"));
+        let text = "c.indices().create(".repeat(n) + &")".repeat(n);
+        std::fs::write(root.join("svc/Hostile.java"), text).unwrap();
+        let mut empty = false;
+        let secs = (0..3)
+            .map(|_| {
+                super::json::test_clock::cpu(|| empty = code(&analyze(&root, &["svc"])).is_empty())
+                    .as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(empty);
+        secs
+    };
+    let (small, large) = (time(8_000), time(32_000));
+    assert!(small >= 0.02, "small run too short for a ratio: {small}s");
+    assert!(large / small < 8.0, "{small}s -> {large}s");
 }
 
 const FIELD: &str = r#"{"mappings":{"properties":{"a":{"type":"keyword"}}}}"#;

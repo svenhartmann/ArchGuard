@@ -3,6 +3,10 @@ use archguard_core::{SearchArtifact, ServiceTopology};
 use archguard_flow_common::support::Discovery;
 use std::path::{Path, PathBuf};
 
+// The one CPU clock; string_bodies.rs and ts_bodies.rs use it as `super::json::test_clock`.
+#[path = "../../archguard-engine/tests/support/test_clock.rs"]
+pub(crate) mod test_clock;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/es-classdiagram/21")
 }
@@ -114,13 +118,16 @@ fn scan_time_grows_linearly_with_the_file_count() {
         let mut report = ServiceTopology::default();
         let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
         let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-        let start = std::time::Instant::now();
-        archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
+        let secs = test_clock::cpu(|| {
+            archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
+        })
+        .as_secs_f64();
         assert_eq!(report.elasticsearch.artifacts.len(), n);
-        start.elapsed().as_secs_f64()
+        secs
     };
     let best = |n| (0..3).map(|_| time(n)).fold(f64::MAX, f64::min);
     let (small, large) = (best(300), best(1200));
+    assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(
         large < small * 8.0,
         "4n files took {large}s, n files {small}s"
