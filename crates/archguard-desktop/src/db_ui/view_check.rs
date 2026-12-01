@@ -35,8 +35,12 @@ fn window() -> Rc<MinimalSoftwareWindow> {
 }
 
 fn sized(width: usize) -> Rc<MinimalSoftwareWindow> {
+    sized_h(width, H)
+}
+
+fn sized_h(width: usize, height: usize) -> Rc<MinimalSoftwareWindow> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    window.set_size(PhysicalSize::new(width as u32, H as u32));
+    window.set_size(PhysicalSize::new(width as u32, height as u32));
     slint::platform::set_platform(Box::new(Pixels(window.clone()))).expect("platform");
     window
 }
@@ -46,7 +50,11 @@ fn frame(window: &MinimalSoftwareWindow) -> Vec<(u8, u8, u8, u8)> {
 }
 
 fn frame_w(window: &MinimalSoftwareWindow, width: usize) -> Vec<(u8, u8, u8, u8)> {
-    let mut buf = vec![PremultipliedRgbaColor::default(); width * H];
+    frame_wh(window, width, H)
+}
+
+fn frame_wh(window: &MinimalSoftwareWindow, width: usize, height: usize) -> Vec<(u8, u8, u8, u8)> {
+    let mut buf = vec![PremultipliedRgbaColor::default(); width * height];
     window.request_redraw();
     window.draw_if_needed(|r| {
         r.render(&mut buf, width);
@@ -256,7 +264,9 @@ fn a_list_sub_item_starts_right_below_the_bar_like_a_relational_one() {
     let page = Page::new().expect("component");
     page.show().expect("shown");
     let data = page.global::<DatabaseData>();
-    data.set_model(rel_model(vec![long(0, "pg")]));
+    // Ink starts at the tallest glyph: both first lines need ascenders, or the font decides
+    // ("pg" starts 3 px lower than "cache" in DejaVu).
+    data.set_model(rel_model(vec![long(0, "cache")]));
     let rel = ink_starts(&frame(&window), W);
     data.set_model(model(2, false, redis()));
     let list = ink_starts(&frame(&window), W);
@@ -280,19 +290,22 @@ fn long_column_and_object_rows_wrap_inside_the_narrowest_pane() {
         obj.detail = text.into();
         vec![col, obj]
     };
-    let window = sized(NARROW);
+    // Tall enough that the wrapped rows never need the scroll bar, whose track sits in the right
+    // margin (DejaVu on Linux CI wraps into more lines than the macOS font).
+    const TALL: usize = 2 * H;
+    let window = sized_h(NARROW, TALL);
     let page = Page::new().expect("component");
     page.show().expect("shown");
     let draw = |text: &str| {
         page.global::<DatabaseData>()
             .set_model(rel_model(rows(text)));
-        frame_w(&window, NARROW)
+        frame_wh(&window, NARROW, TALL)
     };
     let short = draw("id");
     let wide = draw(&long_text);
     let ink = |f: &[(u8, u8, u8, u8)], x0: usize| {
         let bg = f[f.len() - 1];
-        (0..H)
+        (0..TALL)
             .filter(|y| {
                 f[y * NARROW + x0..(y + 1) * NARROW]
                     .iter()
