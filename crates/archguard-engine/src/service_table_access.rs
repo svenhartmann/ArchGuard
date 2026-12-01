@@ -31,8 +31,8 @@ const NOT_READ: &str = "SQL string not read: it does not parse as one statement,
 const OVER: &str = "line {line}: More SQL-like strings than the limit of 200 in this file; the {n} later ones are not checked.";
 pub(super) const MORE: &str = "Further SQL strings in this file were not read or are built at run time; {n} diagnostics are not listed.";
 /// The parameter marker of an interpolation hole in `FromSql($"…")`; as a table it is no
-/// table but a diagnostic ([`touched`] keeps it for the reader to report).
-pub(super) const HOLE: &str = "@__hole";
+/// table but a diagnostic; a valid identifier in every dialect, so the statement still parses.
+pub(super) const HOLE: &str = "ag_hole_0";
 pub(super) const INTERPOLATED: &str =
     "SQL table name is interpolated; the table it names is unknown.";
 
@@ -396,7 +396,7 @@ fn touched(s: &Statement) -> Option<Vec<Touch>> {
             .filter(|r| !writes.contains(r) && !shadows.contains(r))
             .map(|(s, t)| (s, t, AccessMode::Read)),
     );
-    out.retain(|(_, t, _)| t == HOLE || !t.starts_with(['#', '@']));
+    out.retain(|(_, t, _)| !t.starts_with(['#', '@']));
     Some(out)
 }
 

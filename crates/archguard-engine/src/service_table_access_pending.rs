@@ -38,8 +38,8 @@ impl Reader<'_> {
 }
 
 impl Accesses {
-    /// Whether the file's literals gave an access or a candidate.
+    /// Whether the file's SQL positions gave an access (candidates from any literal do not count).
     pub(crate) fn any(&self) -> bool {
-        !self.map.is_empty() || !self.candidates.is_empty()
+        !self.map.is_empty()
     }
 }

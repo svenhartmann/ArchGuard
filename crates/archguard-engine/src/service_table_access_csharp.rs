@@ -137,7 +137,9 @@ impl Pass<'_> {
             return outcome;
         };
         let before = touches.len();
-        touches.retain(|(_, table, _)| table != HOLE);
+        touches.retain(|(schema, table, _)| {
+            !table.contains(HOLE) && !schema.as_deref().is_some_and(|s| s.contains(HOLE))
+        });
         if touches.len() < before {
             self.reader.note(line, super::access::INTERPOLATED);
         }
