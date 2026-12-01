@@ -1,0 +1,9 @@
+services:
+  a:
+    build: .
+    environment: [DB_HOST=db, DB_NAME=shop]
+  b:
+    build: .
+    environment: [DB_HOST=db, DB_NAME=shop]
+  db:
+    image: postgres:16
