@@ -1,0 +1,19 @@
+# Static example only. No containers are started by archguard.
+services:
+  a:
+    build: ./a
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+    depends_on: [postgres]
+  b:
+    build: ./b
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+    depends_on: [postgres]
+  c:
+    build: ./c
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+    depends_on: [postgres]
+  postgres:
+    image: postgres:16
