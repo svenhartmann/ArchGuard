@@ -2257,3 +2257,8 @@ fn a_sql_literal_in_a_file_two_services_share_is_a_diagnostic_for_each() {
 fn a_shared_file_without_a_sql_literal_stays_silent() {
     assert_eq!(shared_dir_notes("lookalike/shared"), 0);
 }
+
+#[test]
+fn log_messages_that_start_like_sql_in_a_shared_file_stay_silent() {
+    assert_eq!(shared_dir_notes("lookalike/shared_log"), 0);
+}
