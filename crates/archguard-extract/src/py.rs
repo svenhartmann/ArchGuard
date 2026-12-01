@@ -177,13 +177,37 @@ fn split_first_token(body: &str) -> Option<(&str, &str)> {
 ///
 /// Rule (R14): `__all__` wins; a leading `_` marks internal;
 /// everything else is exported.
+fn collect_dunder_all(code: &str, exported: &mut std::collections::BTreeSet<String>) {
+    let rhs = code
+        .split_once('=')
+        .map_or("", |(_, rest)| rest)
+        .trim_start();
+    let (open_ch, close_ch) = if rhs.starts_with('(') {
+        ('(', ')')
+    } else {
+        ('[', ']')
+    };
+    let (Some(open), Some(close)) = (rhs.find(open_ch), rhs.rfind(close_ch)) else {
+        return;
+    };
+    if open >= close {
+        return;
+    }
+    for name in rhs[open + 1..close].split(',') {
+        let name = name.trim().trim_matches(|c| c == '"' || c == '\'');
+        if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            exported.insert(name.to_string());
+        }
+    }
+}
+
 pub fn scan_visibility(content: &str) -> archguard_core::Visibility {
     let mut visibility = archguard_core::Visibility::default();
     let clean = crate::lex::code_only(content, crate::lex::Flavor::Python);
     let lines: Vec<&str> = clean.lines().collect();
 
     // `__all__` wins: exported is exactly its names (possibly a
-    // multi-line list), everything else a file declares is internal.
+    // multi-line list or tuple), everything else a file declares is internal.
     let statements = crate::lex::statements(content, crate::lex::Flavor::Python);
     let explicit_all = statements.iter().find(|statement| {
         !statement.raw.starts_with(char::is_whitespace)
@@ -193,15 +217,7 @@ pub fn scan_visibility(content: &str) -> archguard_core::Visibility {
                 .is_some_and(|rest| rest.trim_start().starts_with('='))
     });
     if let Some(statement) = explicit_all {
-        let buffer = &statement.code;
-        if let (Some(open), Some(close)) = (buffer.find('['), buffer.rfind(']')) {
-            for name in buffer[open + 1..close].split(',') {
-                let name = name.trim().trim_matches(|c| c == '"' || c == '\'');
-                if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                    visibility.exported.insert(name.to_string());
-                }
-            }
-        }
+        collect_dunder_all(&statement.code, &mut visibility.exported);
         for name in top_level_names(&lines) {
             if !visibility.exported.contains(&name) {
                 visibility.internal.insert(name);
@@ -518,5 +534,16 @@ import swallowed_by_open_block.gone
     fn py_extractor_is_registered() {
         assert!(registry().iter().any(|e| e.lang() == Lang::Py));
         assert!(matches!(&extractor_for(Lang::Py), Some(e) if e.lang() == Lang::Py));
+    }
+
+    #[test]
+    fn tuple_and_malformed_dunder_all_are_handled_safely() {
+        let vis = super::scan_visibility(
+            "__all__ = ('Public',)\ndef Public(): pass\ndef Secret(): pass\n",
+        );
+        assert!(vis.exported.contains("Public"));
+        assert!(vis.internal.contains("Secret"));
+        // Malformed `]` before `[` must not panic.
+        let _ = super::scan_visibility("__all__ = a] + [b\ndef x(): pass\n");
     }
 }

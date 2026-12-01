@@ -29,6 +29,9 @@ const EXPRESSION_KEYWORDS: [&str; 14] = [
     "elsif", "in", "case",
 ];
 
+/// Maximum nesting depth for mutually recursive `#{…}` interpolations.
+const MAX_INTERP_DEPTH: usize = 64;
+
 pub(super) fn tokens(source: &str) -> Vec<Lexeme> {
     let mut lexer = Lexer {
         source,
@@ -37,6 +40,7 @@ pub(super) fn tokens(source: &str) -> Vec<Lexeme> {
         line: 1,
         out: Vec::new(),
         heredocs: Vec::new(),
+        interp_depth: 0,
     };
     lexer.run();
     lexer.out
@@ -56,6 +60,7 @@ struct Lexer<'a> {
     line: u32,
     out: Vec<Lexeme>,
     heredocs: Vec<Heredoc>,
+    interp_depth: usize,
 }
 
 /// Skip the bodies of the heredocs opened on the line just ended.
@@ -257,8 +262,14 @@ impl Lexer<'_> {
                 if self.i == self.bytes.len() {
                     break;
                 }
-            } else if interpolates && c == b'#' && self.at(1) == b'{' {
+            } else if interpolates
+                && c == b'#'
+                && self.at(1) == b'{'
+                && self.interp_depth < MAX_INTERP_DEPTH
+            {
+                self.interp_depth += 1;
                 self.interpolation();
+                self.interp_depth -= 1;
                 continue;
             } else if c == close {
                 depth -= 1;
@@ -318,7 +329,9 @@ impl Lexer<'_> {
         let kind = self.at(1);
         let lettered = b"qQwWiIrsx".contains(&kind);
         let delimiter = self.at(1 + usize::from(lettered));
-        let valid = !delimiter.is_ascii_alphanumeric() && !delimiter.is_ascii_whitespace();
+        let valid = delimiter.is_ascii()
+            && !delimiter.is_ascii_alphanumeric()
+            && !delimiter.is_ascii_whitespace();
         if delimiter == 0 || !valid || !self.operand_expected() {
             return false;
         }
@@ -367,7 +380,7 @@ impl Lexer<'_> {
             label: self.source[start..end].to_string(),
             indented,
         });
-        self.i = end + usize::from(quoted);
+        self.i = end + usize::from(quoted && end < self.bytes.len() && self.bytes[end] == first);
         true
     }
 
@@ -540,5 +553,13 @@ mod tests {
     #[test]
     fn data_after_end_marker_is_ignored() {
         assert_eq!(code("a\n__END__\nb c\n"), ["a"]);
+    }
+
+    #[test]
+    fn adversarial_interpolation_heredoc_and_non_ascii_percent_do_not_crash() {
+        let deep = "\"#{".repeat(5_000);
+        let _ = tokens(&deep);
+        let _ = tokens("x = <<\"EOF");
+        let _ = tokens("x = %qéà");
     }
 }

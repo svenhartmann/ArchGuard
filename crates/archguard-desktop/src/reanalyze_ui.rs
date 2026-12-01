@@ -189,12 +189,19 @@ fn poll(ui: &AppWindow) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let started = Instant::now();
-        let (current, seen) = check(&root, id, seen);
+        let outcome =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&root, id, seen)));
         let took = started.elapsed();
         let _ = slint::invoke_from_event_loop(move || {
+            let (current, seen) = match outcome {
+                Ok((current, seen)) => (current, Some(seen)),
+                Err(_) => (None, None),
+            };
             WATCH.with_borrow_mut(|w| {
                 w.busy = false;
-                w.seen = seen;
+                if let Some(seen) = seen {
+                    w.seen = seen;
+                }
                 w.next = Some(Instant::now() + interval(took));
             });
             if let Some(ui) = weak.upgrade() {

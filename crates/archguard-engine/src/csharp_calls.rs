@@ -152,11 +152,35 @@ fn part(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
 }
+const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
+const CONTEXT_FILE_LIMIT: u64 = 32 * 1024 * 1024;
+const MAX_CONTEXT_FILES: usize = 4_096;
+const MAX_PACKAGE_REFS: usize = 8_192;
+
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > limit {
+        return Err(format!("file exceeds {limit}-byte limit"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("file exceeds {limit}-byte limit"));
+    }
+    Ok(bytes)
+}
+
 /// shortcut: only a file that cannot be read or is broken UTF-16 is left out;
 /// non-UTF-8 text without a byte order mark reads lossy, add a diagnostic for
 /// it when the replaced characters start to matter to a consumer.
 fn read_source(path: &Path) -> Result<String, String> {
-    match decode_text(&fs::read(path).map_err(|e| e.to_string())?) {
+    match decode_text(&read_limited(path, SOURCE_LIMIT)?) {
         Decoded::Clean(text) | Decoded::Lossy(text) => Ok(text),
         Decoded::Unreadable => Err("not decodable (broken UTF-16)".into()),
     }
@@ -230,8 +254,8 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
                     .to_string_lossy()
                     .as_bytes(),
             );
-            let bytes =
-                fs::read(&path).map_err(|e| format!("C# context {}: {e}", path.display()))?;
+            let bytes = read_limited(&path, CONTEXT_FILE_LIMIT)
+                .map_err(|e| format!("C# context {}: {e}", path.display()))?;
             part(&mut hash, &bytes);
             if path.file_name().is_some_and(|n| n == "project.assets.json") {
                 for reference in package_reference_paths(&bytes) {
@@ -277,12 +301,19 @@ fn hash_package_reference(hash: &mut Sha256, reference: &Path) -> Result<(), Str
         return Ok(());
     }
     match File::open(reference) {
-        Ok(mut file) => {
+        Ok(file) => {
             part(hash, b"present");
+            let mut limited = file.take(REFERENCE_LIMIT + 1);
+            let mut total = 0u64;
             let mut buffer = [0; 64 * 1024];
             loop {
-                let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+                let read = limited.read(&mut buffer).map_err(|e| e.to_string())?;
                 if read == 0 {
+                    break;
+                }
+                total += read as u64;
+                if total > REFERENCE_LIMIT {
+                    part(hash, b"oversized");
                     break;
                 }
                 hash.update(&buffer[..read]);
@@ -291,6 +322,33 @@ fn hash_package_reference(hash: &mut Sha256, reference: &Path) -> Result<(), Str
         Err(error) => part(hash, format!("unreadable:{error}").as_bytes()),
     }
     Ok(())
+}
+
+fn collect_target_refs(
+    value: &Value,
+    folders: &serde_json::Map<String, Value>,
+    target: &serde_json::Map<String, Value>,
+    paths: &mut std::collections::BTreeSet<PathBuf>,
+) {
+    for (name, entry) in target {
+        let library = &value["libraries"][name];
+        if library["type"] != "package" {
+            continue;
+        }
+        let Some(references) = entry["compile"].as_object() else {
+            continue;
+        };
+        let fallback = name.to_lowercase();
+        let directory = library["path"].as_str().unwrap_or(&fallback);
+        for reference in references.keys().filter(|p| !p.ends_with("/_._")) {
+            for folder in folders.keys() {
+                if paths.len() >= MAX_PACKAGE_REFS {
+                    return;
+                }
+                paths.insert(Path::new(folder).join(directory).join(reference));
+            }
+        }
+    }
 }
 
 fn package_reference_paths(bytes: &[u8]) -> Vec<PathBuf> {
@@ -305,21 +363,9 @@ fn package_reference_paths(bytes: &[u8]) -> Vec<PathBuf> {
     };
     let mut paths = std::collections::BTreeSet::new();
     for target in targets.values().filter_map(Value::as_object) {
-        for (name, entry) in target {
-            let library = &value["libraries"][name];
-            if library["type"] != "package" {
-                continue;
-            }
-            let Some(references) = entry["compile"].as_object() else {
-                continue;
-            };
-            let fallback = name.to_lowercase();
-            let directory = library["path"].as_str().unwrap_or(&fallback);
-            for reference in references.keys().filter(|p| !p.ends_with("/_._")) {
-                for folder in folders.keys() {
-                    paths.insert(Path::new(folder).join(directory).join(reference));
-                }
-            }
+        collect_target_refs(&value, folders, target, &mut paths);
+        if paths.len() >= MAX_PACKAGE_REFS {
+            break;
         }
     }
     paths.into_iter().collect()
@@ -328,7 +374,9 @@ fn package_reference_paths(bytes: &[u8]) -> Vec<PathBuf> {
 fn context_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
-    while let Some(directory) = pending.pop() {
+    while files.len() < MAX_CONTEXT_FILES
+        && let Some(directory) = pending.pop()
+    {
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let kind = entry.file_type().map_err(|e| e.to_string())?;

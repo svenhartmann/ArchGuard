@@ -1,13 +1,11 @@
 //! Windows starter for confined project compiler tooling (ADR 0007).
 //!
-//! `archguard-confine [--run DIR | --read DIR | --write DIR]... -- PROGRAM [ARGS]...`
-//! starts PROGRAM in the AppContainer `ArchGuard.Confined`: no network
-//! capability, and of the user's files only the listed directories
-//! (`--run`: read and execute, `--read`: read, `--write`: everything but
-//! execute). The rights are granted to the container once per directory and
-//! stay. A job object ends PROGRAM with the starter; the exit code is passed
-//! on. Rust's `Command` cannot start an AppContainer process yet
-//! (`raw_attribute` is unstable), hence this separate program.
+//! `archguard-confine [--run DIR | --read DIR | --write DIR | --env VAR]... -- PROGRAM [ARGS]...`
+//! starts PROGRAM in an ephemeral per-run AppContainer: no network capability,
+//! and of the user's files only the listed directories (`--run`: read and
+//! execute, `--read`: read, `--write`: everything but execute). Temporary ACEs
+//! and the ephemeral AppContainer profile are revoked and deleted on exit. A
+//! job object ends PROGRAM with the starter; the exit code is passed on.
 
 #[cfg(not(windows))]
 fn main() {
@@ -31,21 +29,22 @@ fn main() {
 mod windows {
     use std::ffi::{OsStr, OsString, c_void};
     use std::os::windows::ffi::OsStrExt;
+    use std::path::PathBuf;
     use std::ptr::{null, null_mut};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
     use windows_sys::Win32::Security::Authorization::{
-        EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE,
+        EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS,
         SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID,
         TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
     };
     use windows_sys::Win32::Security::Isolation::{
-        CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+        CreateAppContainerProfile, DeleteAppContainerProfile,
     };
     use windows_sys::Win32::Security::{
-        ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation, PSECURITY_DESCRIPTOR, PSID,
-        SECURITY_CAPABILITIES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        ACL, DACL_SECURITY_INFORMATION, FreeSid, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
+        SUB_CONTAINERS_AND_OBJECTS_INHERIT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ALL_ACCESS, FILE_EXECUTE, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
@@ -59,19 +58,47 @@ mod windows {
         SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
-        EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+        DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
         InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
-        STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+        UpdateProcThreadAttribute, WaitForSingleObject,
     };
-
-    const CONTAINER: &str = "ArchGuard.Confined";
-    /// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS).
-    const ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
 
     fn wide(text: &OsStr) -> Vec<u16> {
         text.encode_wide().chain([0]).collect()
+    }
+
+    struct HandleGuard(HANDLE);
+
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                // SAFETY: owned Win32 kernel handle.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    struct ProfileGuard {
+        name: Vec<u16>,
+        sid: PSID,
+        granted: Vec<OsString>,
+    }
+
+    impl Drop for ProfileGuard {
+        fn drop(&mut self) {
+            for dir in self.granted.iter().rev() {
+                let _ = apply_ace(dir, self.sid, 0, REVOKE_ACCESS);
+            }
+            if !self.sid.is_null() {
+                // SAFETY: `sid` was allocated by CreateAppContainerProfile.
+                unsafe { FreeSid(self.sid) };
+            }
+            // SAFETY: `name` is a valid NUL-terminated UTF-16 profile name.
+            unsafe { DeleteAppContainerProfile(self.name.as_ptr()) };
+        }
     }
 
     struct Plan {
@@ -113,27 +140,48 @@ mod windows {
 
     pub fn run(args: &[OsString]) -> Result<i32, String> {
         let plan = parse(args)?;
-        startable(&plan)?;
-        let sid = container_sid()?;
+        let exe = startable(&plan)?;
+        let mut profile = create_ephemeral_profile()?;
         for (dir, rights) in &plan.grants {
-            grant(dir, sid, *rights)?;
+            apply_ace(dir, profile.sid, *rights, GRANT_ACCESS)?;
+            profile.granted.push(dir.clone());
         }
-        // The program inherits this environment: only the kept variables.
-        for (name, _) in std::env::vars_os() {
-            // `=C:` and the like hold the current directory per drive.
-            let hidden = name.to_string_lossy().contains('=');
-            if !hidden && !plan.keep.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
-                // SAFETY: the launcher is single-threaded.
-                unsafe { std::env::remove_var(&name) };
-            }
+        let env_block = build_env_block(&plan.keep);
+        launch(profile.sid, &exe, &plan.program, &env_block)
+    }
+
+    /// Build a sorted UTF-16 `NAME=VALUE\0...\0\0` environment block for
+    /// `CreateProcessW` without mutating the launcher's own environment.
+    fn build_env_block(keep: &[OsString]) -> Vec<u16> {
+        let mut entries: Vec<(OsString, OsString)> = std::env::vars_os()
+            .filter(|(name, _)| {
+                let hidden = name.to_string_lossy().contains('=');
+                hidden || keep.iter().any(|k| k.eq_ignore_ascii_case(name))
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.0.to_string_lossy()
+                .to_ascii_uppercase()
+                .cmp(&b.0.to_string_lossy().to_ascii_uppercase())
+        });
+        let mut block = Vec::new();
+        for (k, v) in entries {
+            block.extend(k.encode_wide());
+            block.push(b'=' as u16);
+            block.extend(v.encode_wide());
+            block.push(0);
         }
-        launch(sid, &plan.program)
+        if block.is_empty() {
+            block.push(0);
+        }
+        block.push(0);
+        block
     }
 
     /// CreateProcessW opens the program with this launcher's rights, not the
     /// container's: only programs from a `--run` directory or Windows' own
     /// directories start, so none from the project does.
-    fn startable(plan: &Plan) -> Result<(), String> {
+    fn startable(plan: &Plan) -> Result<PathBuf, String> {
         let program = std::fs::canonicalize(&plan.program[0])
             .map_err(|e| format!("{}: {e}", plan.program[0].to_string_lossy()))?;
         let run = plan
@@ -146,7 +194,7 @@ mod windows {
             .filter_map(|dir| std::fs::canonicalize(dir).ok())
             .any(|dir| program.starts_with(dir));
         if allowed {
-            Ok(())
+            Ok(program)
         } else {
             Err(format!(
                 "{} is outside the directories programs may start from",
@@ -155,80 +203,35 @@ mod windows {
         }
     }
 
-    fn container_sid() -> Result<PSID, String> {
-        let name = wide(OsStr::new(CONTAINER));
+    fn create_ephemeral_profile() -> Result<ProfileGuard, String> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let label = format!("ArchGuard.Run.{}.{:x}", std::process::id(), nanos);
+        let name = wide(OsStr::new(&label));
         let mut sid: PSID = null_mut();
-        let mut attempt = 0;
-        // Parallel launchers creating the profile at once fail transiently
-        // (E_UNEXPECTED); the profile exists once one of them succeeded.
-        let created = loop {
-            // SAFETY: valid NUL-terminated strings; `sid` receives an owned SID.
-            let created = unsafe {
-                CreateAppContainerProfile(
-                    name.as_ptr(),
-                    name.as_ptr(),
-                    name.as_ptr(),
-                    null(),
-                    0,
-                    &mut sid,
-                )
-            };
-            if created == 0 || created == ALREADY_EXISTS || attempt == 4 {
-                break created;
-            }
-            attempt += 1;
-            std::thread::sleep(std::time::Duration::from_millis(50 * attempt));
-        };
-        if created == 0 {
-            return Ok(sid);
-        }
-        if created != ALREADY_EXISTS {
-            return Err(format!("CreateAppContainerProfile failed: {created:#x}"));
-        }
-        // SAFETY: as above.
-        let derived = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
-        if derived != 0 {
-            return Err(format!(
-                "DeriveAppContainerSidFromAppContainerName failed: {derived:#x}"
-            ));
-        }
-        Ok(sid)
-    }
-
-    /// Whether `dacl` already allows `sid` all of `rights`.
-    fn granted(dacl: *mut ACL, sid: PSID, rights: u32) -> bool {
-        if dacl.is_null() {
-            return false;
-        }
-        let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: `dacl` comes from GetNamedSecurityInfoW; the buffer matches the class.
-        let ok = unsafe {
-            GetAclInformation(
-                dacl,
-                (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
-                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
-                AclSizeInformation,
+        // SAFETY: valid NUL-terminated UTF-16 strings; `sid` receives an owned SID.
+        let created = unsafe {
+            CreateAppContainerProfile(
+                name.as_ptr(),
+                name.as_ptr(),
+                name.as_ptr(),
+                null(),
+                0,
+                &mut sid,
             )
         };
-        if ok == 0 {
-            return false;
+        if created != 0 || sid.is_null() {
+            return Err(format!("CreateAppContainerProfile failed: {created:#x}"));
         }
-        (0..info.AceCount).any(|i| {
-            let mut ace: *mut c_void = null_mut();
-            // SAFETY: index below AceCount; ACEs of type 0 are ACCESS_ALLOWED_ACE.
-            unsafe {
-                if GetAce(dacl, i, &mut ace) == 0 || *(ace as *const u8) != 0 {
-                    return false;
-                }
-                let allowed = ace as *const ACCESS_ALLOWED_ACE;
-                let ace_sid = std::ptr::addr_of!((*allowed).SidStart) as PSID;
-                (*allowed).Mask & rights == rights && EqualSid(ace_sid, sid) != 0
-            }
+        Ok(ProfileGuard {
+            name,
+            sid,
+            granted: Vec::new(),
         })
     }
 
-    /// Allow the container `rights` on `dir` and everything below it, once.
-    fn grant(dir: &OsStr, sid: PSID, rights: u32) -> Result<(), String> {
+    fn apply_ace(dir: &OsStr, sid: PSID, rights: u32, mode: i32) -> Result<(), String> {
         let mut path = wide(dir);
         let mut dacl: *mut ACL = null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
@@ -251,26 +254,23 @@ mod windows {
                 dir.to_string_lossy()
             ));
         }
-        let result = if granted(dacl, sid, rights) {
-            Ok(())
-        } else {
-            add(&mut path, dacl, sid, rights, dir)
-        };
+        let result = update_dacl(&mut path, dacl, sid, rights, mode, dir);
         // SAFETY: allocated by GetNamedSecurityInfoW.
         unsafe { LocalFree(descriptor) };
         result
     }
 
-    fn add(
+    fn update_dacl(
         path: &mut [u16],
         dacl: *mut ACL,
         sid: PSID,
         rights: u32,
+        mode: i32,
         dir: &OsStr,
     ) -> Result<(), String> {
         let entry = EXPLICIT_ACCESS_W {
             grfAccessPermissions: rights,
-            grfAccessMode: GRANT_ACCESS,
+            grfAccessMode: mode,
             grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: null_mut(),
@@ -304,7 +304,7 @@ mod windows {
         // SAFETY: allocated by SetEntriesInAclW.
         unsafe { LocalFree(merged.cast()) };
         if set != 0 {
-            return Err(format!("granting {} failed: {set}", dir.to_string_lossy()));
+            return Err(format!("updating {} failed: {set}", dir.to_string_lossy()));
         }
         Ok(())
     }
@@ -344,11 +344,39 @@ mod windows {
         OsStr::new(&line).encode_wide().chain([0]).collect()
     }
 
-    fn launch(sid: PSID, program: &[OsString]) -> Result<i32, String> {
+    fn valid_std_handles() -> ([HANDLE; 3], Vec<HANDLE>) {
+        // SAFETY: querying this process's own standard handles.
+        let stds = unsafe {
+            [
+                GetStdHandle(STD_INPUT_HANDLE),
+                GetStdHandle(STD_OUTPUT_HANDLE),
+                GetStdHandle(STD_ERROR_HANDLE),
+            ]
+        };
+        let mut list = Vec::new();
+        for h in stds {
+            if !h.is_null() && h != INVALID_HANDLE_VALUE && !list.contains(&h) {
+                list.push(h);
+            }
+        }
+        (stds, list)
+    }
+
+    fn launch(
+        sid: PSID,
+        exe: &PathBuf,
+        program: &[OsString],
+        env_block: &[u16],
+    ) -> Result<i32, String> {
+        let (stds, mut handle_list) = valid_std_handles();
+        let attr_count = if handle_list.is_empty() { 1u32 } else { 2u32 };
         let mut size = 0usize;
-        // SAFETY: the first call only reports the size.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
-        let mut buffer = vec![0u8; size];
+        // SAFETY: the first call only reports the required byte size.
+        unsafe { InitializeProcThreadAttributeList(null_mut(), attr_count, 0, &mut size) };
+        if size == 0 {
+            return Err("InitializeProcThreadAttributeList size query failed".into());
+        }
+        let mut buffer = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
         let list = buffer.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
         let mut capabilities = SECURITY_CAPABILITIES {
             AppContainerSid: sid,
@@ -356,12 +384,12 @@ mod windows {
             CapabilityCount: 0,
             Reserved: 0,
         };
-        // SAFETY: `buffer` has the reported size; `capabilities` outlives the process start.
+        // SAFETY: pointer-aligned buffer of `size` bytes; attributes outlive CreateProcessW.
         unsafe {
-            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+            if InitializeProcThreadAttributeList(list, attr_count, 0, &mut size) == 0 {
                 return Err("InitializeProcThreadAttributeList failed".into());
             }
-            if UpdateProcThreadAttribute(
+            let cap_ok = UpdateProcThreadAttribute(
                 list,
                 0,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
@@ -369,13 +397,23 @@ mod windows {
                 std::mem::size_of::<SECURITY_CAPABILITIES>(),
                 null_mut(),
                 null(),
-            ) == 0
-            {
+            ) != 0;
+            let handles_ok = handle_list.is_empty()
+                || UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    handle_list.as_mut_ptr().cast(),
+                    handle_list.len() * std::mem::size_of::<HANDLE>(),
+                    null_mut(),
+                    null(),
+                ) != 0;
+            if !cap_ok || !handles_ok {
                 DeleteProcThreadAttributeList(list);
                 return Err("UpdateProcThreadAttribute failed".into());
             }
         }
-        let started = start(list, program);
+        let started = start(list, exe, program, env_block, stds, !handle_list.is_empty());
         // SAFETY: initialized above.
         unsafe { DeleteProcThreadAttributeList(list) };
         let (process, thread) = started?;
@@ -384,31 +422,35 @@ mod windows {
 
     fn start(
         list: LPPROC_THREAD_ATTRIBUTE_LIST,
+        exe: &PathBuf,
         program: &[OsString],
-    ) -> Result<(HANDLE, HANDLE), String> {
+        env_block: &[u16],
+        stds: [HANDLE; 3],
+        inherit_handles: bool,
+    ) -> Result<(HandleGuard, HandleGuard), String> {
         // SAFETY: plain C structs, zero is their documented empty state.
         let mut info: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
         info.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
         info.lpAttributeList = list;
-        info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        // SAFETY: querying the starter's own standard handles.
-        unsafe {
-            info.StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-            info.StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-            info.StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        if inherit_handles {
+            info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            info.StartupInfo.hStdInput = stds[0];
+            info.StartupInfo.hStdOutput = stds[1];
+            info.StartupInfo.hStdError = stds[2];
         }
+        let app = wide(exe.as_os_str());
         let mut line = command_line(program);
         let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: mutable NUL-terminated command line; handles are inherited.
+        // SAFETY: NUL-terminated app path, mutable command line, valid UTF-16 env block.
         let ok = unsafe {
             CreateProcessW(
-                null(),
+                app.as_ptr(),
                 line.as_mut_ptr(),
                 null(),
                 null(),
-                1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                null(),
+                i32::from(inherit_handles),
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                env_block.as_ptr() as *const c_void,
                 null(),
                 &info.StartupInfo,
                 &mut process,
@@ -421,34 +463,35 @@ mod windows {
                 std::io::Error::last_os_error()
             ));
         }
-        Ok((process.hProcess, process.hThread))
+        Ok((HandleGuard(process.hProcess), HandleGuard(process.hThread)))
     }
 
-    fn wait(process: HANDLE, thread: HANDLE) -> Result<i32, String> {
+    fn wait(process: HandleGuard, thread: HandleGuard) -> Result<i32, String> {
         // SAFETY: handles from CreateProcessW; the job ends the process with
         // the starter (kill on close), so a killed starter leaves nothing.
         unsafe {
-            let job = CreateJobObjectW(null(), null());
+            let job = HandleGuard(CreateJobObjectW(null(), null()));
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let limited = !job.is_null()
+            let limited = !job.0.is_null()
                 && SetInformationJobObject(
-                    job,
+                    job.0,
                     JobObjectExtendedLimitInformation,
                     (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                 ) != 0
-                && AssignProcessToJobObject(job, process) != 0;
+                && AssignProcessToJobObject(job.0, process.0) != 0;
             if !limited {
-                windows_sys::Win32::System::Threading::TerminateProcess(process, 125);
+                TerminateProcess(process.0, 125);
                 return Err("the job object could not be set up".into());
             }
-            ResumeThread(thread);
-            WaitForSingleObject(process, INFINITE);
+            if ResumeThread(thread.0) == u32::MAX {
+                TerminateProcess(process.0, 125);
+                return Err("ResumeThread failed".into());
+            }
+            WaitForSingleObject(process.0, INFINITE);
             let mut code = 0u32;
-            GetExitCodeProcess(process, &mut code);
-            CloseHandle(thread);
-            CloseHandle(process);
+            GetExitCodeProcess(process.0, &mut code);
             Ok(code as i32)
         }
     }

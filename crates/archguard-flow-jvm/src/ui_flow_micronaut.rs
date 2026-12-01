@@ -1147,35 +1147,21 @@ enum Tri {
 /// Ant pattern against a route path; a `{param}` segment may be anything, so a
 /// literal pattern segment there is `Maybe`.
 fn ant(pat: &[&str], path: &[&str]) -> Tri {
-    match (pat.first(), path.first()) {
-        (None, None) => Tri::Yes,
-        (None, Some(_)) => Tri::No,
-        (Some(&"**"), _) => (0..=path.len())
-            .map(|k| ant(&pat[1..], &path[k..]))
-            .max()
-            .unwrap_or(Tri::No),
-        (Some(_), None) => Tri::No,
-        (Some(p), Some(s)) => {
-            let seg = if s.starts_with('{') {
-                if *p == "*" { Tri::Yes } else { Tri::Maybe }
-            } else if glob(p.as_bytes(), s.as_bytes()) {
+    archguard_flow_common::match_util::ant_match(
+        pat,
+        path,
+        |p, s| {
+            if s.starts_with('{') {
+                if p == "*" { Tri::Yes } else { Tri::Maybe }
+            } else if archguard_flow_common::match_util::glob_match(p.as_bytes(), s.as_bytes()) {
                 Tri::Yes
             } else {
                 Tri::No
-            };
-            seg.min(ant(&pat[1..], &path[1..]))
-        }
-    }
-}
-
-fn glob(p: &[u8], s: &[u8]) -> bool {
-    match (p.first(), s.first()) {
-        (None, None) => true,
-        (Some(b'*'), _) => glob(&p[1..], s) || (!s.is_empty() && glob(p, &s[1..])),
-        (Some(b'?'), Some(_)) => glob(&p[1..], &s[1..]),
-        (Some(a), Some(b)) if a == b => glob(&p[1..], &s[1..]),
-        _ => false,
-    }
+            }
+        },
+        Tri::No,
+        Tri::Yes,
+    )
 }
 
 #[derive(Default)]
@@ -1347,7 +1333,11 @@ fn flatten(name: &str, text: &str) -> Result<BTreeMap<String, String>, String> {
             archguard_core::yaml_limit::FLOW_BYTES
         ));
     }
-    for doc in serde_yaml_ng::Deserializer::from_str(text) {
+    const MAX_YAML_DOCS: usize = 2000;
+    for (idx, doc) in serde_yaml_ng::Deserializer::from_str(text).enumerate() {
+        if idx >= MAX_YAML_DOCS {
+            return Err(format!("more than {MAX_YAML_DOCS} YAML documents"));
+        }
         let v = serde_yaml_ng::Value::deserialize(doc).map_err(|e| e.to_string())?;
         walk("", &v, &mut out);
     }

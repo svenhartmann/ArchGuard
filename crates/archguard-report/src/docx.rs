@@ -196,7 +196,7 @@ impl Writer {
             Tag::TableCell => self.cell = Some(String::new()),
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
-            Tag::Link { dest_url, .. } => {
+            Tag::Link { dest_url, .. } if is_safe_docx_link(&dest_url) => {
                 self.links.push(dest_url.to_string());
                 self.link = Some(self.links.len() - 1);
             }
@@ -274,6 +274,29 @@ impl Writer {
             _ => {}
         }
     }
+}
+
+/// Only `https://`, `http://`, and safe relative targets (no `file://`,
+/// `ms-msdt:`, `javascript:`, `//`, or UNC `\\`) become external DOCX hyperlinks.
+fn is_safe_docx_link(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('\\')
+    {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        let host = trimmed
+            .split_once("://")
+            .and_then(|(_, r)| r.split(['/', '?', '#']).next())
+            .unwrap_or("");
+        return !host.is_empty();
+    }
+    let head = trimmed.split(['/', '?', '#']).next().unwrap_or("");
+    !head.contains(':')
 }
 
 fn esc(s: &str) -> String {

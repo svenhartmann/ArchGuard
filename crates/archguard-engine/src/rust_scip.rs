@@ -194,41 +194,38 @@ fn changed(
         .collect()
 }
 
-/// Run on the user's default toolchain and its rustc: a `rust-toolchain.toml`
-/// or `build.rustc` in the repository could name a program of its own.
-/// Without rustup the environment stays as it is.
-fn pin_toolchain(command: &mut Command) {
+/// Environment overrides pinning the user's default toolchain and its rustc:
+/// a `rust-toolchain.toml` or `build.rustc` in the repository could name a
+/// program of its own. Without rustup no extra overrides are returned.
+fn toolchain_env(scratch: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
     let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
-        .unwrap_or_default();
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| scratch.to_path_buf());
     let rustup = |args: &[&str]| {
-        let out = Command::new("rustup")
-            .args(args)
-            .current_dir(&home)
-            .output()
-            .ok()?;
-        let text = String::from_utf8(out.stdout).ok()?;
-        out.status
-            .success()
-            .then(|| text.split_whitespace().next().map(str::to_owned))
-            .flatten()
+        let mut cmd = Command::new("rustup");
+        cmd.args(args);
+        let out = crate::go_calls::execute(&mut cmd, &home, None, "rustup", HINT).ok()?;
+        let text = String::from_utf8(out).ok()?;
+        text.split_whitespace().next().map(str::to_owned)
     };
     let Some(toolchain) = rustup(&["default"]) else {
-        return;
+        return Vec::new();
     };
-    command.env("RUSTUP_TOOLCHAIN", &toolchain);
+    let mut env = vec![("RUSTUP_TOOLCHAIN", std::ffi::OsString::from(&toolchain))];
     if let Some(rustc) = rustup(&["which", "rustc", "--toolchain", &toolchain]) {
-        command
-            .env("RUSTC", &rustc)
-            .env("CARGO_BUILD_RUSTC", &rustc);
+        env.push(("RUSTC", std::ffi::OsString::from(&rustc)));
+        env.push(("CARGO_BUILD_RUSTC", std::ffi::OsString::from(&rustc)));
     }
+    env
 }
 
 /// The `--version` line of `executable`, run like the index itself: confined,
 /// on the user's toolchain, in `scratch` and within the time budget.
 fn version(root: &Path, executable: &OsStr, scratch: &Path) -> Result<String, String> {
-    let mut command = crate::compiler_sandbox::command(executable, root, scratch);
-    pin_toolchain(&mut command);
+    let env = toolchain_env(scratch);
+    let mut command = crate::compiler_sandbox::with_env(executable, root, scratch, &env);
     command.arg("--version");
     let out =
         crate::go_calls::execute(&mut command, scratch, None, "rust-analyzer --version", HINT)?;
@@ -248,21 +245,29 @@ fn run(root: &Path, executable: &OsStr) -> Result<(String, Vec<u8>), String> {
     .map_err(|e| e.to_string())?;
     let output = dir.path().join("index.scip");
     // Confined to the project and `dir` (ADR 0007), on the user's toolchain.
-    let mut command = crate::compiler_sandbox::command(executable, root, dir.path());
-    pin_toolchain(&mut command);
+    let mut env = toolchain_env(dir.path());
+    env.extend([
+        ("CARGO_NET_OFFLINE", std::ffi::OsString::from("true")),
+        (
+            "CARGO_TARGET_DIR",
+            dir.path().join("target").into_os_string(),
+        ),
+        ("RUSTC_WRAPPER", std::ffi::OsString::new()),
+        ("RUSTC_WORKSPACE_WRAPPER", std::ffi::OsString::new()),
+        ("CARGO_BUILD_RUSTC_WRAPPER", std::ffi::OsString::new()),
+        (
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+            std::ffi::OsString::new(),
+        ),
+    ]);
+    let mut command = crate::compiler_sandbox::with_env(executable, root, dir.path(), &env);
     command
         .arg("scip")
         .arg(root)
         .arg("--output")
         .arg(&output)
         .arg("--config-path")
-        .arg(&config)
-        .env("CARGO_NET_OFFLINE", "true")
-        .env("CARGO_TARGET_DIR", dir.path().join("target"))
-        .env("RUSTC_WRAPPER", "")
-        .env("RUSTC_WORKSPACE_WRAPPER", "")
-        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-        .env("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "");
+        .arg(&config);
     crate::go_calls::execute(&mut command, dir.path(), None, "rust-analyzer scip", HINT)?;
     let bytes = std::fs::read(&output).map_err(|e| format!("rust-analyzer wrote no index: {e}"))?;
     Ok((version, bytes))

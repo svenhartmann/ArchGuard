@@ -81,9 +81,28 @@ fn entity(text: &str) -> String {
         .collect()
 }
 
-/// A quoted C4 macro argument; quotes would end it.
+/// Flatten control characters (`\r`, `\n`, etc.) so repository labels can never
+/// break out into a top-level PlantUML preprocessor directive (`!include`) or
+/// inject extra Mermaid lines.
+fn single_line(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
+/// Sanitize a single-line PlantUML title or message (neutralizes leading `!`/`'`).
+fn plantuml_line(text: &str) -> String {
+    let clean = single_line(text);
+    if clean.trim_start().starts_with(['!', '\'']) {
+        format!("\\{clean}")
+    } else {
+        clean
+    }
+}
+
+/// A quoted C4 macro argument; quotes and control chars are sanitized.
 fn arg(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "'"))
+    format!("\"{}\"", single_line(text).replace('"', "'"))
 }
 
 pub fn mermaid(d: &Diagram) -> String {
@@ -183,8 +202,14 @@ enum C4Text {
 /// C4-PlantUML share the macro names.
 fn c4(d: &Diagram, text: C4Text) -> String {
     let mut out = match text {
-        C4Text::Mermaid(kind) => format!("{kind}\n  title {}\n", d.title.replace('"', "'")),
-        C4Text::Plantuml(lib) => format!("@startuml\n!include <C4/{lib}>\ntitle {}\n", d.title),
+        C4Text::Mermaid(kind) => format!(
+            "{kind}\n  title {}\n",
+            single_line(&d.title).replace('"', "'")
+        ),
+        C4Text::Plantuml(lib) => format!(
+            "@startuml\n!include <C4/{lib}>\ntitle {}\n",
+            plantuml_line(&d.title)
+        ),
     };
     for (n, (group, elements)) in groups(d).into_iter().enumerate() {
         let indent = if group.is_some() { "    " } else { "  " };
@@ -252,9 +277,12 @@ fn c4_element(e: &DiagramElement, unit: &str) -> String {
 /// errors are marked; a call to oneself returns without a drawn line.
 fn sequence(d: &Diagram, plantuml: bool) -> String {
     let mut out = if plantuml {
-        format!("@startuml\ntitle {}\n", d.title)
+        format!("@startuml\ntitle {}\n", plantuml_line(&d.title))
     } else {
-        format!("sequenceDiagram\n  title {}\n", d.title.replace(':', " "))
+        format!(
+            "sequenceDiagram\n  title {}\n",
+            single_line(&d.title).replace(':', " ")
+        )
     };
     for e in &d.elements {
         let name = match &e.group {
@@ -315,10 +343,10 @@ fn message(d: &Diagram, r: &DiagramRelation, plantuml: bool) -> String {
     };
     if plantuml {
         let on = if active { " ++" } else { "" };
-        format!("{} {arrow} {}{on} : {}", r.from, r.to, text)
+        format!("{} {arrow} {}{on} : {}", r.from, r.to, plantuml_line(&text))
     } else {
         let on = if active { "+" } else { "" };
-        let text = text
+        let text = single_line(&text)
             .replace([':', ';', '#'], " ")
             .replace('<', "#lt;")
             .replace('>', "#gt;");

@@ -58,9 +58,15 @@ impl How {
             });
         }
         if cfg!(windows) {
-            return How::Msi {
-                temp_dir: std::env::temp_dir(),
-            };
+            let temp_dir = std::env::var_os("LOCALAPPDATA")
+                .map(|dir| {
+                    let p = PathBuf::from(dir).join("ArchGuard").join("updates");
+                    let _ = std::fs::create_dir_all(&p);
+                    p
+                })
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(std::env::temp_dir);
+            return How::Msi { temp_dir };
         }
         if cfg!(target_os = "linux") {
             return How::AppImage(std::env::var_os("APPIMAGE").map(PathBuf::from));
@@ -85,6 +91,9 @@ pub enum Installed {
 
 /// The desktop package file name for `target`, or `None` without a package.
 pub fn package_name(version: &str, target: &str) -> Option<String> {
+    if !crate::version::is_strict_semver(version) {
+        return None;
+    }
     let suffix = match target {
         "aarch64-apple-darwin" | "x86_64-apple-darwin" => ".dmg",
         "x86_64-pc-windows-msvc" => ".msi",

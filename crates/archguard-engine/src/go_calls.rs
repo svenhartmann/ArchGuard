@@ -196,9 +196,14 @@ pub(crate) fn execute(
         Err(_) => return Err(format!("{label}: time/output budget exceeded")),
     };
     if !status.success() {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        if let Ok(file) = fs::File::open(error.path()) {
+            let _ = file.take(16_384).read_to_end(&mut bytes);
+        }
         return Err(format!(
             "{label}: {}",
-            String::from_utf8_lossy(&fs::read(error.path()).map_err(|e| e.to_string())?)
+            String::from_utf8_lossy(&bytes)
                 .chars()
                 .take(4000)
                 .collect::<String>()

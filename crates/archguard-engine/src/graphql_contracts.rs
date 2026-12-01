@@ -255,12 +255,24 @@ fn graphql_endpoint(
     root: &Path,
     documents: &mut BTreeMap<String, Option<Value>>,
     e: &ServiceEvidence,
+    unresolved: &mut Vec<GraphqlUnresolved>,
 ) -> Option<String> {
     let doc = documents.entry(e.file.clone()).or_insert_with(|| {
-        crate::project_files::read_repo_file(root, Path::new(&e.file), MAX_BYTES)
-            .ok()
-            .filter(|b| !archguard_core::yaml_limit::too_many_flow_bytes_in(b))
-            .and_then(|b| serde_yaml_ng::from_slice(&b).ok())
+        let bytes =
+            crate::project_files::read_repo_file(root, Path::new(&e.file), MAX_BYTES).ok()?;
+        if archguard_core::yaml_limit::too_many_flow_bytes_in(&bytes) {
+            unresolved.push(GraphqlUnresolved {
+                consumer: None,
+                operation: "endpoint".into(),
+                file: e.file.clone(),
+                line: e.line,
+                reason:
+                    "YAML file skipped by flow-bracket limit while inspecting GraphQL endpoints."
+                        .into(),
+            });
+            return None;
+        }
+        serde_yaml_ng::from_slice(&bytes).ok()
     });
     // The value is only searched, never reported.
     let value = doc
@@ -289,7 +301,7 @@ fn endpoints(
         .filter(|d| d.kind == ServiceDependencyKind::ConfiguredHttp)
         .flat_map(|d| d.evidence.iter().map(move |e| (d, e)));
     for (d, e) in configured {
-        let Some(name) = graphql_endpoint(root, &mut documents, e) else {
+        let Some(name) = graphql_endpoint(root, &mut documents, e, unresolved) else {
             continue;
         };
         if !schemas.iter().any(|c| c.provider.as_ref() == Some(&d.to)) {

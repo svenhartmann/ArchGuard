@@ -2,13 +2,14 @@
 //! `scripts/release/release_artifacts.py` produces. The archive is checked
 //! against `SHA256SUMS` and the binary against `release-info.json` before the
 //! running executable is replaced.
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
 use crate::checksum::sha256_hex;
-use crate::http::{self, MAX_DOWNLOAD};
+use crate::http::{self, MAX_DOWNLOAD, MAX_METADATA};
 use crate::release::{self, Release};
 
 const SUMS: &str = "SHA256SUMS";
@@ -74,8 +75,8 @@ fn verified_binary(release: &Release, target: &str) -> Result<Vec<u8>, String> {
         &archive,
         windows,
         &[
-            format!("{stem}/{binary_name}"),
-            format!("{stem}/release-info.json"),
+            (format!("{stem}/{binary_name}"), MAX_DOWNLOAD),
+            (format!("{stem}/release-info.json"), MAX_METADATA),
         ],
     )?;
     let info: Value = serde_json::from_slice(&files.pop().expect("two files"))
@@ -90,9 +91,9 @@ fn verified_binary(release: &Release, target: &str) -> Result<Vec<u8>, String> {
     Ok(binary)
 }
 
-/// Reads exactly the `wanted` regular files, in order, from memory; nothing
-/// from the archive is extracted onto the filesystem.
-fn unpack(archive: &[u8], zip: bool, wanted: &[String]) -> Result<Vec<Vec<u8>>, String> {
+/// Reads exactly the `wanted` regular files, in order, from memory with per-entry
+/// decompression caps; nothing from the archive is extracted onto the filesystem.
+fn unpack(archive: &[u8], zip: bool, wanted: &[(String, u64)]) -> Result<Vec<Vec<u8>>, String> {
     let found = if zip {
         unpack_zip(archive, wanted)?
     } else {
@@ -101,7 +102,7 @@ fn unpack(archive: &[u8], zip: bool, wanted: &[String]) -> Result<Vec<Vec<u8>>, 
     found
         .into_iter()
         .zip(wanted)
-        .map(|(data, name)| data.ok_or_else(|| format!("release archive lacks {name}")))
+        .map(|(data, (name, _))| data.ok_or_else(|| format!("release archive lacks {name}")))
         .collect()
 }
 
@@ -109,48 +110,69 @@ fn bad(e: &dyn std::fmt::Display) -> String {
     format!("unreadable release archive: {e}")
 }
 
-fn unpack_zip(archive: &[u8], wanted: &[String]) -> Result<Vec<Option<Vec<u8>>>, String> {
+fn read_bounded_entry(mut reader: impl Read, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    reader
+        .by_ref()
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| bad(&e))?;
+    if data.len() as u64 > limit {
+        return Err(format!(
+            "{name} exceeds the {limit}-byte decompressed limit"
+        ));
+    }
+    Ok(data)
+}
+
+fn unpack_zip(archive: &[u8], wanted: &[(String, u64)]) -> Result<Vec<Option<Vec<u8>>>, String> {
     let mut bundle = zip::ZipArchive::new(Cursor::new(archive)).map_err(|e| bad(&e))?;
     let mut found = Vec::with_capacity(wanted.len());
-    for name in wanted {
-        let mut file = bundle.by_name(name).map_err(|e| bad(&e))?;
-        let mut data = Vec::new();
-        file.read_to_end(&mut data).map_err(|e| bad(&e))?;
+    for (name, limit) in wanted {
+        let file = bundle.by_name(name).map_err(|e| bad(&e))?;
+        if !file.is_file() {
+            return Err(format!("{name} is not a regular file"));
+        }
+        let data = read_bounded_entry(file, name, *limit)?;
         found.push(Some(data));
     }
     Ok(found)
 }
 
-fn unpack_tar_gz(archive: &[u8], wanted: &[String]) -> Result<Vec<Option<Vec<u8>>>, String> {
+fn unpack_tar_gz(archive: &[u8], wanted: &[(String, u64)]) -> Result<Vec<Option<Vec<u8>>>, String> {
     let mut found: Vec<Option<Vec<u8>>> = vec![None; wanted.len()];
     let mut bundle = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     for entry in bundle.entries().map_err(|e| bad(&e))? {
-        let mut entry = entry.map_err(|e| bad(&e))?;
+        let entry = entry.map_err(|e| bad(&e))?;
         let path = entry
             .path()
             .map_err(|e| bad(&e))?
             .to_string_lossy()
             .into_owned();
-        let Some(index) = wanted.iter().position(|w| *w == path) else {
+        let Some(index) = wanted.iter().position(|(w, _)| *w == path) else {
             continue;
         };
         if !entry.header().entry_type().is_file() {
             return Err(format!("{path} is not a regular file"));
         }
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data).map_err(|e| bad(&e))?;
+        let data = read_bounded_entry(entry, &path, wanted[index].1)?;
         found[index] = Some(data);
     }
     Ok(found)
 }
 
-/// Stages the new binary next to the running one, then swaps it in atomically
-/// (`self-replace` also handles the locked running `.exe` on Windows).
+/// Stages the new binary next to the running one using a unique `create_new` file
+/// (never following pre-existing symlinks), then swaps it in atomically.
 fn replace_self(binary: &[u8]) -> Result<(), String> {
     let current = std::env::current_exe().map_err(|e| format!("cannot locate archguard: {e}"))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let staged = current.with_file_name(format!(
-        "{}.new",
-        current.file_name().unwrap_or_default().to_string_lossy()
+        "{}.new.{}.{:x}",
+        current.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id(),
+        nanos
     ));
     let result = stage(&staged, binary).and_then(|()| {
         self_replace::self_replace(&staged)
@@ -161,7 +183,19 @@ fn replace_self(binary: &[u8]) -> Result<(), String> {
 }
 
 fn stage(path: &Path, binary: &[u8]) -> Result<(), String> {
-    std::fs::write(path, binary).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o700);
+    }
+    let mut file = opts
+        .open(path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    file.write_all(binary)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    drop(file);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

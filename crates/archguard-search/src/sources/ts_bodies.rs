@@ -402,8 +402,9 @@ fn code_mask(text: &str) -> Vec<bool> {
 
 fn last_ident(s: &str) -> &str {
     let s = s.trim_end();
-    let start = s.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
-    &s[start.map_or(0, |i| i + 1)..]
+    s.rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .next()
+        .unwrap_or("")
 }
 
 /// Names that hold a client: assigned `new <Client>(`, or typed `: <Client>`; with the flavor of

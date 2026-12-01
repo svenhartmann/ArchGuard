@@ -5,7 +5,7 @@
 //! lbug's `Connection` borrows the `Database`, so the store keeps only the
 //! `Database` and creates a fresh `Connection` per operation.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use archguard_core::{
@@ -322,7 +322,7 @@ impl LadybugStore {
 fn insert_edges(conn: &Connection<'_>, g: &Graph, r: &Report) -> Result<(), ArchguardError> {
     // An edge lies on a cycle exactly when both endpoints are in the same
     // cycle finding (same SCC ⇒ a back-path exists).
-    let cycle_pairs = cyclic_edge_pairs(r);
+    let cycles = cycle_memberships(r);
     let mut edge_stmt = conn
         .prepare(
             "MATCH (a:module {name: $from}), (b:module {name: $to}) \
@@ -336,14 +336,7 @@ fn insert_edges(conn: &Connection<'_>, g: &Graph, r: &Report) -> Result<(), Arch
         let to = g.node_name(edge.to).ok_or_else(|| {
             ArchguardError::Analysis(format!("edge references unknown node {:?}", edge.to))
         })?;
-        let cyclic = {
-            let pair = if from <= to {
-                (from.to_string(), to.to_string())
-            } else {
-                (to.to_string(), from.to_string())
-            };
-            cycle_pairs.contains(&pair)
-        };
+        let cyclic = in_same_cycle(&cycles, from, to);
         conn.execute(
             &mut edge_stmt,
             vec![
@@ -516,26 +509,29 @@ fn null_value(logical_type: LogicalType) -> Value {
     Value::Null(logical_type)
 }
 
-/// Unordered node-name pairs that lie inside one cycle finding.
-fn cyclic_edge_pairs(r: &Report) -> HashSet<(String, String)> {
-    let mut pairs = HashSet::new();
-    for finding in &r.findings {
+/// Map each node name to the indices of cycle findings containing it in O(N).
+fn cycle_memberships(r: &Report) -> HashMap<&str, Vec<usize>> {
+    let mut map: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, finding) in r.findings.iter().enumerate() {
         if finding.kind != FindingKind::Cycle {
             continue;
         }
-        for a in &finding.nodes {
-            for b in &finding.nodes {
-                if a != b {
-                    pairs.insert(if a <= b {
-                        (a.clone(), b.clone())
-                    } else {
-                        (b.clone(), a.clone())
-                    });
-                }
-            }
+        for name in &finding.nodes {
+            map.entry(name.as_str()).or_default().push(idx);
         }
     }
-    pairs
+    map
+}
+
+/// True when `a` and `b` are distinct nodes belonging to the same cycle finding.
+fn in_same_cycle(memberships: &HashMap<&str, Vec<usize>>, a: &str, b: &str) -> bool {
+    if a == b {
+        return false;
+    }
+    let (Some(ma), Some(mb)) = (memberships.get(a), memberships.get(b)) else {
+        return false;
+    };
+    ma.iter().any(|id| mb.contains(id))
 }
 
 /// Stable severity name (matches the core serde names).
@@ -619,19 +615,7 @@ fn json_value(value: Value, budget: &mut usize, depth: usize) -> JsonValue {
             budget,
             depth,
         )),
-        Value::Map(_, entries) => {
-            let mut map = serde_json::Map::new();
-            for (k, v) in entries {
-                if *budget == 0 {
-                    map.insert("…".to_string(), JsonValue::String("…".to_string()));
-                    break;
-                }
-                let key = json_value(k, budget, depth + 1).to_string();
-                let value = json_value(v, budget, depth + 1);
-                map.insert(key, value);
-            }
-            JsonValue::Object(map)
-        }
+        Value::Map(_, entries) => map_value(entries, budget, depth),
         // Blobs render as hex (4–5 chars per byte through Debug), so cut
         // the raw bytes to the budget before rendering — a planted 256 MB
         // blob must not become a gigabyte-scale string first (F05).
@@ -651,13 +635,12 @@ fn json_value(value: Value, budget: &mut usize, depth: usize) -> JsonValue {
     }
 }
 
-/// Budgeted string: full copy while the budget lasts, otherwise cut at a
-/// char boundary and closed with the `…` marker (F05 — an oversized cell
-/// says so instead of silently bloating the response).
-fn string_cell(mut s: String, budget: &mut usize) -> JsonValue {
+/// Budgeted raw string: full copy while the budget lasts, otherwise cut at
+/// a char boundary and closed with the `…` marker.
+fn truncate_string(mut s: String, budget: &mut usize) -> String {
     if s.len() <= *budget {
         *budget -= s.len();
-        return JsonValue::String(s);
+        return s;
     }
     let mut cut = *budget;
     while cut > 0 && !s.is_char_boundary(cut) {
@@ -666,7 +649,12 @@ fn string_cell(mut s: String, budget: &mut usize) -> JsonValue {
     s.truncate(cut);
     s.push('…');
     *budget = 0;
-    JsonValue::String(s)
+    s
+}
+
+/// Budgeted string cell: wraps [`truncate_string`] as a JSON string.
+fn string_cell(s: String, budget: &mut usize) -> JsonValue {
+    JsonValue::String(truncate_string(s, budget))
 }
 
 /// Non-finite floats have no JSON number; they degrade to their `Display`.
@@ -693,6 +681,23 @@ where
     out
 }
 
+fn map_value(entries: Vec<(Value, Value)>, budget: &mut usize, depth: usize) -> JsonValue {
+    let mut map = serde_json::Map::new();
+    for (k, v) in entries {
+        if *budget == 0 {
+            map.insert("…".to_string(), JsonValue::String("…".to_string()));
+            break;
+        }
+        let key = match json_value(k, budget, depth + 1) {
+            JsonValue::String(s) => s,
+            other => other.to_string(),
+        };
+        let value = json_value(v, budget, depth + 1);
+        map.insert(key, value);
+    }
+    JsonValue::Object(map)
+}
+
 /// JSON object from lbug property pairs, sharing the cell `budget`;
 /// like [`budgeted_items`], a spent budget stops the walk before the
 /// next `value.clone()` (F05).
@@ -703,9 +708,9 @@ fn object_value(properties: &[(String, Value)], budget: &mut usize, depth: usize
             map.insert("…".to_string(), JsonValue::String("…".to_string()));
             break;
         }
-        let key = string_cell(key.clone(), budget);
+        let key = truncate_string(key.clone(), budget);
         let value = json_value(value.clone(), budget, depth + 1);
-        map.insert(key.to_string(), value);
+        map.insert(key, value);
     }
     JsonValue::Object(map)
 }
@@ -1145,7 +1150,19 @@ mod tests {
             "struct conversion must stop at the budget, got {}",
             object.len()
         );
+        assert!(
+            object.contains_key("k0"),
+            "struct keys must not be double-quoted: {object:?}"
+        );
         assert!(object.contains_key("…"), "the cut must be visible");
+
+        // Map with string keys must not double-quote keys either.
+        let map_val = json_cell(Value::Map(
+            (LogicalType::String, LogicalType::Int64),
+            vec![(Value::String("name".into()), Value::Int64(42))],
+        ));
+        let map_obj = map_val.as_object().expect("map object");
+        assert_eq!(map_obj.get("name"), Some(&JsonValue::from(42)));
 
         // A megabyte blob must never be rendered whole: the raw bytes
         // are cut to the budget before hex formatting (≈4–5 chars per

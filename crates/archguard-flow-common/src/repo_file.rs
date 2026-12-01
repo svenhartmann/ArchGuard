@@ -1,9 +1,8 @@
 //! Reading repository files without following symlinks (shared by the flow readers).
 use std::path::Path;
 
-/// Read repository state without following any component below the chosen root.
-pub fn read_repo_file(root: &Path, relative: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
+/// Open a regular file below `root` without following any symlink component.
+fn open_repo_file(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
     if relative
         .components()
         .any(|c| !matches!(c, std::path::Component::Normal(_)))
@@ -47,10 +46,21 @@ pub fn read_repo_file(root: &Path, relative: &Path, limit: u64) -> std::io::Resu
         }
         std::fs::File::open(path)?
     };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > limit {
+    if !file.metadata()?.is_file() {
         return Err(std::io::Error::other(
             "repository file is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+/// Read repository state without following any component below the chosen root.
+pub fn read_repo_file(root: &Path, relative: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = open_repo_file(root, relative)?;
+    if file.metadata()?.len() > limit {
+        return Err(std::io::Error::other(
+            "repository file exceeds its size limit",
         ));
     }
     let mut bytes = Vec::new();
@@ -61,4 +71,22 @@ pub fn read_repo_file(root: &Path, relative: &Path, limit: u64) -> std::io::Resu
         ));
     }
     Ok(bytes)
+}
+
+/// Read up to `limit` bytes of a regular file below `root` without following symlinks.
+/// Returns `(bytes, complete)` where `complete` is `false` when the file is larger than `limit`.
+pub fn read_repo_prefix(
+    root: &Path,
+    relative: &Path,
+    limit: u64,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    use std::io::Read;
+    let file = open_repo_file(root, relative)?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    let complete = bytes.len() as u64 <= limit;
+    if !complete {
+        bytes.truncate(limit as usize);
+    }
+    Ok((bytes, complete))
 }

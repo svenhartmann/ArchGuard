@@ -11,10 +11,12 @@ use landlock::{
     ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
     RulesetAttr, RulesetCreated, RulesetCreatedAttr, RulesetError,
 };
+use std::ffi::{c_int, c_long};
+use std::os::unix::io::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, Once, OnceLock};
+use std::sync::{Once, OnceLock};
 
 const ABI_NEEDED: ABI = ABI::V4;
 
@@ -53,25 +55,26 @@ pub(super) fn namespaces() -> bool {
 
 const CLONE_NEWUSER: i32 = 0x1000_0000;
 const CLONE_NEWNET: i32 = 0x4000_0000;
+const PR_SET_NO_NEW_PRIVS: c_int = 38;
+/// Linux asm-generic syscall number for `landlock_restrict_self` (uniform across architectures).
+const SYS_LANDLOCK_RESTRICT_SELF: c_long = 446;
+const EPERM: i32 = 1;
 
 unsafe extern "C" {
     fn unshare(flags: i32) -> i32;
+    fn prctl(option: c_int, ...) -> c_int;
+    fn syscall(number: c_long, ...) -> c_long;
 }
 
-/// Moves the calling (single-threaded, forked) process into a new user and
-/// network namespace. Fails where unprivileged user namespaces are off.
+/// Moves the calling (forked) process into a new user and network namespace.
+/// Async-signal-safe: calls only `unshare(2)` and returns `last_os_error()`
+/// (no heap allocation, safe in multi-threaded parents).
 fn isolate() -> std::io::Result<()> {
     // SAFETY: unshare(2) takes plain flags and touches no memory.
     if unsafe { unshare(CLONE_NEWUSER | CLONE_NEWNET) } == 0 {
         return Ok(());
     }
-    let cause = std::io::Error::last_os_error();
-    Err(std::io::Error::new(
-        cause.kind(),
-        format!(
-            "sandbox: no private network namespace ({cause}); are unprivileged user namespaces off?"
-        ),
-    ))
+    Err(std::io::Error::last_os_error())
 }
 
 fn existing(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
@@ -154,25 +157,40 @@ pub(super) fn command_with(
     scratch: &Path,
     namespaces: bool,
 ) -> Command {
-    let built = rules(tools, reads, project, scratch).map_err(|e| e.to_string());
-    let rules = Mutex::new(Some(built));
+    let ruleset_fd: Option<OwnedFd> = rules(tools, reads, project, scratch)
+        .ok()
+        .and_then(Option::<OwnedFd>::from);
     let mut command = Command::new(program);
-    // SAFETY: the closure runs in the child between fork and exec. It calls
-    // unshare(2), takes the ruleset prepared in the parent (an uncontended
-    // mutex owned by this command) and calls prctl(PR_SET_NO_NEW_PRIVS) and
-    // landlock_restrict_self through the crate; the error path allocates,
-    // after which the child exits without exec.
+    // SAFETY: runs in the child between fork and exec. Uses only async-signal-safe
+    // syscalls (`unshare`, `prctl`, `landlock_restrict_self`) with zero heap
+    // allocation and no mutex locks, so multi-threaded parents cannot deadlock.
     unsafe {
         command.pre_exec(move || {
             if namespaces {
                 isolate()?;
             }
-            let taken = rules.lock().ok().and_then(|mut r| r.take());
-            match taken {
-                Some(Ok(set)) => set.restrict_self().map(drop).map_err(std::io::Error::other),
-                Some(Err(e)) => Err(std::io::Error::other(e)),
-                None => Err(std::io::Error::other("sandbox rules already used")),
+            let Some(fd) = ruleset_fd.as_ref() else {
+                return Err(std::io::Error::from_raw_os_error(EPERM));
+            };
+            if prctl(
+                PR_SET_NO_NEW_PRIVS,
+                1 as c_long,
+                0 as c_long,
+                0 as c_long,
+                0 as c_long,
+            ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
             }
+            if syscall(
+                SYS_LANDLOCK_RESTRICT_SELF,
+                fd.as_raw_fd() as c_long,
+                0 as c_long,
+            ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
         });
     }
     command

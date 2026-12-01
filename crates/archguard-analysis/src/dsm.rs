@@ -28,41 +28,46 @@ pub fn dsm_layout(view: &Graph) -> (Vec<NodeId>, HashSet<(NodeId, NodeId)>) {
     let sccs = find_sccs(view);
     let (groups, group_of) = condensation_groups(view, &sccs);
 
-    // Condensation: group → groups it depends on.
+    // Condensation: group → groups it depends on, plus reverse adjacency.
     let mut depends: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); groups.len()];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); groups.len()];
     for edge in &view.edges {
         if let (Some(&a), Some(&b)) = (group_of.get(&edge.from), group_of.get(&edge.to))
             && a != b
+            && depends[a].insert(b)
         {
-            depends[a].insert(b);
+            dependents[b].push(a);
         }
     }
     let mut pending: Vec<usize> = depends.iter().map(|set| set.len()).collect();
 
-    let sort_key = |gid: usize| -> (String, usize) {
-        let smallest = groups[gid]
-            .iter()
-            .filter_map(|id| view.node_name(*id))
-            .min()
-            .unwrap_or("?")
-            .to_string();
-        (smallest, gid)
-    };
+    let keys: Vec<(&str, usize)> = (0..groups.len())
+        .map(|gid| {
+            let smallest = groups[gid]
+                .iter()
+                .filter_map(|id| view.node_name(*id))
+                .min()
+                .unwrap_or("?");
+            (smallest, gid)
+        })
+        .collect();
 
+    let mut ready: BTreeSet<(&str, usize)> = keys
+        .iter()
+        .copied()
+        .filter(|&(_, gid)| pending[gid] == 0)
+        .collect();
     let mut emitted = vec![false; groups.len()];
-    let mut order: Vec<NodeId> = Vec::new();
-    loop {
-        let next = (0..groups.len())
-            .filter(|&g| !emitted[g] && pending[g] == 0)
-            .map(|g| (sort_key(g), g))
-            .min()
-            .map(|(_, g)| g);
-        let Some(gid) = next else { break };
+    let mut order: Vec<NodeId> = Vec::with_capacity(view.nodes.len());
+    while let Some((_, gid)) = ready.pop_first() {
         emitted[gid] = true;
         order.extend(groups[gid].iter().copied());
-        for p in 0..groups.len() {
-            if !emitted[p] && depends[p].contains(&gid) {
+        for &p in &dependents[gid] {
+            if !emitted[p] {
                 pending[p] -= 1;
+                if pending[p] == 0 {
+                    ready.insert(keys[p]);
+                }
             }
         }
     }

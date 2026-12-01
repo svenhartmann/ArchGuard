@@ -5286,18 +5286,7 @@ pub mod spring {
         /// An Ant pattern against an endpoint path whose `{x}` segments stand
         /// for any value.
         fn ant(rule: &[String], path: &[String]) -> Hit {
-            match rule.split_first() {
-                None if path.is_empty() => Hit::Full,
-                None => Hit::No,
-                Some((r, rest)) if r == "**" => (0..=path.len())
-                    .map(|k| ant(rest, &path[k..]))
-                    .max()
-                    .unwrap_or(Hit::No),
-                Some((r, rest)) => match path.split_first() {
-                    None => Hit::No,
-                    Some((p, tail)) => segment(r, p).min(ant(rest, tail)),
-                },
-            }
+            archguard_flow_common::match_util::ant_match(rule, path, segment, Hit::No, Hit::Full)
         }
 
         fn segment(rule: &str, path: &str) -> Hit {
@@ -5309,17 +5298,15 @@ pub mod spring {
             match (param(rule) || rule == "*", param(path)) {
                 (true, _) => Hit::Full,
                 (false, true) => Hit::Part,
-                (false, false) if glob(rule.as_bytes(), path.as_bytes()) => Hit::Full,
+                (false, false)
+                    if archguard_flow_common::match_util::glob_match(
+                        rule.as_bytes(),
+                        path.as_bytes(),
+                    ) =>
+                {
+                    Hit::Full
+                }
                 _ => Hit::No,
-            }
-        }
-
-        fn glob(p: &[u8], s: &[u8]) -> bool {
-            match p.split_first() {
-                None => s.is_empty(),
-                Some((b'*', rest)) => (0..=s.len()).any(|k| glob(rest, &s[k..])),
-                Some((b'?', rest)) => !s.is_empty() && glob(rest, &s[1..]),
-                Some((c, rest)) => s.first() == Some(c) && glob(rest, &s[1..]),
             }
         }
     }

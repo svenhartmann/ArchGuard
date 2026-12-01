@@ -67,7 +67,8 @@ fn check(ui: &AppWindow, origin: Origin) {
     }
     let w = ui.as_weak();
     std::thread::spawn(move || {
-        let result = worker::check(&release::api_base());
+        let result =
+            crate::tab_support::catch(|| worker::check(&release::api_base())).and_then(|r| r);
         let _ = slint::invoke_from_event_loop(move || {
             with(&w, |ui| {
                 let phase = PHASE.take().checked(origin, worker::CURRENT, result);
@@ -85,7 +86,10 @@ fn step(ui: &AppWindow, (phase, effect): (Phase, Effect)) {
         Effect::Download(update) => {
             let w = ui.as_weak();
             std::thread::spawn(move || {
-                let result = worker::download_and_install(&update, &How::detect());
+                let result = crate::tab_support::catch(|| {
+                    worker::download_and_install(&update, &How::detect())
+                })
+                .and_then(|r| r);
                 let _ = slint::invoke_from_event_loop(move || {
                     with(&w, |ui| step(ui, PHASE.take().installed(result)));
                 });

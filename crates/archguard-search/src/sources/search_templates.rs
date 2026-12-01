@@ -96,18 +96,13 @@ fn read_json(ctx: &SearchContext, rel: &str) -> Option<(String, bool)> {
     if let Some(text) = (ctx.read)(ctx.root, &ctx.root.join(rel)) {
         return Some((text, true));
     }
-    use std::io::Read;
-    let path = ctx.root.join(rel);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() <= 1024 * 1024 {
+    let (bytes, complete) =
+        archguard_flow_common::repo_file::read_repo_prefix(ctx.root, Path::new(rel), 1024 * 1024)
+            .ok()?;
+    if complete {
+        // Rejected by `ctx.read` for a reason other than exceeding 1 MiB.
         return None;
     }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(1024 * 1024)
-        .read_to_end(&mut bytes)
-        .ok()?;
     Some((String::from_utf8_lossy(&bytes).into_owned(), false))
 }
 

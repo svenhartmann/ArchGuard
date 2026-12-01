@@ -103,17 +103,21 @@ pub const MAX_STATEMENT_BYTES: usize = 65_536;
 /// remain a deployment-level concern (see the store docs). A word
 /// counts as a call only when `(` follows it directly, so property
 /// names like `m.range` pass.
-const AMPLIFYING_FUNCTIONS: [&str; 6] = [
+const AMPLIFYING_FUNCTIONS: [&str; 9] = [
     "RANGE",
     "UNNEST",
     "STR_SPLIT",
+    "STRING_SPLIT",
     "REPEAT",
     "PAD_LEFT",
     "PAD_RIGHT",
+    "LPAD",
+    "RPAD",
 ];
 
-/// One lexical token outside comments; string and backtick content is
-/// one opaque [`Tok::Literal`] that carries no structure.
+/// One lexical token outside comments; string content is an opaque
+/// [`Tok::Literal`] while backtick identifiers retain their inner slice
+/// so function-call checks can still inspect them.
 enum Tok<'a> {
     /// Maximal alphanumeric/underscore run (plus non-ASCII letters and
     /// digits; non-ASCII whitespace separates, per kuzu's WHITESPACE).
@@ -124,8 +128,11 @@ enum Tok<'a> {
     },
     /// Single punctuation byte from [`ALLOWED_PUNCTUATION`], or `;`.
     Punct { char: u8, pos: usize },
-    /// A quoted string or backtick identifier; content never parsed.
+    /// A quoted string literal; content never parsed.
     Literal { end: usize },
+    /// A backtick-quoted identifier; content is opaque to keyword rules
+    /// but visible to amplifier call checks.
+    QuotedIdent { word: &'a str, end: usize },
 }
 
 impl Tok<'_> {
@@ -243,18 +250,9 @@ fn lex(src: &str) -> Result<Vec<Tok<'_>>, ArchguardError> {
             continue;
         }
         if byte == b'`' {
-            i += 1;
-            loop {
-                match bytes.get(i) {
-                    None => return Err(reject("unterminated quoted identifier")),
-                    Some(b'`') => {
-                        i += 1;
-                        break;
-                    }
-                    Some(_) => i += 1,
-                }
-            }
-            tokens.push(Tok::Literal { end: i });
+            let (word, end) = lex_backtick(src, bytes, i)?;
+            i = end;
+            tokens.push(Tok::QuotedIdent { word, end });
             continue;
         }
         if byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80 {
@@ -302,6 +300,25 @@ fn lex(src: &str) -> Result<Vec<Tok<'_>>, ArchguardError> {
     Ok(tokens)
 }
 
+/// Lex a backtick-quoted identifier starting at `start`, handling doubled
+/// backticks (`\`\``) as escaped quotes and returning `(inner, end)`.
+fn lex_backtick<'a>(
+    src: &'a str,
+    bytes: &[u8],
+    start: usize,
+) -> Result<(&'a str, usize), ArchguardError> {
+    let inner_start = start + 1;
+    let mut i = inner_start;
+    loop {
+        match bytes.get(i) {
+            None => return Err(reject("unterminated quoted identifier")),
+            Some(b'`') if bytes.get(i + 1) == Some(&b'`') => i += 2,
+            Some(b'`') => return Ok((&src[inner_start..i], i + 1)),
+            Some(_) => i += 1,
+        }
+    }
+}
+
 /// True when `word` is one of the [`CLAUSE_WORDS`] (case-insensitive).
 fn is_clause_word(word: &str) -> bool {
     CLAUSE_WORDS
@@ -310,9 +327,11 @@ fn is_clause_word(word: &str) -> bool {
 }
 
 /// True when `word` is a reserved statement keyword. `WITH` is allowed
-/// as the second half of the `STARTS WITH` / `ENDS WITH` operators.
-fn is_reserved_word(word: &str, previous_word: Option<&str>) -> bool {
-    if word.eq_ignore_ascii_case("WITH")
+/// only inside expression slots as the second half of `STARTS WITH` /
+/// `ENDS WITH`.
+fn is_reserved_word(word: &str, previous_word: Option<&str>, allow_with_op: bool) -> bool {
+    if allow_with_op
+        && word.eq_ignore_ascii_case("WITH")
         && previous_word.is_some_and(|prev| {
             prev.eq_ignore_ascii_case("STARTS") || prev.eq_ignore_ascii_case("ENDS")
         })
@@ -343,6 +362,7 @@ fn starts_slot(tokens: &[Tok<'_>], index: usize) -> bool {
 fn scan_slot(
     tokens: &[Tok<'_>],
     index: &mut usize,
+    allow_with_op: bool,
     is_slot_start: &dyn Fn(&[Tok<'_>], usize) -> bool,
 ) -> Result<usize, ArchguardError> {
     let mut count = 0;
@@ -353,7 +373,7 @@ fn scan_slot(
             }
             Tok::Word { word, .. } => {
                 let previous = previous_word(tokens, *index);
-                if is_reserved_word(word, previous) {
+                if is_reserved_word(word, previous, allow_with_op) {
                     return Err(reject(format!("forbidden keyword `{word}`")));
                 }
                 if is_clause_word(word) && starts_slot(tokens, *index) {
@@ -371,14 +391,13 @@ fn scan_slot(
     Ok(count)
 }
 
-/// The nearest preceding Word token, if any; a literal counts as an
-/// opaque barrier (`'x' WITH …` is no `STARTS WITH` operator).
+/// The immediately preceding Word token, if any; punctuation and literals
+/// act as barriers so `MATCH (starts) WITH …` never mimics `STARTS WITH`.
 fn previous_word<'x>(tokens: &[Tok<'x>], index: usize) -> Option<&'x str> {
-    tokens[..index].iter().rev().find_map(|token| match token {
-        Tok::Word { word, .. } => Some(*word),
-        Tok::Literal { .. } => Some(""),
-        Tok::Punct { .. } => None,
-    })
+    match tokens.get(index.wrapping_sub(1)) {
+        Some(Tok::Word { word, .. }) => Some(*word),
+        _ => None,
+    }
 }
 
 /// The numeric word directly following the current token, if any.
@@ -416,7 +435,7 @@ fn parse(tokens: &[Tok<'_>]) -> Result<Option<LimitSlot>, ArchguardError> {
     // [ MATCH pattern ]
     if first_word.eq_ignore_ascii_case("MATCH") {
         index = 1;
-        let consumed = scan_slot(tokens, &mut index, &|tokens, i| {
+        let consumed = scan_slot(tokens, &mut index, false, &|tokens, i| {
             tokens[i].word().is_some_and(|word| {
                 starts_slot(tokens, i)
                     && (word.eq_ignore_ascii_case("WHERE") || word.eq_ignore_ascii_case("RETURN"))
@@ -434,7 +453,7 @@ fn parse(tokens: &[Tok<'_>]) -> Result<Option<LimitSlot>, ArchguardError> {
         .is_some_and(|word| word.eq_ignore_ascii_case("WHERE") && starts_slot(tokens, index))
     {
         index += 1;
-        let consumed = scan_slot(tokens, &mut index, &|tokens, i| {
+        let consumed = scan_slot(tokens, &mut index, true, &|tokens, i| {
             tokens[i]
                 .word()
                 .is_some_and(|word| word.eq_ignore_ascii_case("RETURN") && starts_slot(tokens, i))
@@ -465,7 +484,7 @@ fn parse(tokens: &[Tok<'_>]) -> Result<Option<LimitSlot>, ArchguardError> {
                             .is_some_and(|next| next.eq_ignore_ascii_case("BY"))))
         })
     };
-    let consumed = scan_slot(tokens, &mut index, &slot_starts_return_tail)?;
+    let consumed = scan_slot(tokens, &mut index, true, &slot_starts_return_tail)?;
     if consumed == 0 {
         return Err(reject("RETURN without projections"));
     }
@@ -481,7 +500,7 @@ fn parse(tokens: &[Tok<'_>]) -> Result<Option<LimitSlot>, ArchguardError> {
             .is_some_and(|word| word.eq_ignore_ascii_case("BY"))
     {
         index += 2;
-        let consumed = scan_slot(tokens, &mut index, &slot_starts_return_tail)?;
+        let consumed = scan_slot(tokens, &mut index, true, &slot_starts_return_tail)?;
         if consumed == 0 {
             return Err(reject("ORDER BY without items"));
         }
@@ -526,6 +545,37 @@ fn parse(tokens: &[Tok<'_>]) -> Result<Option<LimitSlot>, ArchguardError> {
     Ok(limit)
 }
 
+/// Reject list/string amplifier calls — both bare and backtick-quoted, and
+/// inside struct literals (`{x: range(...)}`). Only dot-qualified property
+/// lookups (`m.range(...)`) are exempted.
+fn reject_amplifiers(tokens: &[Tok<'_>]) -> Result<(), ArchguardError> {
+    for (index, token) in tokens.iter().enumerate() {
+        let Some(word) = (match token {
+            Tok::Word { word, .. } | Tok::QuotedIdent { word, .. } => Some(*word),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let after_dot = matches!(
+            tokens.get(index.wrapping_sub(1)),
+            Some(Tok::Punct { char: b'.', .. })
+        );
+        let followed_by_paren =
+            matches!(tokens.get(index + 1), Some(Tok::Punct { char: b'(', .. }));
+        if !after_dot
+            && followed_by_paren
+            && AMPLIFYING_FUNCTIONS
+                .iter()
+                .any(|amplifier| word.eq_ignore_ascii_case(amplifier))
+        {
+            return Err(reject(format!(
+                "function {word}() is not allowed in guarded queries (unbounded engine-side materialization)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Guard a read-only openCypher statement (T32, hardened by F04) and
 /// enforce a row `LIMIT`.
 ///
@@ -557,24 +607,7 @@ pub fn sanitize_query(cypher: &str, max_limit: usize) -> Result<String, Archguar
         tokens.pop();
     }
 
-    // F05 (review): reject list/string amplifier calls — `range(0, …)`
-    // and friends materialize their full result inside one uninterruptible
-    // engine operator, ahead of the cell budget (our conversion only) and
-    // the timeout. Property names like `m.range` are not calls (same
-    // `.`/`:`/`|` rule clause words use).
-    for (index, token) in tokens.iter().enumerate() {
-        if let Tok::Word { word, .. } = token
-            && AMPLIFYING_FUNCTIONS
-                .iter()
-                .any(|amplifier| word.eq_ignore_ascii_case(amplifier))
-            && starts_slot(&tokens, index)
-            && matches!(tokens.get(index + 1), Some(Tok::Punct { char: b'(', .. }))
-        {
-            return Err(reject(format!(
-                "function {word}() is not allowed in guarded queries (unbounded engine-side materialization)"
-            )));
-        }
-    }
+    reject_amplifiers(&tokens)?;
 
     let limit = parse(&tokens)?;
 
@@ -584,7 +617,7 @@ pub fn sanitize_query(cypher: &str, max_limit: usize) -> Result<String, Archguar
     // text, never behind something kuzu comments away server-side (F04:
     // appending to raw text let `// …` swallow the row cap).
     let last_end = tokens.last().map_or(0, |token| match token {
-        Tok::Word { end, .. } | Tok::Literal { end, .. } => *end,
+        Tok::Word { end, .. } | Tok::Literal { end, .. } | Tok::QuotedIdent { end, .. } => *end,
         Tok::Punct { pos, .. } => pos + 1,
     });
     let mut statement = trimmed[..last_end].to_string();
@@ -996,11 +1029,31 @@ mod tests {
             "RETURN repeat('x', 1000000) AS pad",
             "MATCH (n) RETURN pad_left(n.name, 1000000000)",
             "MATCH (n) RETURN pad_right(n.name, 1000000000)",
+            "RETURN lpad('x', 1000000000, 'y')",
+            "RETURN rpad('x', 1000000000, 'y')",
+            "RETURN string_split('a,b', ',')",
+            "RETURN `range`(0, 1000000000)",
+            "RETURN `repeat`('x', 1000000000)",
+            "RETURN {x: range(0, 1000000000)}",
+            "RETURN {x: `lpad`('x', 1000000000, 'y')}",
         ] {
             let err = sanitize_query(call, 25).expect_err("{call} must reject");
             let msg = err.to_string();
             assert!(msg.contains("not allowed"), "{call}: {msg}");
             assert!(msg.contains("materialization"), "{call}: {msg}");
+        }
+
+        // `WITH` smuggling via punctuation after `starts`/`ends` must reject.
+        for smuggled in [
+            "MATCH (starts) WITH starts AS ends WITH ends AS a RETURN a",
+            "MATCH (ends) WITH ends RETURN ends",
+            "MATCH (n) WHERE (n.starts) WITH n RETURN n",
+            "MATCH (n) STARTS WITH 'a' RETURN n",
+        ] {
+            assert!(
+                sanitize_query(smuggled, 25).is_err(),
+                "WITH smuggling must reject: {smuggled}"
+            );
         }
 
         // Not calls: the same words as property names or plain data.

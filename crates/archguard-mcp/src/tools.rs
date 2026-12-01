@@ -167,6 +167,7 @@ pub fn read_baseline(path: &Path) -> Result<Baseline, ErrorData> {
 // -------------------------------------------------------------- size guard
 
 /// Serialized size of a [`Value`].
+#[cfg(test)]
 fn size_of(value: &Value) -> usize {
     serde_json::to_vec(value)
         .map(|bytes| bytes.len())
@@ -185,66 +186,7 @@ fn size_of(value: &Value) -> usize {
 pub fn guarded<T: Serialize>(value: &T) -> Value {
     let mut doc =
         serde_json::to_value(value).expect("tool responses are plain data and always serializable");
-    if size_of(&doc) <= MAX_RESPONSE_BYTES {
-        return doc;
-    }
-    // The list to shrink: the document itself, or a top-level object
-    // field. `rows` is preferred explicitly (F05 review): serde_json
-    // iterates object keys alphabetically, and for graph responses that
-    // would pick `columns` ("columns" < "rows") — shrinking the column
-    // definitions while keeping every oversized row, breaking the
-    // columns↔rows contract clients zip on. `rows` is the data list
-    // there; for every other shape the first non-empty array remains
-    // the intended (highest-signal) list.
-    let key: Option<String> = match &doc {
-        Value::Object(map) => {
-            if matches!(map.get("rows"), Some(Value::Array(a)) if !a.is_empty()) {
-                Some("rows".to_string())
-            } else {
-                map.iter().find_map(|(k, v)| {
-                    matches!(v, Value::Array(a) if !a.is_empty()).then(|| k.clone())
-                })
-            }
-        }
-        _ => None,
-    };
-    let full: Vec<Value> = match (&mut doc, &key) {
-        (Value::Object(map), Some(k)) => map
-            .get_mut(k)
-            .and_then(Value::as_array_mut)
-            .map(std::mem::take)
-            .unwrap_or_default(),
-        (Value::Array(items), None) => std::mem::take(items),
-        _ => Vec::new(),
-    };
-    // Writes a candidate prefix back into the list position.
-    let write_list = |doc: &mut Value, list: &[Value]| match doc {
-        Value::Object(map) => {
-            if let Some(k) = &key
-                && let Some(slot) = map.get_mut(k)
-            {
-                *slot = Value::Array(list.to_vec());
-            }
-        }
-        Value::Array(slot) => *slot = list.to_vec(),
-        _ => {}
-    };
-    // Binary-search the longest keeping prefix that fits.
-    let (mut lo, mut hi) = (0usize, full.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        write_list(&mut doc, &full[..mid]);
-        if size_of(&doc) <= MAX_RESPONSE_BYTES {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    let items = full[..lo].to_vec();
-    write_list(&mut doc, &items);
-    if let Value::Object(map) = &mut doc {
-        map.insert("truncated".to_string(), json!(true));
-    }
+    crate::budget::enforce(&mut doc, MAX_RESPONSE_BYTES);
     doc
 }
 

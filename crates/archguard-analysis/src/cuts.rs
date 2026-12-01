@@ -15,7 +15,7 @@
 //! [`f32::total_cmp`] (no NaN can occur here) and falls back to the
 //! `(from, to)` endpoint names, so repeated calls return the same vector.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use archguard_core::{Graph, NodeId, SuggestedCut};
 
@@ -55,6 +55,7 @@ pub fn suggest_cuts(
     }
     let members: BTreeSet<NodeId> = scc.node_ids.iter().copied().collect();
     let total = cycles.len();
+    let weights = edge_weights(graph);
 
     let mut cuts: Vec<SuggestedCut> = scc
         .edges
@@ -65,8 +66,9 @@ pub fn suggest_cuts(
                 .iter()
                 .filter(|cycle| contains_edge(cycle, from, to))
                 .count();
-            let ref_count = ref_count(graph, from, to);
-            let score = (broken as f32 / total as f32) * (1.0 / (1.0 + (ref_count as f32).ln()));
+            let ref_count = weights.get(&(from, to)).copied().unwrap_or(0);
+            let score =
+                (broken as f32 / total as f32) * (1.0 / (1.0 + (ref_count.max(1) as f32).ln()));
             SuggestedCut {
                 from: name(graph, from).to_string(),
                 to: name(graph, to).to_string(),
@@ -99,18 +101,13 @@ fn contains_edge(cycle: &[NodeId], from: NodeId, to: NodeId) -> bool {
         .any(|(index, node)| *node == from && cycle[(index + 1) % cycle.len()] == to)
 }
 
-/// Number of concrete import references proving `from → to`, summed
-/// over all graph edges with exactly this endpoint pair (the canonical
-/// builder keeps one such edge; hand-assembled graphs may repeat it and
-/// each copy contributes its [`Edge::weight`], the F12 total rather
-/// than the capped sample). `0` for an edge absent from the graph.
-fn ref_count(graph: &Graph, from: NodeId, to: NodeId) -> u64 {
-    graph
-        .edges
-        .iter()
-        .filter(|edge| edge.from == from && edge.to == to)
-        .map(|edge| edge.weight())
-        .sum()
+/// Summed [`Edge::weight`] per `(from, to)` pair, computed once for O(log E) lookups.
+fn edge_weights(graph: &Graph) -> BTreeMap<(NodeId, NodeId), u64> {
+    let mut weights = BTreeMap::new();
+    for edge in &graph.edges {
+        *weights.entry((edge.from, edge.to)).or_insert(0) += edge.weight();
+    }
+    weights
 }
 
 /// Name of `id`, empty for an unknown id (only reachable for malformed
@@ -402,5 +399,19 @@ mod tests {
         assert_eq!(cuts[0].score, 1.0);
         assert!((cuts[1].score - 1.0 / (1.0 + 5.0f32.ln())).abs() < 1e-7);
         assert!(cuts[1].reason.starts_with("ref_count: 5;"));
+    }
+
+    #[test]
+    fn zero_ref_count_edge_scores_positively_and_never_negative_zero() {
+        let mut g = graph(&["a", "b"], &[("a", "b", 1), ("b", "a", 1)]);
+        g.edges[0].refs.clear();
+        g.edges[0].count = None;
+        let scc = sole_scc(&g);
+        let cycles = sample_cycles(&g, &scc, 10, usize::MAX);
+        let cuts = suggest_cuts(&g, &scc, &cycles, usize::MAX);
+        assert!(
+            cuts.iter()
+                .all(|c| c.score > 0.0 && c.score.is_sign_positive())
+        );
     }
 }

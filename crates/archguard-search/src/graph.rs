@@ -118,7 +118,10 @@ impl<'a> Build<'a> {
             let (label, title) = match project {
                 // Not in this project's service list: the id is `<file>::<name>`, show the name.
                 Some(p) => {
-                    let rest = &label[p.len() + 1..];
+                    let rest = label
+                        .strip_prefix(p)
+                        .and_then(|s| s.strip_prefix(':'))
+                        .unwrap_or(label);
                     (
                         rest.rsplit("::").next().unwrap_or(rest),
                         format!("{} · {p}", u.service),

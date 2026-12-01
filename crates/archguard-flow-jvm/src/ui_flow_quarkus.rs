@@ -246,13 +246,15 @@ mod parse {
         let doc: Value = serde_yaml_ng::from_str(text).map_err(|e| e.to_string())?;
         let mut pairs = Vec::new();
         flat("", &doc, &mut pairs);
+        let (full_lines, leaf_lines) = archguard_flow_common::match_util::yaml_key_lines(text);
         Ok((pairs.into_iter())
             .map(|(k, v)| {
                 let last = k.rsplit('.').next().unwrap_or(&k);
-                let line = text
-                    .lines()
-                    .position(|l| l.contains(last))
-                    .map_or(1, |p| p as u32 + 1);
+                let line = full_lines
+                    .get(&k)
+                    .or_else(|| leaf_lines.get(last))
+                    .copied()
+                    .unwrap_or(1);
                 (k, v, line)
             })
             .collect())

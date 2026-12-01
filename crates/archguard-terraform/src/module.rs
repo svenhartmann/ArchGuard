@@ -13,6 +13,7 @@ use std::rc::Rc;
 const MAX_FILES: usize = 2000;
 const MAX_ENTRIES: usize = 50_000;
 const MAX_MODULE_DEPTH: usize = 8;
+const MAX_INSTANCES: usize = 512;
 
 /// One parsed `.tf` file.
 pub struct TfFile {
@@ -87,6 +88,15 @@ impl Resource<'_> {
     }
 }
 
+#[derive(Default)]
+struct WalkState {
+    deep: BTreeSet<String>,
+    cycles: BTreeSet<String>,
+    capped: BTreeSet<String>,
+    visited: BTreeSet<String>,
+    stack: Vec<String>,
+}
+
 /// Calls `each_instance` once per module instance of every root module under `root`.
 /// `read` reads one file below `root` (the caller decides how safely).
 pub fn walk(
@@ -98,20 +108,68 @@ pub fn walk(
 ) {
     let modules = parse(root, read, discovery, report);
     let called = module_calls(&modules, report);
+    let mut visited = BTreeSet::new();
     for dir in modules.keys().filter(|d| !called.contains(*d)) {
         let scope = format!("terraform:{}", if dir.is_empty() { "." } else { dir });
         let mut instances = Vec::new();
-        let mut deep = BTreeSet::new();
-        instance(&modules, dir, "", None, &mut instances, &mut deep);
-        for file in deep {
-            let message = format!(
-                "Terraform modules are nested deeper than {MAX_MODULE_DEPTH} levels; the modules called below are not analyzed and their resources are unknown."
-            );
-            diagnostic(report, &file, None, message);
-        }
+        let mut state = WalkState::default();
+        instance(&modules, dir, "", None, &mut instances, &mut state);
+        visited.extend(state.visited);
+        emit_walk_diagnostics(report, state.deep, state.cycles, state.capped);
         for resources in &instances {
             each_instance(report, &scope, resources);
         }
+    }
+    for (dir, files) in &modules {
+        if !visited.contains(dir)
+            && let Some(file) = files.first()
+        {
+            let name = if dir.is_empty() { "." } else { dir };
+            diagnostic(
+                report,
+                &file.path,
+                None,
+                format!(
+                    "Terraform module `{name}` is part of a module call cycle and has no root caller; its resources were not analyzed."
+                ),
+            );
+        }
+    }
+}
+
+fn emit_walk_diagnostics(
+    report: &mut ServiceTopology,
+    deep: BTreeSet<String>,
+    cycles: BTreeSet<String>,
+    capped: BTreeSet<String>,
+) {
+    for file in deep {
+        diagnostic(
+            report,
+            &file,
+            None,
+            format!(
+                "Terraform modules are nested deeper than {MAX_MODULE_DEPTH} levels; the modules called below are not analyzed and their resources are unknown."
+            ),
+        );
+    }
+    for file in cycles {
+        diagnostic(
+            report,
+            &file,
+            None,
+            "Terraform module call cycle detected; recursive expansion stopped and cyclic calls are not analyzed.".to_string(),
+        );
+    }
+    for file in capped {
+        diagnostic(
+            report,
+            &file,
+            None,
+            format!(
+                "Terraform module expansion exceeded {MAX_INSTANCES} instances; further module instances are not analyzed."
+            ),
+        );
     }
 }
 
@@ -247,17 +305,86 @@ fn module_call(
 
 /// The resources of the module in `dir` and, recursively, of the local modules it calls;
 /// `deep` collects the files whose module calls lie beyond the nesting limit.
+fn collect_resources<'a>(
+    files: &'a [TfFile],
+    prefix: &str,
+    ctx: &Rc<ModuleCtx<'a>>,
+) -> Vec<Resource<'a>> {
+    let mut resources = Vec::new();
+    for file in files {
+        for block in blocks(file, "resource") {
+            if let [kind, name] = block.labels.as_slice() {
+                let (kind, name) = (kind.as_str(), name.as_str());
+                resources.push(Resource {
+                    kind,
+                    name,
+                    address: format!("{prefix}{kind}.{name}"),
+                    block,
+                    file,
+                    module: Rc::clone(ctx),
+                });
+            }
+        }
+    }
+    resources
+}
+
+fn expand_calls<'a>(
+    modules: &'a BTreeMap<String, Vec<TfFile>>,
+    dir: &str,
+    prefix: &str,
+    ctx: &Rc<ModuleCtx<'a>>,
+    out: &mut Vec<Vec<Resource<'a>>>,
+    state: &mut WalkState,
+) {
+    let Some(files) = modules.get(dir) else {
+        return;
+    };
+    for file in files {
+        for block in blocks(file, "module") {
+            if out.len() >= MAX_INSTANCES {
+                state.capped.insert(file.path.clone());
+                return;
+            }
+            if ctx.depth >= MAX_MODULE_DEPTH {
+                state.deep.insert(file.path.clone());
+                continue;
+            }
+            let child = attr(&block.body, "source")
+                .and_then(literal)
+                .and_then(|s| local_source(dir, &s));
+            if let (Some(child), [name]) = (child, block.labels.as_slice()) {
+                if state.stack.iter().any(|d| d == &child) {
+                    state.cycles.insert(file.path.clone());
+                    continue;
+                }
+                let child_prefix = format!("{prefix}module.{}.", name.as_str());
+                let caller = Some((Rc::clone(ctx), block, file));
+                instance(modules, &child, &child_prefix, caller, out, state);
+            }
+        }
+    }
+}
+
 fn instance<'a>(
     modules: &'a BTreeMap<String, Vec<TfFile>>,
     dir: &str,
     prefix: &str,
     caller: Option<(Rc<ModuleCtx<'a>>, &'a Block, &'a TfFile)>,
     out: &mut Vec<Vec<Resource<'a>>>,
-    deep: &mut BTreeSet<String>,
+    state: &mut WalkState,
 ) {
     let Some(files) = modules.get(dir) else {
         return;
     };
+    if out.len() >= MAX_INSTANCES {
+        if let Some(file) = files.first() {
+            state.capped.insert(file.path.clone());
+        }
+        return;
+    }
+    state.visited.insert(dir.to_string());
+    state.stack.push(dir.to_string());
     let ctx = Rc::new(ModuleCtx {
         variables: files
             .iter()
@@ -270,38 +397,12 @@ fn instance<'a>(
         depth: caller.as_ref().map_or(0, |c| c.0.depth + 1),
         parent: caller.map(|c| c.0),
     });
-    let depth = ctx.depth;
-    let mut resources = Vec::new();
-    for file in files {
-        for block in blocks(file, "resource") {
-            if let [kind, name] = block.labels.as_slice() {
-                let (kind, name) = (kind.as_str(), name.as_str());
-                resources.push(Resource {
-                    kind,
-                    name,
-                    address: format!("{prefix}{kind}.{name}"),
-                    block,
-                    file,
-                    module: Rc::clone(&ctx),
-                });
-            }
-        }
-        for block in blocks(file, "module") {
-            if depth >= MAX_MODULE_DEPTH {
-                deep.insert(file.path.clone());
-                continue;
-            }
-            let child = attr(&block.body, "source")
-                .and_then(literal)
-                .and_then(|s| local_source(dir, &s));
-            if let (Some(child), [name]) = (child, block.labels.as_slice()) {
-                let prefix = format!("{prefix}module.{}.", name.as_str());
-                let caller = Some((Rc::clone(&ctx), block, file));
-                instance(modules, &child, &prefix, caller, out, deep);
-            }
-        }
+    let resources = collect_resources(files, prefix, &ctx);
+    expand_calls(modules, dir, prefix, &ctx, out, state);
+    state.stack.pop();
+    if out.len() < MAX_INSTANCES {
+        out.push(resources);
     }
-    out.push(resources);
 }
 
 #[cfg(test)]
@@ -336,6 +437,83 @@ mod tests {
                 .diagnostics
                 .iter()
                 .any(|d| d.message.contains("no .tf file found before the limit")),
+            "{:?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
+    fn cyclic_and_fanout_modules_are_bounded_and_diagnosed() {
+        let dir = tempfile::tempdir().unwrap();
+        // Pure cycle A <-> B with no root caller.
+        std::fs::create_dir_all(dir.path().join("a")).unwrap();
+        std::fs::create_dir_all(dir.path().join("b")).unwrap();
+        std::fs::write(
+            dir.path().join("a/main.tf"),
+            "module \"b\" { source = \"../b\" }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("b/main.tf"),
+            "module \"a\" { source = \"../a\" }\n",
+        )
+        .unwrap();
+        let mut report = ServiceTopology::default();
+        let discovery = Discovery::new(dir.path(), &mut report).unwrap();
+        walk(
+            dir.path(),
+            &discovery,
+            &mut report,
+            &|_, p| std::fs::read_to_string(p).ok(),
+            &mut |_, _, _| {},
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("module call cycle")),
+            "{:?}",
+            report.diagnostics
+        );
+
+        // Exponential fan-out: root calls c 4 times, c calls d 4 times, ... across 6 levels = 4^6 > MAX_INSTANCES.
+        let fan = tempfile::tempdir().unwrap();
+        for level in 0..6 {
+            let cur = if level == 0 {
+                fan.path().to_path_buf()
+            } else {
+                fan.path().join(format!("m{level}"))
+            };
+            std::fs::create_dir_all(&cur).unwrap();
+            let mut body = String::new();
+            let target = if level == 0 {
+                "./m1".to_string()
+            } else {
+                format!("../m{}", level + 1)
+            };
+            if level < 5 {
+                for k in 0..4 {
+                    body.push_str(&format!("module \"c{k}\" {{ source = \"{target}\" }}\n"));
+                }
+            }
+            std::fs::write(cur.join("main.tf"), body).unwrap();
+        }
+        let mut report = ServiceTopology::default();
+        let discovery = Discovery::new(fan.path(), &mut report).unwrap();
+        let mut seen = 0usize;
+        walk(
+            fan.path(),
+            &discovery,
+            &mut report,
+            &|_, p| std::fs::read_to_string(p).ok(),
+            &mut |_, _, _| seen += 1,
+        );
+        assert!(seen <= MAX_INSTANCES, "instances must be capped: {seen}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("instances")),
             "{:?}",
             report.diagnostics
         );

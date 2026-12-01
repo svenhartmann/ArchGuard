@@ -51,13 +51,23 @@ pub(crate) fn install(bundle: &Path, dmg: &[u8], runner: &dyn Runner) -> Result<
     let parent = bundle
         .parent()
         .ok_or("the app bundle has no parent folder")?;
-    let work = parent.join(format!(".ArchGuard-update-{}", std::process::id()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let work = parent.join(format!(
+        ".ArchGuard-update-{}-{:x}",
+        std::process::id(),
+        nanos
+    ));
     match std::fs::create_dir(&work) {
         Err(e) if is_read_only(&e) => return Ok(false),
         other => other.map_err(|e| format!("cannot create {}: {e}", work.display()))?,
     }
-    let result = stage(&work, dmg, runner).and_then(|new| swap(bundle, &new));
-    let _ = std::fs::remove_dir_all(&work);
+    let (staged, detached_cleanly) = stage(&work, dmg, runner);
+    let result = staged.and_then(|new| swap(bundle, &new));
+    if detached_cleanly {
+        let _ = std::fs::remove_dir_all(&work);
+    }
     result.map(|()| true)
 }
 
@@ -69,20 +79,38 @@ fn is_read_only(error: &io::Error) -> bool {
 }
 
 /// Mounts the image, copies its app into `work` and detaches it again.
-fn stage(work: &Path, dmg: &[u8], runner: &dyn Runner) -> Result<PathBuf, String> {
+/// Returns `(result, detached_cleanly)` so callers never `remove_dir_all` a still-mounted volume.
+fn stage(work: &Path, dmg: &[u8], runner: &dyn Runner) -> (Result<PathBuf, String>, bool) {
     let image = work.join("ArchGuard.dmg");
     let mount = work.join("mnt");
     let new = work.join(APP);
-    std::fs::write(&image, dmg).map_err(|e| format!("cannot write {}: {e}", image.display()))?;
-    std::fs::create_dir(&mount).map_err(|e| format!("cannot create {}: {e}", mount.display()))?;
+    if let Err(e) = std::fs::write(&image, dmg) {
+        return (Err(format!("cannot write {}: {e}", image.display())), true);
+    }
+    if let Err(e) = std::fs::create_dir(&mount) {
+        return (Err(format!("cannot create {}: {e}", mount.display())), true);
+    }
     let attach = ["attach", "-nobrowse", "-readonly", "-mountpoint"].map(OsString::from);
     let mut args = attach.to_vec();
     args.extend([mount.clone().into_os_string(), image.into_os_string()]);
-    runner.run("hdiutil", &args)?;
+    if let Err(e) = runner.run("hdiutil", &args) {
+        return (Err(e), true);
+    }
     let copied = copy_tree(&mount.join(APP), &new)
         .map_err(|e| format!("cannot copy {APP} from the disk image: {e}"));
-    let detached = runner.run("hdiutil", &["detach".into(), mount.into_os_string()]);
-    copied.and(detached).map(|()| new)
+    let detached = runner
+        .run(
+            "hdiutil",
+            &["detach".into(), mount.clone().into_os_string()],
+        )
+        .or_else(|_| {
+            runner.run(
+                "hdiutil",
+                &["detach".into(), "-force".into(), mount.into_os_string()],
+            )
+        });
+    let clean = detached.is_ok();
+    (copied.and(detached).map(|()| new), clean)
 }
 
 /// Renames `bundle` aside, moves `new` into its place and deletes the old

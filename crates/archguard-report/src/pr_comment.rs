@@ -180,13 +180,32 @@ pub fn render_pr_comment(
     out
 }
 
-/// The ADR link of an accepted risk. A target without space, brackets or
-/// backticks cannot leave the link; anything else is shown as escaped text.
-fn adr(link: &str) -> String {
+/// True for `http://`, `https://`, or safe relative paths (no scheme such as
+/// `javascript:`, `data:`, `file:`, and no protocol-relative `//` or UNC `\\`).
+fn is_safe_adr_link(link: &str) -> bool {
     let unsafe_char = |c: char| c.is_whitespace() || c.is_control() || "()<>[]`\\".contains(c);
+    if link.is_empty() || link.chars().any(unsafe_char) || link.starts_with("//") {
+        return false;
+    }
+    let lower = link.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        let host = link
+            .split_once("://")
+            .and_then(|(_, r)| r.split(['/', '?', '#']).next())
+            .unwrap_or("");
+        return !host.is_empty();
+    }
+    // Relative link: must not contain a scheme separator `:` before `/`, `?`, or `#`.
+    let head = link.split(['/', '?', '#']).next().unwrap_or("");
+    !head.contains(':')
+}
+
+/// The ADR link of an accepted risk. Only safe `http://`/`https://` or relative
+/// targets become Markdown links; anything else is shown as escaped text.
+fn adr(link: &str) -> String {
     if link.is_empty() {
         "(kein ADR-Link)".to_string()
-    } else if link.chars().any(unsafe_char) {
+    } else if !is_safe_adr_link(link) {
         format!("ADR: {}", text(link))
     } else {
         format!("[ADR]({link})")

@@ -407,11 +407,11 @@ mod attributes {
             let name = texts[0].0.rsplit('/').next().unwrap_or("");
             let name = name.strip_suffix(".razor").unwrap_or(name);
             let src = Source::new(file.clone(), text);
+            let lines = archguard_flow_common::match_util::LineIndex::new(text);
             for decl in backend::decls(&src, backend::Dialect::CSharp) {
                 if decl.class && decl.name == name {
                     for a in decl.attrs {
-                        let line = line_of(text, a.at);
-                        attributes.push((file.clone(), line, a));
+                        attributes.push((file.clone(), lines.line(a.at), a));
                     }
                 }
             }
@@ -443,13 +443,9 @@ mod attributes {
         }
     }
 
-    /// 1-based line of byte offset `at`.
-    fn line_of(text: &str, at: usize) -> u32 {
-        text[..at.min(text.len())].matches('\n').count() as u32 + 1
-    }
-
     /// The attributes of every `@attribute` directive, with file and line.
     fn directives(file: &str, text: &str) -> Vec<(String, u32, backend::Attr)> {
+        let lines = archguard_flow_common::match_util::LineIndex::new(text);
         let mut out = Vec::new();
         for (at, _) in text.match_indices("@attribute") {
             let (before, rest) = (&text[..at], &text[at + "@attribute".len()..]);
@@ -460,9 +456,8 @@ mod attributes {
             if !starts_line || !rest.starts_with(|c: char| c.is_whitespace() || c == '[') {
                 continue;
             }
-            let base = line_of(text, at);
             for a in backend::directive_attrs(rest) {
-                let line = base + rest[..a.at].matches('\n').count() as u32;
+                let line = lines.line(at + "@attribute".len() + a.at);
                 out.push((file.to_string(), line, a));
             }
         }

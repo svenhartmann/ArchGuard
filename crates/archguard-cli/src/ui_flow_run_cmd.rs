@@ -105,10 +105,14 @@ pub(crate) fn run(config_file: Option<&Path>, root: &Path, action: &UiFlowAction
     };
     match action {
         UiFlowAction::Open { params, print, .. } => open(&flow, screen, &config, params, *print),
-        UiFlowAction::Replay { role, out, run, .. } => {
-            let file = out.clone().unwrap_or_else(|| default_file(screen));
-            replay(&flow, screen, &config, role.as_deref(), &file, *run)
-        }
+        UiFlowAction::Replay { role, out, run, .. } => replay(
+            &flow,
+            screen,
+            &config,
+            role.as_deref(),
+            out.as_deref(),
+            *run,
+        ),
         UiFlowAction::Roles { .. } | UiFlowAction::Matrix { .. } => unreachable!("handled above"),
     }
 }
@@ -129,6 +133,24 @@ fn pick<'a>(flow: &'a UiFlow, query: &str) -> Result<&'a Screen, i32> {
     }
 }
 
+/// Reject anything other than a clean `http://` or `https://` URL with a
+/// non-empty host and no whitespace or control characters.
+fn validate_http_url(url: &str) -> Result<(), String> {
+    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("refusing URL containing whitespace or control characters".into());
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| format!("refusing non-HTTP(S) URL `{url}`"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.split(':').next().unwrap_or("");
+    if host.is_empty() || authority.contains('@') {
+        return Err(format!("refusing URL with invalid host `{url}`"));
+    }
+    Ok(())
+}
+
 fn open(flow: &UiFlow, screen: &Screen, config: &Config, params: &[String], print: bool) -> i32 {
     let mut values = BTreeMap::new();
     for param in params {
@@ -141,17 +163,20 @@ fn open(flow: &UiFlow, screen: &Screen, config: &Config, params: &[String], prin
         Ok(url) => url,
         Err(why) => return usage(why),
     };
+    if let Err(why) = validate_http_url(&url) {
+        return usage(why);
+    }
     outln!("{url}");
     if print {
         return EXIT_OK;
     }
-    // shortcut: `start` via cmd splits URLs at `&`; quote when Windows users hit it.
+    // Never invoke `cmd /C start` on Windows (`&` / `|` inject commands).
+    // `validate_http_url` guarantees `http://` or `https://` without control/whitespace chars.
     let opener = if cfg!(target_os = "macos") {
-        Process::new("open").arg(&url).status()
+        Process::new("open").args(["--", &url]).status()
     } else if cfg!(windows) {
-        Process::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(&url)
+        Process::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
             .status()
     } else {
         Process::new("xdg-open").arg(&url).status()
@@ -163,14 +188,26 @@ fn open(flow: &UiFlow, screen: &Screen, config: &Config, params: &[String], prin
     }
 }
 
-/// `<temp>/archguard-replay/<screen name>.spec.ts`: never inside the project.
-fn default_file(screen: &Screen) -> PathBuf {
+/// Private per-run `<temp>/archguard-replay-<pid>-<nanos>/<screen name>.spec.ts` (mode 0700 on Unix).
+fn default_file(screen: &Screen) -> std::io::Result<PathBuf> {
     let name: String = (screen.name.chars())
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    std::env::temp_dir()
-        .join("archguard-replay")
-        .join(format!("{name}.spec.ts"))
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "archguard-replay-{}-{:x}",
+        std::process::id(),
+        nanos
+    ));
+    std::fs::create_dir(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(dir.join(format!("{name}.spec.ts")))
 }
 
 fn replay(
@@ -178,9 +215,17 @@ fn replay(
     screen: &Screen,
     config: &Config,
     role: Option<&str>,
-    file: &Path,
+    out: Option<&Path>,
     run: bool,
 ) -> i32 {
+    let (file, create_new) = match out {
+        Some(path) => (path.to_path_buf(), false),
+        None => match default_file(screen) {
+            Ok(path) => (path, true),
+            Err(error) => return analysis_error(format!("cannot create replay temp dir: {error}")),
+        },
+    };
+    let file = file.as_path();
     let assignment = Assignment {
         authenticated: role.is_some(),
         roles: role.into_iter().map(String::from).collect(),
@@ -198,8 +243,7 @@ fn replay(
         Ok(script) => script,
         Err(why) => return usage(why),
     };
-    let written = (file.parent().map_or(Ok(()), std::fs::create_dir_all))
-        .and_then(|()| std::fs::write(file, script));
+    let written = write_script(file, &script, create_new);
     if let Err(error) = written {
         return analysis_error(format!("{}: {error}", file.display()));
     }
@@ -224,6 +268,26 @@ fn replay(
         })
         .and_then(|user| user.password_keychain.as_deref());
     run_playwright(file, keychain)
+}
+
+/// Writes the generated script, refusing pre-existing files/symlinks when `create_new` is set.
+fn write_script(file: &Path, script: &str, create_new: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if create_new {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(file)?.write_all(script.as_bytes())
+    } else {
+        std::fs::write(file, script)
+    }
 }
 
 /// The password stored under `service` in the macOS keychain.

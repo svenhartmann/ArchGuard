@@ -4,7 +4,7 @@
 //! system, their toolchain and the project, write only a scratch
 //! directory, start only toolchain programs and have no network.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,8 +39,20 @@ fn launcher() -> Option<PathBuf> {
 
 /// `program` as a command that runs confined to `project` (read) and
 /// `scratch` (read and write), where [`available`]; elsewhere as is.
+#[cfg(test)]
 pub(crate) fn command(program: &OsStr, project: &Path, scratch: &Path) -> Command {
-    reading(program, project, scratch, &[])
+    reading_with_env(program, project, scratch, &[], &[])
+}
+
+/// [`command`] with extra environment variables forwarded into the sandbox
+/// (including `--env` allowlisting for Windows `archguard-confine`).
+pub(crate) fn with_env(
+    program: &OsStr,
+    project: &Path,
+    scratch: &Path,
+    extra_env: &[(&str, OsString)],
+) -> Command {
+    reading_with_env(program, project, scratch, &[], extra_env)
 }
 
 /// [`command`] that may also read `read` (directories or files), such as a
@@ -51,14 +63,31 @@ pub(crate) fn reading(
     scratch: &Path,
     read: &[PathBuf],
 ) -> Command {
+    reading_with_env(program, project, scratch, read, &[])
+}
+
+fn reading_with_env(
+    program: &OsStr,
+    project: &Path,
+    scratch: &Path,
+    read: &[PathBuf],
+    extra_env: &[(&str, OsString)],
+) -> Command {
     if !available() {
-        return Command::new(program);
+        let mut command = Command::new(program);
+        for (name, value) in extra_env {
+            command.env(name, value);
+        }
+        return command;
     }
     let program = resolve(program);
-    let mut command = confined(&program, project, scratch, read);
+    let mut command = confined(&program, project, scratch, read, extra_env);
     // archguard-confine needs the whole environment to create its
     // AppContainer profile; it narrows it to `--env` for the program.
     if cfg!(windows) {
+        for (name, value) in extra_env {
+            command.env(name, value);
+        }
         return command;
     }
     command.env_clear();
@@ -66,6 +95,9 @@ pub(crate) fn reading(
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
+    }
+    for (name, value) in extra_env {
+        command.env(name, value);
     }
     command
 }
@@ -93,7 +125,15 @@ const ENVIRONMENT: [&str; 16] = [
     "ComSpec",
 ];
 
-fn confined(program: &Path, project: &Path, scratch: &Path, read: &[PathBuf]) -> Command {
+fn confined(
+    program: &Path,
+    project: &Path,
+    scratch: &Path,
+    read: &[PathBuf],
+    extra_env: &[(&str, OsString)],
+) -> Command {
+    #[cfg(not(windows))]
+    let _ = extra_env;
     #[cfg(target_os = "linux")]
     return linux::command(
         program,
@@ -122,6 +162,9 @@ fn confined(program: &Path, project: &Path, scratch: &Path, read: &[PathBuf]) ->
             command.arg("--run").arg(dir);
         }
         for name in ENVIRONMENT {
+            command.arg("--env").arg(name);
+        }
+        for (name, _) in extra_env {
             command.arg("--env").arg(name);
         }
         for dir in read
@@ -317,7 +360,10 @@ fn profile(program: &Path, project: &Path, scratch: &Path, read: &[PathBuf]) -> 
     let extra = read.iter().map(|p| real(p)).collect();
     let readable = [tools.clone(), vec![project, scratch.clone()], extra].concat();
     format!(
-        "(version 1)\n(deny default)\n(allow process-fork)\n(allow sysctl-read)\n(allow mach-lookup)\n\
+        "(version 1)\n(deny default)\n(allow process-fork)\n(allow sysctl-read)\n\
+         (allow mach-lookup (global-name \"com.apple.system.logger\") \
+         (global-name \"com.apple.system.opendirectoryd.libinfo\") \
+         (global-name \"com.apple.bsd.dirhelper\"))\n\
          (allow signal (target same-sandbox))\n(allow ipc-posix-shm)\n(allow file-read-metadata)\n\
          (allow file-read* (literal \"/\"){}{configs})\n(allow file-write* (literal \"/dev/null\"){})\n\
          (allow process-exec{})\n",

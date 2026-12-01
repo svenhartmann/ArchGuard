@@ -284,7 +284,7 @@ fn merge(work: &mut Graph, survivor: &str, absorbed: &str) -> Result<(), Archgua
         if from == to {
             continue;
         }
-        if edge.from == absorbed_id || edge.to == absorbed_id {
+        if from == survivor_id || to == survivor_id {
             let slot = redirected
                 .entry((from.0, to.0))
                 .or_insert_with(|| (Some(0u64), Vec::new()));
@@ -1281,5 +1281,30 @@ mod tests {
         assert!(neutral.introduced_findings.is_empty());
         assert_eq!(neutral.scc_count_before, neutral.scc_count_after);
         assert_eq!(neutral.acd_before, neutral.acd_after);
+    }
+
+    #[test]
+    fn merge_deduplicates_parallel_edges_shared_with_survivor() {
+        let mut g = build(
+            &[
+                ("a", NodeKind::Module, None),
+                ("b", NodeKind::Module, None),
+                ("c", NodeKind::Module, None),
+            ],
+            &[("a", "c"), ("b", "c")],
+        );
+        g.edges[0].count = Some(1);
+        g.edges[1].count = Some(2);
+        let merged = apply_ops(
+            &g,
+            &[SimOp::Merge {
+                survivor: "a".into(),
+                absorbed: "b".into(),
+            }],
+        )
+        .expect("merge succeeds");
+        assert_eq!(merged.edges.len(), 1, "parallel edges must merge into one");
+        assert_eq!(merged.edges[0].count, Some(3));
+        assert_eq!(merged.edges[0].refs.len(), 2);
     }
 }

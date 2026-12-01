@@ -217,17 +217,47 @@ fn below_limit(
     *n <= MAX_FILES
 }
 
+struct FileIndex<'a> {
+    objects: HashSet<&'a str>,
+    builders: HashSet<&'a str>,
+    semicolons: Vec<usize>,
+}
+
+impl<'a> FileIndex<'a> {
+    fn last_word(s: &str) -> &str {
+        s.trim_end()
+            .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or("")
+    }
+
+    fn new(text: &'a str) -> Self {
+        let builders = text
+            .split(';')
+            .filter(|stmt| stmt.contains("Builder"))
+            .map(|stmt| Self::last_word(stmt.split('=').next().unwrap_or("")))
+            .filter(|name| !name.is_empty())
+            .collect();
+        Self {
+            objects: object_variables(text),
+            builders,
+            semicolons: text.match_indices(';').map(|(i, _)| i).collect(),
+        }
+    }
+}
+
 fn mentions(text: &str, ext: &str) -> Vec<Mention> {
-    let objects = object_variables(text);
+    let index = FileIndex::new(text);
     let lines: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
     let mut out = Vec::new();
     for c in CALLS.iter().filter(|c| c.ext == ext) {
         for (at, _) in text.match_indices(c.needle) {
             let open = at + c.needle.len();
             let end = if c.own { open } else { at };
-            let access = access(&text[statement_start(text, at)..end]);
+            let start = statement_start(&index.semicolons, at);
+            let access = access(&text[start..end]);
             let line = line_of(&lines, at);
-            for name in names(c, text, at, open, &objects) {
+            for name in names(c, text, at, open, &index) {
                 out.push(Mention {
                     name,
                     access,
@@ -245,8 +275,9 @@ fn line_of(newlines: &[usize], at: usize) -> u32 {
     newlines.partition_point(|&n| n < at) as u32 + 1
 }
 
-fn statement_start(text: &str, at: usize) -> usize {
-    text[..at].rfind(';').map_or(0, |i| i + 1)
+fn statement_start(semicolons: &[usize], at: usize) -> usize {
+    let idx = semicolons.partition_point(|&s| s < at);
+    idx.checked_sub(1).map_or(0, |i| semicolons[i] + 1)
 }
 
 /// `write` or `read` by the nearest preceding identifier in the table, else `unknown`.
@@ -271,10 +302,14 @@ fn access(window: &str) -> &'static str {
 
 /// The index names of one call: `Some(name)` for a literal, `None` for a gap.
 /// Lambdas, nested name calls and request or document arguments are not names.
-fn names(c: &Call, text: &str, at: usize, open: usize, objects: &HashSet<&str>) -> Vec<Name> {
-    let window = &text[statement_start(text, at)..at];
+fn names(c: &Call, text: &str, at: usize, open: usize, index: &FileIndex<'_>) -> Vec<Name> {
+    let window = &text[statement_start(&index.semicolons, at)..at];
     let builder = ["->", "=>", "Builder"].iter().any(|k| window.contains(k));
-    let gaps = c.always || builder || window.ends_with("Indices") || builder_variable(text, at);
+    let receiver = FileIndex::last_word(&text[..at]);
+    let gaps = c.always
+        || builder
+        || window.ends_with("Indices")
+        || (!receiver.is_empty() && index.builders.contains(receiver));
     let mut args = split_args(&text[open..]);
     args.drain(..c.skip.min(args.len()));
     if !c.many {
@@ -291,7 +326,7 @@ fn names(c: &Call, text: &str, at: usize, open: usize, objects: &HashSet<&str>) 
         }
     }
     out.retain(|n| gaps || matches!(n, Name::Lit(_)));
-    out.retain(|n| !matches!(n, Name::Ref(r) if objects.contains(r.as_str())));
+    out.retain(|n| !matches!(n, Name::Ref(r) if index.objects.contains(r.as_str())));
     out
 }
 
@@ -401,25 +436,6 @@ fn string_mask<'a>(s: &'a str, quotes: &'a [char]) -> impl Iterator<Item = bool>
             true
         }
     })
-}
-
-/// Whether the receiver of the call at `at` is a local declared with a builder type,
-/// e.g. `var b = new IndexRequest.Builder<Doc>();`; its `index(x)` takes a name.
-// shortcut: declarations are matched per statement by name, not by scope; upgrade if a shadowed name misleads.
-fn builder_variable(text: &str, at: usize) -> bool {
-    let word = |s: &str| {
-        let s = s.trim_end();
-        let start = s
-            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .map_or(0, |i| i + 1);
-        s[start..].to_owned()
-    };
-    let receiver = word(&text[..at]);
-    !receiver.is_empty()
-        && text
-            .split(';')
-            .filter(|stmt| stmt.contains("Builder"))
-            .any(|stmt| word(stmt.split('=').next().unwrap_or("")) == receiver)
 }
 
 /// Whether the file imports an Elasticsearch client; only import lines count.

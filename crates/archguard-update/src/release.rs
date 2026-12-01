@@ -36,8 +36,11 @@ pub struct Release {
 }
 
 impl Release {
-    /// Whether this release is newer than `current`; fails on a tag that is not `x.y.z`.
+    /// Whether this release is newer than `current`; fails on a tag that is not strict `x.y.z`.
     pub fn is_newer_than(&self, current: &str) -> Result<bool, String> {
+        if !version::is_strict_semver(&self.version) {
+            return Err(format!("unsupported release tag {}", self.tag));
+        }
         let latest = version::parse(&self.version)
             .ok_or_else(|| format!("unsupported release tag {}", self.tag))?;
         let current =
@@ -63,6 +66,8 @@ impl Release {
 
 /// Reads the latest published release from the API at `api` (see [`api_base`]).
 pub fn latest(api: &str) -> Result<Release, String> {
+    let require_github = api == DEFAULT_API;
+    http::validate_url(api, require_github).map_err(|e| format!("{api}: {e}"))?;
     let latest_url = format!("{api}/repos/{REPOSITORY}/releases/latest");
     let metadata = http::get(&latest_url, MAX_METADATA).map_err(|e| match e {
         ureq::Error::StatusCode(404) => {
@@ -72,10 +77,10 @@ pub fn latest(api: &str) -> Result<Release, String> {
     })?;
     let release: Value = serde_json::from_slice(&metadata)
         .map_err(|e| format!("unreadable release metadata: {e}"))?;
-    parse(&release)
+    parse(&release, require_github)
 }
 
-fn parse(release: &Value) -> Result<Release, String> {
+fn parse(release: &Value, require_github: bool) -> Result<Release, String> {
     let tag = release["tag_name"]
         .as_str()
         .ok_or("release metadata has no tag_name")?;
@@ -84,16 +89,17 @@ fn parse(release: &Value) -> Result<Release, String> {
         .into_iter()
         .flatten()
         .filter_map(|a| {
-            Some(Asset {
-                name: a["name"].as_str()?.to_string(),
-                url: a["browser_download_url"].as_str()?.to_string(),
-            })
+            let name = a["name"].as_str()?.to_string();
+            let url = a["browser_download_url"].as_str()?.to_string();
+            http::validate_url(&url, require_github).ok()?;
+            Some(Asset { name, url })
         })
         .collect();
-    let page = release["html_url"].as_str().map_or_else(
-        || format!("https://github.com/{REPOSITORY}/releases/tag/{tag}"),
-        str::to_string,
-    );
+    let default_page = || format!("https://github.com/{REPOSITORY}/releases/tag/{tag}");
+    let page = release["html_url"]
+        .as_str()
+        .filter(|u| http::validate_url(u, require_github).is_ok())
+        .map_or_else(default_page, str::to_string);
     Ok(Release {
         tag: tag.to_string(),
         version: tag.trim_start_matches('v').to_string(),
@@ -109,19 +115,34 @@ mod tests {
 
     #[test]
     fn metadata_without_page_links_the_tag_and_skips_incomplete_assets() {
-        let release = parse(&json!({
-            "tag_name": "v1.2.3",
-            "assets": [{"name": "a", "browser_download_url": "http://x/a"}, {"name": "b"}]
-        }))
+        let release = parse(
+            &json!({
+                "tag_name": "v1.2.3",
+                "assets": [
+                    {"name": "a", "browser_download_url": "https://github.com/svenhartmann/ArchGuard/releases/download/v1.2.3/a"},
+                    {"name": "evil", "browser_download_url": "http://evil.example/a"},
+                    {"name": "b"}
+                ]
+            }),
+            true,
+        )
         .unwrap();
         assert_eq!(release.version, "1.2.3");
         assert!(release.page.ends_with("/releases/tag/v1.2.3"));
-        assert_eq!(release.asset_url("a").unwrap(), "http://x/a");
+        assert!(release.asset_url("a").is_ok());
+        assert!(release.asset_url("evil").is_err());
         assert_eq!(
             release.asset_url("b").unwrap_err(),
             "release v1.2.3 has no asset b"
         );
         assert!(release.is_newer_than("1.2.2").unwrap());
         assert!(!release.is_newer_than("1.2.3").unwrap());
+
+        let traversal = parse(
+            &json!({"tag_name": "v9.9.9-../../evil", "assets": []}),
+            false,
+        )
+        .unwrap();
+        assert!(traversal.is_newer_than("0.3.6").is_err());
     }
 }

@@ -52,10 +52,11 @@ pub(crate) fn augment(root: &Path, report: &mut ServiceTopology) {
                 .to_string_lossy()
                 .replace('\\', "/");
             if own {
+                let lines = archguard_flow_common::match_util::LineIndex::new(&text);
                 routes.extend(
                     routes_in(&text)
                         .into_iter()
-                        .map(|r| route(&service.id, &rel, &text, r, &targets)),
+                        .map(|r| route(&service.id, &rel, &text, &lines, r, &targets)),
                 );
             }
             for r in resilience_in(&text, &service.id, &rel) {
@@ -192,21 +193,23 @@ fn route(
     service: &str,
     file: &str,
     text: &str,
+    lines: &archguard_flow_common::match_util::LineIndex,
     r: (Found, usize),
     targets: &Targets,
 ) -> ServiceRoute {
     let (found, end) = r;
     let segment = &text[found.at..end];
+    let base_line = lines.line(found.at);
     ServiceRoute {
         service: service.into(),
         method: found.method,
         path: found.path,
         file: file.into(),
-        line: line_of(text, found.at),
+        line: base_line,
         steps: calls_in(segment, targets)
             .into_iter()
             .map(|mut s| {
-                s.line += line_of(text, found.at) - 1;
+                s.line += base_line - 1;
                 s
             })
             .collect(),
@@ -214,7 +217,7 @@ fn route(
         failures: failures_in(segment)
             .into_iter()
             .map(|mut f| {
-                f.line += line_of(text, found.at) - 1;
+                f.line += base_line - 1;
                 f
             })
             .collect(),
@@ -593,9 +596,10 @@ export function createHandler({call}) {
 
     #[test]
     fn routes_carry_their_calls_in_order_with_parallel_steps_and_failures() {
+        let lines = archguard_flow_common::match_util::LineIndex::new(ORDERS);
         let routes: Vec<ServiceRoute> = routes_in(ORDERS)
             .into_iter()
-            .map(|r| route("orders", "server.js", ORDERS, r, &targets()))
+            .map(|r| route("orders", "server.js", ORDERS, &lines, r, &targets()))
             .collect();
         let names: Vec<(&str, &str)> = routes
             .iter()
@@ -682,9 +686,10 @@ export function createHandler({call}) {
                 .collect(),
             names: BTreeMap::new(),
         };
+        let lines = archguard_flow_common::match_util::LineIndex::new(&text);
         let routes: Vec<ServiceRoute> = routes_in(&text)
             .into_iter()
-            .map(|r| route("s", "f.js", &text, r, &targets))
+            .map(|r| route("s", "f.js", &text, &lines, r, &targets))
             .collect();
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].steps.len(), 1);

@@ -73,10 +73,32 @@ pub fn wire(ui: &AppWindow) {
     d.on_toggle_group(a.on(|s, _, k: slint::SharedString| s.toggle_group(&k)));
     d.on_go_back(a.on0(|s, _| s.go_back()));
     d.on_open_mismatches(a.on0(|s, _| s.open_mismatches()));
-    d.on_open_browser(a.on(|s, _, url: slint::SharedString| {
-        s.browser_note = crate::web::open_in_browser(&url).err().unwrap_or_default();
+    let open_weak = ui.as_weak();
+    d.on_open_browser(a.on(move |s, _, url: slint::SharedString| {
+        open_browser_async(open_weak.clone(), s, &url);
     }));
     wire_details(ui);
+}
+
+fn open_browser_async(w: slint::Weak<AppWindow>, s: &mut ScreensState, url: &str) {
+    if let Err(err) = crate::web::validate_browser_url(url) {
+        s.browser_note = err;
+        return;
+    }
+    s.browser_note.clear();
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        let Some(msg) = crate::web::open_in_browser(&url).err() else {
+            return;
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade() else { return };
+            crate::documents::with_active_state(|s: &mut ScreensState| {
+                s.browser_note = msg;
+                s.push(&ui);
+            });
+        });
+    });
 }
 
 /// The details' jumps, drill-down, notes and the editor setting.

@@ -43,6 +43,9 @@ pub(crate) struct Token {
     pub start: usize,
     pub end: usize,
 }
+/// Maximum nesting depth for mutually recursive string interpolations.
+const MAX_INTERP_DEPTH: usize = 64;
+
 pub(crate) fn tokens(source: &str, flavor: Flavor) -> Vec<Token> {
     if flavor == Flavor::Ruby {
         return ruby::tokens(source)
@@ -67,6 +70,7 @@ pub(crate) fn tokens(source: &str, flavor: Flavor) -> Vec<Token> {
         control_parens: Vec::new(),
         after_control: false,
         php: flavor != Flavor::Php || !source.contains("<?"),
+        interp_depth: 0,
     };
     while lexer.i < lexer.chars.len() {
         lexer.step();
@@ -87,6 +91,8 @@ struct Lexer<'a> {
     after_control: bool,
     /// Inside PHP code (as opposed to inline HTML).
     php: bool,
+    /// Nesting depth of string interpolations (prevents stack overflow).
+    interp_depth: usize,
 }
 
 impl Lexer<'_> {
@@ -247,12 +253,23 @@ impl Lexer<'_> {
     fn raw_string(&mut self, quote: usize, hashes: usize) {
         self.i = quote + 1;
         while self.i < self.chars.len() {
-            if self.peek(0) == Some('"') && (0..hashes).all(|n| self.peek(1 + n) == Some('#')) {
-                self.i += 1 + hashes;
-                break;
+            if self.peek(0) == Some('"') {
+                let run = self.run_len(1, '#');
+                if run >= hashes {
+                    self.i += 1 + hashes;
+                    break;
+                }
+                self.i += 1 + run;
+                continue;
             }
             self.bump();
         }
+    }
+
+    fn run_len(&self, offset: usize, ch: char) -> usize {
+        self.chars
+            .get(self.i + offset..)
+            .map_or(0, |s| s.iter().take_while(|p| p.1 == ch).count())
     }
 
     /// PHP heredoc or nowdoc up to and including its closing label line.
@@ -299,15 +316,14 @@ impl Lexer<'_> {
                 }
                 continue;
             }
-            if self.chars[self.i..]
-                .iter()
-                .take(width)
-                .filter(|p| p.1 == c)
-                .count()
-                == width
-            {
-                self.i += width;
-                break;
+            if self.peek(0) == Some(c) {
+                let run = self.run_len(0, c);
+                if run >= width {
+                    self.i += width;
+                    break;
+                }
+                self.i += run;
+                continue;
             }
             self.bump();
         }
@@ -444,7 +460,11 @@ fn kotlin_string(lexer: &mut Lexer) {
                 lexer.i += quotes(lexer);
                 return;
             }
-            Some('$') if lexer.peek(1) == Some('{') => kotlin_template(lexer),
+            Some('$') if lexer.peek(1) == Some('{') && lexer.interp_depth < MAX_INTERP_DEPTH => {
+                lexer.interp_depth += 1;
+                kotlin_template(lexer);
+                lexer.interp_depth -= 1;
+            }
             _ => lexer.bump(),
         }
     }
@@ -492,32 +512,47 @@ fn swift_string_start(lexer: &Lexer) -> Option<usize> {
 /// the string's hashes escapes, `\(…)` (`\#(…)` in raw strings) interpolates
 /// up to its matching `)`, strings nested in it included. A single-line
 /// string that is not closed ends at the line break.
+fn swift_escape(lexer: &mut Lexer, hashes: usize) {
+    let run = lexer.run_len(1, '#');
+    if run < hashes {
+        lexer.i += 1 + run;
+        return;
+    }
+    lexer.i += 1 + hashes;
+    if lexer.peek(0) == Some('(') && lexer.interp_depth < MAX_INTERP_DEPTH {
+        lexer.interp_depth += 1;
+        swift_interpolation(lexer);
+        lexer.interp_depth -= 1;
+    } else if lexer.i < lexer.chars.len() {
+        lexer.bump();
+    }
+}
+
+fn swift_quote(lexer: &mut Lexer, width: usize, hashes: usize) -> bool {
+    let q = lexer.run_len(0, '"');
+    if hashes == 0 && q >= width {
+        lexer.i += width;
+        return true;
+    }
+    let run = lexer.run_len(q, '#');
+    if q >= width && run >= hashes {
+        lexer.i += q + hashes;
+        return true;
+    }
+    lexer.i += q + run;
+    false
+}
+
 fn swift_string(lexer: &mut Lexer) {
     let hashes = swift_string_start(lexer).expect("checked by the caller");
-    let quotes = |lexer: &Lexer| {
-        lexer.chars[lexer.i..]
-            .iter()
-            .take_while(|p| p.1 == '"')
-            .count()
-    };
     lexer.i += hashes;
-    let width = if quotes(lexer) >= 3 { 3 } else { 1 };
+    let width = if lexer.run_len(0, '"') >= 3 { 3 } else { 1 };
     lexer.i += width;
-    let hashes_at = |lexer: &Lexer, at: usize| (0..hashes).all(|n| lexer.peek(at + n) == Some('#'));
     while lexer.i < lexer.chars.len() {
         match lexer.peek(0) {
-            Some('\\') if hashes_at(lexer, 1) => {
-                lexer.i += 1 + hashes;
-                if lexer.peek(0) == Some('(') {
-                    swift_interpolation(lexer);
-                } else if lexer.i < lexer.chars.len() {
-                    lexer.bump();
-                }
-            }
-            Some('"') if quotes(lexer) >= width && hashes_at(lexer, width) => {
-                lexer.i += width + hashes;
-                return;
-            }
+            Some('\\') => swift_escape(lexer, hashes),
+            Some('"') if swift_quote(lexer, width, hashes) => return,
+            Some('"') => {}
             Some('\n') if width == 1 => return,
             _ => lexer.bump(),
         }
@@ -839,4 +874,24 @@ pub(crate) fn code_only(source: &str, flavor: Flavor) -> String {
         bytes[token.start..token.end].copy_from_slice(&source.as_bytes()[token.start..token.end]);
     }
     String::from_utf8(bytes).expect("tokens retain complete UTF-8 codepoints")
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn deep_kotlin_and_swift_interpolations_do_not_overflow_stack() {
+        let _ = tokens(&"\"${".repeat(5_000), Flavor::Kotlin);
+        let _ = tokens(&"\"\\(".repeat(5_000), Flavor::Swift);
+    }
+
+    #[test]
+    fn long_raw_string_and_quote_runs_lex_linearly() {
+        let hashes = "#".repeat(20_000);
+        let quotes = "\"".repeat(20_000);
+        let _ = tokens(&format!("r{hashes}\"{quotes}"), Flavor::Rust);
+        let _ = tokens(&format!("{hashes}\"{quotes}"), Flavor::Swift);
+        let _ = tokens(&format!("{quotes}a{quotes}"), Flavor::C);
+    }
 }

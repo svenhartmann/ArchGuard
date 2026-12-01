@@ -170,7 +170,8 @@ fn run(ui: &AppWindow) {
     }
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let outcome = git::run(&root, &from, &to, &cancel);
+        let outcome =
+            crate::tab_support::catch(|| git::run(&root, &from, &to, &cancel)).and_then(|r| r);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 arrive(&ui, doc, n, outcome);

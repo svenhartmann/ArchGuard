@@ -219,14 +219,14 @@ pub fn record_value(root: &Path, params: &ReviewDecisionParams) -> Result<Value,
         .iter()
         .find(|d| d.id == id)
         .expect("upsert keeps the id");
-    Ok(json!({
+    Ok(crate::tools::guarded(&json!({
         "status": "recorded",
         "action": "record",
         "register": REGISTER_REL_PATH,
         "decision": serde_json::to_value(stored).expect("decisions serialize"),
         "total": register.decisions.len(),
         "coverage_scope": "The register stores exactly what is shown; re-recording the same id replaces the entry (idempotent upsert, atomic write). Decisions are team statements, not verified outcomes — a `fix` decision keeps the finding open until it disappears from the findings.",
-    }))
+    })))
 }
 
 #[tool_router(router = review_decision_router, vis = "pub(crate)")]

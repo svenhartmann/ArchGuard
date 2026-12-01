@@ -28,6 +28,7 @@ pub(crate) mod terraform_locals;
 pub(crate) mod terraform_other;
 pub(crate) mod terraform_scope;
 pub(crate) mod ts_bodies;
+pub(crate) mod yaml_safe;
 
 /// Order matters only for equal sort keys of the merged artifacts: terraform before templates.
 pub(crate) const SOURCES: &[fn(&SearchContext) -> SourceOutput] = &[

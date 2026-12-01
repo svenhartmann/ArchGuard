@@ -73,10 +73,24 @@ pub fn to_mermaid(
     out
 }
 
-/// Escape a node name for the quoted mermaid label: quotes become the
-/// HTML entity, which mermaid renders inside `"…"`.
+/// Escape a node name for the quoted mermaid label: neutralizes control chars,
+/// HTML/script tags, Mermaid `%%` comments, backticks, `#` entities, and quotes.
 fn escape_label(name: &str) -> String {
-    name.replace('"', "&quot;")
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        match ch {
+            c if c.is_control() => out.push(' '),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '#' => out.push_str("&#35;"),
+            '%' => out.push_str("&#37;"),
+            '`' => out.push_str("&#96;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -85,18 +85,7 @@ fn parse(rel: &str, text: &str) -> Option<Value> {
         return serde_json::from_str(text).ok();
     }
     // shortcut: YAML aliases are refused (a small file can expand exponentially); lift on demand.
-    (!has_alias(text) && !archguard_core::yaml_limit::too_many_flow_bytes(text))
-        .then(|| serde_yaml_ng::from_str(text).ok())
-        .flatten()
-}
-
-fn has_alias(text: &str) -> bool {
-    text.lines().any(|l| {
-        let t = l.trim_start().trim_start_matches("- ");
-        t.starts_with('*')
-            || t.split_once(": ")
-                .is_some_and(|(_, v)| v.trim_start().starts_with('*'))
-    })
+    super::yaml_safe::parse_yaml_safe(text)
 }
 
 fn artifact(rel: &str, text: &str, def: Definition) -> SearchArtifact {

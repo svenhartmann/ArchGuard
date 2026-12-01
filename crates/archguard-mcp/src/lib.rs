@@ -35,6 +35,7 @@ mod development_tools;
 pub use development_tools::{ArchitectureAtlasParams, DevelopmentGuideParams};
 mod arc42_tools;
 mod architecture_tools;
+mod budget;
 mod change_context_tools;
 mod engineering_tools;
 mod finding_tools;
@@ -245,21 +246,26 @@ impl ArchguardTools {
             findings.retain(|finding| inside_module(finding, within));
         }
         let total = findings.len();
-        let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
+        let limit = params.limit.unwrap_or(DEFAULT_LIMIT).min(200);
         let offset = params.offset.unwrap_or(0);
         let (page, truncated, next_offset) = paginate(&findings, offset, limit);
         let cycles: Vec<Value> = page
             .into_iter()
             .map(|finding| cycle_summary(finding))
             .collect();
-        Ok(json!({
+        let mut reply = tools::guarded(&json!({
             "total": total,
             "truncated": truncated,
             "next_offset": next_offset,
             "cycles": cycles,
             "semantic": tools::semantic_coverage_value(&report),
-        })
-        .to_string())
+        }));
+        let kept = reply["cycles"].as_array().map_or(0, Vec::len);
+        if offset.saturating_add(kept) < total {
+            reply["truncated"] = json!(true);
+            reply["next_offset"] = json!(offset.saturating_add(kept));
+        }
+        Ok(reply.to_string())
     }
 
     /// SCC detail for one cycle (Kap. 10.2 `cycle_get`).

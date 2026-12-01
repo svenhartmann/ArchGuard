@@ -578,8 +578,9 @@ impl Spring<'_> {
     // Compose image identity supplies a project mapping only when the artifact name matches exactly.
     fn name_from_compose_images(&mut self, projects: &[ServiceProject]) {
         let mut images = BTreeMap::<String, BTreeSet<String>>::new();
-        for file in &self.report.compose_files {
-            for (name, artifact) in compose_artifacts(self.root, file) {
+        let compose_files = self.report.compose_files.clone();
+        for file in &compose_files {
+            for (name, artifact) in compose_artifacts(self.root, file, self.report) {
                 images.entry(artifact).or_default().insert(name);
             }
         }
@@ -757,6 +758,17 @@ impl Spring<'_> {
         from: &str,
         targets: &BTreeMap<String, Vec<String>>,
     ) {
+        if !input.file.ends_with(".properties")
+            && archguard_core::yaml_limit::too_many_flow_bytes(&input.text)
+        {
+            diagnostic(
+                self.report,
+                &input.file,
+                Some(from),
+                "Spring YAML configuration skipped by flow-bracket limit; configured routes/clients may be incomplete.",
+            );
+            return;
+        }
         for (key, value) in settings(input) {
             let (zuul, route, reference) = property_kind(&key);
             if key == "spring.cloud.config.server.git.uri" {
@@ -939,19 +951,33 @@ impl Spring<'_> {
 }
 
 /// (Compose service name, image artifact name) pairs of one Compose file.
-fn compose_artifacts(root: &Path, file: &str) -> Vec<(String, String)> {
-    if fs::symlink_metadata(root.join(file))
-        .map_or(true, |m| m.file_type().is_symlink() || m.len() > 1_048_576)
-    {
+fn compose_artifacts(
+    root: &Path,
+    file: &str,
+    report: &mut ServiceTopology,
+) -> Vec<(String, String)> {
+    let Ok(bytes) = crate::project_files::read_repo_file(root, Path::new(file), 1_048_576) else {
         return Vec::new();
-    }
-    let Ok(text) = fs::read_to_string(root.join(file)) else {
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
         return Vec::new();
     };
     if archguard_core::yaml_limit::too_many_flow_bytes(&text) {
+        diagnostic(
+            report,
+            file,
+            None,
+            "Compose file skipped by YAML flow-bracket limit; Spring image mapping may be incomplete.",
+        );
         return Vec::new();
     }
     let Ok(doc) = serde_yaml_ng::from_str::<Value>(&text) else {
+        diagnostic(
+            report,
+            file,
+            None,
+            "Compose file could not be parsed as YAML; Spring image mapping may be incomplete.",
+        );
         return Vec::new();
     };
     let Some(services) = doc.get("services").and_then(Value::as_mapping) else {

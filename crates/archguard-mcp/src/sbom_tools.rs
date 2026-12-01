@@ -90,7 +90,7 @@ pub fn sbom_value(sbom: &Sbom, policy: &LicensesConfig, params: &SbomParams) -> 
         "license_states": sbom.license_states, "policy_configured": policy.is_active(),
         "violations": sbom.violations, "manifests_total": sbom.manifests.len(),
         "notes": sbom.notes.iter().take(3).collect::<Vec<_>>(), "notes_total": sbom.notes.len(),
-        "total": total, "offset": offset, "returned": 0, "next_offset": null, "truncated": false,
+        "total": total, "offset": offset, "returned": total, "next_offset": total, "truncated": true,
         "components": [],
         "scope": "Offline from the lockfiles/manifests in the repository; licences only where they state them, unknown is never guessed. Full CycloneDX 1.6: archguard sbom <path> --format cyclonedx.",
     });

@@ -7,6 +7,15 @@ pub fn parse(text: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(triple)
 }
 
+/// Strict `x.y.z` release version with ASCII digits only (no `-suffix`, path
+/// separators, or `..` components).
+pub fn is_strict_semver(text: &str) -> bool {
+    let mut parts = text.split('.');
+    let ok =
+        |p: Option<&str>| p.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    ok(parts.next()) && ok(parts.next()) && ok(parts.next()) && parts.next().is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse;

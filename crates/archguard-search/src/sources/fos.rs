@@ -66,10 +66,7 @@ fn read_file(ctx: &SearchContext, rel: &str, out: &mut ServiceTopology) {
     if !text.contains(MARKER) {
         return;
     }
-    let value: Option<Value> = (!has_alias(&text)
-        && !archguard_core::yaml_limit::too_many_flow_bytes(&text))
-    .then(|| serde_yaml_ng::from_str(&text).ok())
-    .flatten();
+    let value: Option<Value> = super::yaml_safe::parse_yaml_safe(&text);
     let Some(value) = value else {
         // Only a file that is a config or has the root line is a gap; a service reference
         // (`@fos_elastica.finder…`) in ordinary Symfony YAML is a lookalike.
@@ -153,15 +150,6 @@ fn key_line(text: &str, key: &str) -> Option<u32> {
         .take_while(|(_, l)| l.is_empty() || l.starts_with([' ', '\t', '#']))
         .find(|(_, l)| l.trim_start().starts_with(&format!("{key}:")))
         .and_then(|(i, _)| u32::try_from(i + 1).ok())
-}
-
-fn has_alias(text: &str) -> bool {
-    text.lines().any(|l| {
-        let t = l.trim_start().trim_start_matches("- ");
-        t.starts_with('*')
-            || t.split_once(": ")
-                .is_some_and(|(_, v)| v.trim_start().starts_with('*'))
-    })
 }
 
 /// First line of every direct child key of `fos_elastica: indexes:` plus the line of `indexes:`

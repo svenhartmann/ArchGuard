@@ -59,6 +59,14 @@ pub(super) fn oathkeeper(ctx: &ExtractContext, files: &[String], flow: &mut UiFl
             continue;
         }
         let Ok(doc) = serde_yaml_ng::from_str::<Y>(&text) else {
+            flow.diagnostics.push(UiFlowDiagnostic {
+                file: rel.clone(),
+                line: 0,
+                message:
+                    "File could not be parsed as YAML; an Oathkeeper rule in it would be unknown."
+                        .into(),
+                severity: DiagnosticSeverity::Note,
+            });
             continue;
         };
         let rules: Vec<&Y> = match &doc {
@@ -67,10 +75,37 @@ pub(super) fn oathkeeper(ctx: &ExtractContext, files: &[String], flow: &mut UiFl
             _ => continue,
         };
         let app = dir_name(ctx.root, rel.rsplit_once('/').map_or("", |x| x.0));
+        let url_lines = collect_url_lines(&text);
         for rule in rules {
-            rule_endpoints(rule, rel, &text, &app, flow);
+            rule_endpoints(rule, rel, &url_lines, &app, flow);
         }
     }
+}
+
+/// Single-pass map of non-comment `url:` values to their 1-based line numbers.
+fn collect_url_lines(text: &str) -> std::collections::BTreeMap<&str, u32> {
+    let mut map = std::collections::BTreeMap::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = trimmed.trim_start_matches("- ").trim_start();
+        let Some(rest) = body.strip_prefix("url:") else {
+            continue;
+        };
+        let val = rest
+            .split(" #")
+            .next()
+            .unwrap_or(rest)
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'');
+        if !val.is_empty() {
+            map.entry(val)
+                .or_insert_with(|| u32::try_from(idx + 1).unwrap_or(u32::MAX));
+        }
+    }
+    map
 }
 
 fn methods_of(m: &Y) -> Vec<String> {
@@ -84,17 +119,20 @@ fn methods_of(m: &Y) -> Vec<String> {
     }
 }
 
-fn rule_endpoints(rule: &Y, rel: &str, text: &str, app: &str, flow: &mut UiFlow) {
+fn rule_endpoints(
+    rule: &Y,
+    rel: &str,
+    url_lines: &std::collections::BTreeMap<&str, u32>,
+    app: &str,
+    flow: &mut UiFlow,
+) {
     let (Some(m), Some(authn)) = (rule.get("match"), rule.get("authenticators")) else {
         return;
     };
     let Some(url) = m.get("url").and_then(Y::as_str) else {
         return;
     };
-    let line = text
-        .lines()
-        .position(|l| l.contains(url))
-        .map_or(1, |p| p as u32 + 1);
+    let line = url_lines.get(url).copied().unwrap_or(1);
     let site = Site { file: rel, line };
     let state = oathkeeper_state(rule, authn, &site, flow);
     for method in methods_of(m) {

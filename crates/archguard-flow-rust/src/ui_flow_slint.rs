@@ -1059,17 +1059,24 @@ mod text {
         pub text: String,
         /// `{` and `}` offsets outside literals, sorted by `{`.
         pairs: Vec<(usize, usize)>,
+        lines: archguard_flow_common::match_util::LineIndex,
     }
 
     impl Src {
         pub(super) fn new(rel: String, raw: &str) -> Self {
             let text = blank(raw);
             let pairs = pairs(&text);
-            Src { rel, text, pairs }
+            let lines = archguard_flow_common::match_util::LineIndex::new(&text);
+            Src {
+                rel,
+                text,
+                pairs,
+                lines,
+            }
         }
 
         pub(super) fn line(&self, at: usize) -> u32 {
-            self.text[..at.min(self.text.len())].matches('\n').count() as u32 + 1
+            self.lines.line(at.min(self.text.len()))
         }
 
         /// The `}` of the `{` at `open`.
