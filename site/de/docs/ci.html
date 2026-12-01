@@ -33,6 +33,29 @@
 <tr><td>2</td><td>Aufruffehler.</td><td>Prüfe Argumente und befehlsspezifische Formate.</td></tr>
 <tr><td>3</td><td>Analyse-, Konfigurations- oder Ein-/Ausgabefehler.</td><td>Behebe das gemeldete Umgebungs- oder Eingabeproblem.</td></tr>
 </tbody></table></div>
+<h2 id="github-action">GitHub Action verwenden</h2>
+<p>Das ArchGuard-Repository enthält eine fertige Composite GitHub Action (<code>action.yml</code>) für Linux- und macOS-Runner. Sie installiert ein prüfsummengeprüftes Release, führt <code>archguard check</code> mit SARIF-Ausgabe aus und pflegt per <code>github.token</code> einen sticky Review-Kommentar im Pull Request (gepostet als <code>github-actions[bot]</code>).</p>
+<div class="code"><button class="copy" type="button" aria-label="GitHub-Action-Workflow kopieren">Kopieren</button><pre><code>name: ArchGuard
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write    # sticky PR-Review-Kommentar
+  security-events: write  # SARIF-Upload
+jobs:
+  archguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: archguard
+        uses: svenhartmann/ArchGuard@main
+        with:
+          version: latest
+      - if: success() || failure()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ steps.archguard.outputs.sarif-file }}
+          category: archguard</code></pre></div>
+<p>Pinne nach der Einführung eine feste Version (z. B. <code>version: 0.3.5</code>). Mit <code>comment: 'false'</code> schaltest du PR-Kommentare ab, mit <code>fail-on-violation: 'false'</code> läuft die Action rein berichtend. Bei Pull Requests aus Forks stellt GitHub nur ein lesendes Token bereit — der Kommentar wird dann übersprungen und in der Job Summary ausgegeben.</p>
 <h2 id="baseline">Eine Baseline für bestehenden Code anlegen</h2>
 <div class="code"><button class="copy" type="button" aria-label="Codebeispiel kopieren">Kopieren</button><pre><code>archguard baseline write .
 archguard check . --baseline</code></pre></div>

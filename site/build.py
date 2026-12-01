@@ -61,6 +61,49 @@ def language_setup(locale):
     return f'<h3>{title}</h3><ul>{entries}</ul><p>{protobuf}</p>'
 
 
+def render_header(out, page, locale, counterpart):
+    de = locale == 'de'
+    locale_root = out / 'de' if de else out
+    home_file = locale_root / 'index.html'
+    home_href = '#' if page == home_file else Path(os.path.relpath(home_file, page.parent)).as_posix()
+    home_base = '' if page == home_file else home_href
+    compare_href = Path(os.path.relpath(locale_root / 'compare/index.html', page.parent)).as_posix()
+    docs_href = Path(os.path.relpath(locale_root / 'docs/index.html', page.parent)).as_posix()
+    other_locale = 'en' if de else 'de'
+    other_target = counterpart if counterpart.is_file() else (out / 'index.html' if de else out / 'de/index.html')
+    other_href = Path(os.path.relpath(other_target, page.parent)).as_posix()
+
+    rel_parts = page.relative_to(locale_root).parts if page.is_relative_to(locale_root) else ()
+    in_docs = len(rel_parts) >= 1 and rel_parts[0] == 'docs'
+    in_compare = len(rel_parts) >= 1 and rel_parts[0] == 'compare'
+    in_examples = page.is_relative_to(out / 'examples')
+
+    nav_label = 'Hauptnavigation' if de else 'Main navigation'
+    brand_label = 'ArchGuard Startseite' if de else 'ArchGuard home'
+    examples_label = 'Beispiele' if de else 'Examples'
+    compare_label = 'Vergleich' if de else 'Compare'
+    docs_label = 'Doku' if de else 'Docs'
+    cta_label = 'Installieren' if de else 'Install'
+
+    examples_cur = ' aria-current="page"' if in_examples else ''
+    compare_cur = ' aria-current="page"' if in_compare else ''
+    docs_cur = ' aria-current="page"' if in_docs else ''
+
+    return (
+        f'<header class="header wrap">'
+        f'<a class="brand" href="{home_href}" aria-label="{brand_label}"><span class="mark" aria-hidden="true">A<span>G</span></span> ArchGuard</a>'
+        f'<nav aria-label="{nav_label}">'
+        f'<a href="{home_base}#explore">Tour</a>'
+        f'<a href="{home_base}#examples"{examples_cur}>{examples_label}</a>'
+        f'<a href="{compare_href}"{compare_cur}>{compare_label}</a>'
+        f'<a class="nav-docs" href="{docs_href}"{docs_cur}>{docs_label}</a>'
+        f'<a class="language-switch" href="{other_href}" lang="{other_locale}" hreflang="{other_locale}">{other_locale.upper()}</a>'
+        f'<a class="repo-link" href="@@REPOSITORY_URL@@" hidden>GitHub <span aria-hidden="true">↗</span></a>'
+        f'<a class="nav-cta" href="{home_base}#start">{cta_label} <span aria-hidden="true">↗</span></a>'
+        f'</nav></header>'
+    )
+
+
 for page in out.rglob('*.html'):
     text = page.read_text()
     locale = 'de' if '<html lang="de"' in text else 'en'
@@ -72,11 +115,14 @@ for page in out.rglob('*.html'):
         alternate = f'<link rel="alternate" hreflang="{other_locale}" href="{other_url}">'
         if not re.search(r'<link\b[^>]*hreflang="' + other_locale + '"', text):
             text = text.replace('</head>', alternate + '</head>')
-        navigation = re.search(r'<nav\b.*?</nav>', text, flags=re.S)
-        if navigation and f'hreflang="{other_locale}"' not in navigation.group():
-            switch = (f'<a class="language-switch" href="{other_url}" lang="{other_locale}" '
-                      f'hreflang="{other_locale}">{other_locale.upper()}</a>')
-            text = text.replace('</nav>', switch + '</nav>', 1)
+    if re.search(r'<header\b[^>]*class="header\b.*?</header>', text, flags=re.S):
+        text = re.sub(
+            r'<header\b[^>]*class="header\b.*?</header>',
+            lambda _: render_header(out, page, locale, counterpart),
+            text,
+            count=1,
+            flags=re.S,
+        )
     text = text.replace('@@LANGUAGE_COUNT@@', str(len(languages)))
     table = language_table(locale)
     if page.name == 'prerequisites.html':

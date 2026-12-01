@@ -3,3 +3,23 @@
 
 /* Keep language navigation visible despite the home page's compact nav rules. */
 .header.editorial-header nav>a:not([hidden]){display:inline-block}.editorial h1{overflow-wrap:anywhere;hyphens:auto}.editorial-footer p{font-size:.875rem}@media(max-width:650px){.editorial-header{flex-direction:column;gap:18px}.editorial-header nav{width:100%;justify-content:flex-start}}
+
+
+/* Highlight ArchGuard column in capability matrix */
+.comparison-matrix table { min-width: 780px; }
+.comparison-matrix th.col-archguard {
+  background: #10233e;
+  color: #f4f8ff;
+  border-inline: 1px solid #10233e;
+}
+.comparison-matrix td.col-archguard {
+  background: #edf4ff;
+  color: var(--ink);
+  border-inline: 1px solid #c3d9f8;
+}
+.comparison-matrix tbody tr:hover td.col-archguard {
+  background: #e1edfe;
+}
+.comparison-matrix td.col-archguard strong {
+  color: #1545a8;
+}

@@ -60,14 +60,17 @@ def prepare_docs(out, source):
                 return f'<h2{attrs} id="{unique}">{label}</h2>'
 
             body = re.sub(r'<h2([^>]*)>(.*?)</h2>', add_id, body, flags=re.S)
-            headings = list(re.finditer(r'<h2\b[^>]*id="([^"]+)"[^>]*>(.*?)</h2>', body, re.S))
+            # Exclude headings inside .docs-cards from the page TOC so card titles do not clutter it.
+            toc_source = re.sub(r'<div class="docs-cards">.*?</div>', '', body, flags=re.S)
+            headings = list(re.finditer(r'<h2\b[^>]*id="([^"]+)"[^>]*>(.*?)</h2>', toc_source, re.S))
             toc = ''
-            if path.stem != 'index':
+            if path.stem != 'index' and headings:
                 toc = f'<nav class="docs-toc" aria-label="{contents}"><strong>{contents}</strong>'
                 toc += ''.join(f'<a href="#{h[1]}">{escape(plain(h[2]))}</a>' for h in headings)
                 toc += '</nav>'
-                # Lead/title precede the table of contents, instructions follow it.
-                pos = headings[0].start() if headings else len(body)
+                first_id = headings[0][1]
+                first_match = re.search(rf'<h2\b[^>]*id="{re.escape(first_id)}"', body)
+                pos = first_match.start() if first_match else len(body)
                 body = body[:pos] + toc + body[pos:]
             navigation = ''
             for group in groups:
@@ -76,8 +79,13 @@ def prepare_docs(out, source):
                     active = ' aria-current="page"' if item['slug'] == path.stem else ''
                     navigation += f'<a href="{item["slug"]}.html"{active}>{escape(item[locale])}</a>'
                 navigation += '</div>'
-            next_links = f'<a href="index.html">{home}</a>'
-            if path.stem != 'index':
+            if path.stem == 'index':
+                first = pages[0]
+                start_label = 'Weiter' if locale == 'de' else 'Next'
+                next_links = f'<a href="{first["slug"]}.html">{start_label}: {escape(first[locale])}</a>'
+                breadcrumb = ''
+            else:
+                next_links = f'<a href="index.html">{home}</a>'
                 i = next(i for i, page in enumerate(pages) if page['slug'] == path.stem)
                 if i:
                     item = pages[i - 1]
@@ -87,6 +95,7 @@ def prepare_docs(out, source):
                     item = pages[i + 1]
                     label = 'Weiter' if locale == 'de' else 'Next'
                     next_links += f'<a href="{item["slug"]}.html">{label}: {escape(item[locale])}</a>'
+                breadcrumb = f'<div class="docs-breadcrumb"><a href="index.html">{home}</a><span aria-hidden="true">/</span><span>{escape(title)}</span></div>'
             other = 'en' if locale == 'de' else 'de'
             counterpart = f'../../docs/{path.name}' if locale == 'de' else f'../de/docs/{path.name}'
             head = re.search(r'<head>(.*?)</head>', text, re.S)[1]
@@ -100,8 +109,8 @@ def prepare_docs(out, source):
 <header class="header wrap"><a class="brand" href="../index.html"><span class="mark" aria-hidden="true">A<span>G</span></span> ArchGuard</a><nav aria-label="{'Hauptnavigation' if locale == 'de' else 'Main navigation'}"><a href="../index.html">Website</a><a class="nav-docs" href="index.html">{home}</a><a href="{counterpart}" lang="{other}" hreflang="{other}">{other.upper()}</a></nav></header>
 <div class="docs-layout wrap"><aside class="docs-sidebar"><a class="docs-home" href="index.html">{home}</a><details class="docs-navigation" open><summary>{'Kapitel' if locale == 'de' else 'Chapters'}</summary><nav aria-label="{home}">{navigation}</nav></details></aside>
 <div class="docs-content"><div class="docs-search"><label for="docs-search">{search_label}</label><input id="docs-search" type="search" placeholder="{placeholder}" autocomplete="off" aria-controls="docs-search-results" aria-describedby="docs-search-status"><p id="docs-search-status" role="status" aria-live="polite">{hint}</p><ol id="docs-search-results" hidden></ol></div>
-<main id="main" class="docs-article"><div class="docs-breadcrumb"><a href="index.html">{home}</a><span aria-hidden="true">/</span><span>{escape(title)}</span></div>{body}<nav class="docs-next" aria-label="{'Weiterlesen' if locale == 'de' else 'Continue reading'}">{next_links}</nav></main></div></div>
-<footer class="wrap footer"><a class="brand" href="../index.html">ArchGuard</a><p>MIT OR Apache-2.0</p><a href="../about.html">{'Bildnachweise' if locale == 'de' else 'Image sources'}</a><a href="#main">{'Nach oben' if locale == 'de' else 'Back to top'}</a></footer><div id="copy-status" role="status" aria-live="polite"></div></body></html>'''
+<main id="main" class="docs-article">{breadcrumb}{body}<nav class="docs-next" aria-label="{'Weiterlesen' if locale == 'de' else 'Continue reading'}">{next_links}</nav></main></div></div>
+<footer class="wrap footer"><a class="brand" href="../index.html"><span class="mark" aria-hidden="true">A<span>G</span></span> ArchGuard</a><p>Open Source · MIT OR Apache-2.0</p><a href="../about.html">{'Bildnachweise' if locale == 'de' else 'Image sources'}</a><a href="../compare/index.html">{'Vergleich' if locale == 'de' else 'Compare'}</a><a class="repo-link" href="@@REPOSITORY_URL@@" hidden>GitHub ↗</a><a href="#main">{'Nach oben ↑' if locale == 'de' else 'Back to top ↑'}</a></footer><div id="copy-status" role="status" aria-live="polite"></div></body></html>'''
             path.write_text(text)
 
 

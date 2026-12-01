@@ -24,9 +24,14 @@
   <nav class="docs-toc" aria-label="Auf dieser Seite"><strong>Auf dieser Seite</strong><a href="#what">Was ist ArchGuard?</a><a href="#boundaries">Leistungsumfang und Grenzen</a><a href="#example">Eine Frage, mehrere Belegebenen</a><a href="#adoption">Ein praktischer Einstieg</a></nav>
 
 <h2 id="what">Was ist ArchGuard?</h2>
-<p>ArchGuard wird als nicht-kommerzielles Open-Source-Projekt entwickelt. Es ist unter MIT OR Apache-2.0 verfügbar; beide Lizenzen erlauben auch die kommerzielle Nutzung der Software.</p>
-<p>ArchGuard ist ein lokales Werkzeug zur Softwarearchitekturanalyse: eine Desktop-App, eine Kommandozeilenanwendung und ein MCP-Server für Coding-Agents. Es erzeugt aus unterstütztem Quellcode und Projektkonfigurationen Abhängigkeitsgraphen, findet stark zusammenhängende Gruppen, prüft deklarierte Grenzen und verknüpft Findings mit Quellbelegen.</p>
-<p>Der zentrale Ablauf lautet <strong>erkunden → Belege prüfen → Absicht festhalten → Änderungen prüfen</strong>. Beginne mit einer Repository-Übersicht, steige in Services und Pakete ein, verfolge eingehende und ausgehende Abhängigkeiten und mache ausgewählte Architekturvorgaben anschließend in CI wiederholbar. Ein Agent kann dieselben Projektbelege über MCP abfragen.</p>
+<p>ArchGuard ist ein schnelles, 100 % lokales Open-Source-Werkzeug (MIT OR Apache-2.0, auch kommerziell nutzbar), um Softwarearchitektur sichtbar zu machen und langfristig sauber zu halten. Es kommt als <strong>native Rust-Desktop-App</strong>, <strong>CLI für CI-Gates</strong> und <strong>lokaler MCP-Server für Coding-Agents</strong>.</p>
+<p>Öffne ein beliebiges Repository ganz ohne Konfigurationsdatei, um Paket-Zyklen, Service-Topologien, UI-Flows, Domänenmodelle und arc42-Dokumentation direkt bis zur Code-Zeile zu prüfen. Der zentrale Ablauf lautet <strong>erkunden → Belege prüfen → Absicht festhalten → Änderungen prüfen</strong>.</p>
+<div class="docs-cards">
+  <a class="doc-card" href="getting-started.html"><h3>Installieren &amp; Desktop starten</h3><p>Ein Befehl installiert Desktop-App + CLI; erstes Repo in 30 Sekunden öffnen.</p></a>
+  <a class="doc-card" href="ci.html"><h3>CI-Gate einrichten</h3><p>Bestandsbefunde per Baseline einfrieren und neue Verstöße im PR blockieren.</p></a>
+  <a class="doc-card" href="mcp.html"><h3>Coding-Agents anbinden</h3><p>Claude Code, Cursor oder Codex gezielten <code>change_context</code> über MCP geben.</p></a>
+  <a class="doc-card" href="architecture.html"><h3>Lebende arc42 erzeugen</h3><p>Technische Kapitel und C4-Diagramme direkt mit dem Code aktuell halten.</p></a>
+</div>
 <h2 id="boundaries">Leistungsumfang und Grenzen</h2>
 <div class="table-wrap"><table><thead><tr><th scope="col">Was ArchGuard bietet</th><th scope="col">Die Grenze</th></tr></thead><tbody>
 <tr><th scope="row">Quell- und Konfigurationsanalyse</th><td>Unterstützte Parser und der Compiler-Kontext bestimmen die Abdeckung. Reflection, generierter Code und dynamische Auflösung können Lücken lassen. Importanalyse und aufgelöste Aufrufanalyse haben unterschiedliche Genauigkeit.</td></tr>
