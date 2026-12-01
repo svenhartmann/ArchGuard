@@ -66,9 +66,10 @@ fn read_file(ctx: &SearchContext, rel: &str, out: &mut ServiceTopology) {
     if !text.contains(MARKER) {
         return;
     }
-    let value: Option<Value> = (!has_alias(&text))
-        .then(|| serde_yaml_ng::from_str(&text).ok())
-        .flatten();
+    let value: Option<Value> = (!has_alias(&text)
+        && !archguard_core::yaml_limit::too_many_flow_bytes(&text))
+    .then(|| serde_yaml_ng::from_str(&text).ok())
+    .flatten();
     let Some(value) = value else {
         // Only a file that is a config or has the root line is a gap; a service reference
         // (`@fos_elastica.finder…`) in ordinary Symfony YAML is a lookalike.

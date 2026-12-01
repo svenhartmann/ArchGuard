@@ -109,6 +109,9 @@ fn settings(input: &Input) -> Vec<(String, String)> {
             .collect();
     }
     let mut out = Vec::new();
+    if archguard_core::yaml_limit::too_many_flow_bytes(&input.text) {
+        return out;
+    }
     for doc in serde_yaml_ng::Deserializer::from_str(&input.text).take(2000) {
         if let Ok(v) = Value::deserialize(doc) {
             flatten(&v, "", &mut out);
@@ -945,6 +948,9 @@ fn compose_artifacts(root: &Path, file: &str) -> Vec<(String, String)> {
     let Ok(text) = fs::read_to_string(root.join(file)) else {
         return Vec::new();
     };
+    if archguard_core::yaml_limit::too_many_flow_bytes(&text) {
+        return Vec::new();
+    }
     let Ok(doc) = serde_yaml_ng::from_str::<Value>(&text) else {
         return Vec::new();
     };

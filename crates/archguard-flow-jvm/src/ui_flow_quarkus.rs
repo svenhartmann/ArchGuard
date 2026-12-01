@@ -237,6 +237,12 @@ mod parse {
                     .into(),
             }
         }
+        if archguard_core::yaml_limit::too_many_flow_bytes(text) {
+            return Err(format!(
+                "more than {} flow brackets",
+                archguard_core::yaml_limit::FLOW_BYTES
+            ));
+        }
         let doc: Value = serde_yaml_ng::from_str(text).map_err(|e| e.to_string())?;
         let mut pairs = Vec::new();
         flat("", &doc, &mut pairs);

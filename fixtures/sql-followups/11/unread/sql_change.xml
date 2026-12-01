@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog">
+  <changeSet id="1" author="a">
+    <createTable tableName="kept"/>
+    <sql>CREATE TABLE raw_one (id int)</sql>
+    <sqlFile path="raw.sql"/>
+    <rollback><sql>DROP TABLE raw_one</sql></rollback>
+  </changeSet>
+</databaseChangeLog>

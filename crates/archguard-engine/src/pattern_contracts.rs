@@ -82,15 +82,14 @@ pub(super) fn assess(root: &Path, config: &Config) -> (PatternAssessment, String
         {
             continue;
         }
-        let document: Value = match read(root, &path)
-            .and_then(|bytes| serde_yaml_ng::from_slice(&bytes).map_err(|e| e.to_string()))
-        {
-            Ok(d) => d,
-            Err(error) => {
-                diagnostics.push(format!("{path}: {error}"));
-                continue;
-            }
-        };
+        let document: Value =
+            match read(root, &path).and_then(|bytes| crate::yaml_guarded::from_slice(&bytes)) {
+                Ok(d) => d,
+                Err(error) => {
+                    diagnostics.push(format!("{path}: {error}"));
+                    continue;
+                }
+            };
         let version = document["asyncapi"].as_str().unwrap_or("");
         if !version.starts_with("3.0.") && !version.starts_with("2.") {
             diagnostics.push(format!(

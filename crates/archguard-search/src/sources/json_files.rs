@@ -85,7 +85,7 @@ fn parse(rel: &str, text: &str) -> Option<Value> {
         return serde_json::from_str(text).ok();
     }
     // shortcut: YAML aliases are refused (a small file can expand exponentially); lift on demand.
-    (!has_alias(text))
+    (!has_alias(text) && !archguard_core::yaml_limit::too_many_flow_bytes(text))
         .then(|| serde_yaml_ng::from_str(text).ok())
         .flatten()
 }

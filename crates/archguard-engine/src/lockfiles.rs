@@ -201,6 +201,9 @@ fn yarn_lock_deps(text: &str) -> Vec<Dep> {
 /// `pnpm-lock.yaml` `packages` keys: v5 `/name/1.0.0`, v6 `/name@1.0.0`,
 /// v9 `name@1.0.0`; peer suffixes `(…)`/`_…` are dropped.
 fn pnpm_lock_deps(text: &str) -> Vec<Dep> {
+    if archguard_core::yaml_limit::too_many_flow_bytes(text) {
+        return Vec::new();
+    }
     let Ok(root) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text) else {
         return Vec::new();
     };

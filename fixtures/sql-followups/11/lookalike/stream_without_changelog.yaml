@@ -1,0 +1,7 @@
+# not a changelog
+service: demo
+---
+other:
+  key: value
+  sql:
+    sql: SELECT 1

@@ -146,6 +146,7 @@ impl Pass<'_> {
     fn place(&mut self, lead: Lead, content: &str, form: Form, line: u32) {
         match lead {
             Lead::Part => self.join(content, form, line),
+            Lead::Unread => self.reader.apply(Outcome::NotRead, line),
             Lead::Direct(frame) => self.direct(frame, content, form, line),
             Lead::Named(name) if starts_like_dml(content) => {
                 if self.reader.room(line) {

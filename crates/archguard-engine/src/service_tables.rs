@@ -32,6 +32,8 @@ mod django;
 mod gorm;
 #[path = "service_tables_liquibase.rs"]
 mod liquibase;
+#[path = "service_tables_liquibase_head.rs"]
+mod liquibase_head;
 #[path = "service_tables_objects.rs"]
 mod objects;
 #[path = "service_tables_php.rs"]
