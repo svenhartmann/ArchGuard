@@ -1,7 +1,7 @@
 //! Which tables a service's datastore usage owns, and which of a shared database's
 //! tables two services share (ADR 0012).
 use archguard_core::{
-    AccessMode, ServiceTopology, SharedDatastoreScope, SharedTableWriters, TableAccess,
+    AccessMode, ServiceTopology, SharedDatastoreScope, SharedTableWriters, Sharing, TableAccess,
     relational_usages,
 };
 use archguard_flow_common::support::diagnostic;
@@ -46,41 +46,6 @@ pub(super) fn attribute(report: &mut ServiceTopology) {
 
 /// Per table, the schemas (`None`: unnamed) each service names it with.
 type Names<'a> = BTreeMap<&'a str, BTreeMap<&'a str, BTreeSet<Option<&'a str>>>>;
-
-/// Which services of one table can be the same table as another service's: a schema
-/// counts only when both sides name one (spec E11). Counted once, answered in O(1).
-struct Sharing<'a> {
-    services: usize,
-    unnamed: usize,
-    by_schema: BTreeMap<&'a str, usize>,
-}
-
-impl<'a> Sharing<'a> {
-    fn new(table: &BTreeMap<&'a str, BTreeSet<Option<&'a str>>>) -> Self {
-        let mut by_schema = BTreeMap::new();
-        let mut unnamed = 0;
-        for set in table.values() {
-            unnamed += usize::from(set.contains(&None));
-            for schema in set.iter().flatten() {
-                *by_schema.entry(*schema).or_default() += 1;
-            }
-        }
-        Sharing {
-            services: table.len(),
-            unnamed,
-            by_schema,
-        }
-    }
-
-    /// Whether another service names the table with a compatible schema.
-    fn has_partner(&self, schemas: &BTreeSet<Option<&str>>) -> bool {
-        let own_unnamed = usize::from(schemas.contains(&None));
-        schemas.iter().any(|s| match s {
-            None => self.services >= 2,
-            Some(x) => self.unnamed > own_unnamed || self.by_schema[x] > 1,
-        })
-    }
-}
 
 /// What one shared database turns into.
 struct Refined {

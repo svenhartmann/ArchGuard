@@ -115,7 +115,8 @@ pub use calls::{
 };
 pub use config::{AccessMeaning, Config};
 pub use datastore_engines::{
-    ENGINES_WITHOUT_TABLES, engine_has_tables, relational_usages, schemas_match,
+    ENGINES_WITHOUT_TABLES, Sharing, TableUse, engine_has_tables, relational_usages, schemas_match,
+    table_uses,
 };
 pub use graph::GraphBuilder;
 pub use model::{

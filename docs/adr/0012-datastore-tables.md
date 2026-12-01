@@ -325,3 +325,9 @@ analyzed".
   datastores; `orders` and `sales.orders` are one access line with all writers counted, so
   the "N services write this table" warning no longer stays silent. The engine's output
   is unchanged.
+- 2026-12-01, ticket 18 round 2 (desktop = CLI): the access lines group per (datastore,
+  database) like `SharedDatastore` and count writers with `archguard-core` `table_uses`
+  (with `Sharing`, moved from the engine): a table name is one line, its writers are those
+  `archguard services` lists for a shared table, so `orders`, `sales.orders` and `crm.orders`
+  are one table with three writers. Without a database name nothing warns, as in the CLI.
+  Accesses are no longer fanned out over schemas: linear in the accesses.

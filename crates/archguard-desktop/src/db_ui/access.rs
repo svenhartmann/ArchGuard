@@ -1,60 +1,68 @@
 //! Per table of a datastore: the services that read it and the services that write it (ADR 0012).
-//! Read from `ServiceDatastores.accesses`; nothing is recomputed.
+//! Read from `ServiceDatastores.accesses`; grouped and counted by the rule of `archguard services`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use archguard_engine::core::{AccessMode, ServiceTopology, schemas_match};
+use archguard_engine::core::{AccessMode, ServiceTopology, relational_usages, table_uses};
 
 use super::model::name;
 use super::objects::{Line, line};
 
-/// One line (kind 11) per accessed table of `services` (those with a single relational
-/// datastore, the rule of the tables): text the table (`schema.table`), detail the readers,
-/// file the writers (both sorted, comma-joined), flags the writer count; two or more warn.
-/// A table is one line per schema it is named with; an unnamed access belongs to every one
-/// of them (`schemas_match`, the rule of `archguard services`).
+type Group<'a> = (&'a str, Option<&'a str>);
+type Names<'a> = Vec<(&'a str, &'a str, Option<&'a str>, Option<AccessMode>)>;
+
+/// One line (kind 11) per accessed table name of `services`: text the table (`schema.table`
+/// when every access names one schema), detail the readers, file the writers (both sorted,
+/// comma-joined), flags the writers `archguard services` lists for it; two or more warn.
+/// Tables are grouped per (datastore, database) of the service's single relational usage, as
+/// `SharedDatastore` is; services without one stand in one group that never warns.
 pub fn rows(t: &ServiceTopology, services: &[&str], out: &mut Vec<Line>) {
-    type Who<'a> = (BTreeSet<&'a str>, BTreeSet<&'a str>);
-    let mine: Vec<_> = (t.datastores.accesses.iter())
-        .filter(|a| services.contains(&a.service.as_str()))
+    let d = &t.datastores;
+    let relational = relational_usages(d);
+    let schema_of: BTreeMap<(&str, &str), Option<&str>> = (d.tables.iter())
+        .map(|x| ((x.service.as_str(), x.name.as_str()), x.schema.as_deref()))
         .collect();
-    let mut schemas: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for a in &mine {
-        let named = schemas.entry(&a.table).or_default();
-        named.extend(a.schema.as_deref());
-    }
-    let mut tables: BTreeMap<(Option<&str>, &str), Who> = BTreeMap::new();
-    for a in mine {
-        let named = &schemas[a.table.as_str()];
-        let keys: Vec<Option<&str>> = match named.is_empty() {
-            true => vec![None],
-            false => (named.iter().copied())
-                .filter(|s| schemas_match(a.schema.as_deref(), Some(s)))
-                .map(Some)
-                .collect(),
+    let mut groups: BTreeMap<Group, Names> = BTreeMap::new();
+    for &service in services {
+        let usage = match relational.get(service).map(Vec::as_slice) {
+            Some(&[i]) => Some(&d.usages[i]),
+            _ => None,
         };
-        for schema in keys {
-            let who = tables.entry((schema, &a.table)).or_default();
-            let side = if a.mode == AccessMode::Write {
-                &mut who.1
-            } else {
-                &mut who.0
-            };
-            side.insert(&a.service);
+        let key = usage.map_or(("", None), |u| {
+            (u.datastore.as_str(), u.database.as_deref())
+        });
+        let names = groups.entry(key).or_default();
+        for table in usage.iter().flat_map(|u| &u.tables) {
+            let schema = schema_of.get(&(service, table.as_str())).copied().flatten();
+            names.push((service, table, schema, None));
         }
+        let mine = d.accesses.iter().filter(|a| a.service == service);
+        names.extend(mine.map(|a| (service, a.table.as_str(), a.schema.as_deref(), Some(a.mode))));
     }
-    let names = |ids: &BTreeSet<&str>| {
+    let names = |ids: &std::collections::BTreeSet<&str>| {
         let mut n: Vec<&str> = ids.iter().map(|id| name(t, id)).collect();
         n.sort();
         n.join(", ")
     };
-    for ((schema, table), (readers, writers)) in &tables {
-        let text = schema.map_or(table.to_string(), |s| format!("{s}.{table}"));
-        out.push(Line {
-            file: names(writers),
-            flags: writers.len() as i32,
-            ..line(11, &text, &names(readers))
-        });
+    for ((_, database), group) in groups {
+        for (table, u) in table_uses(group) {
+            if u.readers.is_empty() && u.writers.is_empty() {
+                continue;
+            }
+            let text = match u.schemas.iter().collect::<Vec<_>>()[..] {
+                [s] => format!("{s}.{table}"),
+                _ => table.to_string(),
+            };
+            out.push(Line {
+                file: names(&u.writers),
+                flags: if database.is_some() {
+                    u.shared_writers as i32
+                } else {
+                    0
+                },
+                ..line(11, &text, &names(&u.readers))
+            });
+        }
     }
 }
 
@@ -93,7 +101,7 @@ mod tests {
         DatastoreUsage {
             service: service.into(),
             datastore: ds.into(),
-            database: None,
+            database: Some("d".into()),
             evidence: vec![],
             tables: vec![],
         }
