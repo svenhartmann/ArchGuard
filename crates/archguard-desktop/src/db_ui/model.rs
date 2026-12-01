@@ -30,9 +30,10 @@ pub(super) fn engine_of(engine: &Option<String>) -> &str {
 }
 
 /// Elasticsearch, then the relational engines, then the others (each by name), unknown last.
-/// Engines whose datastores hold tables (the Services tab's table analysis, ADR 0012).
+/// Engines whose datastores hold tables (the Services tab's table analysis, ADR 0012); a
+/// datastore without detected engine counts, as in `archguard services`.
 pub fn is_relational(name: &str) -> bool {
-    rank(name) == 1
+    name == UNKNOWN || rank(name) == 1
 }
 
 fn rank(name: &str) -> u8 {

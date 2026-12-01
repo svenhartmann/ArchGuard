@@ -2,9 +2,7 @@
 
 use std::collections::HashSet;
 
-use archguard_engine::core::{DbObject, DbObjectKind, ServiceTopology};
-
-use super::model::{engine_of, is_relational};
+use archguard_engine::core::{DbObject, DbObjectKind, ServiceTopology, relational_usages};
 
 /// A table with its evidence; a file carrying a `<project>:` prefix is not clickable.
 #[derive(Debug, PartialEq, Eq)]
@@ -122,33 +120,24 @@ const KINDS: [(DbObjectKind, &str); 5] = [
     (DbObjectKind::Trigger, "trigger"),
 ];
 
-/// The relational datastores `service` uses (distinct ids).
-fn relational_stores<'a>(t: &'a ServiceTopology, service: &str) -> Vec<&'a str> {
-    let mut ids: Vec<&str> = Vec::new();
-    for u in t.datastores.usages.iter().filter(|u| u.service == service) {
-        let engine = t.datastores.nodes.iter().find(|n| n.id == u.datastore);
-        if engine.is_some_and(|n| is_relational(engine_of(&n.engine)))
-            && !ids.contains(&u.datastore.as_str())
-        {
-            ids.push(&u.datastore);
-        }
-    }
-    ids
-}
-
-/// Of `services`, those with exactly one relational datastore: their objects stand under it.
+/// Of `services`, those with exactly one relational usage (the rule of `archguard services`,
+/// `relational_usages`): their objects and accesses stand under that datastore.
 pub fn single_store<'a>(t: &ServiceTopology, services: &[&'a str]) -> Vec<&'a str> {
-    let one = |s: &&str| relational_stores(t, s).len() == 1;
+    let usages = relational_usages(&t.datastores);
+    let one = |s: &&str| usages.get(s).is_some_and(|u| u.len() == 1);
     services.iter().copied().filter(one).collect()
 }
 
-/// Services with objects and no single relational datastore: their objects stand once in the
+/// Services with objects or accesses and no single relational usage: they stand once in the
 /// sub-item "tables without datastore".
 pub fn orphan_services(t: &ServiceTopology) -> Vec<&str> {
+    let usages = relational_usages(&t.datastores);
+    let d = &t.datastores;
     let mut out: Vec<&str> = Vec::new();
-    for o in &t.datastores.objects {
-        let s = o.service.as_str();
-        if !out.contains(&s) && relational_stores(t, s).len() != 1 {
+    for s in (d.objects.iter().map(|o| o.service.as_str()))
+        .chain(d.accesses.iter().map(|a| a.service.as_str()))
+    {
+        if !out.contains(&s) && usages.get(s).is_none_or(|u| u.len() != 1) {
             out.push(s);
         }
     }

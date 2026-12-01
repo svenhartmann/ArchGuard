@@ -1,27 +1,14 @@
 //! Which tables a service's datastore usage owns, and which of a shared database's
 //! tables two services share (ADR 0012).
-use super::sql_ddl::NO_TABLES;
 use archguard_core::{
-    AccessMode, ServiceDatastores, ServiceTopology, SharedDatastoreScope, SharedTableWriters,
-    TableAccess,
+    AccessMode, ServiceTopology, SharedDatastoreScope, SharedTableWriters, Sharing, TableAccess,
+    relational_usages,
 };
 use archguard_flow_common::support::diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 
 const SEVERAL: &str =
     "Service uses several relational datastores; its tables are not attributed to one of them.";
-
-/// Indices of each service's relational usages: the one rule that decides whose tables
-/// and accesses belong to a datastore (exactly one usage).
-fn relational_usages(d: &ServiceDatastores) -> BTreeMap<&str, Vec<usize>> {
-    let mut out: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (i, usage) in d.usages.iter().enumerate() {
-        if has_tables(d, &usage.datastore) {
-            out.entry(&usage.service).or_default().push(i);
-        }
-    }
-    out
-}
 
 /// Gives each service's tables to its datastore usage when that is the service's only
 /// datastore with tables; with several, which table lives where stays unknown (also
@@ -59,41 +46,6 @@ pub(super) fn attribute(report: &mut ServiceTopology) {
 
 /// Per table, the schemas (`None`: unnamed) each service names it with.
 type Names<'a> = BTreeMap<&'a str, BTreeMap<&'a str, BTreeSet<Option<&'a str>>>>;
-
-/// Which services of one table can be the same table as another service's: a schema
-/// counts only when both sides name one (spec E11). Counted once, answered in O(1).
-struct Sharing<'a> {
-    services: usize,
-    unnamed: usize,
-    by_schema: BTreeMap<&'a str, usize>,
-}
-
-impl<'a> Sharing<'a> {
-    fn new(table: &BTreeMap<&'a str, BTreeSet<Option<&'a str>>>) -> Self {
-        let mut by_schema = BTreeMap::new();
-        let mut unnamed = 0;
-        for set in table.values() {
-            unnamed += usize::from(set.contains(&None));
-            for schema in set.iter().flatten() {
-                *by_schema.entry(*schema).or_default() += 1;
-            }
-        }
-        Sharing {
-            services: table.len(),
-            unnamed,
-            by_schema,
-        }
-    }
-
-    /// Whether another service names the table with a compatible schema.
-    fn has_partner(&self, schemas: &BTreeSet<Option<&str>>) -> bool {
-        let own_unnamed = usize::from(schemas.contains(&None));
-        schemas.iter().any(|s| match s {
-            None => self.services >= 2,
-            Some(x) => self.unnamed > own_unnamed || self.by_schema[x] > 1,
-        })
-    }
-}
 
 /// What one shared database turns into.
 struct Refined {
@@ -225,10 +177,42 @@ pub(super) fn refine(report: &mut ServiceTopology, gaps: &BTreeSet<String>) {
     }
 }
 
-fn has_tables(d: &ServiceDatastores, id: &str) -> bool {
-    d.nodes
-        .iter()
-        .find(|n| n.id == id)
-        .and_then(|n| n.engine.as_deref())
-        .is_none_or(|e| !NO_TABLES.contains(&e))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archguard_core::schemas_match;
+
+    /// `Sharing` counts what the one rule `schemas_match` answers pair by pair.
+    #[test]
+    fn sharing_answers_like_the_pairwise_schema_rule() {
+        let all = [None, Some("a"), Some("b")];
+        let sets: Vec<BTreeSet<Option<&str>>> = (1..8usize)
+            .map(|m| (0..3).filter(|i| m >> i & 1 == 1).map(|i| all[i]).collect())
+            .collect();
+        for (x, y, z) in itertools3(&sets) {
+            let table: BTreeMap<&str, BTreeSet<Option<&str>>> =
+                [("x", x.clone()), ("y", y.clone()), ("z", z.clone())].into();
+            let sharing = Sharing::new(&table);
+            for (own, others) in [(x, [y, z]), (y, [x, z]), (z, [x, y])] {
+                let pairwise = own.iter().any(|a| {
+                    others
+                        .iter()
+                        .any(|o| o.iter().any(|b| schemas_match(*a, *b)))
+                });
+                assert_eq!(sharing.has_partner(own), pairwise, "{own:?} {others:?}");
+            }
+        }
+    }
+
+    fn itertools3<T>(v: &[T]) -> Vec<(&T, &T, &T)> {
+        let mut out = Vec::new();
+        for a in v {
+            for b in v {
+                for c in v {
+                    out.push((a, b, c));
+                }
+            }
+        }
+        out
+    }
 }
