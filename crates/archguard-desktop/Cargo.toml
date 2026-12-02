@@ -15,7 +15,6 @@ path = "src/main.rs"
 archguard-desktop-ui = { path = "../archguard-desktop-ui" }
 archguard-engine = { path = "../archguard-engine" }
 archguard-update = { path = "../archguard-update" }
-petgraph.workspace = true
 slint.workspace = true
 # PNG for image export (`export.rs`) and the off-screen snapshot.
 png = "0.18"

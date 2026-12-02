@@ -68,7 +68,7 @@ pub use repair_plans::{
 };
 pub use review::{analyze_review, match_review_entry_points};
 pub use rules::{check_dependency_rules, check_orphans, validate_dependency_rules};
-pub use scc::{Scc, find_sccs};
+pub use scc::{Scc, find_sccs, index_sccs};
 pub use sdp::sdp_violations;
 pub use simulate::{SimDelta, SimOp, apply_ops, simulate, simulate_applied};
 pub use tangles::{hub_gini, tangledness, tangledness_with_sccs};

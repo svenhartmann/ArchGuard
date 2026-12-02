@@ -153,20 +153,11 @@ fn level_order(
 }
 
 /// Strongly connected components of a graph on the nodes `0..n`
-/// (petgraph's Kosaraju), in reverse topological order. The one SCC helper
-/// of the crate: tree, matrix, architecture and calls use it as well.
-/// Kosaraju, not Tarjan: petgraph's `tarjan_scc` recurses once per chain
-/// link and overflows a worker thread's stack on long dependency chains.
+/// (Kosaraju via `archguard-analysis`), in reverse topological order.
+/// The one SCC helper of the crate: tree, matrix, architecture and calls
+/// use it as well.
 pub fn scc(n: usize, edges: impl IntoIterator<Item = (usize, usize)>) -> Vec<Vec<usize>> {
-    let mut g = petgraph::graph::DiGraph::<(), ()>::with_capacity(n, 0);
-    let ids: Vec<_> = (0..n).map(|_| g.add_node(())).collect();
-    for (a, b) in edges {
-        g.add_edge(ids[a], ids[b], ());
-    }
-    petgraph::algo::kosaraju_scc(&g)
-        .into_iter()
-        .map(|c| c.into_iter().map(|v| v.index()).collect())
-        .collect()
+    archguard_engine::analysis::index_sccs(n, edges)
 }
 
 /// The bounded crossing search; keeps the alphabetical order instead
@@ -185,7 +176,7 @@ fn reduce_crossings(
     } else {
         (0..SAMPLE).map(|i| deps[i * deps.len() / SAMPLE]).collect()
     };
-    let scorer = Scorer::new(&sample, rank);
+    let mut scorer = Scorer::new(&sample, rank);
     let mut best = scorer.score(children);
     let alpha = scorer.score(alphabetical);
     if alpha < best {
@@ -203,7 +194,7 @@ fn reduce_crossings(
         if budget == 0 {
             break;
         }
-        let improved = pass(children, &groups, &scorer, &mut best, &mut budget);
+        let improved = pass(children, &groups, &mut scorer, &mut best, &mut budget);
         if !improved {
             break;
         }
@@ -215,7 +206,7 @@ fn reduce_crossings(
 fn pass(
     children: &mut Children,
     groups: &[Option<usize>],
-    scorer: &Scorer,
+    scorer: &mut Scorer,
     best: &mut u64,
     budget: &mut usize,
 ) -> bool {
@@ -267,55 +258,112 @@ pub fn preorder(children: &Children) -> Vec<usize> {
 struct Scorer {
     /// Endpoints of the sampled links, as node ids.
     endpoints: Vec<(usize, usize)>,
-    /// Index pairs of sampled links with four distinct endpoints.
-    pairs: Vec<(usize, usize)>,
     scale: u64,
+    /// Reusable scratch buffers to keep `score()` allocation-free across swaps.
+    order: Vec<usize>,
+    pending: Vec<usize>,
+    position: Vec<usize>,
+    spans: Vec<(usize, usize)>,
+    bit: Vec<u32>,
 }
 
 impl Scorer {
     fn new(sample: &[(usize, usize)], rank: &BTreeMap<usize, usize>) -> Self {
-        let mut pairs = Vec::new();
-        for i in 0..sample.len() {
-            for j in i + 1..sample.len() {
-                let ((a, b), (c, d)) = (sample[i], sample[j]);
-                if a != c && a != d && b != c && b != d {
-                    pairs.push((i, j));
-                }
-            }
-        }
         Scorer {
             endpoints: sample.to_vec(),
-            pairs,
             scale: (rank.len() * sample.len() + 1) as u64,
+            order: Vec::with_capacity(rank.len()),
+            pending: Vec::with_capacity(rank.len()),
+            position: Vec::new(),
+            spans: Vec::with_capacity(sample.len()),
+            bit: Vec::new(),
         }
     }
 
     /// Crossings dominate, total link length breaks ties.
-    fn score(&self, children: &Children) -> u64 {
-        let order = preorder(children);
-        let mut position = vec![0_i64; order.iter().max().map_or(0, |&n| n + 1)];
-        for (i, &n) in order.iter().enumerate() {
-            position[n] = i as i64;
+    /// Counts strictly interlocking chords `prev_lo < lo < prev_hi < hi` in
+    /// `O(E log V)` via a Fenwick tree instead of scanning all `O(E^2)` pairs.
+    fn score(&mut self, children: &Children) -> u64 {
+        self.fill_preorder(children);
+        let max_id = self.order.iter().copied().max().map_or(0, |n| n + 1);
+        if self.position.len() < max_id {
+            self.position.resize(max_id, 0);
         }
-        let spans: Vec<(i64, i64)> = self
-            .endpoints
-            .iter()
-            .map(|&(a, b)| {
-                let (x, y) = (position[a], position[b]);
-                (x.min(y), x.max(y))
-            })
-            .collect();
-        let crossings = self
-            .pairs
-            .iter()
-            .filter(|&&(i, j)| {
-                let ((lo, hi), (olo, ohi)) = (spans[i], spans[j]);
-                (lo < olo && olo < hi && hi < ohi) || (olo < lo && lo < ohi && ohi < hi)
-            })
-            .count() as u64;
-        let length: u64 = spans.iter().map(|&(lo, hi)| (hi - lo) as u64).sum();
+        for (i, &n) in self.order.iter().enumerate() {
+            self.position[n] = i;
+        }
+        self.spans.clear();
+        let mut length = 0u64;
+        for &(a, b) in &self.endpoints {
+            let (x, y) = (self.position[a], self.position[b]);
+            let (lo, hi) = (x.min(y), x.max(y));
+            length += (hi - lo) as u64;
+            if lo < hi {
+                self.spans.push((lo, hi));
+            }
+        }
+        let crossings = count_crossings_bit(&mut self.spans, self.order.len(), &mut self.bit);
         crossings * self.scale + length
     }
+
+    fn fill_preorder(&mut self, children: &Children) {
+        self.order.clear();
+        self.pending.clear();
+        if let Some(roots) = children.get(&None) {
+            self.pending.extend(roots.iter().rev().copied());
+        }
+        while let Some(n) = self.pending.pop() {
+            self.order.push(n);
+            if let Some(c) = children.get(&Some(n)) {
+                self.pending.extend(c.iter().rev().copied());
+            }
+        }
+    }
+}
+
+/// Count unordered pairs of chords with strictly interlocking endpoints
+/// `prev_lo < lo < prev_hi < hi` in `O(E log n)` time.
+fn count_crossings_bit(spans: &mut [(usize, usize)], n: usize, bit: &mut Vec<u32>) -> u64 {
+    if spans.len() < 2 || n < 4 {
+        return 0;
+    }
+    spans.sort_unstable_by_key(|&(lo, hi)| (lo, hi));
+    bit.clear();
+    bit.resize(n + 1, 0);
+    let mut crossings = 0u64;
+    let mut i = 0;
+    while i < spans.len() {
+        let lo = spans[i].0;
+        let mut j = i;
+        while j < spans.len() && spans[j].0 == lo {
+            let hi = spans[j].1;
+            if hi > lo + 1 {
+                crossings += u64::from(bit_sum(bit, hi) - bit_sum(bit, lo + 1));
+            }
+            j += 1;
+        }
+        for &(_, hi) in &spans[i..j] {
+            bit_add(bit, hi + 1);
+        }
+        i = j;
+    }
+    crossings
+}
+
+fn bit_add(bit: &mut [u32], mut idx: usize) {
+    while idx < bit.len() {
+        bit[idx] += 1;
+        idx += idx.isolate_lowest_one();
+    }
+}
+
+fn bit_sum(bit: &[u32], mut idx: usize) -> u32 {
+    let mut sum = 0u32;
+    while idx > 0 {
+        sum += bit[idx];
+        idx -= idx.isolate_lowest_one();
+    }
+    sum
 }
 
 #[cfg(test)]
@@ -384,5 +432,41 @@ mod tests {
         let rank: BTreeMap<usize, usize> = [(2, 0), (0, 1), (1, 2)].into_iter().collect();
         order(&mut c, &[], &rank, &BTreeMap::new());
         assert_eq!(c[&None], [2, 0, 1]);
+    }
+
+    #[test]
+    fn bit_crossing_count_matches_brute_force_with_shared_endpoints() {
+        let raw = vec![
+            (0, 3),
+            (0, 5),
+            (1, 4),
+            (1, 5),
+            (2, 6),
+            (2, 4),
+            (3, 7),
+            (4, 6),
+            (0, 3),
+            (2, 2),
+        ];
+        let mut brute = 0u64;
+        for i in 0..raw.len() {
+            for j in i + 1..raw.len() {
+                let ((a, b), (c, d)) = (raw[i], raw[j]);
+                if a != c && a != d && b != c && b != d {
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    let (olo, ohi) = (c.min(d), c.max(d));
+                    if (lo < olo && olo < hi && hi < ohi) || (olo < lo && lo < ohi && ohi < hi) {
+                        brute += 1;
+                    }
+                }
+            }
+        }
+        let mut spans: Vec<(usize, usize)> = raw
+            .iter()
+            .filter(|&&(a, b)| a != b)
+            .map(|&(a, b)| (a.min(b), a.max(b)))
+            .collect();
+        let mut bit = Vec::new();
+        assert_eq!(count_crossings_bit(&mut spans, 8, &mut bit), brute);
     }
 }

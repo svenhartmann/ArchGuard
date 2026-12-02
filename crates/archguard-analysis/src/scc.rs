@@ -37,6 +37,21 @@ pub struct Scc {
     pub edges: Vec<(NodeId, NodeId)>,
 }
 
+/// Strongly connected components of a directed graph on dense node indices
+/// `0..n` in reverse topological order (sinks first), computed iteratively via
+/// Kosaraju's algorithm so arbitrarily long chains never overflow the stack.
+pub fn index_sccs(n: usize, edges: impl IntoIterator<Item = (usize, usize)>) -> Vec<Vec<usize>> {
+    let mut g = DiGraph::<(), ()>::with_capacity(n, 0);
+    let ids: Vec<_> = (0..n).map(|_| g.add_node(())).collect();
+    for (a, b) in edges {
+        g.add_edge(ids[a], ids[b], ());
+    }
+    kosaraju_scc(&g)
+        .into_iter()
+        .map(|c| c.into_iter().map(|v| v.index()).collect())
+        .collect()
+}
+
 /// Find every cyclic strongly connected component of `graph`.
 ///
 /// The graph is mirrored into a `petgraph` digraph and run through
