@@ -1,7 +1,7 @@
 //! Parsed Terraform modules and the walk over their instances (ADR 0015).
 use crate::hcl::{attr, literal};
 use archguard_core::{ServiceEvidence, ServiceTopology};
-use archguard_flow_common::support::{Discovery, diagnostic, relative};
+use archguard_flow_common::support::{Discovery, diagnostic};
 use hcl_edit::structure::Block;
 use hcl_edit::structure::Body;
 use hcl_edit::{Span, parser};
@@ -182,12 +182,12 @@ fn parse(
 ) -> BTreeMap<String, Vec<TfFile>> {
     let mut modules: BTreeMap<String, Vec<TfFile>> = BTreeMap::new();
     let mut count = 0;
-    for (index, entry) in discovery.walk(root).enumerate() {
-        let Ok(entry) = entry else { continue };
-        let tf = entry.file_type().is_some_and(|t| t.is_file())
-            && entry.path().extension().is_some_and(|x| x == "tf")
+    let cached = discovery.walk_cached(root);
+    for (index, entry) in cached.entries.iter().enumerate() {
+        let tf = entry.is_file
+            && entry.path.extension().is_some_and(|x| x == "tf")
             // Remote modules downloaded by `terraform init` are not analyzed.
-            && !entry.path().components().any(|c| c.as_os_str() == ".terraform");
+            && !entry.path.components().any(|c| c.as_os_str() == ".terraform");
         count += usize::from(tf);
         if index >= MAX_ENTRIES || count > MAX_FILES {
             let none = if count == 0 {
@@ -204,8 +204,8 @@ fn parse(
         if !tf {
             continue;
         }
-        let path = relative(root, entry.path());
-        let parsed = read(root, entry.path()).map(|text| (parser::parse_body(&text), text));
+        let path = entry.rel.clone();
+        let parsed = read(root, &entry.path).map(|text| (parser::parse_body(&text), text));
         let Some((Ok(body), text)) = parsed else {
             diagnostic(
                 report,

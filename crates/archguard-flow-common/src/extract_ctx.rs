@@ -125,21 +125,34 @@ pub struct Walk {
 
 /// [`Walk`] below `root`; `Err` when the discovery settings cannot be read.
 pub fn walk(root: &Path) -> Result<Walk, String> {
+    if let Some((files, errors, notes)) = crate::walk_session::get_extract_walk(root) {
+        return Ok(Walk {
+            files: (*files).clone(),
+            errors: (*errors).clone(),
+            notes: (*notes).clone(),
+        });
+    }
     let mut scratch = ServiceTopology::default();
     let discovery = Discovery::new(root, &mut scratch).map_err(|e| e.to_string())?;
-    let (mut files, mut errors) = (Vec::new(), Vec::new());
-    for entry in discovery.walk(root) {
-        match entry {
-            Ok(e) if e.file_type().is_some_and(|t| t.is_file()) => {
-                files.push(relative(root, e.path()));
-            }
-            Ok(_) => {}
-            Err(e) => errors.push(e.to_string()),
-        }
-    }
-    let notes = (scratch.diagnostics.into_iter())
+    let cached = discovery.walk_cached(root);
+    let files: Vec<String> = cached
+        .entries
+        .iter()
+        .filter(|e| e.is_file)
+        .map(|e| e.rel.clone())
+        .collect();
+    let errors: Vec<String> = (*cached.errors).clone();
+    let notes: Vec<(String, String)> = (scratch.diagnostics.into_iter())
         .map(|d| (d.file, d.message))
         .collect();
+    crate::walk_session::put_extract_walk(
+        root,
+        (
+            std::sync::Arc::new(files.clone()),
+            std::sync::Arc::new(errors.clone()),
+            std::sync::Arc::new(notes.clone()),
+        ),
+    );
     Ok(Walk {
         files,
         errors,
@@ -177,20 +190,35 @@ pub fn domain_sources(
     language: &str,
 ) -> (Vec<(String, String)>, Vec<Gap>) {
     const MAX_FILES: usize = 5_000;
-    let (mut paths, mut gaps) = (Vec::new(), Vec::new());
-    for entry in domain_walk(root, skip) {
-        match entry {
-            Ok(e) if e.file_type().is_some_and(|t| t.is_file()) => {
-                let rel = relative(root, e.path());
-                if keep(&rel) && !test_path(&rel) {
-                    paths.push(rel);
+    let skip_id = skip.as_ptr() as usize;
+    let (all_files, walk_errors) =
+        if let Some(cached) = crate::walk_session::get_domain_walk(root, skip_id) {
+            cached
+        } else {
+            let (mut all, mut errs) = (Vec::new(), Vec::new());
+            for entry in domain_walk(root, skip) {
+                match entry {
+                    Ok(e) if e.file_type().is_some_and(|t| t.is_file()) => {
+                        all.push(relative(root, e.path()));
+                    }
+                    Ok(_) => {}
+                    Err(e) => errs.push(format!("Directory not read: {e}")),
                 }
             }
-            Ok(_) => {}
-            Err(e) => gaps.push((String::new(), format!("Directory not read: {e}"))),
-        }
-    }
-    paths.sort();
+            all.sort();
+            let pair = (std::sync::Arc::new(all), std::sync::Arc::new(errs));
+            crate::walk_session::put_domain_walk(root, skip_id, pair.clone());
+            pair
+        };
+    let mut paths: Vec<String> = all_files
+        .iter()
+        .filter(|rel| keep(rel) && !test_path(rel))
+        .cloned()
+        .collect();
+    let mut gaps: Vec<Gap> = walk_errors
+        .iter()
+        .map(|msg| (String::new(), msg.clone()))
+        .collect();
     if let Some(first) = cap(&mut paths, MAX_FILES) {
         let message = format!(
             "Domain scan stopped after {MAX_FILES} {language} files; later files are unknown."

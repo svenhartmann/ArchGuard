@@ -3,7 +3,7 @@
 //! and `CREATE/ALTER TABLE` in SQL files. Names that are not literals stay unknown
 //! and are reported as gaps; nothing is guessed from configuration.
 use archguard_core::{ServiceEvidence, ServiceTable, ServiceTopology};
-use archguard_flow_common::support::{Discovery, diagnostic, owners, relative, test_path};
+use archguard_flow_common::support::{Discovery, diagnostic, owners, test_path};
 use archguard_flow_common::{lang_csharp, lang_java, lang_python, lang_ts_decl};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -215,23 +215,15 @@ fn walk(
     let mut dialects: BTreeMap<String, Dialect> = BTreeMap::new();
     // Services already told that tables in their shared directory are not attributed.
     let mut same_dir: BTreeSet<String> = BTreeSet::new();
-    for entry in discovery.walk(root).flatten() {
-        let rel = relative(root, entry.path());
+    let cached = discovery.walk_cached(root);
+    for entry in cached.entries.iter() {
+        let rel = &entry.rel;
         let ext = rel.rsplit('.').next().unwrap_or("");
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || !SOURCES.contains(&ext)
-            || test_path(&rel)
-        {
+        if !entry.is_file || !SOURCES.contains(&ext) || test_path(rel) {
             continue;
         }
-        let owners = owners(report, &rel);
-        let below = count(
-            &mut scans,
-            &mut skipped,
-            &owners,
-            &rel,
-            dispatch::class(ext),
-        );
+        let owners = owners(report, rel);
+        let below = count(&mut scans, &mut skipped, &owners, rel, dispatch::class(ext));
         let dialect = match (ext, owners.as_slice()) {
             (_, [one]) => *dialects
                 .entry(one.clone())
@@ -246,7 +238,7 @@ fn walk(
         if !below || (owners.len() > 1 && unflagged.is_empty()) {
             continue;
         }
-        let text = match liquibase::read_source(root, &rel, ext, MAX_BYTES) {
+        let text = match liquibase::read_source(root, rel, ext, MAX_BYTES) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(_) => {
                 let message = "Source file not read: larger than 1 MiB, not a regular file or not readable; its tables are unknown.";
@@ -262,8 +254,8 @@ fn walk(
             [one] => scans
                 .entry(one.clone())
                 .or_default()
-                .file(&rel, &text, dialect),
-            _ if Scan::names_tables(&rel, &text) => {
+                .file(rel, &text, dialect),
+            _ if Scan::names_tables(rel, &text) => {
                 for owner in unflagged {
                     skipped.push((owner.clone(), rel.clone(), SAME_DIR.into()));
                     same_dir.insert(owner);

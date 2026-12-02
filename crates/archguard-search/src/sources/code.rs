@@ -7,7 +7,7 @@ use crate::context::SourceOutput;
 use crate::findings::{EsGap, es_gap};
 use archguard_core::{SearchIndexUsage, ServiceEvidence, ServiceTopology};
 use archguard_flow_common::repo_file::read_repo_file;
-use archguard_flow_common::support::{owners, relative, test_path};
+use archguard_flow_common::support::{owners, test_path};
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -105,27 +105,25 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
     let mut found: BTreeMap<(String, String, &str), Vec<ServiceEvidence>> = BTreeMap::new();
     let mut files: BTreeMap<String, usize> = BTreeMap::new();
     let mut constants = Constants::default();
-    for entry in discovery.walk(root).flatten() {
-        let rel = relative(root, entry.path());
+    let cached = discovery.walk_cached(root);
+    for entry in cached.entries.iter() {
+        let rel = &entry.rel;
         let ext = rel.rsplit('.').next().unwrap_or("");
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || !SOURCES.contains(&ext)
-            || test_path(&rel)
-        {
+        if !entry.is_file || !SOURCES.contains(&ext) || test_path(rel) {
             continue;
         }
-        let owners = owners(ctx.topology, &rel);
+        let owners = owners(ctx.topology, rel);
         let below = owners
             .iter()
-            .filter(|s| below_limit(&mut files, s, &rel, report))
+            .filter(|s| below_limit(&mut files, s, rel, report))
             .count();
         if below == 0 {
             continue;
         }
-        let Ok(bytes) = read_repo_file(root, Path::new(&rel), MAX_BYTES) else {
+        let Ok(bytes) = read_repo_file(root, Path::new(rel), MAX_BYTES) else {
             owners
                 .iter()
-                .for_each(|s| es_gap(report, EsGap::Unread, &rel, Some(short(s)), &[]));
+                .for_each(|s| es_gap(report, EsGap::Unread, rel, Some(short(s)), &[]));
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
@@ -133,11 +131,11 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
             if imports_client(&text, ext) {
                 owners
                     .iter()
-                    .for_each(|s| es_gap(report, EsGap::SameDir, &rel, Some(short(s)), &[]));
+                    .for_each(|s| es_gap(report, EsGap::SameDir, rel, Some(short(s)), &[]));
             }
             continue;
         };
-        constants.collect(service, ext, &rel, &text);
+        constants.collect(service, ext, rel, &text);
         if !imports_client(&text, ext) {
             continue;
         }
@@ -152,7 +150,7 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
                 constants: &mut constants,
                 report,
             };
-            sink.take(m, service, ext, &rel);
+            sink.take(m, service, ext, rel);
         }
     }
     constants.settle(&mut found, report);

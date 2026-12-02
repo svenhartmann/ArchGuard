@@ -24,7 +24,7 @@ use crate::context::{SearchContext, SourceOutput};
 use crate::findings::{EsGap, es_gap};
 use archguard_core::{SearchArtifact, ServiceEvidence, ServiceTopology};
 use archguard_flow_common::repo_file::read_repo_file;
-use archguard_flow_common::support::{owners, relative, test_path};
+use archguard_flow_common::support::{owners, test_path};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -54,26 +54,24 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
     let mut report = ServiceTopology::default();
     let (mut names, mut bodies, mut pending) = (Constants::default(), Bodies::new(), vec![]);
     let mut files: BTreeMap<String, usize> = BTreeMap::new();
-    for entry in ctx.discovery.walk(ctx.root).flatten() {
-        let rel = relative(ctx.root, entry.path());
+    let cached = ctx.discovery.walk_cached(ctx.root);
+    for entry in cached.entries.iter() {
+        let rel = &entry.rel;
         let ext = rel.rsplit('.').next().unwrap_or("");
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || !SOURCES.contains(&ext)
-            || test_path(&rel)
-        {
+        if !entry.is_file || !SOURCES.contains(&ext) || test_path(rel) {
             continue;
         }
-        let owners = owners(ctx.topology, &rel);
+        let owners = owners(ctx.topology, rel);
         let within: Vec<_> = owners
             .iter()
-            .filter(|s| below_limit(&mut files, s, &rel, &mut report))
+            .filter(|s| below_limit(&mut files, s, rel, &mut report))
             .collect();
         if within.is_empty() {
             continue;
         }
-        let Ok(bytes) = read_repo_file(ctx.root, Path::new(&rel), MAX_BYTES) else {
+        let Ok(bytes) = read_repo_file(ctx.root, Path::new(rel), MAX_BYTES) else {
             for s in &owners {
-                es_gap(&mut report, EsGap::Unread, &rel, Some(short(s)), &[]);
+                es_gap(&mut report, EsGap::Unread, rel, Some(short(s)), &[]);
             }
             continue;
         };
@@ -82,20 +80,20 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
         let found = find(&toks, Lang::of(ext));
         let [service] = owners.as_slice() else {
             for s in owners.iter().filter(|_| !found.is_empty()) {
-                es_gap(&mut report, EsGap::SameDir, &rel, Some(short(s)), &[]);
+                es_gap(&mut report, EsGap::SameDir, rel, Some(short(s)), &[]);
             }
             continue;
         };
-        names.collect(service, ext, &rel, &text);
-        let declared = declared_lines(&text, ext, &rel);
+        names.collect(service, ext, rel, &text);
+        let declared = declared_lines(&text, ext, rel);
         for (name, text, line) in json_constants(&toks) {
             if !declared.contains(&line) {
                 continue; // a local variable, field or argument is no constant
             }
             let key = (service.clone(), lang(ext), name.clone());
-            let owner = rel.rsplit('/').next().unwrap_or(&rel);
+            let owner = rel.rsplit('/').next().unwrap_or(rel);
             let owner = owner.rsplit_once('.').map_or(owner, |(s, _)| s);
-            let evidence = site(&rel, line, &name, "JSON body constant declared here.");
+            let evidence = site(rel, line, &name, "JSON body constant declared here.");
             let body = Body {
                 owner: owner.to_owned(),
                 text,

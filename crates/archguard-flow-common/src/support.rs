@@ -64,7 +64,7 @@ pub fn owners(topology: &ServiceTopology, rel: &str) -> Vec<String> {
             let dir = dir.trim_end_matches('/');
             let depth = if dir == "." || dir.is_empty() {
                 0
-            } else if rel.starts_with(&format!("{dir}/")) {
+            } else if rel.starts_with(dir) && rel.as_bytes().get(dir.len()) == Some(&b'/') {
                 dir.split('/').count()
             } else {
                 continue;
@@ -162,6 +162,33 @@ impl Discovery {
             excludes: archguard_core::Excludes::new(&patterns)?,
         })
     }
+    /// Walk `root` once per active [`crate::walk_session`] and reuse the
+    /// entries across readers; falls through directly when no session is active.
+    pub fn walk_cached(&self, root: &Path) -> crate::walk_session::CachedWalk {
+        if let Some(cached) = crate::walk_session::get_walk(root) {
+            return cached;
+        }
+        let mut entries = Vec::new();
+        let mut errors = Vec::new();
+        for entry in self.walk(root) {
+            match entry {
+                Ok(e) => {
+                    let is_file = e.file_type().is_some_and(|t| t.is_file());
+                    let path = e.into_path();
+                    let rel = relative(root, &path);
+                    entries.push(crate::walk_session::WalkEntry { path, rel, is_file });
+                }
+                Err(err) => errors.push(err.to_string()),
+            }
+        }
+        let result = crate::walk_session::CachedWalk {
+            entries: std::sync::Arc::new(entries),
+            errors: std::sync::Arc::new(errors),
+        };
+        crate::walk_session::put_walk(root, result.clone());
+        result
+    }
+
     pub fn walk(&self, root: &Path) -> ignore::Walk {
         let root = root.to_path_buf();
         let scope_root = root.clone();

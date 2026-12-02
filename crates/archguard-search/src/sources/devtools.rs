@@ -11,7 +11,7 @@ use super::http_parse::{console_requests, is_console};
 use crate::context::{SearchContext, SourceOutput};
 use crate::findings::{EsGap, es_gap};
 use archguard_core::ServiceTopology;
-use archguard_flow_common::support::{relative, test_path};
+use archguard_flow_common::support::test_path;
 
 const MAX_FILES: usize = 5_000;
 const SKIPPED_DIRS: &[&str] = &[".terraform", ".git", "node_modules"];
@@ -42,10 +42,11 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
 fn candidates(ctx: &SearchContext) -> Vec<String> {
     let mut files: Vec<String> = ctx
         .discovery
-        .walk(ctx.root)
-        .flatten()
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(|e| relative(ctx.root, e.path()))
+        .walk_cached(ctx.root)
+        .entries
+        .iter()
+        .filter(|e| e.is_file)
+        .map(|e| e.rel.clone())
         .filter(|rel| {
             [".json", ".txt", ".console"]
                 .iter()

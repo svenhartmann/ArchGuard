@@ -78,6 +78,7 @@ pub(crate) fn analyze_services_with(
     root: &Path,
     tools: &manifest_render::Tools,
 ) -> Result<ServiceTopology, ArchguardError> {
+    let _session = archguard_flow_common::walk_session::enter();
     let root = fs::canonicalize(root)?;
     if !root.is_dir() {
         return Err(ArchguardError::Config(

@@ -49,6 +49,7 @@ pub fn analyze(root: &Path) -> Result<DomainModel, ArchguardError> {
 
 /// [`analyze`] for one run, e.g. with the configuration given by `--config`.
 pub fn analyze_with(ctx: &ExtractContext) -> Result<DomainModel, ArchguardError> {
+    let _session = archguard_flow_common::walk_session::enter();
     let import = read_domain_model(ctx.root)?.unwrap_or_default();
     let extractors = [
         archguard_flow_dotnet::domain_csharp::extract_with,

@@ -254,6 +254,7 @@ fn refusal(dir: &Path, allowed: &Path, root: &Path) -> Option<Refusal> {
 }
 
 fn extract_all(ctx: &ExtractContext) -> UiFlow {
+    let _session = archguard_flow_common::walk_session::enter();
     let extractors = [
         archguard_flow_dotnet::ui_flow_blazor::extract_with,
         archguard_flow_web::ui_flow_angular::extract_with,

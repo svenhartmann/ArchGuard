@@ -2,7 +2,8 @@
 use std::path::Path;
 
 /// Open a regular file below `root` without following any symlink component.
-fn open_repo_file(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
+/// Returns the opened handle together with its byte length from a single `fstat`.
+fn open_repo_file(root: &Path, relative: &Path) -> std::io::Result<(std::fs::File, u64)> {
     if relative
         .components()
         .any(|c| !matches!(c, std::path::Component::Normal(_)))
@@ -46,30 +47,40 @@ fn open_repo_file(root: &Path, relative: &Path) -> std::io::Result<std::fs::File
         }
         std::fs::File::open(path)?
     };
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(std::io::Error::other(
             "repository file is not a regular file",
         ));
     }
-    Ok(file)
+    Ok((file, meta.len()))
 }
 
 /// Read repository state without following any component below the chosen root.
 pub fn read_repo_file(root: &Path, relative: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    let file = open_repo_file(root, relative)?;
-    if file.metadata()?.len() > limit {
+    if let Some(cached) = crate::walk_session::get_file(root, relative) {
+        if cached.len() as u64 > limit {
+            return Err(std::io::Error::other(
+                "repository file exceeds its size limit",
+            ));
+        }
+        return Ok(cached.to_vec());
+    }
+    let (file, len) = open_repo_file(root, relative)?;
+    if len > limit {
         return Err(std::io::Error::other(
             "repository file exceeds its size limit",
         ));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(len.min(limit) as usize);
     file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(std::io::Error::other(
             "repository file exceeds its size limit",
         ));
     }
+    crate::walk_session::put_file(root, relative, &bytes);
     Ok(bytes)
 }
 
@@ -81,8 +92,16 @@ pub fn read_repo_prefix(
     limit: u64,
 ) -> std::io::Result<(Vec<u8>, bool)> {
     use std::io::Read;
-    let file = open_repo_file(root, relative)?;
-    let mut bytes = Vec::new();
+    if let Some(cached) = crate::walk_session::get_file(root, relative) {
+        let cap = limit as usize;
+        return if cached.len() > cap {
+            Ok((cached[..cap].to_vec(), false))
+        } else {
+            Ok((cached.to_vec(), true))
+        };
+    }
+    let (file, len) = open_repo_file(root, relative)?;
+    let mut bytes = Vec::with_capacity(len.min(limit) as usize);
     file.take(limit + 1).read_to_end(&mut bytes)?;
     let complete = bytes.len() as u64 <= limit;
     if !complete {

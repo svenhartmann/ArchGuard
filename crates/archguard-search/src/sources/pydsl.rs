@@ -39,7 +39,7 @@ use crate::findings::{EsGap, es_gap};
 use archguard_core::{SearchArtifact, ServiceEvidence, ServiceTopology};
 use archguard_flow_common::lang_python::DefKind;
 use archguard_flow_common::lang_text::line;
-use archguard_flow_common::support::{owners, relative, test_path};
+use archguard_flow_common::support::{owners, test_path};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -87,10 +87,11 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
 fn candidates(ctx: &SearchContext) -> Vec<String> {
     let mut files: Vec<String> = ctx
         .discovery
-        .walk(ctx.root)
-        .flatten()
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(|e| relative(ctx.root, e.path()))
+        .walk_cached(ctx.root)
+        .entries
+        .iter()
+        .filter(|e| e.is_file)
+        .map(|e| e.rel.clone())
         .filter(|rel| rel.ends_with(".py"))
         .filter(|rel| !test_path(rel) && !rel.split('/').any(|p| SKIPPED_DIRS.contains(&p)))
         .collect();

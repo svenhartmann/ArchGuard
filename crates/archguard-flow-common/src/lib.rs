@@ -30,3 +30,4 @@ pub mod match_util;
 pub mod repo_file;
 pub mod support;
 pub mod text_decode;
+pub mod walk_session;

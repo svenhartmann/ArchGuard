@@ -3,7 +3,7 @@ use crate::context::SearchContext;
 use crate::context::SourceOutput;
 use crate::findings::{EsGap, es_gap};
 use archguard_core::{SearchArtifact, ServiceEvidence, ServiceTopology};
-use archguard_flow_common::support::{relative, test_path};
+use archguard_flow_common::support::test_path;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -19,17 +19,16 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
 fn search_templates(ctx: &SearchContext, report: &mut ServiceTopology) {
     let (root, discovery) = (ctx.root, ctx.discovery);
     let (mut tf_dirs, mut jsons) = (BTreeSet::new(), Vec::new());
-    for entry in discovery.walk(root).flatten() {
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || path.components().any(|c| c.as_os_str() == ".terraform")
-        {
+    let cached = discovery.walk_cached(root);
+    for entry in cached.entries.iter() {
+        let path = &entry.path;
+        if !entry.is_file || path.components().any(|c| c.as_os_str() == ".terraform") {
             continue;
         }
-        let rel = relative(root, path);
+        let rel = &entry.rel;
         match path.extension().and_then(|x| x.to_str()) {
             Some("tf") => {
-                tf_dirs.insert(parent(&rel).to_owned());
+                tf_dirs.insert(parent(rel).to_owned());
             }
             Some("json") => jsons.push(rel),
             _ => {}
@@ -37,22 +36,22 @@ fn search_templates(ctx: &SearchContext, report: &mut ServiceTopology) {
     }
     jsons.sort();
     for rel in jsons {
-        if test_path(&rel) || !under(&tf_dirs, &rel) {
+        if test_path(rel) || !under(&tf_dirs, rel) {
             continue;
         }
-        let Some((text, whole)) = read_json(ctx, &rel) else {
-            es_gap(report, EsGap::JsonUnread, &rel, None, &[]);
+        let Some((text, whole)) = read_json(ctx, rel) else {
+            es_gap(report, EsGap::JsonUnread, rel, None, &[]);
             continue;
         };
         let Some(at) = mustache_lang(&text) else {
             continue;
         };
         if !whole {
-            es_gap(report, EsGap::JsonTooLarge, &rel, None, &[]);
+            es_gap(report, EsGap::JsonTooLarge, rel, None, &[]);
             continue;
         }
         let line = u32::try_from(text[..at].matches('\n').count() + 1).ok();
-        let name = Path::new(&rel)
+        let name = Path::new(rel)
             .file_stem()
             .and_then(|s| s.to_str())
             .map(str::to_owned);
