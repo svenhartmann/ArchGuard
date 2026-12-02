@@ -120,7 +120,9 @@ pub fn lines(t: &ServiceTopology, engine: &Engine, open: &HashSet<String>) -> Ve
         orphans(t)
             .iter()
             .for_each(|s| service_lines(t, s, open, &mut out));
-        objects::object_rows(t, &objects::orphan_services(t), &mut out);
+        let services = objects::orphan_services(t);
+        objects::object_rows(t, &services, &mut out);
+        access::rows(t, &services, &mut out);
         return out;
     }
     for b in blocks(t, &engine.name) {
@@ -149,7 +151,14 @@ pub fn sub_item(t: &ServiceTopology) -> Option<Engine> {
         .objects
         .iter()
         .filter(|o| services.contains(&o.service.as_str()));
-    let count = orphans(t).iter().map(|s| s.tables.len()).sum::<usize>() + objects.count();
+    let accesses = t
+        .datastores
+        .accesses
+        .iter()
+        .filter(|a| services.contains(&a.service.as_str()));
+    let count = orphans(t).iter().map(|s| s.tables.len()).sum::<usize>()
+        + objects.count()
+        + accesses.count();
     (count > 0).then(|| Engine {
         name: String::new(),
         count,

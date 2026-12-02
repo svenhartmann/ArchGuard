@@ -1,0 +1,27 @@
+# Static example only. No containers are started by archguard.
+services:
+  shop:
+    build: ./shop
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+    depends_on: [postgres]
+  sales:
+    build: ./sales
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+    depends_on: [postgres]
+  multi:
+    build: ./multi
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+      REPORT_URL: postgresql://app@postgres:5432/reports
+    depends_on: [postgres]
+  legacy:
+    build: ./legacy
+    environment:
+      DB_HOST: legacydb
+    depends_on: [legacydb]
+  postgres:
+    image: postgres:16
+  legacydb:
+    image: acme/legacy-store:1

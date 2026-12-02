@@ -3,6 +3,8 @@
 //! the Services tab's, read once per document. The chosen sub-item is not stored.
 
 mod access;
+#[cfg(test)]
+mod access_check;
 mod model;
 mod objects;
 mod relational;
