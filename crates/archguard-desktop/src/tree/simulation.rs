@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use archguard_engine::analysis::{
-    SimDelta, SimOp, apply_ops, find_sccs, sample_cycles, simulate, suggest_cuts,
+    SimDelta, SimOp, apply_ops, find_sccs, sample_cycles, simulate_applied, suggest_cuts,
 };
 use archguard_engine::core::{Config, Cut, Graph, NodeId, aggregate};
 
@@ -53,7 +53,7 @@ impl Simulation {
         // runs; take the run's level once AnalysisRun records it.
         let depth = config.modules.depth as usize;
         let cut = Cut::at_depth(full, depth);
-        self.delta = simulate(full, &cut, &self.ops, &config.layers).ok();
+        self.delta = simulate_applied(full, &after, &cut, &self.ops, &config.layers).ok();
         self.cycles = Some(cycle_groups(&after, depth));
         Some(after)
     }

@@ -148,12 +148,24 @@ pub fn simulate(
     layers: &[LayerConfig],
 ) -> Result<SimDelta, ArchguardError> {
     let after = apply_ops(g, ops)?;
+    simulate_applied(g, &after, cut, ops, layers)
+}
+
+/// Same as [`simulate`], reusing an `after` graph already produced by
+/// [`apply_ops`] for `(g, ops)` so callers do not clone and apply ops twice.
+pub fn simulate_applied(
+    g: &Graph,
+    after: &Graph,
+    cut: &Cut,
+    ops: &[SimOp],
+    layers: &[LayerConfig],
+) -> Result<SimDelta, ArchguardError> {
     let before_view = aggregate(g, cut);
-    let after_view = aggregate(&after, &translate_cut(g, &after, cut, ops));
+    let after_view = aggregate(after, &translate_cut(g, after, cut, ops));
     let compiled = compile_layers(layers)?;
 
     let before = snapshot(&before_view, g, layers, &compiled);
-    let after = snapshot(&after_view, &after, layers, &compiled);
+    let after = snapshot(&after_view, after, layers, &compiled);
     let mut resolved_findings: Vec<_> = before
         .findings
         .iter()

@@ -31,24 +31,7 @@ use crate::{
 
 /// Register the callbacks of the document strip and of every tab.
 pub fn wire(ui: &AppWindow) {
-    graph_ui::wire(ui);
-    matrix_ui::wire(ui);
-    file_ui::wire(ui);
-    start_ui::wire(ui);
-    architecture_ui::wire(ui);
-    calls_ui::wire(ui);
-    services_ui::wire(ui);
-    runtime_ui::wire(ui);
-    crate::access_ui::wire(ui);
-    crate::screens_ui::wire(ui);
-    crate::domain_ui::wire(ui);
-    crate::es_ui::wire(ui);
-    crate::db_ui::wire(ui);
-    quality_ui::wire(ui);
-    security_ui::wire(ui);
-    crate::export_ui::wire(ui);
-    crate::follow_ui::wire(ui);
-    panes_ui::wire(ui);
+    LazyTabs::wire_tabs(ui);
     let again = with_ui(ui, |ui, ()| {
         if let Some((id, root)) = reanalyze_ui::admit(ui) {
             spawn_analysis(ui, id, root);
@@ -447,19 +430,111 @@ pub fn refresh(ui: &AppWindow) {
     }
 }
 
+/// On-demand activation for single-instance view tabs so opening or switching a
+/// document only builds the currently visible tab(s) instead of firing all 12
+/// background workers at once.
+struct LazyTabs;
+
+impl LazyTabs {
+    fn wire_tabs(ui: &AppWindow) {
+        graph_ui::wire(ui);
+        matrix_ui::wire(ui);
+        file_ui::wire(ui);
+        start_ui::wire(ui);
+        architecture_ui::wire(ui);
+        calls_ui::wire(ui);
+        services_ui::wire(ui);
+        runtime_ui::wire(ui);
+        crate::access_ui::wire(ui);
+        crate::screens_ui::wire(ui);
+        crate::domain_ui::wire(ui);
+        crate::es_ui::wire(ui);
+        crate::db_ui::wire(ui);
+        quality_ui::wire(ui);
+        security_ui::wire(ui);
+        crate::export_ui::wire(ui);
+        crate::follow_ui::wire(ui);
+        panes_ui::wire(ui);
+        panes_ui::on_sync("lazy_tabs", Self::on_sync);
+    }
+
+    fn on_sync(ui: &AppWindow, layout: &Layout) -> Vec<u32> {
+        let analysis = with_store(|s| s.active().and_then(|d| d.analysis.clone()));
+        if let Some(analysis) = analysis {
+            Self::show_visible(ui, layout, &analysis.loaded());
+        }
+        Vec::new()
+    }
+
+    fn visible_kinds(layout: &Layout) -> Vec<&str> {
+        layout
+            .panes
+            .iter()
+            .filter_map(|p| p.tabs.get(p.active).map(|t| t.kind.as_str()))
+            .collect()
+    }
+
+    fn show_visible(ui: &AppWindow, layout: &Layout, data: &Loaded) {
+        for kind in Self::visible_kinds(layout) {
+            Self::show_kind(ui, data, kind);
+        }
+    }
+
+    fn show_kind(ui: &AppWindow, data: &Loaded, kind: &str) {
+        match kind {
+            "start" => start_ui::show(ui, data),
+            "architecture" => architecture_ui::show(ui, data),
+            "calls" => calls_ui::show(ui, data),
+            "services" => services_ui::show(ui, data),
+            "runtime" => runtime_ui::show(ui, data),
+            "access" => crate::access_ui::show(ui, data),
+            "screens" => crate::screens_ui::show(ui, data),
+            "domain" => crate::domain_ui::show(ui, data),
+            "database" | "elasticsearch" => {
+                crate::es_ui::show(ui, data);
+                crate::db_ui::show(ui, data);
+            }
+            "quality" => quality_ui::show(ui, data),
+            "security" => security_ui::show(ui, data),
+            _ => {}
+        }
+    }
+
+    /// Clear sidebar-tooltip globals for hidden tabs on document switch so a
+    /// previous document's empty-state hint never leaks before the tab opens.
+    fn reset_hidden(ui: &AppWindow, layout: &Layout) {
+        use crate::ui::{
+            DomainData, DomainViewModel, RuntimeData, RuntimeModel, ScreensData, ScreensModel,
+            SecurityData, SecurityModel, ServicesData, ServicesModel,
+        };
+        let visible = Self::visible_kinds(layout);
+        if !visible.contains(&"services") {
+            ui.global::<ServicesData>()
+                .set_model(ServicesModel::default());
+        }
+        if !visible.contains(&"runtime") {
+            ui.global::<RuntimeData>()
+                .set_model(RuntimeModel::default());
+        }
+        if !visible.contains(&"screens") {
+            ui.global::<ScreensData>()
+                .set_model(ScreensModel::default());
+        }
+        if !visible.contains(&"domain") {
+            ui.global::<DomainData>()
+                .set_model(DomainViewModel::default());
+        }
+        if !visible.contains(&"security") {
+            ui.global::<SecurityData>()
+                .set_model(SecurityModel::default());
+        }
+    }
+}
+
 fn show_tabs(ui: &AppWindow, data: &Loaded) {
-    start_ui::show(ui, data);
-    architecture_ui::show(ui, data);
-    calls_ui::show(ui, data);
-    services_ui::show(ui, data);
-    runtime_ui::show(ui, data);
-    crate::access_ui::show(ui, data);
-    crate::screens_ui::show(ui, data);
-    crate::domain_ui::show(ui, data);
-    crate::es_ui::show(ui, data);
-    crate::db_ui::show(ui, data);
-    quality_ui::show(ui, data);
-    security_ui::show(ui, data);
+    let layout = panes_ui::layout();
+    LazyTabs::reset_hidden(ui, &layout);
+    LazyTabs::show_visible(ui, &layout, data);
     // Graph, Matrix and File tabs: their instances for the layout.
     panes_ui::sync(ui);
     graph_ui::show(ui);
