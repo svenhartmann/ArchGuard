@@ -1,32 +1,56 @@
 //! Module identities for selected Go sources. No module downloads or execution.
 use archguard_extract::SourceFile;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-pub(crate) fn package_path(root: &Path, relative: &str) -> String {
-    let directory = Path::new(relative).parent().unwrap_or(Path::new(""));
-    for ancestor in directory.ancestors() {
-        let manifest = ancestor.join("go.mod");
-        if let Ok(source) = crate::project_files::read_manifest(root, &manifest) {
-            if let Some(module) = archguard_extract::go::module_path(&source) {
-                let suffix = directory
-                    .strip_prefix(ancestor)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                return if suffix.is_empty() {
-                    module
-                } else {
-                    format!("{module}/{suffix}")
-                };
+/// Memoized `go.mod` reader: `None` means no `go.mod` at that directory,
+/// `Some(None)` means an unreadable/invalid `go.mod` (stops inheritance),
+/// `Some(Some(module))` holds the declared module path.
+#[derive(Default)]
+pub(crate) struct GoModCache {
+    entries: HashMap<PathBuf, Option<Option<String>>>,
+}
+
+impl GoModCache {
+    pub(crate) fn package_path(&mut self, root: &Path, relative: &str) -> String {
+        let directory = Path::new(relative).parent().unwrap_or(Path::new(""));
+        for ancestor in directory.ancestors() {
+            let entry = self
+                .entries
+                .entry(ancestor.to_path_buf())
+                .or_insert_with(|| {
+                    let manifest = ancestor.join("go.mod");
+                    crate::project_files::read_manifest(root, &manifest)
+                        .ok()
+                        .map(|source| archguard_extract::go::module_path(&source))
+                });
+            if let Some(parsed) = entry {
+                if let Some(module) = parsed {
+                    let suffix = directory
+                        .strip_prefix(ancestor)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    return if suffix.is_empty() {
+                        module.clone()
+                    } else {
+                        format!("{module}/{suffix}")
+                    };
+                }
+                break; // An invalid nested module must not inherit its parent's identity.
             }
-            break; // An invalid nested module must not inherit its parent's identity.
         }
+        format!(
+            "archguard.local/{}",
+            directory.to_string_lossy().replace('\\', "/")
+        )
     }
-    format!(
-        "archguard.local/{}",
-        directory.to_string_lossy().replace('\\', "/")
-    )
+}
+
+#[cfg(test)]
+pub(crate) fn package_path(root: &Path, relative: &str) -> String {
+    GoModCache::default().package_path(root, relative)
 }
 
 pub(crate) fn fingerprint(root: &Path, files: &[SourceFile]) -> [u8; 32] {

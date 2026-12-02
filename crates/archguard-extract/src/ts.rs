@@ -15,7 +15,7 @@ use crate::walk::Lang;
 /// language has no module declarations archguard derives a hierarchy from.
 ///
 /// The same scanner code serves both languages of the family; one instance
-/// per [`Lang`] variant is registered (see [`crate::extract::registry`]) so
+/// per [`Lang`] variant is registered (see [`crate::registry::registry`]) so
 /// `.ts`/`.tsx` and `.js`/`.jsx`/`.mjs` files each find it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TsExtractor {
@@ -307,7 +307,6 @@ mod visibility_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     /// 25-line fixture covering every T09 form: the three statement forms
     /// (both quote styles), `require`, plain and `await`/arrow dynamic
@@ -528,13 +527,5 @@ import f from \"./swallowed\";
     fn extractor_reports_both_family_languages() {
         assert_eq!(TsExtractor::TS.lang(), Lang::Ts);
         assert_eq!(TsExtractor::JS.lang(), Lang::Js);
-    }
-
-    #[test]
-    fn ts_and_js_extractors_are_registered() {
-        assert!(registry().iter().any(|e| e.lang() == Lang::Ts));
-        assert!(registry().iter().any(|e| e.lang() == Lang::Js));
-        assert!(matches!(&extractor_for(Lang::Ts), Some(e) if e.lang() == Lang::Ts));
-        assert!(matches!(&extractor_for(Lang::Js), Some(e) if e.lang() == Lang::Js));
     }
 }

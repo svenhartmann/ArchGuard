@@ -501,9 +501,9 @@ fn bundle(
 
 /// Marks the nodes and edges that lie on a cycle between boxes.
 fn mark_cycles(nodes: &mut [PNode], edges: &mut [PEdge]) {
-    let reach = reach(nodes.len(), edges);
+    let comp = scc_ids(nodes.len(), edges);
     for e in edges.iter_mut() {
-        e.cycle = reach[e.to].contains(&e.from);
+        e.cycle = comp[e.from] == comp[e.to];
         if e.cycle {
             nodes[e.from].cycle = true;
             nodes[e.to].cycle = true;
@@ -511,24 +511,63 @@ fn mark_cycles(nodes: &mut [PNode], edges: &mut [PEdge]) {
     }
 }
 
-/// Per node the nodes it reaches over one or more edges.
-fn reach(n: usize, edges: &[PEdge]) -> Vec<HashSet<usize>> {
+/// Iterative Kosaraju SCC component id per node in `O(n + |edges|)`.
+fn scc_ids(n: usize, edges: &[PEdge]) -> Vec<usize> {
     let mut next = vec![Vec::new(); n];
+    let mut rev = vec![Vec::new(); n];
     for e in edges {
         next[e.from].push(e.to);
+        rev[e.to].push(e.from);
     }
-    (0..n)
-        .map(|start| {
-            let mut seen = HashSet::new();
-            let mut todo = next[start].clone();
-            while let Some(k) = todo.pop() {
-                if seen.insert(k) {
-                    todo.extend(&next[k]);
+    let order = finish_order(&next);
+    let mut comp = vec![usize::MAX; n];
+    let mut id = 0usize;
+    let mut stack = Vec::new();
+    for &start in order.iter().rev() {
+        if comp[start] != usize::MAX {
+            continue;
+        }
+        comp[start] = id;
+        stack.push(start);
+        while let Some(u) = stack.pop() {
+            for &v in &rev[u] {
+                if comp[v] == usize::MAX {
+                    comp[v] = id;
+                    stack.push(v);
                 }
             }
-            seen
-        })
-        .collect()
+        }
+        id += 1;
+    }
+    comp
+}
+
+fn finish_order(next: &[Vec<usize>]) -> Vec<usize> {
+    let mut seen = vec![false; next.len()];
+    let mut order = Vec::with_capacity(next.len());
+    let mut stack = Vec::new();
+    for start in 0..next.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push((start, 0usize));
+        while let Some((u, idx)) = stack.last_mut() {
+            let u = *u;
+            if *idx < next[u].len() {
+                let v = next[u][*idx];
+                *idx += 1;
+                if !seen[v] {
+                    seen[v] = true;
+                    stack.push((v, 0));
+                }
+            } else {
+                stack.pop();
+                order.push(u);
+            }
+        }
+    }
+    order
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

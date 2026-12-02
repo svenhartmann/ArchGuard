@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use crate::paths;
 use archguard_engine::analysis::{Baseline, SimOp, cycle_hash, dsm_layout, find_sccs, simulate};
@@ -108,6 +109,7 @@ pub fn module_view(graph: &Graph, depth: u32) -> Graph {
 /// was derived from, the report and the loaded configuration —
 /// everything the Kap. 10.2 builders need from one implicit scan
 /// (Kap. 10.1: every tool scans itself, with the T23 graph cache).
+#[derive(Clone)]
 pub struct Run {
     pub file_graph: Graph,
     /// Canonical root the analysis ran at.
@@ -125,6 +127,11 @@ pub struct Run {
 }
 
 impl Run {
+    fn cache() -> &'static crate::run_cache::RunCache<Run> {
+        static CACHE: OnceLock<crate::run_cache::RunCache<Run>> = OnceLock::new();
+        CACHE.get_or_init(crate::run_cache::RunCache::new)
+    }
+
     /// `file_graph` with its names, so source evidence skips re-extraction.
     pub fn named(&self) -> NamedGraph<'_> {
         (&self.file_graph, &self.source_names).into()
@@ -136,19 +143,31 @@ impl Run {
     pub fn at(server_root: &Path, path: Option<&str>, level: Level) -> Result<Run, ErrorData> {
         let root = resolve_root(server_root, path)?;
         let loaded = load_config_at(&root)?;
+        let level_tag = match level {
+            Level::Module => 0u8,
+            Level::File => 1u8,
+        };
+        let stamp = crate::run_cache::stamp(&root, &loaded);
+        if let Some(ref s) = stamp
+            && let Some(cached) = Self::cache().get(&root, level_tag, s)
+        {
+            return Ok((*cached).clone());
+        }
         let run = engine_run(&root, &loaded, level)
             .map_err(|err| ErrorData::internal_error(format!("analysis failed: {err}"), None))?;
         let loaded = run.effective_config();
-        let view = run.view;
-        let report = run.report;
-        Ok(Run {
+        let built = Run {
             file_graph: run.graph,
-            root,
-            view,
-            report,
+            root: root.clone(),
+            view: run.view,
+            report: run.report,
             loaded,
             source_names: run.source_names,
-        })
+        };
+        if let Some(s) = stamp {
+            Self::cache().put(root, level_tag, s, Arc::new(built.clone()));
+        }
+        Ok(built)
     }
 }
 

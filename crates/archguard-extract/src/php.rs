@@ -570,7 +570,6 @@ mod visibility_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     /// Fixture covering every T43 case: HTML and `<?php`/`declare` noise, a
     /// `#` comment containing `/*`, line and block comments (incl. a
@@ -1036,12 +1035,6 @@ class User extends \\Base\\Model {
     #[test]
     fn extractor_reports_the_php_language() {
         assert_eq!(PhpExtractor.lang(), Lang::Php);
-    }
-
-    #[test]
-    fn php_extractor_is_registered() {
-        assert!(registry().iter().any(|e| e.lang() == Lang::Php));
-        assert!(matches!(&extractor_for(Lang::Php), Some(e) if e.lang() == Lang::Php));
     }
 
     /// One PSR-4 table row: composer.json content and the expected

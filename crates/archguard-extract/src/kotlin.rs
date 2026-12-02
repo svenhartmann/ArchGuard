@@ -162,7 +162,6 @@ fn import_target(words: &[&str]) -> Option<TargetSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     fn imports(content: &str) -> Vec<(u32, TargetSpec)> {
         KotlinExtractor
@@ -275,7 +274,5 @@ mod tests {
     #[test]
     fn kotlin_is_registered_for_kt() {
         assert_eq!(Lang::from_extension("kt"), Some(Lang::Kotlin));
-        assert!(registry().iter().any(|e| e.lang() == Lang::Kotlin));
-        assert!(matches!(&extractor_for(Lang::Kotlin), Some(e) if e.lang() == Lang::Kotlin));
     }
 }

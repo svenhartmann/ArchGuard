@@ -316,7 +316,6 @@ mod visibility_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     /// Fixture covering every T11 case: the `package` declaration, class
     /// imports, static imports (member dropped, class kept), wildcard
@@ -668,11 +667,5 @@ class Main {
     #[test]
     fn extractor_reports_the_java_language() {
         assert_eq!(JavaExtractor.lang(), Lang::Java);
-    }
-
-    #[test]
-    fn java_extractor_is_registered() {
-        assert!(registry().iter().any(|e| e.lang() == Lang::Java));
-        assert!(matches!(&extractor_for(Lang::Java), Some(e) if e.lang() == Lang::Java));
     }
 }

@@ -300,7 +300,6 @@ mod visibility_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     /// Fixture covering every T42 case: file-scoped and block-style
     /// namespaces, usings outside and inside a namespace block, `global
@@ -702,11 +701,5 @@ int using_like = Using();
     #[test]
     fn extractor_reports_the_csharp_language() {
         assert_eq!(CsExtractor.lang(), Lang::CSharp);
-    }
-
-    #[test]
-    fn cs_extractor_is_registered() {
-        assert!(registry().iter().any(|e| e.lang() == Lang::CSharp));
-        assert!(matches!(&extractor_for(Lang::CSharp), Some(e) if e.lang() == Lang::CSharp));
     }
 }

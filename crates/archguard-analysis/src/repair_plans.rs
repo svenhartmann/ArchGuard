@@ -18,7 +18,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use archguard_core::{ArchguardError, Edge, Graph, Node, NodeId, NodeKind, Ref};
+use archguard_core::{ArchguardError, Edge, Graph, NodeId, Ref};
 use serde::Serialize;
 
 use crate::scc::{Scc, find_sccs};
@@ -162,14 +162,17 @@ fn owners(graph: &Graph, scope: &[String]) -> Result<BTreeMap<NodeId, usize>, Ar
             children.entry(parent).or_default().push(node.id);
         }
     }
+    let mut by_name: std::collections::HashMap<&str, NodeId> =
+        std::collections::HashMap::with_capacity(graph.nodes.len());
+    for node in &graph.nodes {
+        by_name.insert(node.name.as_str(), node.id);
+    }
     let mut owner = BTreeMap::new();
     for (index, name) in scope.iter().enumerate() {
-        let node = graph
-            .nodes
-            .iter()
-            .rfind(|n| &n.name == name)
+        let &root_id = by_name
+            .get(name.as_str())
             .ok_or_else(|| ArchguardError::Analysis(format!("Cycle member not found: {name}")))?;
-        let mut pending = vec![node.id];
+        let mut pending = vec![root_id];
         let mut seen = BTreeSet::new();
         while let Some(id) = pending.pop() {
             if !seen.insert(id) {
@@ -333,6 +336,29 @@ fn compare_cost(a: &State, b: &State) -> Ordering {
     ))
 }
 
+/// Wrapper ordering [`State`] by [`compare_cost`] inside a bounded `BTreeSet`.
+struct QueuedState(State);
+
+impl PartialEq for QueuedState {
+    fn eq(&self, other: &Self) -> bool {
+        compare_cost(&self.0, &other.0) == Ordering::Equal
+    }
+}
+
+impl Eq for QueuedState {}
+
+impl PartialOrd for QueuedState {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for QueuedState {
+    fn cmp(&self, other: &Self) -> Ordering {
+        compare_cost(&self.0, &other.0)
+    }
+}
+
 /// `cuts` plus `index`.
 fn with(cuts: &[usize], index: usize) -> Vec<usize> {
     let mut out = cuts.to_vec();
@@ -367,29 +393,63 @@ impl Search<'_> {
         }
     }
 
-    /// Cyclic components of the scope with only the bundles `remaining`.
+    /// Cyclic components of the scope with only the bundles `remaining`,
+    /// computed directly on dense `0..scope.len()` indices without cloning
+    /// node strings or constructing a temporary `Graph`.
     fn sccs(&self, remaining: &[usize]) -> Vec<Scc> {
-        let node = |(id, name): (usize, &String)| Node {
-            id: NodeId(id as u32),
-            name: name.clone(),
-            kind: NodeKind::Module,
-            parent: None,
-            lang: None,
-        };
-        let edge = |&i: &usize| Edge {
-            from: NodeId(self.edges[i].from as u32),
-            to: NodeId(self.edges[i].to as u32),
-            refs: Vec::new(),
-            count: None,
-        };
-        find_sccs(&Graph {
-            schema_version: 1,
-            root: String::new(),
-            nodes: self.scope.iter().enumerate().map(node).collect(),
-            edges: remaining.iter().map(edge).collect(),
-            semantic: None,
-            review_kpis: None,
-        })
+        let n = self.scope.len();
+        let mut pet = petgraph::prelude::DiGraph::<(), ()>::with_capacity(n, remaining.len());
+        for _ in 0..n {
+            pet.add_node(());
+        }
+        for &i in remaining {
+            let e = &self.edges[i];
+            pet.add_edge(
+                petgraph::prelude::NodeIndex::new(e.from),
+                petgraph::prelude::NodeIndex::new(e.to),
+                (),
+            );
+        }
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for comp in petgraph::algo::kosaraju_scc(&pet) {
+            let cyclic = comp.len() > 1 || comp.iter().any(|&i| pet.contains_edge(i, i));
+            if !cyclic {
+                continue;
+            }
+            let mut members: Vec<usize> = comp.into_iter().map(|i| i.index()).collect();
+            members.sort_unstable();
+            groups.push(members);
+        }
+        // `self.scope` is already sorted lexicographically, so index order == name order.
+        groups.sort_by(|a, b| a.first().cmp(&b.first()).then_with(|| a.cmp(b)));
+        let mut comp_of = vec![usize::MAX; n];
+        for (c, members) in groups.iter().enumerate() {
+            for &m in members {
+                comp_of[m] = c;
+            }
+        }
+        let mut edges_by_comp: Vec<Vec<(NodeId, NodeId)>> = vec![Vec::new(); groups.len()];
+        for &i in remaining {
+            let e = &self.edges[i];
+            let c = comp_of[e.from];
+            if c != usize::MAX && c == comp_of[e.to] {
+                edges_by_comp[c].push((NodeId(e.from as u32), NodeId(e.to as u32)));
+            }
+        }
+        groups
+            .into_iter()
+            .enumerate()
+            .map(|(index, members)| {
+                let mut edges = std::mem::take(&mut edges_by_comp[index]);
+                edges.sort_unstable();
+                edges.dedup();
+                Scc {
+                    id: format!("scc-{}", index + 1),
+                    node_ids: members.into_iter().map(|m| NodeId(m as u32)).collect(),
+                    edges,
+                }
+            })
+            .collect()
     }
 
     /// `state` evaluated, memoized by key; `None` once the budget is spent.
@@ -420,30 +480,46 @@ impl Search<'_> {
     /// One cycle of `component` over `remaining`: its first internal
     /// bundle closed by the shortest path back (breadth first).
     fn witness(&self, component: &Scc, remaining: &[usize]) -> Vec<usize> {
-        let ids: BTreeSet<usize> = component.node_ids.iter().map(|n| n.0 as usize).collect();
+        let n = self.scope.len();
+        let mut in_comp = vec![false; n];
+        for id in &component.node_ids {
+            in_comp[id.0 as usize] = true;
+        }
         let edges = self.edges;
-        let first = *remaining
-            .iter()
-            .find(|&&i| ids.contains(&edges[i].from) && ids.contains(&edges[i].to))
-            .expect("a cyclic component has an internal edge");
+        let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+        let mut first = None;
+        for &i in remaining {
+            let e = &edges[i];
+            if in_comp[e.from] && in_comp[e.to] {
+                if first.is_none() {
+                    first = Some(i);
+                }
+                adj[e.from].push((e.to, i));
+            }
+        }
+        let first = first.expect("a cyclic component has an internal edge");
         let (start, goal) = (edges[first].to, edges[first].from);
-        let mut previous: BTreeMap<usize, Option<usize>> = BTreeMap::from([(start, None)]);
+        let mut visited = vec![false; n];
+        let mut previous = vec![usize::MAX; n];
+        visited[start] = true;
         let mut queue = vec![start];
         let mut at = 0;
-        while at < queue.len() && !previous.contains_key(&goal) {
-            for &i in remaining {
-                let e = &edges[i];
-                if e.from == queue[at] && ids.contains(&e.to) && !previous.contains_key(&e.to) {
-                    previous.insert(e.to, Some(i));
-                    queue.push(e.to);
+        while at < queue.len() && !visited[goal] {
+            let u = queue[at];
+            at += 1;
+            for &(v, i) in &adj[u] {
+                if !visited[v] {
+                    visited[v] = true;
+                    previous[v] = i;
+                    queue.push(v);
                 }
             }
-            at += 1;
         }
         let mut path = vec![first];
         let mut cursor = goal;
         while cursor != start {
-            let i = previous[&cursor].expect("the path is connected");
+            let i = previous[cursor];
+            debug_assert_ne!(i, usize::MAX, "the path is connected");
             path.push(i);
             cursor = edges[i].from;
         }
@@ -504,23 +580,21 @@ impl Search<'_> {
     fn best_first(&mut self, initial: State) -> bool {
         let cap = self.limit * 4;
         let mut queued = BTreeSet::from([initial.key.clone()]);
-        let mut queue = vec![initial];
+        let mut queue = BTreeSet::from([QueuedState(initial)]);
         let mut truncated = false;
-        while !queue.is_empty() {
-            queue.sort_by(compare_cost);
-            let Some(current) = self.evaluate(queue.remove(0)) else {
+        while let Some(QueuedState(next)) = queue.pop_first() {
+            let Some(current) = self.evaluate(next) else {
                 truncated = true;
                 break;
             };
             for &i in &current.witness {
                 let candidate = self.state_for(with(&current.cuts, i));
                 if queued.insert(candidate.key.clone()) {
-                    queue.push(candidate);
+                    queue.insert(QueuedState(candidate));
                 }
             }
-            if queue.len() > cap {
-                queue.sort_by(compare_cost);
-                queue.truncate(cap);
+            while queue.len() > cap {
+                queue.pop_last();
                 truncated = true;
             }
         }

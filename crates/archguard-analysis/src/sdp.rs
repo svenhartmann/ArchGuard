@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use archguard_core::{Graph, SdpViolation};
 
 use crate::metrics::compute_metrics;
-use crate::scc::find_sccs;
 
 /// SDP violations on the edges of `graph` (a module-level view), each
 /// carrying its `file:line` import evidence.
@@ -20,8 +19,8 @@ use crate::scc::find_sccs;
 /// Deterministic: results are sorted by `(from, to)` and evidence keeps
 /// graph order, deduplicated.
 pub fn sdp_violations(graph: &Graph) -> Vec<SdpViolation> {
-    let sccs = find_sccs(graph);
-    let metrics = compute_metrics(graph, &sccs);
+    // Instability depends solely on fan-in/fan-out degrees; SCCs are unused.
+    let metrics = compute_metrics(graph, &[]);
     let mut violations: BTreeMap<(String, String), SdpViolation> = BTreeMap::new();
     for edge in &graph.edges {
         let (Some(from), Some(to)) = (graph.node_name(edge.from), graph.node_name(edge.to)) else {
@@ -63,6 +62,7 @@ pub fn sdp_violations(graph: &Graph) -> Vec<SdpViolation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scc::find_sccs;
     use crate::tests_helpers::graph;
 
     #[test]

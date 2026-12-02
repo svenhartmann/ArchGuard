@@ -26,33 +26,20 @@ pub use archguard_core::{DebtMarker, MarkerKind};
 ///   *string literal* that also opens a comment token can match. That
 ///   is accepted and pinned by a test; a full lexer is out of scope.
 pub fn scan_debt(rel_path: &str, content: &str, lang: Lang) -> Vec<DebtMarker> {
+    const KINDS: [MarkerKind; 4] = [
+        MarkerKind::Todo,
+        MarkerKind::Fixme,
+        MarkerKind::Hack,
+        MarkerKind::Xxx,
+    ];
     let mut markers = Vec::new();
     for (index, line) in content.lines().enumerate() {
         let Some(comment) = comment_text(line, lang) else {
             continue;
         };
-        let upper = comment.to_ascii_uppercase();
-        for kind in [
-            MarkerKind::Todo,
-            MarkerKind::Fixme,
-            MarkerKind::Hack,
-            MarkerKind::Xxx,
-        ] {
-            let keyword = kind.keyword();
-            let mut from = 0usize;
-            let mut found = false;
-            while let Some(offset) = upper[from..].find(keyword) {
-                let start = from + offset;
-                let end = start + keyword.len();
-                let boundary_before = start == 0 || !is_word_char(upper.as_bytes()[start - 1]);
-                let boundary_after = end >= upper.len() || !is_word_char(upper.as_bytes()[end]);
-                if boundary_before && boundary_after {
-                    found = true;
-                    break;
-                }
-                from = end;
-            }
-            if found {
+        let found = comment_markers(comment.as_bytes());
+        for (slot, kind) in KINDS.into_iter().enumerate() {
+            if found[slot] {
                 markers.push(DebtMarker {
                     kind,
                     line: index as u32 + 1,
@@ -62,6 +49,32 @@ pub fn scan_debt(rel_path: &str, content: &str, lang: Lang) -> Vec<DebtMarker> {
         }
     }
     markers
+}
+
+/// Zero-allocation single-pass ASCII case-insensitive word scan for
+/// `[TODO, FIXME, HACK, XXX]`.
+fn comment_markers(bytes: &[u8]) -> [bool; 4] {
+    let mut found = [false; 4];
+    let mut i = 0;
+    while i < bytes.len() {
+        if !is_word_char(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && is_word_char(bytes[i]) {
+            i += 1;
+        }
+        let word = &bytes[start..i];
+        match word.len() {
+            3 if word.eq_ignore_ascii_case(b"XXX") => found[3] = true,
+            4 if word.eq_ignore_ascii_case(b"TODO") => found[0] = true,
+            4 if word.eq_ignore_ascii_case(b"HACK") => found[2] = true,
+            5 if word.eq_ignore_ascii_case(b"FIXME") => found[1] = true,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The comment text of a line, `None` when the line carries no comment.

@@ -58,6 +58,9 @@ pub(crate) fn declared_only(
     calls: &CallAnalysis,
     crates: &CrateDependencies,
 ) -> Option<(CallAnalysis, usize)> {
+    if crates.0.is_empty() {
+        return None;
+    }
     let files: BTreeMap<&str, &str> = calls
         .classes
         .iter()

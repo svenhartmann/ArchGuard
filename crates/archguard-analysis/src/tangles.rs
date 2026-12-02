@@ -8,16 +8,23 @@
 //! the total reference count the measure is exact, otherwise the sample
 //! length is a lower bound — reported as-is, never inflated.
 
+use std::collections::HashMap;
+
 use archguard_core::{Graph, HubGini, NodeId, Tangledness};
 
-use crate::scc::find_sccs;
+use crate::scc::{Scc, find_sccs};
 
 /// Number of hubs whose incoming edge share is reported in `top_share`.
 const TOP_HUBS: usize = 5;
 
 /// Share of nodes that live inside a cyclic SCC.
 pub fn tangledness(graph: &Graph) -> Tangledness {
-    let tangled_nodes: usize = find_sccs(graph).iter().map(|scc| scc.node_ids.len()).sum();
+    tangledness_with_sccs(graph, &find_sccs(graph))
+}
+
+/// Share of nodes that live inside a cyclic SCC, reusing precomputed `sccs`.
+pub fn tangledness_with_sccs(graph: &Graph, sccs: &[Scc]) -> Tangledness {
+    let tangled_nodes: usize = sccs.iter().map(|scc| scc.node_ids.len()).sum();
     let total = graph.nodes.len();
     Tangledness {
         tangled_nodes,
@@ -34,54 +41,28 @@ pub fn tangledness(graph: &Graph) -> Tangledness {
 /// ending in the five biggest hubs.
 pub fn hub_gini(graph: &Graph) -> HubGini {
     let fan_in = incoming_weight(graph);
-    let values: Vec<f64> = graph
+    let mut sorted: Vec<f64> = graph
         .nodes
         .iter()
         .map(|node| fan_in.get(&node.id).copied().unwrap_or(0.0))
         .collect();
-    let total: f64 = values.iter().sum();
-    let gini = if values.is_empty() || total == 0.0 {
-        0.0
-    } else {
-        // Gini over the sorted values: Σ (2i − n − 1) · v_i / (n · Σv),
-        // i = 1..=n, v ascending. Equal distribution → 0.
-        let mut sorted = values.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let n = sorted.len();
-        sorted
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (2.0 * (index + 1) as f64 - n as f64 - 1.0) * value)
-            .sum::<f64>()
-            / (n as f64 * total)
-    };
-    // Top hubs: highest incoming weight first, name as deterministic tie
-    // breaker.
-    let mut ranked: Vec<(f64, &str)> = graph
-        .nodes
+    let total: f64 = sorted.iter().sum();
+    if sorted.is_empty() || total == 0.0 {
+        return HubGini {
+            gini: 0.0,
+            top_share: 0.0,
+        };
+    }
+    // Gini over ascending values: Σ (2i − n − 1) · v_i / (n · Σv), i = 1..=n.
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = sorted.len();
+    let gini = sorted
         .iter()
-        .map(|node| {
-            (
-                fan_in.get(&node.id).copied().unwrap_or(0.0),
-                node.name.as_str(),
-            )
-        })
-        .collect();
-    ranked.sort_by(|a, b| {
-        b.0.partial_cmp(&a.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.1.cmp(b.1))
-    });
-    let top_share = if total == 0.0 {
-        0.0
-    } else {
-        ranked
-            .iter()
-            .take(TOP_HUBS)
-            .map(|(weight, _)| weight)
-            .sum::<f64>()
-            / total
-    };
+        .enumerate()
+        .map(|(index, value)| (2.0 * (index + 1) as f64 - n as f64 - 1.0) * value)
+        .sum::<f64>()
+        / (n as f64 * total);
+    let top_share = sorted.iter().rev().take(TOP_HUBS).sum::<f64>() / total;
     HubGini { gini, top_share }
 }
 
@@ -90,8 +71,8 @@ pub fn hub_gini(graph: &Graph) -> HubGini {
 /// An edge always represents at least one dependency reference, so the
 /// lower-bound [`Edge::weight`] of hand-assembled edges (no refs, no
 /// count) is floored at 1 instead of silently counting zero.
-fn incoming_weight(graph: &Graph) -> std::collections::BTreeMap<NodeId, f64> {
-    let mut fan_in: std::collections::BTreeMap<NodeId, f64> = std::collections::BTreeMap::new();
+fn incoming_weight(graph: &Graph) -> HashMap<NodeId, f64> {
+    let mut fan_in: HashMap<NodeId, f64> = HashMap::with_capacity(graph.nodes.len());
     for edge in &graph.edges {
         if graph.node_name(edge.to).is_some() {
             *fan_in.entry(edge.to).or_insert(0.0) += edge.weight().max(1) as f64;

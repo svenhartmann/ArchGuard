@@ -10,7 +10,7 @@
 //! operations are stateless: clients resend the cut, the server keeps no
 //! session.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -72,12 +72,18 @@ impl Cut {
     /// modules above `d` that still have children stay hidden, matching
     /// the `modules.depth` default (Kap. 5.2).
     pub fn at_depth(g: &Graph, d: usize) -> Self {
-        // One pass over `parent` instead of a `children_of` scan per node.
-        let has_children: BTreeSet<NodeId> = g.nodes.iter().filter_map(|n| n.parent).collect();
-        let mut nodes = BTreeSet::new();
+        let lookup = NodeLookup::new(g);
+        let mut has_children = vec![false; g.nodes.len()];
         for node in &g.nodes {
-            let depth = g.ancestors_of(node.id).len();
-            if depth == d || (depth < d && !has_children.contains(&node.id)) {
+            if let Some(parent_idx) = node.parent.and_then(|p| lookup.index(p)) {
+                has_children[parent_idx] = true;
+            }
+        }
+        let depths = node_depths(g, &lookup);
+        let mut nodes = BTreeSet::new();
+        for (idx, node) in g.nodes.iter().enumerate() {
+            let depth = depths[idx];
+            if depth == d || (depth < d && !has_children[idx]) {
                 nodes.insert(node.id);
             }
         }
@@ -196,7 +202,7 @@ pub fn aggregate(g: &Graph, cut: &Cut) -> Graph {
         .collect();
     visible.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
 
-    let mut id_map: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+    let mut id_map: HashMap<NodeId, NodeId> = HashMap::with_capacity(visible.len());
     let nodes: Vec<Node> = visible
         .iter()
         .enumerate()
@@ -213,16 +219,20 @@ pub fn aggregate(g: &Graph, cut: &Cut) -> Graph {
         })
         .collect();
 
+    let lookup = NodeLookup::new(g);
+    let visible_of = visible_target_table(g, &lookup, &id_map);
+
     // Project every edge onto its visible ancestors; `BTreeMap` keyed by
     // (from, to) merges parallel edges in deterministic order. The
     // total-count slot sums contributor counts (F12) and turns `None`
-    // as soon as one contributor lacks an exact total; only the sample
-    // refs are deduplicated and capped below.
-    let mut merged: BTreeMap<(u32, u32), (Option<u64>, Vec<Ref>)> = BTreeMap::new();
+    // as soon as one contributor lacks an exact total; refs are borrowed
+    // and bounded before cloning only the final <= MAX_SAMPLE_REFS winners.
+    type MergedEdge<'a> = (Option<u64>, Vec<&'a Ref>);
+    let mut merged: BTreeMap<(u32, u32), MergedEdge<'_>> = BTreeMap::new();
     for edge in &g.edges {
         let (Some(from), Some(to)) = (
-            nearest_visible(g, cut, edge.from).and_then(|v| id_map.get(&v).copied()),
-            nearest_visible(g, cut, edge.to).and_then(|v| id_map.get(&v).copied()),
+            lookup.index(edge.from).and_then(|i| visible_of[i]),
+            lookup.index(edge.to).and_then(|i| visible_of[i]),
         ) else {
             continue;
         };
@@ -236,19 +246,20 @@ pub fn aggregate(g: &Graph, cut: &Cut) -> Graph {
             (Some(sum), Some(count)) => Some(sum + count),
             _ => None,
         };
-        slot.1.extend(edge.refs.iter().cloned());
+        slot.1.extend(edge.refs.iter());
+        if slot.1.len() >= MAX_SAMPLE_REFS * 8 {
+            compact_sample_refs(&mut slot.1);
+        }
     }
 
     let edges = merged
         .into_iter()
         .map(|((from, to), (count, mut refs))| {
-            refs.sort_by(|a, b| (&a.file, a.line, &a.raw).cmp(&(&b.file, b.line, &b.raw)));
-            refs.dedup();
-            refs.truncate(MAX_SAMPLE_REFS);
+            compact_sample_refs(&mut refs);
             Edge {
                 from: NodeId(from),
                 to: NodeId(to),
-                refs,
+                refs: refs.into_iter().cloned().collect(),
                 count,
             }
         })
@@ -266,20 +277,156 @@ pub fn aggregate(g: &Graph, cut: &Cut) -> Graph {
     }
 }
 
+fn compact_sample_refs(refs: &mut Vec<&Ref>) {
+    refs.sort_by(|a, b| (&a.file, a.line, &a.raw).cmp(&(&b.file, b.line, &b.raw)));
+    refs.dedup();
+    refs.truncate(MAX_SAMPLE_REFS);
+}
+
+/// Maps `NodeId` to its index in `g.nodes` in `O(1)` (dense fast-path when
+/// `g.nodes[i].id == NodeId(i)`, HashMap fallback otherwise).
+struct NodeLookup {
+    dense_len: usize,
+    sparse: Option<HashMap<NodeId, usize>>,
+}
+
+impl NodeLookup {
+    fn new(g: &Graph) -> Self {
+        let dense = g
+            .nodes
+            .iter()
+            .enumerate()
+            .all(|(idx, node)| node.id.0 as usize == idx);
+        if dense {
+            Self {
+                dense_len: g.nodes.len(),
+                sparse: None,
+            }
+        } else {
+            let map = g
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(idx, node)| (node.id, idx))
+                .collect();
+            Self {
+                dense_len: 0,
+                sparse: Some(map),
+            }
+        }
+    }
+
+    fn index(&self, id: NodeId) -> Option<usize> {
+        match &self.sparse {
+            None => {
+                let idx = id.0 as usize;
+                (idx < self.dense_len).then_some(idx)
+            }
+            Some(map) => map.get(&id).copied(),
+        }
+    }
+}
+
+/// Tree depth (`g.ancestors_of(id).len()`) for every node slot in `O(V)`.
+fn node_depths(g: &Graph, lookup: &NodeLookup) -> Vec<usize> {
+    let mut depths = vec![usize::MAX; g.nodes.len()];
+    let mut chain = Vec::new();
+    for start in 0..g.nodes.len() {
+        if depths[start] == usize::MAX {
+            resolve_depth_chain(g, lookup, start, &mut depths, &mut chain);
+        }
+    }
+    depths
+}
+
+fn resolve_depth_chain(
+    g: &Graph,
+    lookup: &NodeLookup,
+    start: usize,
+    depths: &mut [usize],
+    chain: &mut Vec<usize>,
+) {
+    const VISITING: usize = usize::MAX - 1;
+    chain.clear();
+    let mut cur = start;
+    let resolved = loop {
+        if depths[cur] < VISITING {
+            break Some(depths[cur] + 1);
+        }
+        if depths[cur] == VISITING {
+            break None;
+        }
+        depths[cur] = VISITING;
+        chain.push(cur);
+        match g.nodes[cur].parent {
+            None => break Some(0),
+            Some(p) => match lookup.index(p) {
+                Some(pi) => cur = pi,
+                None => break Some(1),
+            },
+        }
+    };
+    if let Some(mut d) = resolved {
+        for &idx in chain.iter().rev() {
+            depths[idx] = d;
+            d += 1;
+        }
+    } else {
+        for &idx in chain.iter() {
+            depths[idx] = g.ancestors_of(g.nodes[idx].id).len();
+        }
+    }
+}
+
+/// Nearest visible target `NodeId` (already remapped to the new view) per node slot in `O(V)`.
+fn visible_target_table(
+    g: &Graph,
+    lookup: &NodeLookup,
+    id_map: &HashMap<NodeId, NodeId>,
+) -> Vec<Option<NodeId>> {
+    // State: 0 = unset, 1 = visiting, 2 = resolved
+    let mut state = vec![0u8; g.nodes.len()];
+    let mut target: Vec<Option<NodeId>> = vec![None; g.nodes.len()];
+    let mut chain = Vec::new();
+    for start in 0..g.nodes.len() {
+        if state[start] == 2 {
+            continue;
+        }
+        chain.clear();
+        let mut cur = start;
+        let resolved = loop {
+            if state[cur] == 2 {
+                break target[cur];
+            }
+            if state[cur] == 1 {
+                break None;
+            }
+            if let Some(&new_id) = id_map.get(&g.nodes[cur].id) {
+                target[cur] = Some(new_id);
+                state[cur] = 2;
+                break Some(new_id);
+            }
+            state[cur] = 1;
+            chain.push(cur);
+            match g.nodes[cur].parent.and_then(|p| lookup.index(p)) {
+                Some(parent_idx) => cur = parent_idx,
+                None => break None,
+            }
+        };
+        for &idx in &chain {
+            target[idx] = resolved;
+            state[idx] = 2;
+        }
+    }
+    target
+}
+
 /// `id` itself plus all its ancestors, nearest first.
 fn visible_chain(g: &Graph, cut: &Cut, id: NodeId) -> Vec<NodeId> {
     let mut chain = vec![id];
     chain.extend(g.ancestors_of(id));
     chain.retain(|candidate| cut.contains(*candidate));
     chain
-}
-
-/// Nearest visible ancestor-or-self of `id`, `None` if the cut covers
-/// neither `id` nor any of its ancestors.
-fn nearest_visible(g: &Graph, cut: &Cut, id: NodeId) -> Option<NodeId> {
-    let mut chain = vec![id];
-    chain.extend(g.ancestors_of(id));
-    chain.into_iter().find(|candidate| cut.contains(*candidate))
 }
 
 /// Whether `id` is `root` itself or a descendant of `root`.
@@ -865,8 +1012,10 @@ mod tests {
             let mut cut = Cut::at_depth(&g, 1);
             let mut view = aggregate(&g, &cut);
             let secs = crate::test_clock::fastest(3, || {
-                cut = Cut::at_depth(&g, 1);
-                view = aggregate(&g, &cut);
+                for _ in 0..8 {
+                    cut = Cut::at_depth(&g, 1);
+                    view = aggregate(&g, &cut);
+                }
             });
             let m = modules as usize;
             assert_eq!(cut.len(), m * 20);

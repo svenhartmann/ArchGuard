@@ -91,7 +91,6 @@ impl Extractor for ScalaExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
     use clauses::bindings;
 
     fn imports(content: &str) -> Vec<(u32, TargetSpec)> {
@@ -245,7 +244,5 @@ mod tests {
     #[test]
     fn scala_is_registered_for_scala_files() {
         assert_eq!(Lang::from_extension("scala"), Some(Lang::Scala));
-        assert!(registry().iter().any(|e| e.lang() == Lang::Scala));
-        assert!(matches!(&extractor_for(Lang::Scala), Some(e) if e.lang() == Lang::Scala));
     }
 }

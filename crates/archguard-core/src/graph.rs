@@ -7,7 +7,7 @@
 //! pointer, so the same facts fed in any order produce a byte-identical
 //! [`Graph`] (Kap. 12).
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use crate::model::{ArchguardError, Edge, Graph, Node, NodeId, NodeKind, Ref};
 
@@ -31,12 +31,12 @@ const SCHEMA_VERSION: u32 = 1;
 pub struct GraphBuilder {
     /// Nodes in insertion order; a node's id is its index in this vector.
     nodes: Vec<Node>,
-    /// Interning index: node name → id. `BTreeMap` keeps lookups and
-    /// iteration deterministic (Kap. 12).
-    by_name: BTreeMap<String, NodeId>,
+    /// Interning index: node name → id. `build()` sorts nodes by name so
+    /// output order stays deterministic (Kap. 12).
+    by_name: HashMap<String, NodeId>,
     /// Pending edges keyed by `(from, to)`; repeated calls merge their
-    /// refs into one edge, exact duplicate refs are dropped.
-    edges: BTreeMap<(u32, u32), Vec<Ref>>,
+    /// refs into one edge, exact duplicate refs are dropped in `build()`.
+    edges: HashMap<(u32, u32), Vec<Ref>>,
 }
 
 impl GraphBuilder {
@@ -129,7 +129,8 @@ impl GraphBuilder {
         let mut out_edges: Vec<Edge> = edges
             .into_iter()
             .map(|((from, to), mut refs)| {
-                refs.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+                refs.sort_by(|a, b| (&a.file, a.line, &a.raw).cmp(&(&b.file, b.line, &b.raw)));
+                refs.dedup();
                 // F12: the deduplicated sample is the complete evidence
                 // here (the builder never truncates), so the total is
                 // exactly its length.

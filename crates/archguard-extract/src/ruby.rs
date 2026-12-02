@@ -123,7 +123,6 @@ fn literal_argument(tokens: &[crate::lex::Token], mut at: usize) -> Option<&str>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     fn imports(content: &str) -> Vec<(u32, TargetSpec)> {
         RubyExtractor
@@ -183,8 +182,6 @@ mod tests {
     #[test]
     fn ruby_is_registered_for_rb() {
         assert_eq!(Lang::from_extension("rb"), Some(Lang::Ruby));
-        assert!(registry().iter().any(|e| e.lang() == Lang::Ruby));
-        assert!(matches!(&extractor_for(Lang::Ruby), Some(e) if e.lang() == Lang::Ruby));
         assert!(
             RubyExtractor
                 .extract("a.rb", "class A; end\n")

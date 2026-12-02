@@ -14,6 +14,7 @@
 //! inside any SCC, keyed by internal [`NodeId`]s — are drawn red and bold.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use archguard_core::{Graph, NodeId};
 
@@ -39,27 +40,26 @@ pub fn to_dot(
     let visible = visible_nodes(g, focus, depth);
     let ids = unique_ids(visible.iter().copied());
 
-    let mut out = String::from("digraph {\n");
+    let mut out = String::with_capacity(visible.len() * 32 + g.edges.len() * 24 + 16);
+    out.push_str("digraph {\n");
     for node in &visible {
-        out.push_str(&format!(
-            "  {} [label=\"{}\"];\n",
+        let _ = writeln!(
+            out,
+            "  {} [label=\"{}\"];",
             ids[&node.id],
             escape_label(&node.name)
-        ));
+        );
     }
     for edge in &g.edges {
-        if !visible.iter().any(|n| n.id == edge.from) || !visible.iter().any(|n| n.id == edge.to) {
+        let (Some(from_id), Some(to_id)) = (ids.get(&edge.from), ids.get(&edge.to)) else {
             continue;
-        }
+        };
         let style = if cyclic_edges.contains(&(edge.from, edge.to)) {
             CYCLE_ATTRS
         } else {
             ""
         };
-        out.push_str(&format!(
-            "  {} -> {}{style};\n",
-            ids[&edge.from], ids[&edge.to]
-        ));
+        let _ = writeln!(out, "  {from_id} -> {to_id}{style};");
     }
     out.push_str("}\n");
     out

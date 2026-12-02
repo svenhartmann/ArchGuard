@@ -78,7 +78,6 @@ fn include_target(line: &str) -> Option<TargetSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     fn imports(content: &str) -> Vec<(u32, TargetSpec)> {
         let extraction = CppExtractor.extract("src/app/main.cpp", content);
@@ -140,7 +139,5 @@ mod tests {
         for ext in ["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx"] {
             assert_eq!(Lang::from_extension(ext), Some(Lang::Cpp), "ext {ext}");
         }
-        assert!(registry().iter().any(|e| e.lang() == Lang::Cpp));
-        assert!(matches!(&extractor_for(Lang::Cpp), Some(e) if e.lang() == Lang::Cpp));
     }
 }

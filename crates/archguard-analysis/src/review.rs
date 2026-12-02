@@ -230,7 +230,7 @@ pub fn analyze_review(
     for (index, node) in nodes.iter_mut().enumerate() {
         node.rank = index as u32 + 1;
     }
-    let (ccd, acd, nccd) = crate::lakos::lakos_metrics(view);
+    let (ccd, acd, nccd) = lakos_from_dependency_counts(&dependency_counts);
     let (mapped_files, lines, changes) = source_totals(&shown_files, &evidence, sources.git.status);
     let summary = ReviewSummary {
         scope_nodes: view.nodes.len() as u32,
@@ -305,37 +305,115 @@ fn source_totals(
     (mapped, lines, changes)
 }
 
+fn lakos_from_dependency_counts(dependency_counts: &[u32]) -> (u64, f64, f64) {
+    let n = dependency_counts.len();
+    if n == 0 {
+        return (0, 0.0, 0.0);
+    }
+    let ccd: u64 = dependency_counts.iter().map(|&c| u64::from(c) + 1).sum();
+    let nf = n as f64;
+    let acd = ccd as f64 / nf;
+    let balanced = (nf + 1.0) * (nf + 1.0).log2() - nf;
+    let nccd = if balanced > 0.0 {
+        ccd as f64 / balanced
+    } else {
+        0.0
+    };
+    (ccd, acd, nccd)
+}
+
 /// Per node: how many other nodes it reaches along `adjacency`, in one pass
 /// over the SCC condensation (members of one SCC share their reach).
-/// Memory: one bitset over all nodes per SCC, at most n²/8 bytes (20k
-/// nodes: 50 MB), freed on return.
+/// Uses component-indexed bitsets and frees each row as soon as its last
+/// predecessor has merged it, keeping peak RAM bounded even on 50k+ graphs.
 fn reach_counts(adjacency: &[BTreeSet<usize>]) -> Vec<u32> {
     let (sccs, scc_of) = condensation(adjacency);
-    let mut reach: Vec<Vec<u64>> = Vec::with_capacity(sccs.len());
-    let mut counts = vec![0; adjacency.len()];
+    let (succs_by_comp, mut pending) = comp_successors(&sccs, &scc_of, adjacency);
+    let multi_sccs: Vec<(usize, u32)> = sccs
+        .iter()
+        .enumerate()
+        .filter(|(_, scc)| scc.len() > 1)
+        .map(|(c, scc)| (c, scc.len() as u32 - 1))
+        .collect();
+    let words = sccs.len().div_ceil(64);
+    let mut reach: Vec<Vec<u64>> = vec![Vec::new(); sccs.len()];
+    let mut counts = vec![0u32; adjacency.len()];
     for (c, scc) in sccs.iter().enumerate() {
-        let successors: BTreeSet<usize> = scc
+        let row = merge_comp_row(&succs_by_comp[c], words, &mut pending, &mut reach);
+        let reached = count_row_nodes(&row, &multi_sccs);
+        let count = reached + scc.len() as u32 - 1;
+        for &node in scc {
+            counts[node] = count;
+        }
+        if pending[c] > 0 {
+            reach[c] = row;
+        }
+    }
+    counts
+}
+
+fn comp_successors(
+    sccs: &[Vec<usize>],
+    scc_of: &[usize],
+    adjacency: &[BTreeSet<usize>],
+) -> (Vec<Vec<usize>>, Vec<u32>) {
+    let mut succs_by_comp: Vec<Vec<usize>> = vec![Vec::new(); sccs.len()];
+    let mut pending = vec![0u32; sccs.len()];
+    for (c, scc) in sccs.iter().enumerate() {
+        let mut succs: Vec<usize> = scc
             .iter()
             .flat_map(|&node| &adjacency[node])
             .map(|&to| scc_of[to])
             .filter(|&d| d != c)
             .collect();
-        let mut row = vec![0u64; adjacency.len().div_ceil(64)];
-        for d in successors {
+        succs.sort_unstable();
+        succs.dedup();
+        for &d in &succs {
+            pending[d] += 1;
+        }
+        succs_by_comp[c] = succs;
+    }
+    (succs_by_comp, pending)
+}
+
+fn merge_comp_row(
+    succs: &[usize],
+    words: usize,
+    pending: &mut [u32],
+    reach: &mut [Vec<u64>],
+) -> Vec<u64> {
+    let mut row: Vec<u64> = Vec::new();
+    for &d in succs {
+        pending[d] -= 1;
+        if row.is_empty() && pending[d] == 0 && !reach[d].is_empty() {
+            row = std::mem::take(&mut reach[d]);
+        } else {
+            if row.is_empty() {
+                row = vec![0u64; words];
+            }
             for (bit, &other) in row.iter_mut().zip(&reach[d]) {
                 *bit |= other;
             }
-            for &member in &sccs[d] {
-                row[member / 64] |= 1 << (member % 64);
+            if pending[d] == 0 {
+                reach[d] = Vec::new();
             }
         }
-        let count = row.iter().map(|w| w.count_ones()).sum::<u32>() + scc.len() as u32 - 1;
-        for &node in scc {
-            counts[node] = count;
-        }
-        reach.push(row);
+        row[d / 64] |= 1 << (d % 64);
     }
-    counts
+    row
+}
+
+fn count_row_nodes(row: &[u64], multi_sccs: &[(usize, u32)]) -> u32 {
+    if row.is_empty() {
+        return 0;
+    }
+    let mut reached: u32 = row.iter().map(|w| w.count_ones()).sum();
+    for &(d, extra) in multi_sccs {
+        if (row[d / 64] >> (d % 64)) & 1 != 0 {
+            reached += extra;
+        }
+    }
+    reached
 }
 
 /// The SCCs of `adjacency` in reverse topological order (every SCC an SCC

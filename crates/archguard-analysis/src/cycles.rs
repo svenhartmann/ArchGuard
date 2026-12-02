@@ -19,7 +19,7 @@
 //! at most `max_cycles` cycles are collected and no cycle is longer than
 //! `max_len` nodes.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use archguard_core::{CycleSampling, Graph, NodeId};
 
@@ -87,14 +87,23 @@ pub fn sample_cycles_bounded(
         };
     };
     sampling.searched_from = Some(name(graph, start).to_string());
-    let members: BTreeSet<NodeId> = scc.node_ids.iter().copied().collect();
+    let members: HashSet<NodeId> = scc.node_ids.iter().copied().collect();
 
     // SCC-internal adjacency; neighbours explored in name order (ties by
     // id), duplicate edges folded — hand-assembled graphs may repeat one.
-    let mut adjacency: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
-    for edge in &graph.edges {
-        if members.contains(&edge.from) && members.contains(&edge.to) {
-            adjacency.entry(edge.from).or_default().push(edge.to);
+    let mut adjacency: std::collections::HashMap<NodeId, Vec<NodeId>> =
+        std::collections::HashMap::with_capacity(members.len());
+    if !scc.edges.is_empty() {
+        for &(from, to) in &scc.edges {
+            if members.contains(&from) && members.contains(&to) {
+                adjacency.entry(from).or_default().push(to);
+            }
+        }
+    } else {
+        for edge in &graph.edges {
+            if members.contains(&edge.from) && members.contains(&edge.to) {
+                adjacency.entry(edge.from).or_default().push(edge.to);
+            }
         }
     }
     for neighbours in adjacency.values_mut() {
@@ -104,7 +113,7 @@ pub fn sample_cycles_bounded(
 
     let mut sampler = Sampler {
         graph,
-        adjacency,
+        adjacency: &adjacency,
         start,
         max_cycles,
         // Keep recursion bounded even for programmatic usize::MAX callers.
@@ -127,7 +136,7 @@ pub fn sample_cycles_bounded(
 struct Sampler<'a> {
     sampling: CycleSampling,
     graph: &'a Graph,
-    adjacency: BTreeMap<NodeId, Vec<NodeId>>,
+    adjacency: &'a std::collections::HashMap<NodeId, Vec<NodeId>>,
     start: NodeId,
     max_cycles: usize,
     max_len: usize,
@@ -147,9 +156,10 @@ impl Sampler<'_> {
     /// the cycle cap is reached and the whole search must stop.
     fn extend(&mut self) -> bool {
         let current = *self.path.last().expect("path always holds the start node");
-        // Copy so the loop does not borrow `self` while recursing.
-        let neighbours = self.adjacency.get(&current).cloned().unwrap_or_default();
-        for &next in &neighbours {
+        let Some(neighbours) = self.adjacency.get(&current) else {
+            return true;
+        };
+        for &next in neighbours {
             if self.sampling.explored_edges >= self.sampling.edge_budget {
                 self.sampling.budget_exhausted = true;
                 return false;

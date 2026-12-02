@@ -64,57 +64,25 @@ pub fn check_dependency_rules(
     rules: &[DependencyRule],
 ) -> Result<Vec<Finding>, ArchguardError> {
     let compiled = compile_rules(rules)?;
-    let nodes: BTreeMap<_, _> = full.nodes.iter().map(|node| (node.id, node)).collect();
-    let mut pairs = BTreeMap::new();
-    for edge in &full.edges {
-        let (Some(from), Some(to)) = (nodes.get(&edge.from), nodes.get(&edge.to)) else {
-            continue;
-        };
-        if from.kind != NodeKind::File || to.kind != NodeKind::File {
-            continue;
-        }
-        pairs
-            .entry((from.name.as_str(), to.name.as_str()))
-            .or_insert_with(Vec::new)
-            .extend(edge.refs.iter().cloned());
+    if compiled.is_empty() {
+        return Ok(Vec::new());
     }
-    let mut findings = vec![];
-    for ((from, to), mut evidence) in pairs {
-        evidence.sort_by(|left, right| {
+    let pairs = collect_rule_pairs(full, &compiled);
+    let mut findings = Vec::new();
+    for ((from, to), (rule_indices, mut raw_refs)) in pairs {
+        raw_refs.sort_by(|left, right| {
             (&left.file, left.line, &left.raw).cmp(&(&right.file, right.line, &right.raw))
         });
-        evidence.dedup();
-        evidence.truncate(10);
-        for compiled in &compiled {
-            if !compiled.from.is_match(from) || !compiled.to.is_match(to) {
-                continue;
-            }
-            let rule = compiled.rule;
-            let message = if rule.message.trim().is_empty() {
-                format!("Rule {:?} forbids {from} → {to}.", rule.name)
-            } else {
-                format!("{} ({from} → {to})", rule.message)
-            };
-            let mut digest = Sha256::new();
-            for text in [&rule.name, from, to] {
-                digest.update((text.len() as u64).to_be_bytes());
-                digest.update(text.as_bytes());
-            }
-            let mut members = vec![from.to_string(), to.to_string()];
-            members.sort();
-            members.dedup();
-            findings.push(Finding {
-                kind: FindingKind::DependencyRule,
-                id: format!("dependency-rule:{}:{:x}", rule.name, digest.finalize()),
-                severity: rule.severity,
-                message: Some(message),
-                evidence: evidence.clone(),
-                nodes: members,
-                edge_count: 1,
-                cycles_sampled: 0,
-                sampling: None,
-                suggested_cuts: vec![],
-            });
+        raw_refs.dedup();
+        raw_refs.truncate(10);
+        let evidence: Vec<archguard_core::Ref> = raw_refs.into_iter().cloned().collect();
+        for rule_idx in rule_indices {
+            findings.push(build_rule_finding(
+                compiled[rule_idx].rule,
+                from,
+                to,
+                &evidence,
+            ));
         }
     }
     findings.sort_by(|left, right| {
@@ -123,6 +91,103 @@ pub fn check_dependency_rules(
             .then_with(|| left.id.cmp(&right.id))
     });
     Ok(findings)
+}
+
+type MatchedPair<'a> = (Vec<usize>, Vec<&'a archguard_core::Ref>);
+
+fn collect_rule_pairs<'a>(
+    full: &'a Graph,
+    compiled: &[CompiledRule<'_>],
+) -> BTreeMap<(&'a str, &'a str), MatchedPair<'a>> {
+    let mut from_rules: std::collections::HashMap<archguard_core::NodeId, Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut to_rules: std::collections::HashMap<archguard_core::NodeId, Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut nodes: std::collections::HashMap<archguard_core::NodeId, &'a str> =
+        std::collections::HashMap::with_capacity(full.nodes.len());
+    for node in &full.nodes {
+        if node.kind != NodeKind::File {
+            continue;
+        }
+        nodes.insert(node.id, node.name.as_str());
+        let mf: Vec<usize> = compiled
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.from.is_match(&node.name))
+            .map(|(i, _)| i)
+            .collect();
+        if !mf.is_empty() {
+            from_rules.insert(node.id, mf);
+        }
+        let mt: Vec<usize> = compiled
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.to.is_match(&node.name))
+            .map(|(i, _)| i)
+            .collect();
+        if !mt.is_empty() {
+            to_rules.insert(node.id, mt);
+        }
+    }
+    let mut pairs: BTreeMap<(&'a str, &'a str), MatchedPair<'a>> = BTreeMap::new();
+    if from_rules.is_empty() || to_rules.is_empty() {
+        return pairs;
+    }
+    for edge in &full.edges {
+        let (Some(src_r), Some(dst_r)) = (from_rules.get(&edge.from), to_rules.get(&edge.to))
+        else {
+            continue;
+        };
+        let matching: Vec<usize> = src_r
+            .iter()
+            .copied()
+            .filter(|r| dst_r.binary_search(r).is_ok())
+            .collect();
+        if matching.is_empty() {
+            continue;
+        }
+        if let (Some(&from), Some(&to)) = (nodes.get(&edge.from), nodes.get(&edge.to)) {
+            pairs
+                .entry((from, to))
+                .or_insert_with(|| (matching, Vec::new()))
+                .1
+                .extend(edge.refs.iter());
+        }
+    }
+    pairs
+}
+
+fn build_rule_finding(
+    rule: &DependencyRule,
+    from: &str,
+    to: &str,
+    evidence: &[archguard_core::Ref],
+) -> Finding {
+    let message = if rule.message.trim().is_empty() {
+        format!("Rule {:?} forbids {from} → {to}.", rule.name)
+    } else {
+        format!("{} ({from} → {to})", rule.message)
+    };
+    let mut digest = Sha256::new();
+    for text in [&rule.name, from, to] {
+        digest.update((text.len() as u64).to_be_bytes());
+        digest.update(text.as_bytes());
+    }
+    let mut members = vec![from.to_string(), to.to_string()];
+    members.sort();
+    members.dedup();
+    Finding {
+        kind: FindingKind::DependencyRule,
+        id: format!("dependency-rule:{}:{:x}", rule.name, digest.finalize()),
+        severity: rule.severity,
+        message: Some(message),
+        evidence: evidence.to_vec(),
+        nodes: members,
+        edge_count: 1,
+        cycles_sampled: 0,
+        sampling: None,
+        suggested_cuts: vec![],
+    }
 }
 
 /// Files without incoming static imports are review candidates. This opt-in

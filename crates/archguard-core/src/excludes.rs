@@ -51,6 +51,11 @@ impl Excludes {
         })
     }
 
+    /// Whether no exclude patterns are configured at all.
+    pub fn is_empty(&self) -> bool {
+        self.any.is_empty() && self.dirs.is_empty()
+    }
+
     /// Whether the entry at root-relative `rel_path` is excluded. Only the
     /// entry itself is tested: a walk must prune a matching directory
     /// (e.g. `ignore::WalkBuilder::filter_entry`) so nothing below it is seen.

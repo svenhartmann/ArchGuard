@@ -16,7 +16,7 @@
 //! themselves by their smallest member name — which also fixes the
 //! `scc-N` ids (1-based, matching the `scc-1`/`scc-2` ids of Kap. 9).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::HashMap;
 
 use archguard_core::{Graph, NodeId};
 use petgraph::algo::kosaraju_scc;
@@ -46,20 +46,41 @@ pub struct Scc {
 /// fully deterministic: see the module docs.
 #[tracing::instrument(skip_all)]
 pub fn find_sccs(graph: &Graph) -> Vec<Scc> {
-    let mut pet = DiGraph::<NodeId, ()>::new();
-    let mut index_of: BTreeMap<u32, NodeIndex> = BTreeMap::new();
+    let n = graph.nodes.len();
+    let mut pet = DiGraph::<NodeId, ()>::with_capacity(n, graph.edges.len());
+    let dense = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .all(|(i, node)| node.id.0 as usize == i);
+    let mut sparse_index: HashMap<u32, NodeIndex> = if dense {
+        HashMap::new()
+    } else {
+        HashMap::with_capacity(n)
+    };
     for node in &graph.nodes {
-        index_of.insert(node.id.0, pet.add_node(node.id));
+        let idx = pet.add_node(node.id);
+        if !dense {
+            sparse_index.insert(node.id.0, idx);
+        }
     }
+    let lookup = |id: NodeId| -> Option<NodeIndex> {
+        if dense {
+            let idx = id.0 as usize;
+            (idx < n).then(|| NodeIndex::new(idx))
+        } else {
+            sparse_index.get(&id.0).copied()
+        }
+    };
     for edge in &graph.edges {
-        if let (Some(&from), Some(&to)) = (index_of.get(&edge.from.0), index_of.get(&edge.to.0)) {
+        if let (Some(from), Some(to)) = (lookup(edge.from), lookup(edge.to)) {
             pet.add_edge(from, to, ());
         }
     }
 
     // (smallest member name, members sorted by name) — the pair the
     // final ordering and id assignment keys on.
-    let mut components: Vec<(String, Vec<NodeId>)> = Vec::new();
+    let mut components: Vec<(&str, Vec<NodeId>)> = Vec::new();
     for component in kosaraju_scc(&pet) {
         let cyclic = component.len() > 1 || component.iter().any(|&i| pet.contains_edge(i, i));
         if !cyclic {
@@ -67,40 +88,89 @@ pub fn find_sccs(graph: &Graph) -> Vec<Scc> {
         }
         let mut members: Vec<NodeId> = component.iter().map(|&i| pet[i]).collect();
         members.sort_by_key(|&id| (name(graph, id), id));
-        let smallest = members
-            .first()
-            .map(|id| name(graph, *id).to_string())
-            .unwrap_or_default();
+        let smallest = members.first().map(|&id| name(graph, id)).unwrap_or("");
         components.push((smallest, members));
     }
 
-    components.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    components.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut edges_by_comp = collect_internal_edges(graph, &components, dense);
     components
         .into_iter()
         .enumerate()
         .map(|(index, (_smallest, node_ids))| Scc {
             id: format!("scc-{}", index + 1),
-            edges: internal_edges(graph, &node_ids),
+            edges: std::mem::take(&mut edges_by_comp[index]),
             node_ids,
         })
         .collect()
 }
 
-/// Edges of `graph` whose endpoints are all members of `node_ids`,
-/// sorted by endpoint names (ties broken by id) and deduplicated.
-fn internal_edges(graph: &Graph, node_ids: &[NodeId]) -> Vec<(NodeId, NodeId)> {
-    let members: BTreeSet<NodeId> = node_ids.iter().copied().collect();
-    let mut edges: Vec<(NodeId, NodeId)> = graph
-        .edges
-        .iter()
-        .filter(|e| members.contains(&e.from) && members.contains(&e.to))
-        .map(|e| (e.from, e.to))
-        .collect();
-    edges.sort_by(|a, b| {
-        (name(graph, a.0), name(graph, a.1), *a).cmp(&(name(graph, b.0), name(graph, b.1), *b))
-    });
-    edges.dedup();
-    edges
+/// Distribute `graph.edges` into per-SCC internal edge buckets in one `O(E)` pass,
+/// then sort/dedup each bucket by endpoint names (ties broken by id).
+fn collect_internal_edges(
+    graph: &Graph,
+    components: &[(&str, Vec<NodeId>)],
+    dense: bool,
+) -> Vec<Vec<(NodeId, NodeId)>> {
+    if components.is_empty() {
+        return Vec::new();
+    }
+    let mut buckets = if dense {
+        collect_dense_edges(graph, components)
+    } else {
+        collect_sparse_edges(graph, components)
+    };
+    for edges in &mut buckets {
+        edges.sort_by(|a, b| {
+            (name(graph, a.0), name(graph, a.1), *a).cmp(&(name(graph, b.0), name(graph, b.1), *b))
+        });
+        edges.dedup();
+    }
+    buckets
+}
+
+fn collect_dense_edges(
+    graph: &Graph,
+    components: &[(&str, Vec<NodeId>)],
+) -> Vec<Vec<(NodeId, NodeId)>> {
+    let mut buckets: Vec<Vec<(NodeId, NodeId)>> = vec![Vec::new(); components.len()];
+    let mut comp_of = vec![usize::MAX; graph.nodes.len()];
+    for (c, (_, members)) in components.iter().enumerate() {
+        for &id in members {
+            comp_of[id.0 as usize] = c;
+        }
+    }
+    for edge in &graph.edges {
+        let (f, t) = (edge.from.0 as usize, edge.to.0 as usize);
+        if let (Some(&cf), Some(&ct)) = (comp_of.get(f), comp_of.get(t))
+            && cf != usize::MAX
+            && cf == ct
+        {
+            buckets[cf].push((edge.from, edge.to));
+        }
+    }
+    buckets
+}
+
+fn collect_sparse_edges(
+    graph: &Graph,
+    components: &[(&str, Vec<NodeId>)],
+) -> Vec<Vec<(NodeId, NodeId)>> {
+    let mut buckets: Vec<Vec<(NodeId, NodeId)>> = vec![Vec::new(); components.len()];
+    let mut comp_of: HashMap<NodeId, usize> = HashMap::new();
+    for (c, (_, members)) in components.iter().enumerate() {
+        for &id in members {
+            comp_of.insert(id, c);
+        }
+    }
+    for edge in &graph.edges {
+        if let (Some(&cf), Some(&ct)) = (comp_of.get(&edge.from), comp_of.get(&edge.to))
+            && cf == ct
+        {
+            buckets[cf].push((edge.from, edge.to));
+        }
+    }
+    buckets
 }
 
 /// Name of `id`, empty for an unknown id (only reachable for

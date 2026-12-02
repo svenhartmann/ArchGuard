@@ -82,47 +82,57 @@ pub fn check_layer_pairs(
     graph: &Graph,
     layers: &[LayerConfig],
 ) -> Result<Vec<Finding>, ArchguardError> {
-    let mut evidence = BTreeMap::new();
+    let sets = compile_layers(layers)?;
+    let assignment = assign_layers(graph, &sets);
+    // Collect borrowed `&Ref`s only for edges that actually violate a layer rule.
+    let mut violating: BTreeMap<(usize, usize, &str, &str), Vec<&archguard_core::Ref>> =
+        BTreeMap::new();
     for edge in &graph.edges {
-        if let (Some(from), Some(to)) = (graph.node_name(edge.from), graph.node_name(edge.to)) {
-            evidence
-                .entry((from.to_string(), to.to_string()))
-                .or_insert_with(Vec::new)
-                .extend(edge.refs.iter().cloned());
+        let (Some(src), Some(tgt)) = (
+            layer_of(&assignment, edge.from),
+            layer_of(&assignment, edge.to),
+        ) else {
+            continue;
+        };
+        if src == tgt || may_depend_on(&layers[src], &layers[tgt].name) {
+            continue;
         }
+        let (Some(from), Some(to)) = (graph.node_name(edge.from), graph.node_name(edge.to)) else {
+            continue;
+        };
+        violating
+            .entry((src, tgt, from, to))
+            .or_default()
+            .extend(edge.refs.iter());
     }
-    let mut findings = vec![];
-    for ((from_layer, to_layer), violation) in collect_violations(graph, layers)? {
-        for (from, to) in violation.pairs {
-            let mut refs = evidence
-                .remove(&(from.clone(), to.clone()))
-                .unwrap_or_default();
-            refs.sort_by(|left, right| {
-                (&left.file, left.line, &left.raw).cmp(&(&right.file, right.line, &right.raw))
-            });
-            refs.dedup();
-            refs.truncate(10);
-            let mut digest = Sha256::new();
-            for name in [&from, &to] {
-                digest.update((name.len() as u64).to_be_bytes());
-                digest.update(name.as_bytes());
-            }
-            findings.push(Finding {
-                kind: FindingKind::LayerViolation,
-                id: format!("layer-pair:{:x}", digest.finalize()),
-                severity: violation.severity,
-                message: Some(format!(
-                    "Layer {:?} cannot depend on {:?}: {from} → {to}.",
-                    layers[from_layer].name, layers[to_layer].name
-                )),
-                evidence: refs,
-                nodes: vec![from, to],
-                edge_count: 1,
-                cycles_sampled: 0,
-                sampling: None,
-                suggested_cuts: vec![],
-            });
+    let mut findings = Vec::with_capacity(violating.len());
+    for ((from_layer, to_layer, from, to), mut raw_refs) in violating {
+        raw_refs.sort_by(|left, right| {
+            (&left.file, left.line, &left.raw).cmp(&(&right.file, right.line, &right.raw))
+        });
+        raw_refs.dedup();
+        raw_refs.truncate(10);
+        let refs: Vec<archguard_core::Ref> = raw_refs.into_iter().cloned().collect();
+        let mut digest = Sha256::new();
+        for name in [from, to] {
+            digest.update((name.len() as u64).to_be_bytes());
+            digest.update(name.as_bytes());
         }
+        findings.push(Finding {
+            kind: FindingKind::LayerViolation,
+            id: format!("layer-pair:{:x}", digest.finalize()),
+            severity: severity_of(&layers[from_layer]),
+            message: Some(format!(
+                "Layer {:?} cannot depend on {:?}: {from} → {to}.",
+                layers[from_layer].name, layers[to_layer].name
+            )),
+            evidence: refs,
+            nodes: vec![from.to_string(), to.to_string()],
+            edge_count: 1,
+            cycles_sampled: 0,
+            sampling: None,
+            suggested_cuts: vec![],
+        });
     }
     findings.sort_by(|left, right| {
         left.severity

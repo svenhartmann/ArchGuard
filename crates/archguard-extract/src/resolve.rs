@@ -13,7 +13,7 @@
 //! Unique file → file edge; module-only or ambiguous → the caller creates
 //! the `<module>/*` pseudo node (Kap. 5.1); unknown → external.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 use crate::extract::Declaration;
 use crate::walk::Lang;
@@ -119,6 +119,8 @@ pub struct DeclMap {
     /// path-derived directory chain.
     declared: BTreeSet<String>,
     files: BTreeMap<String, BTreeSet<String>>,
+    /// `module_path -> file_stem -> Some(unique_file) | None (ambiguous)` for `O(1)` lookup.
+    by_stem: HashMap<String, HashMap<String, Option<String>>>,
 }
 
 impl DeclMap {
@@ -140,8 +142,26 @@ impl DeclMap {
                 .entry(declaration.module_path.clone())
                 .or_default()
                 .insert(declaration.file.clone());
+            map.record_stem(&declaration.module_path, &declaration.file);
         }
         map
+    }
+
+    fn record_stem(&mut self, module_path: &str, file: &str) {
+        let stem = file_stem(file);
+        let stems = self.by_stem.entry(module_path.to_string()).or_default();
+        match stems.entry(stem.to_string()) {
+            Entry::Vacant(slot) => {
+                slot.insert(Some(file.to_string()));
+            }
+            Entry::Occupied(mut slot) => {
+                if let Some(existing) = slot.get()
+                    && existing != file
+                {
+                    slot.insert(None);
+                }
+            }
+        }
     }
 
     /// Register `path` under its parent directory (files at the tree root
@@ -161,6 +181,7 @@ impl DeclMap {
             .entry(dir.to_string())
             .or_default()
             .insert(path.to_string());
+        self.record_stem(dir, path);
     }
 
     /// Whether a file declares `module_path` (a package or namespace),
@@ -198,15 +219,14 @@ impl DeclMap {
         let Some(stem) = stem else {
             return SymbolTarget::Module(module_path.to_string());
         };
-        let mut matching = self
-            .files
+        match self
+            .by_stem
             .get(module_path)
-            .into_iter()
-            .flatten()
-            .filter(|file| file_stem(file) == stem);
-        match (matching.next(), matching.next()) {
-            (Some(file), None) => SymbolTarget::File(file.clone()),
-            _ => SymbolTarget::Module(module_path.to_string()),
+            .and_then(|stems| stems.get(stem))
+            .and_then(|unique| unique.as_ref())
+        {
+            Some(file) => SymbolTarget::File(file.clone()),
+            None => SymbolTarget::Module(module_path.to_string()),
         }
     }
 }

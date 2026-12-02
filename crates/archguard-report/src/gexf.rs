@@ -15,6 +15,7 @@
 //! XML-escaped.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use archguard_core::{Graph, NodeId};
 
@@ -35,9 +36,11 @@ pub fn to_gexf(
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
     let visible = visible_nodes(g, focus, depth);
+    let visible_ids: HashSet<NodeId> = visible.iter().map(|n| n.id).collect();
     let in_cycle = nodes_in_cycles(cyclic_edges);
 
-    let mut out = String::from(
+    let mut out = String::with_capacity(visible.len() * 192 + g.edges.len() * 128 + 512);
+    out.push_str(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gexf \
          xmlns=\"http://gexf.net/1.3\" version=\"1.3\">\n  <graph \
          mode=\"static\" defaultedgetype=\"directed\">\n",
@@ -52,27 +55,25 @@ pub fn to_gexf(
     out.push_str("    </attributes>\n");
     out.push_str("    <nodes>\n");
     for node in &visible {
-        out.push_str(&format!(
-            "      <node id=\"n{}\" label=\"{}\">\n",
-            node.id.0,
-            escape_xml(&node.name)
-        ));
-        out.push_str("        <attvalues>\n");
-        out.push_str(&format!(
-            "          <attvalue for=\"name\" value=\"{}\"/>\n",
-            escape_xml(&node.name)
-        ));
+        let escaped_name = escape_xml(&node.name);
+        let _ = writeln!(
+            out,
+            "      <node id=\"n{}\" label=\"{escaped_name}\">\n        <attvalues>\n          \
+             <attvalue for=\"name\" value=\"{escaped_name}\"/>",
+            node.id.0
+        );
         if let Some(lang) = &node.lang {
-            out.push_str(&format!(
-                "          <attvalue for=\"lang\" value=\"{}\"/>\n",
+            let _ = writeln!(
+                out,
+                "          <attvalue for=\"lang\" value=\"{}\"/>",
                 escape_xml(lang)
-            ));
+            );
         }
-        out.push_str(&format!(
-            "          <attvalue for=\"in_cycle\" value=\"{}\"/>\n",
+        let _ = writeln!(
+            out,
+            "          <attvalue for=\"in_cycle\" value=\"{}\"/>\n        </attvalues>\n      </node>",
             in_cycle.contains(&node.id)
-        ));
-        out.push_str("        </attvalues>\n      </node>\n");
+        );
     }
     out.push_str("    </nodes>\n    <edges>\n");
     // Edge ids are a deterministic counter over *rendered* edges (both
@@ -80,19 +81,18 @@ pub fn to_gexf(
     // and stable, so no random generation.
     let mut edge_id = 0usize;
     for edge in &g.edges {
-        if !visible.iter().any(|n| n.id == edge.from) || !visible.iter().any(|n| n.id == edge.to) {
+        if !visible_ids.contains(&edge.from) || !visible_ids.contains(&edge.to) {
             continue;
         }
-        out.push_str(&format!(
-            "      <edge id=\"e{edge_id}\" source=\"n{}\" target=\"n{}\">\n",
-            edge.from.0, edge.to.0
-        ));
-        out.push_str("        <attvalues>\n");
-        out.push_str(&format!(
-            "          <attvalue for=\"ref_count\" value=\"{}\"/>\n",
+        let _ = writeln!(
+            out,
+            "      <edge id=\"e{edge_id}\" source=\"n{}\" target=\"n{}\">\n        \
+             <attvalues>\n          <attvalue for=\"ref_count\" value=\"{}\"/>\n        \
+             </attvalues>\n      </edge>",
+            edge.from.0,
+            edge.to.0,
             edge.weight()
-        ));
-        out.push_str("        </attvalues>\n      </edge>\n");
+        );
         edge_id += 1;
     }
     out.push_str("    </edges>\n  </graph>\n</gexf>\n");

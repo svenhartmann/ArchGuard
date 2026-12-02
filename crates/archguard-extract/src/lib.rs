@@ -24,6 +24,7 @@ pub mod painless;
 pub mod php;
 pub mod php_structure;
 pub mod py;
+pub mod registry;
 pub mod resolve;
 pub mod ruby;
 pub mod rust;
@@ -38,9 +39,7 @@ pub use clones::{CloneGroup, CloneLocation, CloneOptions, CloneScan, find_clones
 pub use cpp::{CppExtractor, CppStructure, scan_cpp_structure};
 pub use cs::CsExtractor;
 pub use debt::{DebtMarker, MarkerKind, scan_debt};
-pub use extract::{
-    Declaration, Extraction, Extractor, RawImport, TargetSpec, extractor_for, registry,
-};
+pub use extract::{Declaration, Extraction, Extractor, RawImport, TargetSpec};
 pub use go::GoExtractor;
 pub use java::JavaExtractor;
 pub use kotlin::KotlinExtractor;
@@ -50,6 +49,7 @@ pub use php_structure::{
     scan_php_structure,
 };
 pub use py::PyExtractor;
+pub use registry::{extractor_for, registry};
 pub use resolve::{DeclMap, SymbolTarget, resolve_relative, strip_root};
 pub use ruby::RubyExtractor;
 pub use rust::RustExtractor;

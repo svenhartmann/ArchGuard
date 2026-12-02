@@ -6,11 +6,11 @@
 //! yields exactly the SCC plus its transitive successors, because nodes
 //! inside the SCC reach each other by definition.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use archguard_core::{Graph, NodeId, PropagationCost};
 
-use crate::scc::find_sccs;
+use crate::scc::{Scc, find_sccs};
 
 /// Propagation cost per cyclic SCC of `graph` (empty when acyclic).
 ///
@@ -18,43 +18,84 @@ use crate::scc::find_sccs;
 /// [`find_sccs`]. Edges to unknown node ids are skipped, mirroring the
 /// SCC detection.
 pub fn propagation_cost(graph: &Graph) -> Vec<PropagationCost> {
-    let sccs = find_sccs(graph);
+    propagation_cost_with_sccs(graph, &find_sccs(graph))
+}
+
+/// Propagation cost per cyclic SCC, reusing precomputed `sccs`.
+pub fn propagation_cost_with_sccs(graph: &Graph, sccs: &[Scc]) -> Vec<PropagationCost> {
     if sccs.is_empty() {
         return Vec::new();
     }
-    let mut successors: BTreeMap<u32, Vec<NodeId>> = BTreeMap::new();
+    let n = graph.nodes.len();
+    let idx_of: HashMap<NodeId, usize> = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.id, i))
+        .collect();
+    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
     for edge in &graph.edges {
-        if graph.node_name(edge.from).is_some() && graph.node_name(edge.to).is_some() {
-            successors.entry(edge.from.0).or_default().push(edge.to);
+        if let (Some(&from), Some(&to)) = (idx_of.get(&edge.from), idx_of.get(&edge.to)) {
+            successors[from].push(to);
         }
     }
-    let total = graph.nodes.len();
-    sccs.into_iter()
-        .map(|scc| {
-            let mut affected: BTreeSet<NodeId> = scc.node_ids.iter().copied().collect();
-            let mut queue: VecDeque<NodeId> = affected.iter().copied().collect();
-            while let Some(node) = queue.pop_front() {
-                if let Some(outs) = successors.get(&node.0) {
-                    for &next in outs {
-                        if affected.insert(next) {
-                            queue.push_back(next);
-                        }
-                    }
-                }
-            }
+    let mut seen = vec![0u32; n];
+    let mut queue = VecDeque::new();
+    sccs.iter()
+        .enumerate()
+        .map(|(idx, scc)| {
+            let affected = count_affected(
+                &scc.node_ids,
+                &idx_of,
+                &successors,
+                &mut seen,
+                idx as u32 + 1,
+                &mut queue,
+            );
             PropagationCost {
-                scc_id: scc.id,
+                scc_id: scc.id.clone(),
                 size: scc.node_ids.len(),
-                affected: affected.len(),
-                total,
-                pc: if total == 0 {
+                affected,
+                total: n,
+                pc: if n == 0 {
                     0.0
                 } else {
-                    affected.len() as f64 / total as f64
+                    affected as f64 / n as f64
                 },
             }
         })
         .collect()
+}
+
+fn count_affected(
+    members: &[NodeId],
+    idx_of: &HashMap<NodeId, usize>,
+    successors: &[Vec<usize>],
+    seen: &mut [u32],
+    stamp: u32,
+    queue: &mut VecDeque<usize>,
+) -> usize {
+    queue.clear();
+    let mut affected = 0usize;
+    for &id in members {
+        if let Some(&idx) = idx_of.get(&id)
+            && seen[idx] != stamp
+        {
+            seen[idx] = stamp;
+            affected += 1;
+            queue.push_back(idx);
+        }
+    }
+    while let Some(u) = queue.pop_front() {
+        for &v in &successors[u] {
+            if seen[v] != stamp {
+                seen[v] = stamp;
+                affected += 1;
+                queue.push_back(v);
+            }
+        }
+    }
+    affected
 }
 
 #[cfg(test)]

@@ -21,8 +21,14 @@ impl ServerHandler for Traced {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let span = entry_span(&request.name);
-        self.0.call_tool(request, context).instrument(span).await
+        let tools = self.0.clone();
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let span = entry_span(&request.name);
+            handle.block_on(tools.call_tool(request, context).instrument(span))
+        })
+        .await
+        .map_err(|err| ErrorData::internal_error(format!("tool worker failed: {err}"), None))?
     }
 
     async fn list_tools(

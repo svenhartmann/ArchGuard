@@ -8,7 +8,7 @@
 //! mentions the symbol as a whole identifier. Files without visibility data
 //! make no claim at all — silence means "not measured", never "clean".
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use archguard_core::{Graph, Leak, Visibility};
 
@@ -18,38 +18,27 @@ use archguard_core::{Graph, Leak, Visibility};
 /// evidence sorted and deduplicated. Self-references (a file reaching
 /// into its own internals) are not leaks.
 pub fn leaky_encapsulation(graph: &Graph, visibility: &[Visibility]) -> Vec<Leak> {
-    let by_file: BTreeMap<&str, &Visibility> = visibility
-        .iter()
-        .map(|entry| (entry.file.as_str(), entry))
-        .collect();
-    let mut leaks: BTreeMap<(String, String, String), Vec<String>> = BTreeMap::new();
+    let private_by_file = build_private_index(visibility);
+    if private_by_file.is_empty() {
+        return Vec::new();
+    }
+    let mut leaks: BTreeMap<(&str, &str, &str), Vec<String>> = BTreeMap::new();
+    let mut matched_in_ref: HashSet<&str> = HashSet::new();
     for edge in &graph.edges {
         let (Some(from), Some(to)) = (graph.node_name(edge.from), graph.node_name(edge.to)) else {
             continue;
         };
-        if from == to {
-            continue; // own internals are none of the analyzer's business
-        }
-        let Some(target) = by_file.get(to) else {
-            continue; // no visibility data for the target: no claim
+        let Some(private) = (from != to).then(|| private_by_file.get(to)).flatten() else {
+            continue;
         };
-        for symbol in &target.internal {
-            if target.exported.contains(symbol) {
-                continue; // exported everywhere, nothing leaked
-            }
-            let mut evidence: Vec<String> = Vec::new();
-            for reference in &edge.refs {
-                if mentions_identifier(&reference.raw, symbol) {
-                    evidence.push(format!("{}:{}", reference.file, reference.line));
-                }
-            }
-            if !evidence.is_empty() {
-                leaks
-                    .entry((from.to_string(), to.to_string(), symbol.clone()))
-                    .or_default()
-                    .extend(evidence);
-            }
-        }
+        record_edge_leaks(
+            from,
+            to,
+            &edge.refs,
+            private,
+            &mut matched_in_ref,
+            &mut leaks,
+        );
     }
     leaks
         .into_iter()
@@ -57,37 +46,77 @@ pub fn leaky_encapsulation(graph: &Graph, visibility: &[Visibility]) -> Vec<Leak
             evidence.sort();
             evidence.dedup();
             Leak {
-                from_file,
-                symbol,
-                in_file,
+                from_file: from_file.to_string(),
+                symbol: symbol.to_string(),
+                in_file: in_file.to_string(),
                 evidence,
             }
         })
         .collect()
 }
 
-/// True when `text` contains `symbol` as a whole identifier.
-fn mentions_identifier(text: &str, symbol: &str) -> bool {
-    let bytes = text.as_bytes();
-    let needle = symbol.as_bytes();
-    if needle.is_empty() {
-        return false;
-    }
-    let mut from = 0usize;
-    while let Some(offset) = text.as_bytes()[from..]
-        .windows(needle.len())
-        .position(|w| w == needle)
-    {
-        let start = from + offset;
-        let end = start + needle.len();
-        let boundary_before = start == 0 || !is_ident_byte(bytes[start - 1]);
-        let boundary_after = end >= bytes.len() || !is_ident_byte(bytes[end]);
-        if boundary_before && boundary_after {
-            return true;
+fn build_private_index(visibility: &[Visibility]) -> HashMap<&str, HashSet<&str>> {
+    let mut by_file: HashMap<&str, HashSet<&str>> = HashMap::with_capacity(visibility.len());
+    for entry in visibility {
+        let private: HashSet<&str> = entry
+            .internal
+            .iter()
+            .filter(|sym| !sym.is_empty() && !entry.exported.contains(*sym))
+            .map(String::as_str)
+            .collect();
+        if !private.is_empty() {
+            by_file.insert(entry.file.as_str(), private);
         }
-        from = end;
     }
-    false
+    by_file
+}
+
+fn record_edge_leaks<'a>(
+    from: &'a str,
+    to: &'a str,
+    refs: &'a [archguard_core::Ref],
+    private: &HashSet<&'a str>,
+    matched: &mut HashSet<&'a str>,
+    leaks: &mut BTreeMap<(&'a str, &'a str, &'a str), Vec<String>>,
+) {
+    for reference in refs {
+        matched.clear();
+        scan_private_identifiers(&reference.raw, private, matched);
+        if matched.is_empty() {
+            continue;
+        }
+        let site = format!("{}:{}", reference.file, reference.line);
+        for &symbol in matched.iter() {
+            leaks
+                .entry((from, to, symbol))
+                .or_default()
+                .push(site.clone());
+        }
+    }
+}
+
+/// Tokenize `text` into whole identifiers in one linear pass and record
+/// every identifier present in `private`.
+fn scan_private_identifiers<'a>(
+    text: &'a str,
+    private: &HashSet<&'a str>,
+    matched: &mut HashSet<&'a str>,
+) {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !is_ident_byte(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && is_ident_byte(bytes[i]) {
+            i += 1;
+        }
+        if let Some(&sym) = private.get(&text[start..i]) {
+            matched.insert(sym);
+        }
+    }
 }
 
 fn is_ident_byte(byte: u8) -> bool {

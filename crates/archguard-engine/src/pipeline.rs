@@ -210,9 +210,10 @@ pub(crate) fn build_graph_included(
 
     // ---- Kap. 6 step 5: resolve every import, record its edge or warn.
     let mut go_packages: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut go_mods = crate::go_sources::GoModCache::default();
     for file in scanned.iter().filter(|file| file.lang == "go") {
         go_packages
-            .entry(crate::go_sources::package_path(root, &file.rel_path))
+            .entry(go_mods.package_path(root, &file.rel_path))
             .or_default()
             .insert(parent_dir(&file.stripped).to_string());
     }

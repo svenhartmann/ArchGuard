@@ -15,6 +15,7 @@
 //! `linkStyle`.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use archguard_core::{Graph, NodeId};
 
@@ -42,13 +43,10 @@ pub fn to_mermaid(
     let visible = visible_nodes(g, focus, depth);
     let ids = unique_ids(visible.iter().copied());
 
-    let mut out = String::from("flowchart TD\n");
+    let mut out = String::with_capacity(visible.len() * 32 + g.edges.len() * 24 + 16);
+    out.push_str("flowchart TD\n");
     for node in &visible {
-        out.push_str(&format!(
-            "  {}[\"{}\"]\n",
-            ids[&node.id],
-            escape_label(&node.name)
-        ));
+        let _ = writeln!(out, "  {}[\"{}\"]", ids[&node.id], escape_label(&node.name));
     }
     // `linkStyle` indexes links in emission order, so the index must be
     // counted over the rendered edges, not over `g.edges`. The directives
@@ -56,19 +54,20 @@ pub fn to_mermaid(
     let mut cycle_links: Vec<usize> = Vec::new();
     let mut link_index = 0usize;
     for edge in &g.edges {
-        if !visible.iter().any(|n| n.id == edge.from) || !visible.iter().any(|n| n.id == edge.to) {
+        let (Some(from_id), Some(to_id)) = (ids.get(&edge.from), ids.get(&edge.to)) else {
             continue;
-        }
-        out.push_str(&format!("  {} --> {}\n", ids[&edge.from], ids[&edge.to]));
+        };
+        let _ = writeln!(out, "  {from_id} --> {to_id}");
         if cyclic_edges.contains(&(edge.from, edge.to)) {
             cycle_links.push(link_index);
         }
         link_index += 1;
     }
     for index in cycle_links {
-        out.push_str(&format!(
-            "  linkStyle {index} stroke:{CYCLE_COLOR},stroke-width:{CYCLE_STROKE_WIDTH};\n"
-        ));
+        let _ = writeln!(
+            out,
+            "  linkStyle {index} stroke:{CYCLE_COLOR},stroke-width:{CYCLE_STROKE_WIDTH};"
+        );
     }
     out
 }

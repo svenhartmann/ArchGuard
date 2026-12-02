@@ -99,19 +99,21 @@ fn is_manifest(name: &str) -> bool {
 /// failures during the walk yield [`ArchguardError::Io`].
 pub fn walk(root: &Path, excludes: &[String]) -> Result<Vec<SourceFile>, ArchguardError> {
     let excluded = Excludes::new(excludes)?;
-    let walk_root = root.to_path_buf();
     let mut files = Vec::new();
     let mut projects = std::collections::BTreeSet::new();
-    let walker = WalkBuilder::new(root)
-        .require_git(false)
-        .filter_entry(move |e| {
+    let mut builder = WalkBuilder::new(root);
+    builder.require_git(false);
+    if !excluded.is_empty() {
+        let walk_root = root.to_path_buf();
+        builder.filter_entry(move |e| {
             e.depth() == 0
                 || !excluded.is_match(
                     &relative_path(&walk_root, e.path()),
                     e.file_type().is_some_and(|t| t.is_dir()),
                 )
-        })
-        .build();
+        });
+    }
+    let walker = builder.build();
     for entry in walker {
         let entry = entry.map_err(|e| ArchguardError::Io(std::io::Error::other(e.to_string())))?;
         // Depth 0 is `root` itself; only plain files can be sources (entries
@@ -134,8 +136,10 @@ pub fn walk(root: &Path, excludes: &[String]) -> Result<Vec<SourceFile>, Archgua
             project: String::new(),
         });
     }
-    for file in &mut files {
-        file.project = nearest_project(&file.rel_path, &projects);
+    if !projects.is_empty() {
+        for file in &mut files {
+            file.project = nearest_project(&file.rel_path, &projects);
+        }
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(files)

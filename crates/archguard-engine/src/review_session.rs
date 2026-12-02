@@ -96,8 +96,16 @@ fn inputs(
     root: &Path,
     loaded: &LoadedConfig,
     base: Option<&str>,
+    precomputed_services: Option<&ServiceTopology>,
 ) -> Result<String, ArchguardError> {
-    let services = crate::services::analyze_services(root)?;
+    let owned_services;
+    let services = match precomputed_services {
+        Some(existing) => existing,
+        None => {
+            owned_services = crate::services::analyze_services(root)?;
+            &owned_services
+        }
+    };
     let source = crate::change_context::input_revision(root, loaded)?;
     let repository = crate::ownership::repository_root(root)?;
     let mut ownership = BTreeMap::new();
@@ -138,8 +146,9 @@ pub fn generate_review(
     }
     let root = root.canonicalize()?;
     let declared = crate::config::load_config(config_path, &root)?;
+    let services = crate::services::analyze_services(&root)?;
     let request = ReviewRequest {
-        before: inputs(&root, &declared, base)?,
+        before: inputs(&root, &declared, base, Some(&services))?,
         decision_fingerprint: decisions_fingerprint(&root),
         root,
         config_path,
@@ -152,7 +161,7 @@ pub fn generate_review(
         &declared,
         crate::pipeline::Level::Module,
     )?;
-    let mut report = ReviewBuilder::assemble(&request, &run, decisions)?;
+    let mut report = ReviewBuilder::assemble(&request, &run, decisions, services)?;
     evaluate_decisions(&mut report, now);
     request.ensure_unchanged()?;
     Ok((report, run))
@@ -183,7 +192,7 @@ struct ReviewRequest<'a> {
 impl ReviewRequest<'_> {
     fn ensure_unchanged(&self) -> Result<(), ArchguardError> {
         let declared = crate::config::load_config(self.config_path, &self.root)?;
-        if self.before != inputs(&self.root, &declared, self.base)?
+        if self.before != inputs(&self.root, &declared, self.base, None)?
             || self.decision_fingerprint != decisions_fingerprint(&self.root)
         {
             return Err(error(
@@ -205,7 +214,11 @@ struct Evidence {
     contracts: crate::api_contracts::ApiContractReport,
 }
 impl Evidence {
-    fn read(root: &Path, run: &AnalysisRun) -> Result<Self, ArchguardError> {
+    fn read(
+        root: &Path,
+        run: &AnalysisRun,
+        services: ServiceTopology,
+    ) -> Result<Self, ArchguardError> {
         let (config, graph) = (&run.config, &run.graph);
         let coverage = crate::test_coverage::read_test_coverage(root, config, graph);
         let quality = crate::quality_findings::read_quality_findings(root, config, graph);
@@ -213,7 +226,6 @@ impl Evidence {
         let security = crate::security::read_security(root, config);
         let mutations = crate::mutation_report::read_mutations(root, config, graph);
         let duplicates = crate::duplicates::read_duplicates(root, config, graph);
-        let services = crate::services::analyze_services(root)?;
         let contracts = crate::api_contracts::read_api_contracts(root, &services);
         Ok(Self {
             coverage,
@@ -359,6 +371,7 @@ impl<'a> ReviewBuilder<'a> {
         request: &'a ReviewRequest<'a>,
         run: &'a AnalysisRun,
         decisions: Vec<ReviewDecision>,
+        services: ServiceTopology,
     ) -> Result<ReviewReport, ArchguardError> {
         let (root, base) = (request.root.as_path(), request.base);
         let effective = run.effective_config();
@@ -369,7 +382,7 @@ impl<'a> ReviewBuilder<'a> {
             .transpose()?;
         let mut review = Self::new(request, run)?;
         review.structural_findings(compared.as_ref())?;
-        let evidence = Evidence::read(root, run)?;
+        let evidence = Evidence::read(root, run, services)?;
         review.record_evidence(&evidence);
         review.findings.extend(evidence.findings()?);
         review.bind_current_sources()?;
@@ -382,7 +395,7 @@ impl<'a> ReviewBuilder<'a> {
                 .cmp(&priority(&b.severity))
                 .then_with(|| a.id.cmp(&b.id))
         });
-        let input_fingerprint = inputs(root, &effective, base)?;
+        let input_fingerprint = inputs(root, &effective, base, Some(&evidence.services))?;
         // Unanalyzed files (including an exported decision document) are context,
         // not analysis inputs. Adding a decision file cannot invalidate itself.
         let revision = hash(
@@ -1045,7 +1058,7 @@ fn assert_current(root: &Path, report: &ReviewReport) -> Result<(), ArchguardErr
     let root = root.canonicalize()?;
     let loaded = crate::config::load_config(guard.config_path.as_deref(), &root)?;
     if root.to_string_lossy() != report.project_root
-        || inputs(&root, &loaded, report.base_ref.as_deref())? != guard.declared_inputs
+        || inputs(&root, &loaded, report.base_ref.as_deref(), None)? != guard.declared_inputs
     {
         return Err(error(
             "source, policy, base reference or evidence changed after review generation",
@@ -1095,7 +1108,7 @@ pub fn read_saved_review(root: &Path, loaded: &LoadedConfig, now: u64) -> SavedR
         if root.to_string_lossy() != report.project_root {
             diagnostics.push("Review was recorded for another project root.".into());
         }
-        match inputs(&root, loaded, report.base_ref.as_deref()) {
+        match inputs(&root, loaded, report.base_ref.as_deref(), None) {
             Ok(current) if current == report.input_fingerprint => {}
             Ok(_) => diagnostics.push(
                 "Source, policy, base reference or evidence changed since this review.".into(),

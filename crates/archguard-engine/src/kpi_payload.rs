@@ -23,8 +23,8 @@ use std::path::Path;
 pub use archguard_core::ReviewKpis;
 
 use archguard_analysis::{
-    find_sccs, health_index, hub_gini, infer_layers, layer_drift, leaky_encapsulation,
-    propagation_cost, sdp_violations, tangledness,
+    Scc, find_sccs, health_index, hub_gini, infer_layers, layer_drift, leaky_encapsulation,
+    propagation_cost_with_sccs, sdp_violations, tangledness_with_sccs,
 };
 use archguard_core::{
     ApiSurface, ArchguardError, Config, Cut, DebtDensity, DebtMarker, Graph, HealthIndex,
@@ -57,6 +57,25 @@ pub struct FileScans {
 }
 
 impl FileScans {
+    /// Scan all supported files once and keep only per-file summaries.
+    pub fn collect(files: &[archguard_extract::SourceFile], source_roots: &[String]) -> Self {
+        let mut scans = Self::default();
+        for file in files {
+            if archguard_extract::extractor_for(file.lang).is_none() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&file.path) else {
+                continue;
+            };
+            scans.add(&ScannedSource {
+                path: &archguard_extract::strip_root(&file.rel_path, source_roots),
+                lang: file.lang,
+                content: &String::from_utf8_lossy(&bytes),
+            });
+        }
+        scans
+    }
+
     /// Scan one source; its text can be dropped afterwards.
     pub fn add(&mut self, source: &ScannedSource<'_>) {
         self.visibility
@@ -75,12 +94,25 @@ impl FileScans {
 /// the per-file [`FileScans`].
 /// `zones` stays `None` here: it needs compiler abstractness, which only
 /// callers that run the call analysis add via `review_zones`.
-#[tracing::instrument(skip_all)]
+#[cfg(test)]
 pub fn compute_review_kpis_from_scans(
     root: &Path,
     config: &Config,
     full: &Graph,
     scans: FileScans,
+) -> Result<ReviewKpis, ArchguardError> {
+    compute_review_kpis_with_view(root, config, full, scans, None)
+}
+
+/// Same as [`compute_review_kpis_from_scans`], reusing a precomputed
+/// module-depth `(view, sccs)` when the caller already built it.
+#[tracing::instrument(name = "compute_review_kpis_from_scans", skip_all)]
+pub(crate) fn compute_review_kpis_with_view(
+    root: &Path,
+    config: &Config,
+    full: &Graph,
+    scans: FileScans,
+    precomputed: Option<(&Graph, &[Scc])>,
 ) -> Result<ReviewKpis, ArchguardError> {
     let FileScans {
         visibility,
@@ -88,12 +120,21 @@ pub fn compute_review_kpis_from_scans(
         loc,
     } = scans;
 
-    // ---- module view for the graph KPIs.
-    let view = aggregate(full, &Cut::at_depth(full, config.modules.depth as usize));
-    let sccs = find_sccs(&view);
-    let tangled = tangledness(&view);
-    let hubs = hub_gini(&view);
-    let sdp = sdp_violations(&view);
+    // ---- module view for the graph KPIs (one SCC pass shared across all KPIs).
+    let owned_view;
+    let owned_sccs;
+    let (view, sccs): (&Graph, &[Scc]) = match precomputed {
+        Some(pair) => pair,
+        None => {
+            owned_view = aggregate(full, &Cut::at_depth(full, config.modules.depth as usize));
+            owned_sccs = find_sccs(&owned_view);
+            (&owned_view, &owned_sccs)
+        }
+    };
+    let tangled = tangledness_with_sccs(view, sccs);
+    let hubs = hub_gini(view);
+    let sdp = sdp_violations(view);
+    let pc = propagation_cost_with_sccs(view, sccs);
 
     let declared: Vec<LayerConfig> = config
         .layers
@@ -102,7 +143,7 @@ pub fn compute_review_kpis_from_scans(
         .cloned()
         .collect();
     let drift = (!declared.is_empty())
-        .then(|| layer_drift(&declared, &infer_layers(&view, &sccs).layers, &view));
+        .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
 
     let risk_gaps = crate::risk_gap::risk_coverage_gaps(root, config, full, RISK_TOP)?;
     let inventory = crate::dep_inventory::dependency_inventory(root);
@@ -121,13 +162,13 @@ pub fn compute_review_kpis_from_scans(
     let health = health_parts(
         &tangled.quote,
         &hubs.gini,
-        &sdp_violation_share(&view, &sdp),
+        &sdp_violation_share(view, &sdp),
         &risk_gaps,
         &weights,
     );
 
     Ok(ReviewKpis {
-        propagation_cost: propagation_cost(&view),
+        propagation_cost: pc,
         sdp_violations: sdp,
         zones: None,
         tangledness: Some(tangled),

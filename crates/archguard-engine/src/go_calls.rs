@@ -51,6 +51,7 @@ fn prepare(root: &Path, config: &Config) -> Result<(Vec<serde_json::Value>, [u8;
     }
     let mut input = Vec::new();
     let mut bytes = 0;
+    let mut go_mods = crate::go_sources::GoModCache::default();
     for file in files.iter().filter(|f| f.lang == Lang::Go) {
         let content = crate::project_files::read_manifest(root, Path::new(&file.rel_path))
             .map_err(|e| format!("{}: {e}", file.rel_path))?;
@@ -58,7 +59,7 @@ fn prepare(root: &Path, config: &Config) -> Result<(Vec<serde_json::Value>, [u8;
         if bytes > 64 * 1024 * 1024 || input.len() >= 20000 {
             return Err("Go source budget exceeded".into());
         }
-        input.push(json!({"path":file.rel_path, "content":content, "package_path":crate::go_sources::package_path(root, &file.rel_path)}));
+        input.push(json!({"path":file.rel_path, "content":content, "package_path":go_mods.package_path(root, &file.rel_path)}));
     }
     hash.update(serde_json::to_vec(&input).map_err(|e| e.to_string())?);
     Ok((input, hash.finalize().into()))

@@ -292,7 +292,6 @@ mod visibility_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     /// 26-line fixture covering every T10 case: dotted `import` with
     /// alias, comma lists, single-segment imports, `from` with names and
@@ -528,12 +527,6 @@ import swallowed_by_open_block.gone
     #[test]
     fn extractor_reports_the_python_language() {
         assert_eq!(PyExtractor.lang(), Lang::Py);
-    }
-
-    #[test]
-    fn py_extractor_is_registered() {
-        assert!(registry().iter().any(|e| e.lang() == Lang::Py));
-        assert!(matches!(&extractor_for(Lang::Py), Some(e) if e.lang() == Lang::Py));
     }
 
     #[test]

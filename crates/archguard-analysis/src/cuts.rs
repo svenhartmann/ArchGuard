@@ -15,7 +15,7 @@
 //! [`f32::total_cmp`] (no NaN can occur here) and falls back to the
 //! `(from, to)` endpoint names, so repeated calls return the same vector.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use archguard_core::{Graph, NodeId, SuggestedCut};
 
@@ -50,62 +50,73 @@ pub fn suggest_cuts(
 ) -> Vec<SuggestedCut> {
     // Without a sampled cycle there is nothing to break, and the score
     // formula would divide by zero.
-    if cycles.is_empty() {
+    if cycles.is_empty() || max == 0 {
         return Vec::new();
     }
-    let members: BTreeSet<NodeId> = scc.node_ids.iter().copied().collect();
+    let members: HashSet<NodeId> = scc.node_ids.iter().copied().collect();
     let total = cycles.len();
-    let weights = edge_weights(graph);
+    let weights = scc_edge_weights(graph, &members);
+    let broken_by_edge = count_broken_cycles(cycles);
 
-    let mut cuts: Vec<SuggestedCut> = scc
+    let mut scored: Vec<(f32, &str, &str, usize, u64)> = scc
         .edges
         .iter()
         .filter(|(from, to)| members.contains(from) && members.contains(to))
         .map(|&(from, to)| {
-            let broken = cycles
-                .iter()
-                .filter(|cycle| contains_edge(cycle, from, to))
-                .count();
+            let broken = broken_by_edge.get(&(from, to)).copied().unwrap_or(0);
             let ref_count = weights.get(&(from, to)).copied().unwrap_or(0);
             let score =
                 (broken as f32 / total as f32) * (1.0 / (1.0 + (ref_count.max(1) as f32).ln()));
-            SuggestedCut {
-                from: name(graph, from).to_string(),
-                to: name(graph, to).to_string(),
-                score,
-                reason: format!(
-                    "ref_count: {ref_count}; cutting this dependency breaks \
-                     {broken} of {total} sampled cycles; {DEPENDENCY_INVERSION_HINT}"
-                ),
-            }
+            (score, name(graph, from), name(graph, to), broken, ref_count)
         })
         .collect();
 
-    cuts.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then_with(|| a.from.cmp(&b.from))
-            .then_with(|| a.to.cmp(&b.to))
+    scored.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1.cmp(b.1))
+            .then_with(|| a.2.cmp(b.2))
     });
-    cuts.truncate(max);
-    cuts
+    scored.truncate(max);
+    scored
+        .into_iter()
+        .map(|(score, from, to, broken, ref_count)| SuggestedCut {
+            from: from.to_string(),
+            to: to.to_string(),
+            score,
+            reason: format!(
+                "ref_count: {ref_count}; cutting this dependency breaks \
+                 {broken} of {total} sampled cycles; {DEPENDENCY_INVERSION_HINT}"
+            ),
+        })
+        .collect()
 }
 
-/// Does the elementary cycle `cycle` contain the edge `from → to`? The
-/// closing edge back to the first node is implied, as in
-/// [`crate::cycles::sample_cycles`]'s output; an empty cycle contains nothing.
-fn contains_edge(cycle: &[NodeId], from: NodeId, to: NodeId) -> bool {
-    cycle
-        .iter()
-        .enumerate()
-        .any(|(index, node)| *node == from && cycle[(index + 1) % cycle.len()] == to)
+/// Count how many sampled cycles contain each `(from, to)` edge in `O(Σ |cycle|)`.
+fn count_broken_cycles(cycles: &[Vec<NodeId>]) -> HashMap<(NodeId, NodeId), usize> {
+    let mut counts: HashMap<(NodeId, NodeId), usize> = HashMap::new();
+    let mut seen_in_cycle: HashSet<(NodeId, NodeId)> = HashSet::new();
+    for cycle in cycles {
+        if cycle.is_empty() {
+            continue;
+        }
+        seen_in_cycle.clear();
+        for index in 0..cycle.len() {
+            let edge = (cycle[index], cycle[(index + 1) % cycle.len()]);
+            if seen_in_cycle.insert(edge) {
+                *counts.entry(edge).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
 }
 
-/// Summed [`Edge::weight`] per `(from, to)` pair, computed once for O(log E) lookups.
-fn edge_weights(graph: &Graph) -> BTreeMap<(NodeId, NodeId), u64> {
-    let mut weights = BTreeMap::new();
+/// Summed [`Edge::weight`] per internal `(from, to)` pair in `O(E)`.
+fn scc_edge_weights(graph: &Graph, members: &HashSet<NodeId>) -> HashMap<(NodeId, NodeId), u64> {
+    let mut weights = HashMap::new();
     for edge in &graph.edges {
-        *weights.entry((edge.from, edge.to)).or_insert(0) += edge.weight();
+        if members.contains(&edge.from) && members.contains(&edge.to) {
+            *weights.entry((edge.from, edge.to)).or_insert(0) += edge.weight();
+        }
     }
     weights
 }

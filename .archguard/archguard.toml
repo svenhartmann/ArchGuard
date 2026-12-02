@@ -54,7 +54,7 @@ may_depend_on = ["core"]
 [[layers]]
 name = "flow-common"
 contains = ["archguard-flow-common", "archguard-flow-common/**"]
-may_depend_on = ["core", "extract"]
+may_depend_on = ["core"]
 
 [[layers]]
 name = "flow-clike"
@@ -109,7 +109,7 @@ may_depend_on = ["core", "flow-common"]
 [[layers]]
 name = "search"
 contains = ["archguard-search", "archguard-search/**"]
-may_depend_on = ["core", "extract", "flow-common", "terraform"]
+may_depend_on = ["core", "flow-common", "terraform"]
 
 [[layers]]
 name = "engine"
@@ -132,6 +132,16 @@ may_depend_on = []
 name = "cli"
 contains = ["archguard-cli", "archguard-cli/**"]
 may_depend_on = ["engine", "mcp", "update"]
+
+[[layers]]
+name = "desktop-ui"
+contains = ["archguard-desktop-ui", "archguard-desktop-ui/**"]
+may_depend_on = []
+
+[[layers]]
+name = "desktop"
+contains = ["archguard-desktop", "archguard-desktop/**"]
+may_depend_on = ["engine", "update", "desktop-ui"]
 
 
 # No source file may take part in a cycle: child modules import from the module

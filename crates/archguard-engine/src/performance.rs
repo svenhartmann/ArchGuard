@@ -243,10 +243,10 @@ pub fn analyze_performance(
             .cmp(&a.nodes.len())
             .then_with(|| a.nodes.cmp(&b.nodes))
     });
+    let abs_idx = AbstractionIndex::new(full, view, calls);
     for node in &view.nodes {
         report.abstractions.push(abstraction_metric(
-            full,
-            view,
+            &abs_idx,
             calls,
             &members,
             "node",
@@ -256,8 +256,7 @@ pub fn analyze_performance(
     }
     for scc in &sccs {
         report.abstractions.push(abstraction_metric(
-            full,
-            view,
+            &abs_idx,
             calls,
             &members,
             "scc",
@@ -408,22 +407,82 @@ fn abstractness_language(node: &archguard_core::Node) -> Option<&'static str> {
         _ => None,
     }
 }
+/// Precomputed lookups shared across every `abstraction_metric` call,
+/// reducing per-scope work from `O(N_full + |classes| + E * V)` to linear.
+struct AbstractionIndex<'a> {
+    view_nodes: std::collections::HashMap<NodeId, &'a archguard_core::Node>,
+    full_by_name: std::collections::HashMap<&'a str, Vec<NodeId>>,
+    full_by_id: std::collections::HashMap<NodeId, &'a archguard_core::Node>,
+    types_by_graph_node: std::collections::HashMap<&'a str, Vec<&'a archguard_core::CallClass>>,
+    lang_file_counts: std::collections::HashMap<&'static str, usize>,
+    view_incoming: std::collections::HashMap<NodeId, Vec<NodeId>>,
+    view_outgoing: std::collections::HashMap<NodeId, Vec<NodeId>>,
+}
+
+impl<'a> AbstractionIndex<'a> {
+    fn new(full: &'a Graph, view: &'a Graph, calls: &'a CallAnalysis) -> Self {
+        let view_nodes: std::collections::HashMap<NodeId, &'a archguard_core::Node> =
+            view.nodes.iter().map(|node| (node.id, node)).collect();
+        let mut full_by_name: std::collections::HashMap<&'a str, Vec<NodeId>> =
+            std::collections::HashMap::with_capacity(full.nodes.len());
+        let mut full_by_id: std::collections::HashMap<NodeId, &'a archguard_core::Node> =
+            std::collections::HashMap::with_capacity(full.nodes.len());
+        let mut lang_file_counts: std::collections::HashMap<&'static str, usize> =
+            std::collections::HashMap::new();
+        for node in &full.nodes {
+            full_by_name
+                .entry(node.name.as_str())
+                .or_default()
+                .push(node.id);
+            full_by_id.insert(node.id, node);
+            if node.kind == NodeKind::File
+                && !node.name.ends_with("/*")
+                && let Some(lang) = abstractness_language(node)
+            {
+                *lang_file_counts.entry(lang).or_insert(0) += 1;
+            }
+        }
+        let mut types_by_graph_node: std::collections::HashMap<
+            &'a str,
+            Vec<&'a archguard_core::CallClass>,
+        > = std::collections::HashMap::new();
+        for class in &calls.classes {
+            if !matches!(class.kind.as_str(), "module" | "impl") {
+                types_by_graph_node
+                    .entry(class.graph_node.as_str())
+                    .or_default()
+                    .push(class);
+            }
+        }
+        let mut view_incoming: std::collections::HashMap<NodeId, Vec<NodeId>> =
+            std::collections::HashMap::with_capacity(view.nodes.len());
+        let mut view_outgoing: std::collections::HashMap<NodeId, Vec<NodeId>> =
+            std::collections::HashMap::with_capacity(view.nodes.len());
+        for edge in &view.edges {
+            if view_nodes.contains_key(&edge.from) && view_nodes.contains_key(&edge.to) {
+                view_incoming.entry(edge.to).or_default().push(edge.from);
+                view_outgoing.entry(edge.from).or_default().push(edge.to);
+            }
+        }
+        Self {
+            view_nodes,
+            full_by_name,
+            full_by_id,
+            types_by_graph_node,
+            lang_file_counts,
+            view_incoming,
+            view_outgoing,
+        }
+    }
+}
+
 /// Whether the providers enumerated every source file of each scope language.
 fn provider_coverage(
-    full: &Graph,
+    idx: &AbstractionIndex<'_>,
     calls: &CallAnalysis,
     scope_languages: &BTreeSet<Option<&str>>,
 ) -> bool {
-    let source_files = |language: &str| {
-        full.nodes
-            .iter()
-            .filter(|node| {
-                node.kind == NodeKind::File
-                    && !node.name.ends_with("/*")
-                    && abstractness_language(node) == Some(language)
-            })
-            .count()
-    };
+    let source_files = |language: &str| idx.lang_file_counts.get(language).copied().unwrap_or(0);
     if calls.analyzers.is_empty() {
         // Old reports only described Java. Their global status/file count is
         // still required; absent metadata cannot silently opt C# into coverage.
@@ -457,12 +516,16 @@ fn provider_coverage(
 }
 /// Why a scope has no abstractness, `None` when it is measurable.
 fn abstraction_reason(
-    full: &Graph,
+    idx: &AbstractionIndex<'_>,
     calls: &CallAnalysis,
     files: &BTreeSet<NodeId>,
     types: &[&archguard_core::CallClass],
 ) -> Option<String> {
-    let scope_nodes = || full.nodes.iter().filter(|node| files.contains(&node.id));
+    let scope_nodes = || {
+        files
+            .iter()
+            .filter_map(|id| idx.full_by_id.get(id).copied())
+    };
     let scope_languages: BTreeSet<_> = scope_nodes().map(abstractness_language).collect();
     // Ruby declares no abstract types: the question does not apply (ADR 0019).
     if !files.is_empty() && scope_nodes().all(|node| node.lang.as_deref() == Some("rb")) {
@@ -471,7 +534,7 @@ fn abstraction_reason(
         Some("No compiler-backed types in this scope.".into())
     } else if scope_languages.contains(&None) {
         Some("This scope includes source languages without supported abstractness analysis.".into())
-    } else if !provider_coverage(full, calls, &scope_languages) {
+    } else if !provider_coverage(idx, calls, &scope_languages) {
         Some("Complete compiler coverage is unavailable for this scope's source languages.".into())
     } else if types.iter().any(|class| class.is_abstract.is_none()) {
         Some("The call report has no complete abstractness metadata.".into())
@@ -480,67 +543,26 @@ fn abstraction_reason(
     }
 }
 fn abstraction_metric(
-    full: &Graph,
-    view: &Graph,
+    idx: &AbstractionIndex<'_>,
     calls: &CallAnalysis,
     members: &BTreeMap<NodeId, BTreeSet<NodeId>>,
     scope: &str,
     name: String,
     ids: &BTreeSet<NodeId>,
 ) -> AbstractionMetric {
-    let names: Vec<_> = view
-        .nodes
+    let names: Vec<String> = ids
         .iter()
-        .filter(|node| ids.contains(&node.id))
-        .map(|node| node.name.clone())
+        .filter_map(|id| idx.view_nodes.get(id).map(|node| node.name.clone()))
         .collect();
-    let files: BTreeSet<_> = full
-        .nodes
-        .iter()
-        .filter(|node| names.contains(&node.name))
-        .flat_map(|node| members.get(&node.id).into_iter().flatten().copied())
-        .collect();
-    let file_names: BTreeSet<_> = full
-        .nodes
-        .iter()
-        .filter(|node| files.contains(&node.id))
-        .map(|node| node.name.as_str())
-        .collect();
-    // Function groups and Rust impl blocks are no type declarations.
-    let types: Vec<_> = calls
-        .classes
-        .iter()
-        .filter(|class| {
-            file_names.contains(class.graph_node.as_str())
-                && !matches!(class.kind.as_str(), "module" | "impl")
-        })
-        .collect();
-    let incoming: BTreeSet<_> = view
-        .edges
-        .iter()
-        .filter(|edge| {
-            !ids.contains(&edge.from)
-                && ids.contains(&edge.to)
-                && view.nodes.iter().any(|node| node.id == edge.from)
-        })
-        .map(|edge| edge.from)
-        .collect();
-    let outgoing: BTreeSet<_> = view
-        .edges
-        .iter()
-        .filter(|edge| {
-            ids.contains(&edge.from)
-                && !ids.contains(&edge.to)
-                && view.nodes.iter().any(|node| node.id == edge.to)
-        })
-        .map(|edge| edge.to)
-        .collect();
-    let instability = if incoming.len() + outgoing.len() == 0 {
+    let files = scope_files(idx, members, &names);
+    let types = scope_types(idx, &files);
+    let (fan_in, fan_out) = scope_boundary_degrees(idx, ids);
+    let instability = if fan_in + fan_out == 0 {
         0.0
     } else {
-        outgoing.len() as f64 / (incoming.len() + outgoing.len()) as f64
+        fan_out as f64 / (fan_in + fan_out) as f64
     };
-    let reason = abstraction_reason(full, calls, &files, &types);
+    let reason = abstraction_reason(idx, calls, &files, &types);
     let abstract_types = types
         .iter()
         .filter(|class| class.is_abstract == Some(true))
@@ -554,8 +576,8 @@ fn abstraction_metric(
         nodes: names,
         types: types.len() as u32,
         abstract_types,
-        fan_in: incoming.len() as u32,
-        fan_out: outgoing.len() as u32,
+        fan_in: fan_in as u32,
+        fan_out: fan_out as u32,
         instability,
         abstractness,
         distance: abstractness.map(|a| (a + instability - 1.0).abs()),
@@ -567,6 +589,52 @@ fn abstraction_metric(
         .into(),
         reason,
     }
+}
+
+fn scope_files(
+    idx: &AbstractionIndex<'_>,
+    members: &BTreeMap<NodeId, BTreeSet<NodeId>>,
+    names: &[String],
+) -> BTreeSet<NodeId> {
+    names
+        .iter()
+        .filter_map(|node_name| idx.full_by_name.get(node_name.as_str()))
+        .flatten()
+        .filter_map(|full_id| members.get(full_id))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+fn scope_types<'a>(
+    idx: &AbstractionIndex<'a>,
+    files: &BTreeSet<NodeId>,
+) -> Vec<&'a archguard_core::CallClass> {
+    files
+        .iter()
+        .filter_map(|file_id| idx.full_by_id.get(file_id))
+        .filter_map(|node| idx.types_by_graph_node.get(node.name.as_str()))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+fn scope_boundary_degrees(idx: &AbstractionIndex<'_>, ids: &BTreeSet<NodeId>) -> (usize, usize) {
+    let incoming: BTreeSet<NodeId> = ids
+        .iter()
+        .filter_map(|id| idx.view_incoming.get(id))
+        .flatten()
+        .copied()
+        .filter(|from| !ids.contains(from))
+        .collect();
+    let outgoing: BTreeSet<NodeId> = ids
+        .iter()
+        .filter_map(|id| idx.view_outgoing.get(id))
+        .flatten()
+        .copied()
+        .filter(|to| !ids.contains(to))
+        .collect();
+    (incoming.len(), outgoing.len())
 }
 /// The review chain behind the structural performance report: review
 /// sources, configured entry points, call analysis (runs compiler helpers

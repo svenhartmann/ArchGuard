@@ -22,6 +22,7 @@
 //! `order` are deduplicated keeping the first occurrence.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 
 use archguard_core::{Graph, NodeId};
 
@@ -104,51 +105,80 @@ pub fn to_dsm_text(
     }
     let cells = weights(g_view, &index(&order));
     let labels: Vec<&str> = order.iter().map(|&id| name(g_view, id)).collect();
-    let rendered: Vec<Vec<String>> = (0..order.len())
-        .map(|row| {
-            (0..order.len())
-                .map(|col| match cells.get(&(row, col)) {
-                    Some(&weight) if row != col => {
-                        let mark = if is_cyclic(cyclic_edges, &order, row, col) {
-                            "*"
-                        } else {
-                            ""
-                        };
-                        format!("{weight}{mark}")
-                    }
-                    _ if row == col => "-".to_string(),
-                    _ => ".".to_string(),
-                })
-                .collect()
-        })
-        .collect();
-
-    let idx_w = (order.len() - 1).to_string().len();
+    let idx_w = decimal_digits((order.len() - 1) as u64);
     let label_w = labels.iter().map(|l| l.len()).max().unwrap_or(0);
-    let cell_w = rendered
-        .iter()
-        .flatten()
-        .map(String::len)
-        .max()
-        .unwrap_or(1);
+    let cell_w = max_cell_width(&cells, &order, cyclic_edges);
 
-    out.push_str(&" ".repeat(idx_w + 2 + label_w + 2));
-    let header: Vec<String> = (0..order.len())
-        .map(|col| format!("{col:>cell_w$}"))
-        .collect();
-    out.push_str(&header.join("  "));
+    let row_bytes = idx_w + 2 + label_w + 2 + order.len() * (cell_w + 2) + 2;
+    let mut out = String::with_capacity(row_bytes * (order.len() + 1) + LEGEND.len() + 2);
+    for _ in 0..(idx_w + 2 + label_w + 2) {
+        out.push(' ');
+    }
+    for col in 0..order.len() {
+        if col > 0 {
+            out.push_str("  ");
+        }
+        let _ = write!(out, "{col:>cell_w$}");
+    }
     out.push('\n');
-    for (row, cells) in rendered.iter().enumerate() {
-        let padded: Vec<String> = cells.iter().map(|c| format!("{c:>cell_w$}")).collect();
-        out.push_str(&format!(
-            "{row:>idx_w$}  {:<label_w$}  {}\n",
-            labels[row],
-            padded.join("  ")
-        ));
+    for (row, label) in labels.iter().enumerate() {
+        let _ = write!(out, "{row:>idx_w$}  {label:<label_w$}  ");
+        write_dsm_row(&mut out, row, &order, &cells, cyclic_edges, cell_w);
+        out.push('\n');
     }
     out.push_str(LEGEND);
     out.push('\n');
     out
+}
+
+fn decimal_digits(n: u64) -> usize {
+    if n == 0 { 1 } else { (n.ilog10() as usize) + 1 }
+}
+
+fn max_cell_width(
+    cells: &Cells,
+    order: &[NodeId],
+    cyclic_edges: &HashSet<(NodeId, NodeId)>,
+) -> usize {
+    let mut max_w = 1usize;
+    for (&(row, col), &weight) in cells {
+        if row == col {
+            continue;
+        }
+        let mark = usize::from(is_cyclic(cyclic_edges, order, row, col));
+        max_w = max_w.max(decimal_digits(weight) + mark);
+    }
+    max_w
+}
+
+fn write_dsm_row(
+    out: &mut String,
+    row: usize,
+    order: &[NodeId],
+    cells: &Cells,
+    cyclic_edges: &HashSet<(NodeId, NodeId)>,
+    cell_w: usize,
+) {
+    for col in 0..order.len() {
+        if col > 0 {
+            out.push_str("  ");
+        }
+        if row == col {
+            let _ = write!(out, "{:>cell_w$}", "-");
+        } else if let Some(&weight) = cells.get(&(row, col)) {
+            if is_cyclic(cyclic_edges, order, row, col) {
+                let len = decimal_digits(weight) + 1;
+                for _ in len..cell_w {
+                    out.push(' ');
+                }
+                let _ = write!(out, "{weight}*");
+            } else {
+                let _ = write!(out, "{weight:>cell_w$}");
+            }
+        } else {
+            let _ = write!(out, "{:>cell_w$}", ".");
+        }
+    }
 }
 
 /// Render the DSM as JSON: `{"order": [names], "cells": [[row, col,

@@ -32,7 +32,7 @@ use archguard_core::{
     ArchguardError, Config, ConfigSource, Cut, DenyCycles, Finding, FindingKind, Graph,
     LayerConfig, LayerOrigin, ProjectConfig, Report, Severity, Status, aggregate,
 };
-use archguard_extract::{extractor_for, parse_psr4, strip_root, walk};
+use archguard_extract::{parse_psr4, strip_root, walk};
 
 use crate::config::LoadedConfig;
 use crate::pipeline::{self, Level};
@@ -210,26 +210,14 @@ fn run_inner(
     // skips files it cannot read. Attaching before the report is built
     // lets the report inherit them like `semantic` (R26).
     // Scanned one file at a time: only per-file results stay, not texts.
-    let mut scans = crate::kpi_payload::FileScans::default();
-    for file in &files {
-        // Same scanned set as `build_graph`: only files with a
-        // registered extractor became graph nodes, and the scans key
-        // on the source-root-relative node name.
-        if extractor_for(file.lang).is_none() {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&file.path) else {
-            continue;
-        };
-        scans.add(&crate::kpi_payload::ScannedSource {
-            path: &strip_root(&file.rel_path, &config.project.source_roots),
-            lang: file.lang,
-            // Decoded like the extraction pipeline, so non-UTF-8 files count too.
-            content: &String::from_utf8_lossy(&bytes),
-        });
-    }
-    graph.review_kpis = Some(crate::kpi_payload::compute_review_kpis_from_scans(
-        root, &config, &graph, scans,
+    let scans = crate::kpi_payload::FileScans::collect(&files, &config.project.source_roots);
+    let precomputed = matches!(level, Level::Module).then_some((&view, sccs.as_slice()));
+    graph.review_kpis = Some(crate::kpi_payload::compute_review_kpis_with_view(
+        root,
+        &config,
+        &graph,
+        scans,
+        precomputed,
     )?);
 
     // ---- Kap. 6 steps 8–10: analyse and report with the effective config.

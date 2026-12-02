@@ -70,15 +70,15 @@ fn groups(d: &Diagram) -> Vec<(Option<&str>, Vec<&DiagramElement>)> {
 
 /// Mermaid label text: anything beyond plain characters as an entity.
 fn entity(text: &str) -> String {
-    text.chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || " /._-".contains(ch) {
-                ch.to_string()
-            } else {
-                format!("#{};", ch as u32)
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '/' | '.' | '_' | '-') {
+            out.push(ch);
+        } else {
+            let _ = write!(out, "#{};", ch as u32);
+        }
+    }
+    out
 }
 
 /// Flatten control characters (`\r`, `\n`, etc.) so repository labels can never

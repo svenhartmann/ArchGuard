@@ -25,10 +25,19 @@ use crate::scc::Scc;
 /// order is irrelevant; two SCCs with the same member names share a
 /// hash, and the hash survives renumbering of `scc-N` ids.
 pub fn cycle_hash(scc_node_names: &[String]) -> String {
-    let mut names: Vec<String> = scc_node_names.to_vec();
-    names.sort();
+    let mut names: Vec<&str> = scc_node_names.iter().map(String::as_str).collect();
+    cycle_hash_str(&mut names)
+}
+
+fn cycle_hash_str(names: &mut [&str]) -> String {
+    names.sort_unstable();
     let mut hasher = Sha256::new();
-    hasher.update(names.join("\n").as_bytes());
+    for (idx, name) in names.iter().enumerate() {
+        if idx > 0 {
+            hasher.update(b"\n");
+        }
+        hasher.update(name.as_bytes());
+    }
     format!("{:x}", hasher.finalize())
 }
 
@@ -72,12 +81,12 @@ pub fn diff(current: &[Scc], g: &Graph, baseline: &Baseline) -> BaselineDiff {
     let mut new: Vec<String> = Vec::new();
     let mut current_hashes: BTreeSet<String> = BTreeSet::new();
     for scc in current {
-        let names: Vec<String> = scc
+        let mut names: Vec<&str> = scc
             .node_ids
             .iter()
-            .map(|&id| g.node_name(id).unwrap_or("").to_string())
+            .map(|&id| g.node_name(id).unwrap_or(""))
             .collect();
-        let hash = cycle_hash(&names);
+        let hash = cycle_hash_str(&mut names);
         if !baseline.hashes.contains(&hash) {
             new.push(scc.id.clone());
         }

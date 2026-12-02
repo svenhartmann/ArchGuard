@@ -24,7 +24,7 @@
 //! component once in reverse topological order (Kahn). Each member node
 //! of a component gets that component's reachable node count.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use archguard_core::Graph;
 
@@ -44,6 +44,11 @@ use crate::scc::find_sccs;
 /// Edges whose endpoints are absent from `graph.nodes` cannot be
 /// resolved and are skipped, as elsewhere in the analysis crate.
 pub fn lakos_metrics(graph: &Graph) -> (u64, f64, f64) {
+    lakos_metrics_with_sccs(graph, &find_sccs(graph))
+}
+
+/// Lakos metrics reusing precomputed `sccs` for `graph`.
+pub fn lakos_metrics_with_sccs(graph: &Graph, sccs: &[crate::scc::Scc]) -> (u64, f64, f64) {
     let n = graph.nodes.len();
     if n == 0 {
         return (0, 0.0, 0.0);
@@ -51,12 +56,13 @@ pub fn lakos_metrics(graph: &Graph) -> (u64, f64, f64) {
 
     // Component id per node: cyclic SCCs first (in
     // `find_sccs` order), then one singleton per remaining node.
-    let mut comp_of: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut comp_size: Vec<u32> = Vec::new();
-    for scc in find_sccs(graph) {
+    let mut comp_of: std::collections::HashMap<u32, usize> =
+        std::collections::HashMap::with_capacity(n);
+    let mut comp_size: Vec<u32> = Vec::with_capacity(n);
+    for scc in sccs {
         let id = comp_size.len();
         comp_size.push(scc.node_ids.len() as u32);
-        for node_id in scc.node_ids {
+        for &node_id in &scc.node_ids {
             comp_of.insert(node_id.0, id);
         }
     }
@@ -73,13 +79,19 @@ pub fn lakos_metrics(graph: &Graph) -> (u64, f64, f64) {
 
     // Condensation DAG: deduplicated inter-component edges (self-loops
     // and edges inside one component drop out, duplicates merge).
-    let mut successors: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); comp_size.len()];
+    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); comp_size.len()];
     for edge in &graph.edges {
         let (Some(&from), Some(&to)) = (comp_of.get(&edge.from.0), comp_of.get(&edge.to.0)) else {
             continue;
         };
         if from != to {
-            successors[from].insert(to);
+            successors[from].push(to);
+        }
+    }
+    for succs in &mut successors {
+        if succs.len() > 1 {
+            succs.sort_unstable();
+            succs.dedup();
         }
     }
 
@@ -98,7 +110,7 @@ pub fn lakos_metrics(graph: &Graph) -> (u64, f64, f64) {
 }
 
 /// Number of predecessors of every component in the condensation DAG.
-fn in_degrees(successors: &[BTreeSet<usize>]) -> Vec<u32> {
+fn in_degrees(successors: &[Vec<usize>]) -> Vec<u32> {
     let mut in_degree = vec![0u32; successors.len()];
     for succs in successors {
         for &s in succs {
@@ -109,7 +121,7 @@ fn in_degrees(successors: &[BTreeSet<usize>]) -> Vec<u32> {
 }
 
 /// Kahn topological order over the components.
-fn topo_order(successors: &[BTreeSet<usize>]) -> Vec<usize> {
+fn topo_order(successors: &[Vec<usize>]) -> Vec<usize> {
     let mut in_degree = in_degrees(successors);
     let mut queue: VecDeque<usize> = (0..successors.len())
         .filter(|&c| in_degree[c] == 0)
@@ -130,32 +142,21 @@ fn topo_order(successors: &[BTreeSet<usize>]) -> Vec<usize> {
 
 /// CCD from memoized reachable sets, kept as bitsets (one bit per
 /// component) and built in reverse topological order: every successor
-/// of `c` is already done when `c` is processed. A union is a run of
-/// word ORs instead of a tree insert per member, which kept long chains
-/// quadratic in allocations (20 s for a 20k chain). A set is dropped
-/// once its last predecessor has merged it, so a chain holds only a few.
-fn ccd_over(
-    successors: &[BTreeSet<usize>],
-    topo: &[usize],
-    comp_size: &[u32],
-    cyclic: usize,
-) -> u64 {
+/// of `c` is already done when `c` is processed. Leaves skip bitset
+/// allocation completely, and single-parent chains reuse their child's
+/// buffer in place.
+fn ccd_over(successors: &[Vec<usize>], topo: &[usize], comp_size: &[u32], cyclic: usize) -> u64 {
     let words = successors.len().div_ceil(64);
     let mut pending = in_degrees(successors);
     let mut reachable: Vec<Vec<u64>> = vec![Vec::new(); successors.len()];
     let mut ccd: u64 = 0;
     for &c in topo.iter().rev() {
-        let mut set = vec![0u64; words];
-        for &s in &successors[c] {
-            set[s / 64] |= 1 << (s % 64);
-            for (word, &other) in set.iter_mut().zip(&reachable[s]) {
-                *word |= other;
-            }
-            pending[s] -= 1;
-            if pending[s] == 0 {
-                reachable[s] = Vec::new();
-            }
+        if successors[c].is_empty() {
+            let size = comp_size[c] as u64;
+            ccd += size * size;
+            continue;
         }
+        let set = merge_successor_bitsets(&successors[c], words, &mut pending, &mut reachable);
         let reached = comp_size[c] as u64 + reached_nodes(&set, comp_size, cyclic);
         ccd += reached * comp_size[c] as u64;
         if pending[c] > 0 {
@@ -163,6 +164,33 @@ fn ccd_over(
         }
     }
     ccd
+}
+
+fn merge_successor_bitsets(
+    succs: &[usize],
+    words: usize,
+    pending: &mut [u32],
+    reachable: &mut [Vec<u64>],
+) -> Vec<u64> {
+    let mut set: Vec<u64> = Vec::new();
+    for &s in succs {
+        pending[s] -= 1;
+        if set.is_empty() && pending[s] == 0 && !reachable[s].is_empty() {
+            set = std::mem::take(&mut reachable[s]);
+        } else {
+            if set.is_empty() {
+                set = vec![0u64; words];
+            }
+            for (word, &other) in set.iter_mut().zip(&reachable[s]) {
+                *word |= other;
+            }
+            if pending[s] == 0 {
+                reachable[s] = Vec::new();
+            }
+        }
+        set[s / 64] |= 1 << (s % 64);
+    }
+    set
 }
 
 /// Number of nodes in the components of `set`. Singletons weigh one
@@ -305,7 +333,11 @@ mod tests {
                 edges,
             };
             let mut ccd = 0;
-            let secs = crate::test_clock::fastest(5, || ccd = lakos_metrics(&g).0);
+            let secs = crate::test_clock::fastest(5, || {
+                for _ in 0..3 {
+                    ccd = lakos_metrics(&g).0;
+                }
+            });
             // Node i < n-2 reaches n - i nodes; both cycle members reach 2.
             let n = u64::from(n);
             assert_eq!(ccd, n * (n + 1) / 2 + 1);

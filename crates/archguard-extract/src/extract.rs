@@ -74,42 +74,6 @@ pub trait Extractor {
     fn extract(&self, rel_path: &str, content: &str) -> Extraction;
 }
 
-/// All extractors available in this build.
-///
-/// One entry per language scanner as it lands (T08–T12); a new language is
-/// a new scanner appended here, not a rewrite.
-pub fn registry() -> Vec<Box<dyn Extractor>> {
-    vec![
-        Box::new(crate::rust::RustExtractor),
-        Box::new(crate::ts::TsExtractor::TS),
-        Box::new(crate::ts::TsExtractor::JS),
-        Box::new(crate::py::PyExtractor),
-        Box::new(crate::java::JavaExtractor),
-        Box::new(crate::cs::CsExtractor),
-        Box::new(crate::php::PhpExtractor),
-        Box::new(crate::go::GoExtractor),
-        Box::new(crate::kotlin::KotlinExtractor),
-        Box::new(crate::cpp::CppExtractor),
-        Box::new(crate::swift::SwiftExtractor),
-        Box::new(crate::ruby::RubyExtractor),
-        Box::new(crate::scala::ScalaExtractor),
-    ]
-}
-
-/// The extractor registered for `lang`, `None` while no scanner for that
-/// language exists.
-pub fn extractor_for(lang: Lang) -> Option<Box<dyn Extractor>> {
-    pick(registry(), lang)
-}
-
-/// The first of `extractors` whose [`Extractor::lang`] equals `lang`.
-///
-/// The seam that lets [`extractor_for`] be tested with dummy extractors
-/// before the real scanners exist.
-fn pick(extractors: Vec<Box<dyn Extractor>>, lang: Lang) -> Option<Box<dyn Extractor>> {
-    extractors.into_iter().find(|e| e.lang() == lang)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,22 +105,6 @@ mod tests {
         }
     }
 
-    /// Second test-only scanner for a different language.
-    struct OtherDummyExtractor;
-
-    impl Extractor for OtherDummyExtractor {
-        fn lang(&self) -> Lang {
-            Lang::Rust
-        }
-        fn extract(&self, _rel_path: &str, _content: &str) -> Extraction {
-            Extraction::default()
-        }
-    }
-
-    fn dummies() -> Vec<Box<dyn Extractor>> {
-        vec![Box::new(DummyExtractor), Box::new(OtherDummyExtractor)]
-    }
-
     #[test]
     fn dummy_extractor_reports_imports_and_declarations_through_the_trait() {
         let extractor: Box<dyn Extractor> = Box::new(DummyExtractor);
@@ -179,52 +127,5 @@ mod tests {
                 }],
             }
         );
-    }
-
-    #[test]
-    fn pick_returns_the_extractor_matching_the_language() {
-        let found = pick(dummies(), Lang::Py);
-        assert!(matches!(&found, Some(e) if e.lang() == Lang::Py));
-        let found = pick(dummies(), Lang::Rust);
-        assert!(matches!(&found, Some(e) if e.lang() == Lang::Rust));
-    }
-
-    #[test]
-    fn pick_returns_none_without_a_matching_extractor() {
-        assert!(pick(dummies(), Lang::Php).is_none());
-        assert!(pick(Vec::new(), Lang::Rust).is_none());
-    }
-
-    #[test]
-    fn registry_holds_at_most_one_extractor_per_language() {
-        let mut langs: Vec<Lang> = registry().iter().map(|e| e.lang()).collect();
-        let total = langs.len();
-        langs.sort();
-        langs.dedup();
-        assert_eq!(langs.len(), total, "duplicate language in registry");
-    }
-
-    #[test]
-    fn extractor_for_agrees_with_the_registry() {
-        let registered: Vec<Lang> = registry().iter().map(|e| e.lang()).collect();
-        for lang in [
-            Lang::Rust,
-            Lang::Ts,
-            Lang::Js,
-            Lang::Py,
-            Lang::Java,
-            Lang::CSharp,
-            Lang::Php,
-            Lang::Go,
-            Lang::Kotlin,
-            Lang::Cpp,
-            Lang::Swift,
-            Lang::Ruby,
-            Lang::Scala,
-        ] {
-            let found = extractor_for(lang);
-            assert_eq!(found.is_some(), registered.contains(&lang), "lang {lang:?}");
-            assert!(found.is_none_or(|e| e.lang() == lang));
-        }
     }
 }

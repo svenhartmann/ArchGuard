@@ -55,7 +55,7 @@ pub use derive::{DerivedLayers, infer_layers, suggest_depth};
 pub use dsm::dsm_layout;
 pub use goals::{assess_goals, finding_attribute, goal_evidence_sources};
 pub use health::health_index;
-pub use lakos::lakos_metrics;
+pub use lakos::{lakos_metrics, lakos_metrics_with_sccs};
 pub use layer_drift::layer_drift;
 pub use layers::{check_layer_pairs, check_layers, layer_assignment};
 pub use leaky::leaky_encapsulation;
@@ -64,7 +64,7 @@ pub use package_cycle::{
     CycleDirection, CycleWitness, PackageCycleExplanation, ScopeCounts, SourceScope, WitnessEdge,
     explain_package_cycle, source_scope,
 };
-pub use pc::propagation_cost;
+pub use pc::{propagation_cost, propagation_cost_with_sccs};
 pub use repair_plans::{
     DEFAULT_MAX_EXAMINED, MAX_PLANS, RepairPlan, RepairPlans, RepairSearch, RepairStats,
     plan_cycle_repairs,
@@ -74,5 +74,5 @@ pub use rules::{check_dependency_rules, check_orphans, validate_dependency_rules
 pub use scc::{Scc, find_sccs};
 pub use sdp::sdp_violations;
 pub use simulate::{SimDelta, SimOp, apply_ops, simulate};
-pub use tangles::{hub_gini, tangledness};
+pub use tangles::{hub_gini, tangledness, tangledness_with_sccs};
 pub use zones::zone_stats;

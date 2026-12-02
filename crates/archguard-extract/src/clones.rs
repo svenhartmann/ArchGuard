@@ -62,18 +62,20 @@ pub struct CloneScan {
 
 /// Words that stay distinct in normalized mode, the union over all scanned
 /// languages: `if` and `while` must not match each other.
+/// Strictly ASCII-sorted so `binary_search` works in `O(log n)`.
 #[rustfmt::skip]
 const KEYWORDS: &[&str] = &[
+    "False", "None", "Self", "True",
     "abstract", "and", "as", "async", "await", "break", "case", "catch", "class", "const",
     "continue", "def", "default", "defer", "del", "delete", "do", "elif", "else", "enum",
     "except", "export", "extends", "false", "final", "finally", "fn", "for", "foreach", "from",
     "fun", "func", "function", "go", "if", "impl", "implements", "import", "in", "instanceof",
     "interface", "is", "lambda", "let", "loop", "match", "mod", "move", "mut", "namespace",
-    "new", "nil", "None", "not", "null", "object", "or", "override", "package", "pass",
-    "private", "protected", "pub", "public", "raise", "range", "return", "select", "self",
-    "Self", "static", "struct", "super", "switch", "this", "throw", "throws", "trait", "True",
-    "False", "true", "try", "type", "typeof", "unsafe", "use", "using", "val", "var", "void",
-    "when", "where", "while", "with", "yield",
+    "new", "nil", "not", "null", "object", "or", "override", "package", "pass", "private",
+    "protected", "pub", "public", "raise", "range", "return", "select", "self", "static",
+    "struct", "super", "switch", "this", "throw", "throws", "trait", "true", "try", "type",
+    "typeof", "unsafe", "use", "using", "val", "var", "void", "when", "where", "while", "with",
+    "yield",
 ];
 const BASE: u64 = 1_000_003;
 
@@ -143,14 +145,19 @@ fn lex(lang: Lang, text: &str, normalize: bool, symbols: &mut HashMap<String, u3
         } else if t.literal || first.is_ascii_digit() {
             "\0lit"
         } else if (first.is_alphabetic() || matches!(first, '_' | '$'))
-            && !KEYWORDS.contains(&t.text.as_str())
+            && KEYWORDS.binary_search(&t.text.as_str()).is_err()
         {
             "\0id"
         } else {
             t.text.as_str()
         };
-        let next = symbols.len() as u32;
-        let sym = *symbols.entry(key.to_owned()).or_insert(next);
+        let sym = if let Some(&existing) = symbols.get(key) {
+            existing
+        } else {
+            let next = symbols.len() as u32;
+            symbols.insert(key.to_owned(), next);
+            next
+        };
         out.push(Tok {
             sym,
             line: t.line,

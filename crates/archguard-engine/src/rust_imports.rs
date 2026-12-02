@@ -36,7 +36,7 @@ struct Unit<'a> {
     crate_paths: Vec<Import>,
     edges: Vec<Edge>,
 }
-impl Unit<'_> {
+impl<'a> Unit<'a> {
     fn file(&mut self, file: &str, module: Vec<String>, directory: PathBuf) {
         if module.len() > 64
             || self.active.contains(file)
@@ -44,10 +44,10 @@ impl Unit<'_> {
         {
             return;
         }
-        let Some((_, syntax)) = self.sources.get(file) else {
+        let Some((source, syntax)) = self.sources.get(file) else {
             return;
         };
-        let syntax = syntax.clone();
+        let lines: Vec<&'a str> = source.lines().collect();
         self.active.insert(file.into());
         self.roots
             .entry(file.into())
@@ -59,16 +59,18 @@ impl Unit<'_> {
         let mut visitor = Scanner {
             unit: self,
             file: file.into(),
+            lines,
             module,
             directory,
         };
-        visitor.visit_file(&syntax);
+        visitor.visit_file(syntax);
         self.active.remove(file);
     }
 }
 struct Scanner<'a, 'b> {
     unit: &'a mut Unit<'b>,
     file: String,
+    lines: Vec<&'b str>,
     module: Vec<String>,
     directory: PathBuf,
 }
@@ -168,10 +170,10 @@ impl<'ast> Visit<'ast> for Scanner<'_, '_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if path.segments.len() > 1 {
             let line = path.span().start().line;
-            let raw = self.unit.sources[&self.file]
-                .0
-                .lines()
-                .nth(line.saturating_sub(1))
+            let raw = self
+                .lines
+                .get(line.saturating_sub(1))
+                .copied()
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
@@ -188,13 +190,11 @@ impl<'ast> Visit<'ast> for Scanner<'_, '_> {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         let start = item.span().start().line;
         let end = item.span().end().line;
-        let raw = self.unit.sources[&self.file]
-            .0
-            .lines()
-            .skip(start.saturating_sub(1))
-            .take(end.saturating_sub(start) + 1)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let from = start.saturating_sub(1).min(self.lines.len());
+        let to = from
+            .saturating_add(end.saturating_sub(start) + 1)
+            .min(self.lines.len());
+        let raw = self.lines[from..to].join("\n");
         self.use_tree(&item.tree, Vec::new(), start as u32, &raw);
     }
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
@@ -705,12 +705,12 @@ fn units(sources: &BTreeMap<String, (String, syn::File)>) -> Vec<(String, Unit<'
         })
         .cloned()
         .collect();
+    let root_set: std::collections::HashSet<String> = roots.iter().cloned().collect();
     roots.extend(
         sources
             .keys()
-            .filter(|p| !roots.contains(p))
-            .cloned()
-            .collect::<Vec<_>>(),
+            .filter(|p| !root_set.contains(p.as_str()))
+            .cloned(),
     );
     let mut visited = BTreeSet::new();
     let mut units = Vec::new();

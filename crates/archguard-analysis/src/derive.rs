@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use archguard_core::{Cut, Graph, LayerConfig, LayerOrigin, NodeId, NodeKind};
+use archguard_core::{Graph, LayerConfig, LayerOrigin, NodeId, NodeKind};
 
 use crate::scc::Scc;
 
@@ -53,13 +53,16 @@ pub struct DerivedLayers {
 pub fn suggest_depth(g: &Graph, min: usize, max: usize) -> u32 {
     // Without a single module node every file already sits at the root
     // and every cut is the full file set — depth 1 is the only answer.
-    if !g.nodes.iter().any(|node| node.kind == NodeKind::Module) {
+    if max == 0 || !g.nodes.iter().any(|node| node.kind == NodeKind::Module) {
         return 1;
     }
+    let (at_depth, leaves_at_depth) = depth_histogram(g);
     let mut best = 1u32;
     let mut best_distance = usize::MAX;
+    let mut shallow_leaves = leaves_at_depth.first().copied().unwrap_or(0);
     for depth in 1..=max {
-        let count = Cut::at_depth(g, depth).len();
+        let at_d = at_depth.get(depth).copied().unwrap_or(0);
+        let count = at_d + shallow_leaves;
         let distance = distance_to_range(count, min, max);
         if distance == 0 {
             // Candidates are tried ascending, so this is the smallest
@@ -70,8 +73,108 @@ pub fn suggest_depth(g: &Graph, min: usize, max: usize) -> u32 {
             best_distance = distance;
             best = depth as u32;
         }
+        shallow_leaves += leaves_at_depth.get(depth).copied().unwrap_or(0);
+        if depth >= at_depth.len() {
+            // Beyond tree height every deeper cut shows the exact same leaf set.
+            break;
+        }
     }
     best
+}
+
+/// Counts `(nodes_at_depth, childless_nodes_at_depth)` in one `O(V)` pass.
+fn depth_histogram(g: &Graph) -> (Vec<usize>, Vec<usize>) {
+    let n = g.nodes.len();
+    let parents = parent_slots(g);
+    let mut has_children = vec![false; n];
+    for p in parents.iter().flatten() {
+        has_children[*p] = true;
+    }
+    let depths = compute_depths(g, &parents);
+    let max_depth = depths.iter().copied().max().unwrap_or(0);
+    let mut at_depth = vec![0usize; max_depth + 1];
+    let mut leaves_at_depth = vec![0usize; max_depth + 1];
+    for (idx, &d) in depths.iter().enumerate() {
+        at_depth[d] += 1;
+        if !has_children[idx] {
+            leaves_at_depth[d] += 1;
+        }
+    }
+    (at_depth, leaves_at_depth)
+}
+
+fn parent_slots(g: &Graph) -> Vec<Option<usize>> {
+    let n = g.nodes.len();
+    let dense = g
+        .nodes
+        .iter()
+        .enumerate()
+        .all(|(i, node)| node.id.0 as usize == i);
+    if dense {
+        return g
+            .nodes
+            .iter()
+            .map(|node| node.parent.map(|p| p.0 as usize).filter(|&i| i < n))
+            .collect();
+    }
+    let sparse: std::collections::HashMap<NodeId, usize> = g
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.id, i))
+        .collect();
+    g.nodes
+        .iter()
+        .map(|node| node.parent.and_then(|p| sparse.get(&p).copied()))
+        .collect()
+}
+
+fn compute_depths(g: &Graph, parents: &[Option<usize>]) -> Vec<usize> {
+    let mut depths = vec![usize::MAX; g.nodes.len()];
+    let mut chain = Vec::new();
+    for start in 0..g.nodes.len() {
+        if depths[start] == usize::MAX {
+            resolve_depth(g, parents, start, &mut depths, &mut chain);
+        }
+    }
+    depths
+}
+
+fn resolve_depth(
+    g: &Graph,
+    parents: &[Option<usize>],
+    start: usize,
+    depths: &mut [usize],
+    chain: &mut Vec<usize>,
+) {
+    const VISITING: usize = usize::MAX - 1;
+    chain.clear();
+    let mut cur = start;
+    let resolved = loop {
+        if depths[cur] < VISITING {
+            break Some(depths[cur] + 1);
+        }
+        if depths[cur] == VISITING {
+            break None;
+        }
+        depths[cur] = VISITING;
+        chain.push(cur);
+        match (g.nodes[cur].parent, parents[cur]) {
+            (None, _) => break Some(0),
+            (Some(_), Some(pi)) => cur = pi,
+            (Some(_), None) => break Some(1),
+        }
+    };
+    if let Some(mut d) = resolved {
+        for &idx in chain.iter().rev() {
+            depths[idx] = d;
+            d += 1;
+        }
+    } else {
+        for &idx in chain.iter() {
+            depths[idx] = g.ancestors_of(g.nodes[idx].id).len();
+        }
+    }
 }
 
 /// How far `count` sits from the inclusive range `min..=max` (`0` inside).
@@ -217,18 +320,68 @@ fn condensed_deps(
 /// (an incomplete `sccs` argument) terminate deterministically instead
 /// of looping forever.
 fn longest_path_ranks(deps: &BTreeMap<NodeId, BTreeSet<NodeId>>) -> BTreeMap<NodeId, u32> {
-    let mut ranks: BTreeMap<NodeId, u32> = deps.keys().map(|&id| (id, 0)).collect();
+    let ids: Vec<NodeId> = deps.keys().copied().collect();
+    let (mut out_deg, rev) = reverse_condensation(&ids, deps);
+    let mut ranks = vec![0u32; ids.len()];
+    let mut queue: std::collections::VecDeque<usize> =
+        (0..ids.len()).filter(|&i| out_deg[i] == 0).collect();
+    let mut visited = 0usize;
+    while let Some(u) = queue.pop_front() {
+        visited += 1;
+        let next_rank = ranks[u] + 1;
+        for &p in &rev[u] {
+            ranks[p] = ranks[p].max(next_rank);
+            out_deg[p] -= 1;
+            if out_deg[p] == 0 {
+                queue.push_back(p);
+            }
+        }
+    }
+    let mut out: BTreeMap<NodeId, u32> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, ranks[i]))
+        .collect();
+    if visited < ids.len() {
+        relax_residual_cycles(deps, &mut out);
+    }
+    out
+}
+
+fn reverse_condensation(
+    ids: &[NodeId],
+    deps: &BTreeMap<NodeId, BTreeSet<NodeId>>,
+) -> (Vec<u32>, Vec<Vec<usize>>) {
+    let id_to_idx: std::collections::HashMap<NodeId, usize> =
+        ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let mut out_deg = vec![0u32; ids.len()];
+    let mut rev: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
+    for (i, &id) in ids.iter().enumerate() {
+        for target in &deps[&id] {
+            if let Some(&t) = id_to_idx.get(target) {
+                out_deg[i] += 1;
+                rev[t].push(i);
+            }
+        }
+    }
+    (out_deg, rev)
+}
+
+fn relax_residual_cycles(
+    deps: &BTreeMap<NodeId, BTreeSet<NodeId>>,
+    out: &mut BTreeMap<NodeId, u32>,
+) {
     for _ in 0..=deps.len() {
         let mut changed = false;
         for (&component, targets) in deps {
             let candidate = targets
                 .iter()
-                .filter_map(|target| ranks.get(target))
+                .filter_map(|target| out.get(target))
                 .map(|&rank| rank + 1)
                 .max()
                 .unwrap_or(0);
-            if candidate > ranks[&component] {
-                ranks.insert(component, candidate);
+            if candidate > out[&component] {
+                out.insert(component, candidate);
                 changed = true;
             }
         }
@@ -236,7 +389,6 @@ fn longest_path_ranks(deps: &BTreeMap<NodeId, BTreeSet<NodeId>>) -> BTreeMap<Nod
             break;
         }
     }
-    ranks
 }
 
 /// The affinity vocabulary word matching the last path segment of a

@@ -202,7 +202,6 @@ fn arguments(tokens: &[crate::lex::Token], open: usize) -> BTreeMap<&str, Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     fn imports(content: &str) -> Vec<(u32, String)> {
         SwiftExtractor
@@ -289,7 +288,5 @@ let package = Package(
     #[test]
     fn swift_is_registered_for_swift() {
         assert_eq!(Lang::from_extension("swift"), Some(Lang::Swift));
-        assert!(registry().iter().any(|e| e.lang() == Lang::Swift));
-        assert!(matches!(&extractor_for(Lang::Swift), Some(e) if e.lang() == Lang::Swift));
     }
 }

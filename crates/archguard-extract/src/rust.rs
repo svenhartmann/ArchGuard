@@ -157,7 +157,6 @@ mod visibility_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::{extractor_for, registry};
 
     const FIXTURE: &str = "\
 use crate::billing::invoice::total;
@@ -185,12 +184,5 @@ pub use crate::reexport::item;
     #[test]
     fn extractor_reports_the_rust_language() {
         assert_eq!(RustExtractor.lang(), Lang::Rust);
-    }
-
-    #[test]
-    fn rust_extractor_is_registered() {
-        assert!(registry().iter().any(|e| e.lang() == Lang::Rust));
-        let found = extractor_for(Lang::Rust);
-        assert!(matches!(&found, Some(e) if e.lang() == Lang::Rust));
     }
 }

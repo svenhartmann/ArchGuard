@@ -61,7 +61,7 @@ pub fn compute_metrics(graph: &Graph, sccs: &[Scc]) -> BTreeMap<String, ModuleMe
 /// `ccd`/`acd`/`nccd` (Kap. 7) comes from [`crate::lakos::lakos_metrics`].
 #[tracing::instrument(skip_all)]
 pub fn summarize(graph: &Graph, sccs: &[Scc], findings: &[Finding]) -> Summary {
-    let (ccd, acd, nccd) = crate::lakos::lakos_metrics(graph);
+    let (ccd, acd, nccd) = crate::lakos::lakos_metrics_with_sccs(graph, sccs);
     Summary {
         nodes: graph.nodes.len() as u32,
         edges: graph.edges.len() as u32,

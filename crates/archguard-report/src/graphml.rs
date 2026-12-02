@@ -14,6 +14,7 @@
 //! deterministic across runs. All interpolated values are XML-escaped.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use archguard_core::{Graph, NodeId};
 
@@ -34,9 +35,11 @@ pub fn to_graphml(
     cyclic_edges: &HashSet<(NodeId, NodeId)>,
 ) -> String {
     let visible = visible_nodes(g, focus, depth);
+    let visible_ids: HashSet<NodeId> = visible.iter().map(|n| n.id).collect();
     let in_cycle = nodes_in_cycles(cyclic_edges);
 
-    let mut out = String::from(
+    let mut out = String::with_capacity(visible.len() * 144 + g.edges.len() * 96 + 384);
+    out.push_str(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n",
     );
@@ -46,44 +49,48 @@ pub fn to_graphml(
         ("d_in_cycle", "node", "in_cycle", "boolean"),
         ("d_ref_count", "edge", "ref_count", "int"),
     ] {
-        out.push_str(&format!(
-            "  <key id=\"{key}\" for=\"{for_whom}\" attr.name=\"{name}\" attr.type=\"{ty}\"/>\n"
-        ));
+        let _ = writeln!(
+            out,
+            "  <key id=\"{key}\" for=\"{for_whom}\" attr.name=\"{name}\" attr.type=\"{ty}\"/>"
+        );
     }
     out.push_str("  <graph edgedefault=\"directed\">\n");
     for node in &visible {
-        out.push_str(&format!("    <node id=\"n{}\">\n", node.id.0));
-        out.push_str(&format!(
-            "      <data key=\"d_name\">{}</data>\n",
+        let _ = writeln!(
+            out,
+            "    <node id=\"n{}\">\n      <data key=\"d_name\">{}</data>",
+            node.id.0,
             escape_xml(&node.name)
-        ));
+        );
         if let Some(lang) = &node.lang {
-            out.push_str(&format!(
-                "      <data key=\"d_lang\">{}</data>\n",
+            let _ = writeln!(
+                out,
+                "      <data key=\"d_lang\">{}</data>",
                 escape_xml(lang)
-            ));
+            );
         }
-        out.push_str(&format!(
-            "      <data key=\"d_in_cycle\">{}</data>\n    </node>\n",
+        let _ = writeln!(
+            out,
+            "      <data key=\"d_in_cycle\">{}</data>\n    </node>",
             in_cycle.contains(&node.id)
-        ));
+        );
     }
     // Edge ids count only *rendered* edges (both endpoints visible), in
     // graph edge order — the deterministic counterpart of mermaid's
     // `linkStyle` index.
     let mut edge_id = 0usize;
     for edge in &g.edges {
-        if !visible.iter().any(|n| n.id == edge.from) || !visible.iter().any(|n| n.id == edge.to) {
+        if !visible_ids.contains(&edge.from) || !visible_ids.contains(&edge.to) {
             continue;
         }
-        out.push_str(&format!(
-            "    <edge id=\"e{edge_id}\" source=\"n{}\" target=\"n{}\">\n",
-            edge.from.0, edge.to.0
-        ));
-        out.push_str(&format!(
-            "      <data key=\"d_ref_count\">{}</data>\n    </edge>\n",
+        let _ = writeln!(
+            out,
+            "    <edge id=\"e{edge_id}\" source=\"n{}\" target=\"n{}\">\n      \
+             <data key=\"d_ref_count\">{}</data>\n    </edge>",
+            edge.from.0,
+            edge.to.0,
             edge.weight()
-        ));
+        );
         edge_id += 1;
     }
     out.push_str("  </graph>\n</graphml>\n");

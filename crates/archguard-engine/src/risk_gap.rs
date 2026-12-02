@@ -15,7 +15,7 @@
 //! `coverage: None` and `gap: None` — a gap is never computed against
 //! an invented zero coverage; absence means "not measured", not "clean".
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use archguard_analysis::find_sccs;
@@ -48,17 +48,71 @@ fn risk_gap(hotspot: f64, coverage: Option<f64>) -> Option<f64> {
     coverage.map(|covered| hotspot * (1.0 - covered))
 }
 
+/// Upper cap applied to `dependents` in [`hotspot_score`].
+const MAX_IMPACT_DEPENDENTS: usize = 20;
+
 /// Transitive dependents of `index` over the incoming adjacency,
-/// excluding the node itself.
-fn transitive_dependents(index: usize, incoming: &[BTreeSet<usize>]) -> usize {
-    let mut seen = BTreeSet::new();
-    let mut queue: Vec<usize> = incoming[index].iter().copied().collect();
-    while let Some(node) = queue.pop() {
-        if seen.insert(node) {
-            queue.extend(incoming[node].iter().copied());
+/// excluding the node itself, capped at [`MAX_IMPACT_DEPENDENTS`].
+/// Uses a reusable generation stamp array instead of allocating per node.
+fn transitive_dependents_capped(
+    index: usize,
+    incoming: &[Vec<usize>],
+    seen: &mut [u32],
+    stamp: u32,
+    queue: &mut Vec<usize>,
+) -> usize {
+    queue.clear();
+    let mut count = 0usize;
+    for &dep in &incoming[index] {
+        if seen[dep] != stamp {
+            seen[dep] = stamp;
+            count += 1;
+            if count >= MAX_IMPACT_DEPENDENTS {
+                return MAX_IMPACT_DEPENDENTS;
+            }
+            queue.push(dep);
         }
     }
-    seen.len()
+    while let Some(node) = queue.pop() {
+        for &dep in &incoming[node] {
+            if seen[dep] != stamp {
+                seen[dep] = stamp;
+                count += 1;
+                if count >= MAX_IMPACT_DEPENDENTS {
+                    return MAX_IMPACT_DEPENDENTS;
+                }
+                queue.push(dep);
+            }
+        }
+    }
+    count
+}
+
+fn build_adjacency(graph: &Graph) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let n = graph.nodes.len();
+    let indices: std::collections::HashMap<_, usize> = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.id, index))
+        .collect();
+    let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for edge in &graph.edges {
+        if let (Some(&from), Some(&to)) = (indices.get(&edge.from), indices.get(&edge.to))
+            && from != to
+        {
+            outgoing[from].push(to);
+            incoming[to].push(from);
+        }
+    }
+    for adj in outgoing.iter_mut().chain(incoming.iter_mut()) {
+        if adj.len() > 1 {
+            adj.sort_unstable();
+            adj.dedup();
+        }
+    }
+    (outgoing, incoming)
 }
 
 /// Line coverage ratio of a file, `None` when the report carries no
@@ -88,23 +142,8 @@ pub fn risk_coverage_gaps(
         coverage_by_node.entry(file.node.as_str()).or_insert(ratio);
     }
 
-    let indices: BTreeMap<_, usize> = graph
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| (node.id, index))
-        .collect();
-    let mut outgoing = vec![BTreeSet::new(); graph.nodes.len()];
-    let mut incoming = outgoing.clone();
-    for edge in &graph.edges {
-        if let (Some(&from), Some(&to)) = (indices.get(&edge.from), indices.get(&edge.to))
-            && from != to
-        {
-            outgoing[from].insert(to);
-            incoming[to].insert(from);
-        }
-    }
-    let scc_sizes: BTreeMap<_, u32> = find_sccs(graph)
+    let (outgoing, incoming) = build_adjacency(graph);
+    let scc_sizes: std::collections::HashMap<_, u32> = find_sccs(graph)
         .iter()
         .flat_map(|scc| {
             scc.node_ids
@@ -113,17 +152,23 @@ pub fn risk_coverage_gaps(
         })
         .collect();
 
+    let mut seen = vec![0u32; graph.nodes.len()];
+    let mut queue = Vec::with_capacity(MAX_IMPACT_DEPENDENTS * 2);
+    let mut stamp = 0u32;
     let mut gaps: Vec<RiskCoverageGap> = graph
         .nodes
         .iter()
         .enumerate()
         .filter(|(_, node)| node.kind == NodeKind::File)
         .map(|(index, node)| {
+            stamp += 1;
             let degree = (incoming[index].len() + outgoing[index].len()) as u32;
+            let dependents =
+                transitive_dependents_capped(index, &incoming, &mut seen, stamp, &mut queue);
             let hotspot = hotspot_score(
                 scc_sizes.get(&node.id).copied().unwrap_or(0),
                 degree,
-                transitive_dependents(index, &incoming),
+                dependents,
             );
             let coverage = coverage_by_node.get(node.name.as_str()).copied().flatten();
             RiskCoverageGap {

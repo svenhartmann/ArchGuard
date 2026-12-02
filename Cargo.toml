@@ -42,3 +42,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
+
+# Thin LTO enables cross-crate inlining (core/extract/analysis/engine) without
+# fat-LTO memory spikes (important for archguard-desktop-ui's generated app.rs),
+# and stripping symbols keeps release binaries compact across platforms.
+[profile.release]
+lto = "thin"
+strip = "symbols"
