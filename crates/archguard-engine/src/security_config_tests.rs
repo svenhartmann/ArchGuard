@@ -1,6 +1,6 @@
 use crate::security::*;
-use crate::test_clock;
 use archguard_core::Config;
+use archguard_test_support::test_clock;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

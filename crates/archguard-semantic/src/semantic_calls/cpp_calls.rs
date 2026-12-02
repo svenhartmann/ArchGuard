@@ -203,7 +203,7 @@ mod tests {
             let methods: Vec<CallMethod> = (0..10 * classes_n)
                 .map(|n| definition("s.cpp", &format!("K{}", n % classes_n), &format!("f{n}")))
                 .collect();
-            crate::test_clock::fastest(3, || {
+            archguard_test_support::test_clock::fastest(3, || {
                 let owners = owners(&classes, &methods);
                 assert_eq!(owners["s.cpp::K7::f7"], "a.h::ns::K7");
             })

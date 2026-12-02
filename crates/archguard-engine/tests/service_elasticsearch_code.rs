@@ -1,6 +1,6 @@
 //! Index names a service's Java and C# source names literally, with access (ADR 0023).
-use crate::test_clock;
 use archguard_engine::{analyze_services, core::ServiceTopology};
+use archguard_test_support::test_clock;
 use std::{fs, path::Path};
 
 fn put(root: &Path, path: &str, text: &str) {

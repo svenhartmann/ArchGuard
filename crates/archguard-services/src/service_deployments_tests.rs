@@ -24,7 +24,7 @@ fn nested(n: usize) -> String {
 }
 
 fn best_of_three(text: &str) -> f64 {
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         for _ in 0..REPEATS {
             run(text);
         }
@@ -80,7 +80,7 @@ fn exactly_the_limit_of_nested_brackets_is_read() {
     // serde_yaml_ng refuses 10 000 levels as malformed: the file reached the parser.
     let (_, report) = run(&text);
     assert!(report.diagnostics.iter().all(|d| d.message != MESSAGE));
-    let seconds = crate::test_clock::fastest(3, || {
+    let seconds = archguard_test_support::test_clock::fastest(3, || {
         run(&text);
     });
     eprintln!("WORST-ACCEPTED {seconds:.3}s CPU");

@@ -1,8 +1,8 @@
 //! The service diagram grows linearly in usages and nodes (ticket sql-followups/06).
 
 use super::services::diagrams;
-use crate::test_clock::fastest;
 use archguard_core::{DocLang, ServiceTopology};
+use archguard_test_support::test_clock::fastest;
 
 /// `n` pairs of an app and its own postgres, each pair with one table and one SQL object.
 fn pairs(n: usize) -> ServiceTopology {

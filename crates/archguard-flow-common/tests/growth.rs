@@ -1,8 +1,7 @@
 //! Growth of the Python and PHP helpers: 4x the input must cost less than 8x CPU time.
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
 
 use archguard_flow_common::{lang_php, lang_python};
+use archguard_test_support::test_clock;
 
 fn assert_linear(label: &str, input: impl Fn(usize) -> String, run: impl Fn(&str)) {
     let (small, large) = (input(1_500), input(6_000));

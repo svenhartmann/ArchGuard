@@ -17,9 +17,5 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # The .docx package is a zip archive (ADR 0013); the same crate archguard-update reads releases with.
 zip.workspace = true
 
-# CPU clock for growth-ratio tests, shared via #[path] (archguard-engine/tests/support/test_clock.rs).
-[target.'cfg(unix)'.dev-dependencies]
-rustix = { workspace = true, features = ["time"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+[dev-dependencies]
+archguard-test-support = { path = "../archguard-test-support" }

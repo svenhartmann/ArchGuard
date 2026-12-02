@@ -208,7 +208,7 @@ mod tests {
     fn table_uses_grow_linearly() {
         let schemas: Vec<String> = (0..40_000).map(|i| format!("s{i}")).collect();
         let run = |n: usize| {
-            crate::test_clock::fastest(3, || {
+            archguard_test_support::test_clock::fastest(3, || {
                 let names = (0..n).flat_map(|i| {
                     let s = schemas[i].as_str();
                     [

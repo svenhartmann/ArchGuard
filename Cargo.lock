@@ -293,14 +293,13 @@ name = "archguard-analysis"
 version = "0.3.8"
 dependencies = [
  "archguard-core",
+ "archguard-test-support",
  "globset",
  "petgraph",
- "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tracing",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -323,13 +322,12 @@ dependencies = [
 name = "archguard-core"
 version = "0.3.8"
 dependencies = [
+ "archguard-test-support",
  "globset",
- "rustix 1.1.6",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "toml",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -388,6 +386,7 @@ dependencies = [
  "archguard-semantic",
  "archguard-services",
  "archguard-store",
+ "archguard-test-support",
  "globset",
  "hcl-edit",
  "ignore",
@@ -438,11 +437,11 @@ name = "archguard-flow-common"
 version = "0.3.8"
 dependencies = [
  "archguard-core",
+ "archguard-test-support",
  "ignore",
  "rustix 1.1.6",
  "tempfile",
  "toml",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -462,11 +461,10 @@ dependencies = [
  "archguard-core",
  "archguard-flow-clike",
  "archguard-flow-common",
- "rustix 1.1.6",
+ "archguard-test-support",
  "serde",
  "serde_yaml_ng",
  "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -507,11 +505,10 @@ dependencies = [
  "archguard-core",
  "archguard-extract",
  "archguard-flow-common",
- "rustix 1.1.6",
+ "archguard-test-support",
  "serde_yaml_ng",
  "tempfile",
  "toml",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -543,12 +540,11 @@ name = "archguard-report"
 version = "0.3.8"
 dependencies = [
  "archguard-core",
+ "archguard-test-support",
  "pulldown-cmark",
- "rustix 1.1.6",
  "serde",
  "serde_json",
  "tracing",
- "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -559,12 +555,11 @@ dependencies = [
  "archguard-core",
  "archguard-flow-common",
  "archguard-terraform",
+ "archguard-test-support",
  "hcl-edit",
- "rustix 1.1.6",
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -576,13 +571,13 @@ dependencies = [
  "archguard-extract",
  "archguard-flow-common",
  "archguard-terraform",
+ "archguard-test-support",
  "hcl-edit",
  "ignore",
  "landlock",
  "proc-macro2",
  "protobuf",
  "quote",
- "rustix 1.1.6",
  "scip",
  "serde",
  "serde_json",
@@ -603,6 +598,7 @@ dependencies = [
  "archguard-flow-common",
  "archguard-search",
  "archguard-terraform",
+ "archguard-test-support",
  "hcl-edit",
  "ignore",
  "roxmltree",
@@ -615,7 +611,6 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -636,6 +631,14 @@ dependencies = [
  "archguard-flow-common",
  "hcl-edit",
  "tempfile",
+]
+
+[[package]]
+name = "archguard-test-support"
+version = "0.3.8"
+dependencies = [
+ "rustix 1.1.6",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

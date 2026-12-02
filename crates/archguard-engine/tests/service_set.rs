@@ -1,10 +1,10 @@
 //! Project sets: `analyze_service_set` merges the Elasticsearch model of several projects (ADR 0024).
-use crate::test_clock;
 use archguard_engine::{
     analyze_service_set, analyze_services,
     core::{SearchArtifact, ServiceTopology},
     is_elasticsearch_gap,
 };
+use archguard_test_support::test_clock;
 use std::{
     fs,
     path::{Path, PathBuf},

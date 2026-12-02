@@ -321,7 +321,7 @@ fn read_all_attributes(methods: u32) -> std::time::Duration {
     let scanned = HashSet::from(["Svc.cs".to_string()]);
     let mut world = World::new(&analysis, &sources, &scanned);
     let mut found = 0;
-    let took = crate::test_clock::cpu(|| {
+    let took = archguard_test_support::test_clock::cpu(|| {
         found = analysis
             .methods
             .iter()

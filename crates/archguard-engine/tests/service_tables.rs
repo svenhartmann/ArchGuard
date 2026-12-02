@@ -3,10 +3,9 @@ use archguard_engine::{
     analyze_services,
     core::{ServiceTopology, SharedDatastore, SharedDatastoreScope},
 };
+use archguard_test_support::test_clock;
 #[path = "support/service_support.rs"]
 mod support;
-#[path = "support/test_clock.rs"]
-mod test_clock;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,

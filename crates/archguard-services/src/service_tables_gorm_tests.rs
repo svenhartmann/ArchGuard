@@ -281,7 +281,7 @@ fn many(n: usize) -> String {
 
 fn best(src: &str) -> f64 {
     assert!(!run(src).0.is_empty());
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         run(src);
     })
 }

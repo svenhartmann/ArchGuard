@@ -1,9 +1,7 @@
 //! A YAML file over the flow limit is not read by the Oathkeeper reader (ticket 20).
 
 use archguard_flow_server::ui_flow_go;
-
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
+use archguard_test_support::test_clock;
 
 fn site(deep: usize) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

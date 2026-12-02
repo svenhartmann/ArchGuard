@@ -1,11 +1,8 @@
 //! Raw JSON/YAML definition files become Elasticsearch artifacts by their key shape (ticket 21).
 use archguard_core::{SearchArtifact, ServiceTopology};
 use archguard_flow_common::support::Discovery;
+use archguard_test_support::test_clock;
 use std::path::{Path, PathBuf};
-
-// The one CPU clock; string_bodies.rs and ts_bodies.rs use it as `super::json::test_clock`.
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-pub(crate) mod test_clock;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/es-classdiagram/21")

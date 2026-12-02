@@ -3,8 +3,8 @@
 use super::access::Accesses;
 use super::access_csharp::read;
 use super::sql_ddl::{Dialect, Note};
-use crate::test_clock;
 use archguard_core::{AccessMode, ServiceDatastores, ServiceEvidence, TableAccess};
+use archguard_test_support::test_clock;
 
 /// `schema.table mode @lines` of every access and the SQL diagnostics of one file.
 pub(super) fn run(text: &str, dialect: Dialect) -> (Vec<String>, Vec<String>) {

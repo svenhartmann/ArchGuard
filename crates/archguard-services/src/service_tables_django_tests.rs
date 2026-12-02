@@ -1,6 +1,6 @@
 // Unit tests of the django reader (ticket 12).
 use super::django::read;
-use crate::test_clock;
+use archguard_test_support::test_clock;
 
 /// (name, line, pointer) per mention and the diagnostics, for one file.
 type Found = Vec<(Option<String>, u32, &'static str)>;

@@ -330,7 +330,7 @@ fn analyze_secs(n: usize, body: impl Fn(usize) -> String) -> f64 {
     let mut report = ServiceTopology::default();
     let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
     let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-    super::json::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         let mut report = ServiceTopology::default();
         archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
     })

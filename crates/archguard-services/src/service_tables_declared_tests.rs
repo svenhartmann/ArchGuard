@@ -154,8 +154,8 @@ fn growth_is_linear() {
     ] {
         let (small, large) = (make(50_000), make(200_000));
         assert_eq!(run(file, &small).0.len(), 50_000);
-        let ratio = crate::test_clock::fastest(3, || drop(run(file, &large)))
-            / crate::test_clock::fastest(3, || drop(run(file, &small)));
+        let ratio = archguard_test_support::test_clock::fastest(3, || drop(run(file, &large)))
+            / archguard_test_support::test_clock::fastest(3, || drop(run(file, &small)));
         assert!(ratio < 8.0, "{file}: {ratio}");
     }
 }

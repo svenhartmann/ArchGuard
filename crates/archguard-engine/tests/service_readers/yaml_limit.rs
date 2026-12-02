@@ -37,7 +37,7 @@ fn cpu_services(deep: usize) -> f64 {
             &format!("x: 1\n{}", "# x\n".repeat(200_000)),
         );
     }
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         analyze_services(dir.path()).unwrap();
     })
 }
@@ -65,7 +65,7 @@ fn cpu_engine_readers(deep: usize) -> f64 {
             &format!("x: 1\n{}", "# x\n".repeat(200_000)),
         );
     }
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         analyze_services(dir.path()).unwrap();
     })
 }

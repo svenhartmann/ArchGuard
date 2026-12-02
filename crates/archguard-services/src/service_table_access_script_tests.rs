@@ -654,7 +654,7 @@ fn huge_literals_return_on_a_small_stack() {
 
 /// CPU seconds of the calling thread, the minimum of three runs.
 fn fastest(file: &str, text: &str) -> f64 {
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         run(file, text);
     })
 }

@@ -45,16 +45,16 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # F03: descriptor-relative, no-follow cache writes (mkdirat/openat/
 # renameat with O_NOFOLLOW). Already vendored via tempfile, no new
 # transitive closure.
-rustix = { workspace = true, features = ["fs", "time"] }
+rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-# CPU clock for growth-ratio tests (tests/support/test_clock.rs).
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [features]
 db = ["archguard-store/db"]
 
 [dev-dependencies]
+archguard-test-support = { path = "../archguard-test-support" }
 hcl-edit.workspace = true
 tempfile.workspace = true
 

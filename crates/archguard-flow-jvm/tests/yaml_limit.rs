@@ -1,9 +1,7 @@
 //! `application.yml` over the flow limit is a gap in the Micronaut and Quarkus readers (ticket 20).
 
 use archguard_flow_jvm::{ui_flow_micronaut, ui_flow_quarkus};
-
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
+use archguard_test_support::test_clock;
 
 const MICRONAUT_POM: &str = "<dependency>micronaut-security</dependency>";
 const MICRONAUT: &str = "package a;\nimport io.micronaut.http.annotation.Controller;\n\

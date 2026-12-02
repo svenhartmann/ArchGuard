@@ -25,9 +25,6 @@ pub mod scanned_file;
 pub mod semantic_calls;
 pub mod source_fingerprint;
 pub mod swift_sources;
-#[cfg(test)]
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
 pub mod typescript_calls;
 
 pub use class_cohesion::class_cohesion;

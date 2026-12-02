@@ -34,9 +34,6 @@ mod render;
 mod share_report;
 mod structurizr;
 #[cfg(test)]
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
-#[cfg(test)]
 mod test_graphs;
 mod text;
 

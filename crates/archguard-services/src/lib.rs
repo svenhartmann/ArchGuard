@@ -12,9 +12,6 @@ mod manifest_render_tests;
 mod service_flows;
 mod service_projects;
 pub mod services;
-#[cfg(test)]
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
 pub mod yaml_guarded;
 
 pub use graphql_contracts::save_graphql_baseline;

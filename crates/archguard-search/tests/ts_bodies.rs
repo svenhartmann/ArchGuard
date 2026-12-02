@@ -356,7 +356,7 @@ fn time_of(lines: usize) -> f64 {
             let mut report = ServiceTopology::default();
             let discovery = Discovery::new(&root, &mut report).expect("discovery");
             let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-            super::json::test_clock::cpu(|| {
+            archguard_test_support::test_clock::cpu(|| {
                 archguard_search::analyze(&root, &discovery, &read, &mut report);
             })
             .as_secs_f64()
@@ -404,7 +404,7 @@ fn time_of_refs(calls: usize) -> f64 {
             let mut report = ServiceTopology::default();
             let discovery = Discovery::new(&root, &mut report).expect("discovery");
             let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-            super::json::test_clock::cpu(|| {
+            archguard_test_support::test_clock::cpu(|| {
                 archguard_search::analyze(&root, &discovery, &read, &mut report);
             })
             .as_secs_f64()
@@ -480,7 +480,7 @@ fn time_of_nested(depth: usize) -> f64 {
             let mut report = ServiceTopology::default();
             let discovery = Discovery::new(&root, &mut report).expect("discovery");
             let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-            super::json::test_clock::cpu(|| {
+            archguard_test_support::test_clock::cpu(|| {
                 archguard_search::analyze(&root, &discovery, &read, &mut report);
             })
             .as_secs_f64()

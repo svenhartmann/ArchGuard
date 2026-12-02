@@ -1,6 +1,6 @@
 //! MyBatis mapper XML (ticket 19): statements, parameters, dynamic SQL, lookalikes.
 use super::service_table_access_jvm_tests::run;
-use crate::test_clock;
+use archguard_test_support::test_clock;
 
 const MANY: &str = include_str!("../../../fixtures/sql-followups/12/unread/many_attributes.xml");
 const AT_CAP: &str =

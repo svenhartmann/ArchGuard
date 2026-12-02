@@ -96,6 +96,7 @@ graph TD
         CORE["archguard-core"]
         UPD["archguard-update"]
         DUI["archguard-desktop-ui"]
+        TSUP["archguard-test-support (dev)"]
     end
 
     CLI --> MCP
@@ -232,6 +233,7 @@ archguard/
 │   ├── archguard-core/           # L0: types, no internal logic dependency
 │   ├── archguard-update/         # L0: self-update from GitHub releases (CLI and desktop)
 │   ├── archguard-desktop-ui/     # L0: generated Slint UI code and translations (ADR 0009)
+│   ├── archguard-test-support/   # L0: dev-only shared test utilities (thread CPU clock for growth tests)
 │   ├── archguard-extract/        # L1: Walker, Extractor trait, scanners (Java, Kotlin, C#, Py, TS/JS, PHP, Rust, Go, C++, Swift, Ruby, Scala), Resolver
 │   ├── archguard-analysis/       # L1: SCC, cycles, metrics, layer rules, cut suggestions, baseline
 │   ├── archguard-report/         # L1: Formatter (json, text, mermaid, dot, dsm, graphml, gexf, arc42, structurizr, pr-comment)
@@ -257,6 +259,7 @@ archguard/
 | `archguard-core` | `Node`, `Edge`, `Ref`, `Graph`, `GraphBuilder`, `Finding`, `Report`, `Config`, `ArchguardError`, `Excludes` | `globset`, `serde`, `serde_json`, `thiserror` |
 | `archguard-update` | Latest-release lookup, version compare, size-limited download, `SHA256SUMS` check; CLI binary install and desktop package install (AppImage, `.app` from `.dmg`, `.msi`) | `ureq`, `sha2`, `tar`, `flate2`, `zip`, `self-replace` |
 | `archguard-desktop-ui` | Rust code generated from the desktop app's Slint UI and bundled translations ([ADR 0009](docs/adr/0009-desktop-ui-crate.md)) | `slint`, `slint-build` |
+| `archguard-test-support` | Dev-only thread CPU clock (`test_clock`) shared by growth-ratio tests across workspace crates | `rustix` (`time`, Unix), `windows-sys` (Windows) |
 | `archguard-extract` | `.gitignore`-aware file discovery, `Extractor` trait, Java/Kotlin/C#/Python/TS/JS/PHP/Rust/Go/C++/Swift/Ruby/Scala scanners; two-stage resolution (path and declaration map/PSR-4) | `ignore`, `serde_json` |
 | `archguard-analysis` | SCC, bounded cycle enumeration, fan-in/out, instability, layer checks, **layer inference (ranking and name affinity)**, cut scoring, baseline diff | `petgraph` |
 | `archguard-report` | Serialize `Report` and `Graph` types into all output formats (JSON, text, Mermaid, DOT, DSM, GraphML, GEXF, arc42 Markdown/AsciiDoc/DOCX, Structurizr, PR comment) | `serde_json` |
@@ -660,7 +663,7 @@ commented-out suggestions.
 
 ## 12. Safeguards for ArchGuard's architecture
 
-1. **Cargo metadata allowlist:** `scripts/checks/check_architecture.py` checks the twenty-five workspace crates and every manifest dependency against Section 3.2, including build, dev, optional and target-specific entries. Sixty-six edges are currently allowed and present. Cargo alone does not prevent forbidden acyclic layer edges.
+1. **Cargo metadata allowlist:** `scripts/checks/check_architecture.py` checks the twenty-six workspace crates and every manifest dependency against Section 3.2, including build, dev, optional and target-specific entries. Seventy-six edges are currently allowed and present (including ten dev-only edges to `archguard-test-support`). Cargo alone does not prevent forbidden acyclic layer edges.
 2. **Dependency sink:** shared types live in `archguard-core`. L1 crates (`extract`, `analysis`, `report`, `store`) have no dependencies on one another; a type needed by several L1 crates belongs in `archguard-core`.
 3. **CI source scan:** `archguard check .` additionally runs with ArchGuard's own `archguard.toml`. It resolves imports between the workspace crates, but only those used in scanned non-test source; the manifest allowlist also covers declared build, dev, optional and target-specific dependencies, so the scan does not replace it.
 

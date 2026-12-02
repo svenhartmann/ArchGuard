@@ -18,7 +18,7 @@ fn yaml_entries(n: usize) -> String {
 
 /// CPU microseconds of the fastest of three runs.
 fn best_of_three(file: &str, text: &str) -> u128 {
-    let seconds = crate::test_clock::fastest(3, || {
+    let seconds = archguard_test_support::test_clock::fastest(3, || {
         run(file, text);
     });
     (seconds * 1e6) as u128
@@ -505,7 +505,7 @@ fn big_stream(n: usize) -> String {
 fn the_later_document_scan_grows_linearly() {
     let (small, large) = (big_stream(2_000), big_stream(8_000));
     let time = |text: &str| {
-        crate::test_clock::fastest(3, || {
+        archguard_test_support::test_clock::fastest(3, || {
             for _ in 0..20 {
                 run("a.yaml", text);
             }

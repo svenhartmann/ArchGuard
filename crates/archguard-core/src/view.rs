@@ -1011,7 +1011,7 @@ mod tests {
 
             let mut cut = Cut::at_depth(&g, 1);
             let mut view = aggregate(&g, &cut);
-            let secs = crate::test_clock::fastest(3, || {
+            let secs = archguard_test_support::test_clock::fastest(3, || {
                 for _ in 0..8 {
                     cut = Cut::at_depth(&g, 1);
                     view = aggregate(&g, &cut);

@@ -93,9 +93,6 @@ mod share_report;
 mod snapshot;
 mod structurizr;
 mod target_architecture;
-#[cfg(test)]
-#[path = "../tests/support/test_clock.rs"]
-mod test_clock;
 mod test_coverage;
 mod test_evidence;
 pub mod ui_flow;

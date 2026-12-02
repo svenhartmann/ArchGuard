@@ -16,15 +16,10 @@ archguard-flow-common = { path = "../archguard-flow-common" }
 archguard-terraform = { path = "../archguard-terraform" }
 
 [dev-dependencies]
+archguard-test-support = { path = "../archguard-test-support" }
 tempfile.workspace = true
 
 [[test]]
 name = "all"
 path = "tests/all.rs"
 
-# CPU clock for growth-ratio tests, shared via #[path] (archguard-engine/tests/support/test_clock.rs).
-[target.'cfg(unix)'.dev-dependencies]
-rustix = { workspace = true, features = ["time"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }

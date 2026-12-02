@@ -1,6 +1,6 @@
-use crate::test_clock;
 use archguard_core::ServiceDependencyKind;
 use archguard_engine::{analyze_services, read_api_contracts, save_graphql_baseline};
+use archguard_test_support::test_clock;
 use serde_json::Value;
 use std::{fs, path::Path};
 

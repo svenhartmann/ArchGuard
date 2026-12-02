@@ -5,7 +5,7 @@ use super::access_jvm::read;
 use super::access_mapper;
 use super::service_table_access_tests::summary;
 use super::sql_ddl::Dialect;
-use crate::test_clock;
+use archguard_test_support::test_clock;
 use std::{fs, path::Path};
 
 type Seen = (Vec<String>, Vec<String>);

@@ -42,6 +42,5 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Threading",
 ] }
 
-# CPU clock for growth-ratio tests, shared via #[path] (archguard-engine/tests/support/test_clock.rs).
-[target.'cfg(unix)'.dev-dependencies]
-rustix = { workspace = true, features = ["time"] }
+[dev-dependencies]
+archguard-test-support = { path = "../archguard-test-support" }

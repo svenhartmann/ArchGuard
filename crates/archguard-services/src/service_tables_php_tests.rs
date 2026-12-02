@@ -156,7 +156,7 @@ fn hostile_inputs_neither_panic_nor_hang() {
 
 /// Minimum CPU seconds of three runs of the reader over `text`.
 fn best(file: &str, text: &str) -> f64 {
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         run(file, text);
     })
 }
@@ -306,7 +306,7 @@ fn only_single_table_makes_children_silent() {
 
 /// CPU seconds of `reps` runs of the reader over `text`, one run measured.
 fn once(text: &str, reps: usize) -> f64 {
-    crate::test_clock::fastest(1, || {
+    archguard_test_support::test_clock::fastest(1, || {
         for _ in 0..reps {
             run("a.php", text);
         }

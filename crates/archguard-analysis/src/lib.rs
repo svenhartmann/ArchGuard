@@ -18,9 +18,6 @@ mod cycles;
 mod derive;
 mod dsm;
 mod goals;
-#[cfg(test)]
-#[path = "../../archguard-engine/tests/support/test_clock.rs"]
-mod test_clock;
 // Declared here, not in goals.rs: a test file importing its parent back
 // would close a file cycle.
 #[cfg(test)]

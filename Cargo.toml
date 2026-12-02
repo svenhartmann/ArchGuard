@@ -26,6 +26,7 @@ members = [
     "crates/archguard-services",
     "crates/archguard-store",
     "crates/archguard-terraform",
+    "crates/archguard-test-support",
     "crates/archguard-update",
 ]
 

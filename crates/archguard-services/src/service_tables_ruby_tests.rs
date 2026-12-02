@@ -155,7 +155,7 @@ fn timed(n: usize) -> f64 {
     let (mut f, mut n) = (Vec::new(), Vec::new());
     read("db/schema.rb", &text, &mut f, &mut n);
     assert_eq!(f.len(), n_of(&text));
-    crate::test_clock::fastest(3, || {
+    archguard_test_support::test_clock::fastest(3, || {
         let (mut f, mut n) = (Vec::new(), Vec::new());
         read("db/schema.rb", &text, &mut f, &mut n);
     })
@@ -196,7 +196,7 @@ fn an_inheritance_chain_of_models_reads_in_linear_time() {
         text
     };
     let time = |text: &str| {
-        crate::test_clock::fastest(3, || {
+        archguard_test_support::test_clock::fastest(3, || {
             let (mut f, mut n) = (Vec::new(), Vec::new());
             read("a.rb", text, &mut f, &mut n);
         })

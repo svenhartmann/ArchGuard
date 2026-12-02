@@ -202,8 +202,10 @@ fn hostile_nested_java_calls_do_not_scan_quadratically() {
         let mut empty = false;
         let secs = (0..3)
             .map(|_| {
-                super::json::test_clock::cpu(|| empty = code(&analyze(&root, &["svc"])).is_empty())
-                    .as_secs_f64()
+                archguard_test_support::test_clock::cpu(|| {
+                    empty = code(&analyze(&root, &["svc"])).is_empty()
+                })
+                .as_secs_f64()
             })
             .fold(f64::MAX, f64::min);
         std::fs::remove_dir_all(&root).unwrap();

@@ -333,7 +333,7 @@ mod tests {
                 edges,
             };
             let mut ccd = 0;
-            let secs = crate::test_clock::fastest(5, || {
+            let secs = archguard_test_support::test_clock::fastest(5, || {
                 for _ in 0..3 {
                     ccd = lakos_metrics(&g).0;
                 }

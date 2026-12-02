@@ -4,7 +4,7 @@ use archguard_core::ServiceTopology;
 use archguard_flow_common::support::Discovery;
 use std::path::Path;
 
-use super::json::test_clock;
+use archguard_test_support::test_clock;
 
 /// CPU seconds to analyze a definition file with `deep` nested `[`, plus `pad` bytes of comments
 /// (the pad keeps the run above the clock's noise once the parse is skipped).
