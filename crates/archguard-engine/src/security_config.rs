@@ -1,7 +1,7 @@
 //! Static scan for connection strings with literal credentials. A finding names
 //! rule, file, line and form; the value and the user name are never kept.
-use crate::project_files::read_repo_file;
 use archguard_core::ServiceTopology;
+use archguard_flow_common::project_files::read_repo_file;
 use archguard_flow_common::support::{Discovery, relative, test_path};
 use serde::{Deserialize, Serialize};
 use std::path::Path;

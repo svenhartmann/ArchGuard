@@ -58,10 +58,13 @@ fn analyze_with(root: &Path, config: &Config, python: &OsStr) -> CallAnalysis {
     for file in files.iter().filter(|file| file.lang == Lang::Py) {
         count += 1;
         let path = strip_root(&file.rel_path, &config.project.source_roots);
-        let text =
-            crate::project_files::read_repo_file(root, Path::new(&file.rel_path), SOURCE_LIMIT)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
+        let text = archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(&file.rel_path),
+            SOURCE_LIMIT,
+        )
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
         match text {
             Ok(content) => {
                 bytes += content.len();

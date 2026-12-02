@@ -1117,7 +1117,7 @@ fn gather(
                 omit_once(&mut input, &file.rel_path, "Source file limit");
                 continue;
             }
-            let bytes = match crate::project_files::read_repo_file(
+            let bytes = match archguard_flow_common::project_files::read_repo_file(
                 &input.root,
                 Path::new(&file.rel_path),
                 8 * 1024 * 1024,

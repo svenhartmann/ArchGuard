@@ -956,7 +956,9 @@ fn compose_artifacts(
     file: &str,
     report: &mut ServiceTopology,
 ) -> Vec<(String, String)> {
-    let Ok(bytes) = crate::project_files::read_repo_file(root, Path::new(file), 1_048_576) else {
+    let Ok(bytes) =
+        archguard_flow_common::project_files::read_repo_file(root, Path::new(file), 1_048_576)
+    else {
         return Vec::new();
     };
     let Ok(text) = String::from_utf8(bytes) else {

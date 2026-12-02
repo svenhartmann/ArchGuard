@@ -327,8 +327,11 @@ pub fn import_duplicates(
 }
 pub fn read_duplicates(root: &Path, config: &Config, graph: &Graph) -> DuplicationReport {
     let read = || -> Result<DuplicationReport, ArchguardError> {
-        let bytes = match crate::project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES)
-        {
+        let bytes = match archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(SNAPSHOT),
+            MAX_BYTES,
+        ) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty("not_imported")),
             Err(e) => return Err(e.into()),
@@ -392,7 +395,11 @@ impl Default for DuplicateScanOptions {
 }
 /// Refuse to overwrite anything but an earlier built-in scan unless `replace`.
 fn guard_snapshot(root: &Path, replace: bool) -> Result<(), ArchguardError> {
-    let bytes = match crate::project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
+    let bytes = match archguard_flow_common::project_files::read_repo_file(
+        root,
+        Path::new(SNAPSHOT),
+        MAX_BYTES,
+    ) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
@@ -430,7 +437,7 @@ fn read_scan_files(
         chunk
             .iter()
             .map(|file| {
-                let res = crate::project_files::read_repo_file(
+                let res = archguard_flow_common::project_files::read_repo_file(
                     root,
                     Path::new(&file.rel_path),
                     max_bytes,

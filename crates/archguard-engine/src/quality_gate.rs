@@ -324,7 +324,7 @@ fn changed_sources(
         if !all.contains(&source.rel_path) {
             continue;
         }
-        let bytes = crate::project_files::read_repo_file(
+        let bytes = archguard_flow_common::project_files::read_repo_file(
             root,
             Path::new(&source.rel_path),
             8 * 1024 * 1024,

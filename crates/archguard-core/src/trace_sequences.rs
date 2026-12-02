@@ -3,7 +3,7 @@
 //! low-cardinality attributes name an operation (HTTP route, RPC method);
 //! URLs, queries, span names and message destinations are never copied.
 
-use archguard_core::{ServiceDependencyKind as Kind, TraceSequence, TraceStep};
+use crate::services::{ServiceDependencyKind as Kind, TraceSequence, TraceStep};
 use std::collections::BTreeMap;
 
 /// Traces kept for diagrams: the ones with most steps, then the earliest.
@@ -12,7 +12,7 @@ const MAX_STEPS: usize = 40;
 const MAX_OPERATION: usize = 120;
 
 /// One matched pair, as the trace import correlates it.
-pub(crate) struct Step {
+pub struct Step {
     pub trace: String,
     pub from: String,
     pub to: String,
@@ -25,7 +25,7 @@ pub(crate) struct Step {
 
 /// What a span names as its operation, when the value is safe to show;
 /// `attribute` reads one string attribute of the span.
-pub(crate) fn operation(attribute: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub fn operation(attribute: impl Fn(&str) -> Option<String>) -> Option<String> {
     let text = |key: &str| {
         attribute(key)
             .filter(|v| !v.is_empty() && v.len() <= MAX_OPERATION && !v.contains(['?', '#', '@']))
@@ -38,7 +38,7 @@ pub(crate) fn operation(attribute: impl Fn(&str) -> Option<String>) -> Option<St
     Some(format!("{service}/{rpc}"))
 }
 
-pub(crate) fn sequences(steps: Vec<Step>) -> Vec<TraceSequence> {
+pub fn sequences(steps: Vec<Step>) -> Vec<TraceSequence> {
     let mut by_trace: BTreeMap<String, Vec<Step>> = BTreeMap::new();
     for s in steps {
         by_trace.entry(s.trace.clone()).or_default().push(s);

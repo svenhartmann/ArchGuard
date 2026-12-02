@@ -21,7 +21,7 @@ impl GoModCache {
                 .entry(ancestor.to_path_buf())
                 .or_insert_with(|| {
                     let manifest = ancestor.join("go.mod");
-                    crate::project_files::read_manifest(root, &manifest)
+                    archguard_flow_common::project_files::read_manifest(root, &manifest)
                         .ok()
                         .map(|source| archguard_extract::go::module_path(&source))
                 });
@@ -71,7 +71,7 @@ pub(crate) fn fingerprint(root: &Path, files: &[SourceFile]) -> [u8; 32] {
     for path in paths {
         hash.update(path.to_string_lossy().as_bytes());
         hash.update([0]);
-        match crate::project_files::read_manifest(root, &path) {
+        match archguard_flow_common::project_files::read_manifest(root, &path) {
             Ok(source) => {
                 hash.update([1]);
                 hash.update(source.as_bytes());

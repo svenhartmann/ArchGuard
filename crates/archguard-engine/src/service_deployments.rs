@@ -43,7 +43,7 @@ pub(super) fn read(root: &Path, path: &Path) -> Option<String> {
     {
         return None;
     }
-    crate::project_files::read_manifest(root, relative).ok()
+    archguard_flow_common::project_files::read_manifest(root, relative).ok()
 }
 pub(super) fn endpoint_key(key: &str) -> bool {
     let k = key.to_ascii_uppercase();

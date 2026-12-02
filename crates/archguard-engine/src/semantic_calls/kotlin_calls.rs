@@ -124,9 +124,12 @@ fn java_types(root: &Path, config: &Config) -> Option<index::JavaTypes> {
     let mut java = index::JavaTypes::default();
     let files = crate::pipeline::walk_files(root, config).ok()?;
     for file in files.iter().filter(|file| file.lang == Lang::Java) {
-        let bytes =
-            crate::project_files::read_repo_file(root, Path::new(&file.rel_path), SOURCE_LIMIT)
-                .ok()?;
+        let bytes = archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(&file.rel_path),
+            SOURCE_LIMIT,
+        )
+        .ok()?;
         let content = String::from_utf8(bytes).ok()?;
         let package = JavaExtractor
             .extract(&file.rel_path, &content)

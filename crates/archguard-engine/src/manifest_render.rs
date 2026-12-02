@@ -110,7 +110,7 @@ impl Render {
 
 /// A root-relative file, read without following symlinks.
 fn read(root: &Path, file: &str) -> Option<String> {
-    crate::project_files::read_manifest(root, Path::new(file)).ok()
+    archguard_flow_common::project_files::read_manifest(root, Path::new(file)).ok()
 }
 fn parent(file: &str) -> &str {
     file.rsplit_once('/').map_or("", |(dir, _)| dir)
@@ -415,15 +415,16 @@ fn isolated(executable: &Path, home: &Path) -> Command {
 /// Runs the command within the shared time and output budget; errors keep one line.
 fn run(command: &mut Command, label: &str, hint: &str) -> Result<String, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let bytes = crate::go_calls::execute(command, dir.path(), None, label, hint).map_err(|e| {
-        let line: String = e.lines().next().unwrap_or("").chars().take(300).collect();
-        let budget = if line.contains("budget exceeded") {
-            " Nothing from it is used; coverage is partial."
-        } else {
-            ""
-        };
-        format!("{line}{budget}")
-    })?;
+    let bytes = archguard_flow_common::process::execute(command, dir.path(), None, label, hint)
+        .map_err(|e| {
+            let line: String = e.lines().next().unwrap_or("").chars().take(300).collect();
+            let budget = if line.contains("budget exceeded") {
+                " Nothing from it is used; coverage is partial."
+            } else {
+                ""
+            };
+            format!("{line}{budget}")
+        })?;
     String::from_utf8(bytes).map_err(|_| format!("{label} output is not UTF-8."))
 }
 

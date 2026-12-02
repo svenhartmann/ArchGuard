@@ -1,4 +1,5 @@
 //! Manifest project boundaries complement deployment declarations; no build command is run.
+use archguard_flow_common::project_files;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
@@ -108,7 +109,7 @@ pub(crate) fn augment(
     paths.sort();
     let mut total = 0usize;
     for (manifest, ecosystem) in paths {
-        let source = match crate::project_files::read_manifest(root, Path::new(&manifest)) {
+        let source = match project_files::read_manifest(root, Path::new(&manifest)) {
             Ok(source) => source,
             Err(_) => {
                 diagnostic(
@@ -587,7 +588,7 @@ fn parse_cargo(
             main
         };
         let default_main = package.get("autobins").and_then(|v| v.as_bool()) != Some(false)
-            && crate::project_files::read_manifest(root, &main).is_ok();
+            && project_files::read_manifest(root, &main).is_ok();
         if doc
             .get("bin")
             .and_then(|v| v.as_array())

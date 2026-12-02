@@ -1,7 +1,7 @@
 //! Optional, local OTLP/JSON evidence. No collector, application or network is started.
 //! A service edge requires matched CLIENT/SERVER spans or explicitly correlated messaging spans. Resource
 //! coexistence, shared destinations and orphan spans never establish an edge.
-use crate::trace_sequences::Step;
+use archguard_core::trace_sequences::Step;
 use archguard_core::{
     Service, ServiceDependency, ServiceDependencyKind as Kind, ServiceDiagnostic, ServiceEvidence,
     ServiceTopology,
@@ -273,7 +273,7 @@ impl Span {
             start,
             end,
             error,
-            operation: crate::trace_sequences::operation(|key| {
+            operation: archguard_core::trace_sequences::operation(|key| {
                 string_attribute(value, key).map(str::to_owned)
             }),
         })
@@ -710,7 +710,7 @@ impl<'a> Correlation<'a> {
         }
     }
     fn publish(self, report: &mut ServiceTopology) {
-        report.traces = crate::trace_sequences::sequences(self.steps);
+        report.traces = archguard_core::trace_sequences::sequences(self.steps);
         for (key, sample) in self.observed {
             let description = sample.description(key.2);
             let proof = ServiceEvidence {

@@ -68,9 +68,12 @@ fn jvm_packages(root: &Path, config: &Config) -> Option<HashSet<String>> {
         .iter()
         .filter(|file| matches!(file.lang, Lang::Java | Lang::Kotlin))
     {
-        let bytes =
-            crate::project_files::read_repo_file(root, Path::new(&file.rel_path), SOURCE_LIMIT)
-                .ok()?;
+        let bytes = archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(&file.rel_path),
+            SOURCE_LIMIT,
+        )
+        .ok()?;
         let content = String::from_utf8(bytes).ok()?;
         let extractor = extractor_for(file.lang)?;
         for declaration in extractor.extract(&file.rel_path, &content).declarations {

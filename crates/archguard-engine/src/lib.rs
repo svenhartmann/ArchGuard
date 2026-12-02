@@ -74,7 +74,6 @@ mod patterns;
 mod performance;
 mod php_calls;
 mod pipeline;
-mod project_files;
 mod project_set;
 mod python_calls;
 mod quality_findings;
@@ -129,7 +128,6 @@ mod target_architecture;
 mod test_clock;
 mod test_coverage;
 mod test_evidence;
-mod trace_sequences;
 mod typescript_calls;
 pub mod ui_flow;
 pub mod ui_flow_replay;
@@ -153,6 +151,7 @@ pub use api_contracts::{
 pub use arc42::{arc42_document, arc42_from_evidence};
 /// Source-root stripping, as module names spell project paths (ADR 0010).
 pub use archguard_extract::strip_root;
+pub use archguard_flow_common::project_files::write_project_file;
 pub use archguard_search::{
     ChainRef, SearchAnalysisPart, SearchAnalysisUse, SearchAnalysisUser, SearchAnalyzerDifference,
     SearchEdge, SearchFieldRole, SearchGraph, SearchNode, is_detail_gap, is_elasticsearch_gap,
@@ -211,7 +210,6 @@ pub use performance::{
     analyze_performance, measure_review_zones, review_performance, review_zones,
 };
 pub use pipeline::{Level, NamedGraph, SourceNames};
-pub use project_files::write_project_file;
 pub use project_set::{ProjectSet, read_project_set, resolve_project_dirs, write_project_set};
 pub use quality_findings::{
     QualityFinding, QualityReport, import_quality_findings, quality_findings_fingerprint,

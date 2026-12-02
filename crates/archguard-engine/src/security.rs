@@ -1,6 +1,6 @@
 //! Explicit Trivy dependency scans and offline, project-local result snapshots.
-use crate::project_files::read_repo_file;
 use archguard_core::{ArchguardError, Config};
+use archguard_flow_common::project_files::read_repo_file;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -412,7 +412,12 @@ pub(crate) fn scan_security_with(
     }
     report.configuration.clear();
     let json = serde_json::to_vec_pretty(&report).map_err(error)?;
-    crate::project_files::write_project_file(root, Path::new("security.json"), &json, true)?;
+    archguard_flow_common::project_files::write_project_file(
+        root,
+        Path::new("security.json"),
+        &json,
+        true,
+    )?;
     Ok(with_configuration(root, report))
 }
 

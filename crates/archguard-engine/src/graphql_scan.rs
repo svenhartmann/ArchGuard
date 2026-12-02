@@ -123,8 +123,9 @@ fn documents(root: &Path, entry: &ignore::DirEntry) -> Result<FileDocuments, Str
     {
         return Ok((rel, String::new(), vec![]));
     }
-    let text = crate::project_files::read_repo_file(root, Path::new(&rel), MAX_BYTES)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let text =
+        archguard_flow_common::project_files::read_repo_file(root, Path::new(&rel), MAX_BYTES)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     match text {
         Ok(text) if schema => Ok((rel, text.clone(), vec![(0, text)])),
         Ok(text) if text.contains("gql") || text.contains("graphql") => {

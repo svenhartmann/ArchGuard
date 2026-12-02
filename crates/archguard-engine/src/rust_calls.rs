@@ -552,10 +552,13 @@ fn collect(
             .rsplit_once('/')
             .map_or("", |(dir, _)| dir)
             .to_owned();
-        let text =
-            crate::project_files::read_repo_file(root, Path::new(&file.rel_path), SOURCE_LIMIT)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
+        let text = archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(&file.rel_path),
+            SOURCE_LIMIT,
+        )
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
         let parsed = text.and_then(|text| {
             syn::parse_file(&text)
                 .map(|syntax| (syntax, text))

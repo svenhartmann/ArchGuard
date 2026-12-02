@@ -35,12 +35,13 @@ pub fn read_baseline(path: &Path) -> Result<Baseline, String> {
 /// `relative` below `root`, read without following any symlink on the way.
 pub fn read_repo_baseline(root: &Path, relative: &Path) -> Result<Baseline, String> {
     let bytes =
-        crate::project_files::read_repo_file(root, relative, 64 * 1024 * 1024).map_err(|err| {
-            format!(
-                "baseline {}: {err} (symlinks are not followed)",
-                relative.display()
-            )
-        })?;
+        archguard_flow_common::project_files::read_repo_file(root, relative, 64 * 1024 * 1024)
+            .map_err(|err| {
+                format!(
+                    "baseline {}: {err} (symlinks are not followed)",
+                    relative.display()
+                )
+            })?;
     serde_json::from_slice(&bytes).map_err(|err| {
         format!(
             "baseline {}: invalid baseline JSON: {err}",

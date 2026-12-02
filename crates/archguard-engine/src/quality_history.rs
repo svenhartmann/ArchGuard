@@ -2,6 +2,7 @@
 use crate::quality_findings::QualityReport;
 use crate::test_coverage::{CoverageCounter, TestCoverageReport};
 use archguard_core::{ArchguardError, CallAnalysis, Config, Graph, NodeKind};
+use archguard_flow_common::project_files;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -216,7 +217,7 @@ pub fn build_quality_snapshot(
         let Some(path) = source.path else {
             continue;
         };
-        let bytes = crate::project_files::read_repo_file(root, Path::new(&path), MAX_SOURCE_BYTES)
+        let bytes = project_files::read_repo_file(root, Path::new(&path), MAX_SOURCE_BYTES)
             .map_err(error)?;
         source_bytes += bytes.len() as u64;
         if source_bytes > 256 * 1024 * 1024 {
@@ -724,7 +725,7 @@ pub fn record_quality_snapshot(
             "quality-history/{stamp:020}-{}-{suffix:06}.json",
             &snapshot.source_sha256[..16]
         ));
-        match crate::project_files::write_project_file(root, &relative, &bytes, false) {
+        match project_files::write_project_file(root, &relative, &bytes, false) {
             Ok(_) => return Ok(root.join(".archguard").join(relative)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
@@ -792,7 +793,7 @@ pub fn read_quality_history(root: &Path) -> QualityHistoryReport {
             report.records_truncated = true;
             break;
         }
-        let result = crate::project_files::read_repo_file(root, &path, MAX_RECORD_BYTES)
+        let result = project_files::read_repo_file(root, &path, MAX_RECORD_BYTES)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
                 bytes_read += bytes.len() as u64;

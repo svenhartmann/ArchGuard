@@ -14,16 +14,19 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// The imported model with every entry's source set to `import`; `Ok(None)`
 /// without the file. An unreadable, oversized or invalid file is an error.
 pub fn read_domain_model(root: &Path) -> Result<Option<DomainModel>, ArchguardError> {
-    let bytes =
-        match crate::project_files::read_repo_file(root, Path::new(DOMAIN_MODEL_FILE), MAX_BYTES) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(ArchguardError::Analysis(format!(
-                    "Cannot read {DOMAIN_MODEL_FILE}: {e}"
-                )));
-            }
-        };
+    let bytes = match archguard_flow_common::project_files::read_repo_file(
+        root,
+        Path::new(DOMAIN_MODEL_FILE),
+        MAX_BYTES,
+    ) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(ArchguardError::Analysis(format!(
+                "Cannot read {DOMAIN_MODEL_FILE}: {e}"
+            )));
+        }
+    };
     let mut model: DomainModel = serde_json::from_slice(&bytes)
         .map_err(|e| ArchguardError::Analysis(format!("Invalid {DOMAIN_MODEL_FILE}: {e}")))?;
     if model.definition != DOMAIN_MODEL_DEFINITION {

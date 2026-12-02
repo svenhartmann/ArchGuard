@@ -457,7 +457,7 @@ fn derive_project_hints_with_files(root: &Path) -> Result<ProjectHints, Archguar
     if files
         .iter()
         .any(|file| file.lang == archguard_extract::Lang::Go)
-        && crate::project_files::read_manifest(root, Path::new("go.mod"))
+        && archguard_flow_common::project_files::read_manifest(root, Path::new("go.mod"))
             .ok()
             .and_then(|source| archguard_extract::go::module_path(&source))
             .is_some()

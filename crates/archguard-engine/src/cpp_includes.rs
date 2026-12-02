@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use archguard_core::NodeId;
 use archguard_extract::{Lang, RawImport, SourceFile, TargetSpec, strip_root};
 
-use crate::project_files::{read_manifest, read_repo_file};
+use archguard_flow_common::project_files::{read_manifest, read_repo_file};
 
 /// Include directories of one run, root-relative (`""` is the root).
 #[derive(Debug, Default)]

@@ -20,7 +20,7 @@ pub(crate) fn hash(bytes: &[u8]) -> String {
 }
 /// Content hash of a project file, or why it is unavailable.
 pub(crate) fn file_fingerprint(root: &Path, name: &str, max_bytes: u64) -> String {
-    match crate::project_files::read_repo_file(root, Path::new(name), max_bytes) {
+    match archguard_flow_common::project_files::read_repo_file(root, Path::new(name), max_bytes) {
         Ok(bytes) => hash(&bytes),
         Err(e) => format!("unavailable:{:?}", e.kind()),
     }
@@ -61,7 +61,7 @@ pub(crate) fn read_input(root: &Path, path: &Path) -> Result<Vec<u8>, ArchguardE
     Ok(bytes)
 }
 pub(crate) fn fingerprint(root: &Path, path: &str) -> String {
-    match crate::project_files::read_repo_file(root, Path::new(path), MAX_BYTES) {
+    match archguard_flow_common::project_files::read_repo_file(root, Path::new(path), MAX_BYTES) {
         Ok(bytes) => hash(&bytes),
         Err(e) => format!("unavailable:{:?}", e.kind()),
     }
@@ -164,7 +164,7 @@ impl<'a> Sources<'a> {
             .entry(path.into())
             .or_insert_with(|| {
                 let node = self.paths.get(path)?.clone();
-                let bytes = crate::project_files::read_repo_file(
+                let bytes = archguard_flow_common::project_files::read_repo_file(
                     self.root,
                     Path::new(path),
                     MAX_SOURCE_BYTES,
@@ -192,6 +192,6 @@ pub(crate) fn save<T: serde::Serialize>(
     if bytes.len() as u64 > MAX_BYTES {
         return Err(error("normalized snapshot exceeds 32 MiB"));
     }
-    crate::project_files::write_project_file(root, Path::new(name), &bytes, true)?;
+    archguard_flow_common::project_files::write_project_file(root, Path::new(name), &bytes, true)?;
     Ok(())
 }

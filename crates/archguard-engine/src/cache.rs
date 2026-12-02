@@ -44,7 +44,7 @@ use crate::pipeline::{self, SourceNames};
 
 /// Cache directory under the analysed root (hidden, hence never walked).
 /// Also the anchor of the T41 snapshot history (see [`crate::snapshot`]).
-pub(crate) const CACHE_DIR: &str = crate::project_files::PROJECT_DIR;
+pub(crate) const CACHE_DIR: &str = archguard_flow_common::project_files::PROJECT_DIR;
 /// The single cache entry inside [`CACHE_DIR`]: [`CacheEntry`] as JSON.
 pub(crate) const CACHE_FILE: &str = "cache.json";
 // Increment when extractor semantics or the cache contract change.
@@ -545,7 +545,9 @@ pub(crate) mod safe {
     use rustix::fs::{Mode, OFlags, openat};
 
     use super::{CACHE_DIR, CACHE_FILE};
-    use crate::project_files::safe::{dir_flags, open_project_directory, write_atomic};
+    use archguard_flow_common::project_files::safe::{
+        dir_flags, open_project_directory, write_atomic,
+    };
 
     pub fn save(dir: &Path, json: &[u8]) -> std::io::Result<()> {
         let cache = open_project_directory(dir)?;
@@ -599,7 +601,7 @@ mod safe {
     use std::path::Path;
 
     use super::{CACHE_DIR, CACHE_FILE};
-    use crate::project_files::{read_repo_file, write_project_file};
+    use archguard_flow_common::project_files::{read_repo_file, write_project_file};
 
     /// Without a no-follow syscall (Windows has none) the shared project
     /// writer refuses a symlinked `.archguard` or `cache.json` and publishes

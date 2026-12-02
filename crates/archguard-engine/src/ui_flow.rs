@@ -16,8 +16,11 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// The imported flow with every entry's source set to `import`; `Ok(None)`
 /// without the file. An unreadable, oversized or invalid file is an error.
 pub fn read_ui_flow(root: &Path) -> Result<Option<UiFlow>, ArchguardError> {
-    let bytes = match crate::project_files::read_repo_file(root, Path::new(UI_FLOW_FILE), MAX_BYTES)
-    {
+    let bytes = match archguard_flow_common::project_files::read_repo_file(
+        root,
+        Path::new(UI_FLOW_FILE),
+        MAX_BYTES,
+    ) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {

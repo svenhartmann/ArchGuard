@@ -4,7 +4,7 @@
 use super::access::{Accesses, Outcome, Reader, is_procedure_call};
 use super::liquibase_head::{self as head, doctype_end, too_many_attributes};
 use super::sql_ddl::{Dialect, Note};
-use crate::project_files::read_repo_file;
+use archguard_flow_common::project_files::read_repo_file;
 use roxmltree::{Document, Node, ParsingOptions};
 use std::{fs::File, io::Read, path::Path};
 

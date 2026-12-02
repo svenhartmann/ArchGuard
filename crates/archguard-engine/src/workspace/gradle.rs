@@ -66,7 +66,7 @@ fn read_settings(root: &Path, dir: &str) -> Result<(String, GradleScript), &'sta
             return Err("Groovy settings.gradle is not read");
         }
         if root.join(at("settings.gradle.kts")).is_file() {
-            let bytes = crate::project_files::read_repo_file(
+            let bytes = archguard_flow_common::project_files::read_repo_file(
                 root,
                 Path::new(&at("settings.gradle.kts")),
                 MAX_SETTINGS,

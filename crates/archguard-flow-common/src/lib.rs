@@ -27,6 +27,8 @@ pub mod lang_ts_imports;
 #[cfg(test)]
 mod lang_ts_tests;
 pub mod match_util;
+pub mod process;
+pub mod project_files;
 pub mod repo_file;
 pub mod support;
 pub mod text_decode;

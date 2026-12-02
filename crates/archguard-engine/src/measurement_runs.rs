@@ -91,7 +91,11 @@ fn validate(input: &Input) -> Result<(), ArchguardError> {
     Ok(())
 }
 fn load(root: &Path) -> Result<Input, ArchguardError> {
-    match crate::project_files::read_repo_file(root, Path::new(FILE), evidence::MAX_BYTES) {
+    match archguard_flow_common::project_files::read_repo_file(
+        root,
+        Path::new(FILE),
+        evidence::MAX_BYTES,
+    ) {
         Ok(bytes) => {
             let input = serde_json::from_slice(&bytes).map_err(error)?;
             validate(&input)?;
@@ -138,7 +142,7 @@ pub fn import_measurement_runs(
     if bytes.len() as u64 > evidence::MAX_BYTES {
         return Err(error("stored run history exceeds 32 MiB"));
     }
-    crate::project_files::write_project_file(
+    archguard_flow_common::project_files::write_project_file(
         root,
         Path::new("measurement-runs.json"),
         &bytes,

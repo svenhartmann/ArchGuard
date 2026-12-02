@@ -41,7 +41,7 @@ fn sources(root: &Path, config: &Config) -> Result<Vec<(String, Option<String>)>
             continue;
         }
         let rel = path.strip_prefix(root).unwrap_or(path);
-        let text = crate::project_files::read_repo_file(root, rel, LIMIT)
+        let text = archguard_flow_common::project_files::read_repo_file(root, rel, LIMIT)
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok());
         found.push((rel.to_string_lossy().replace('\\', "/"), text));
@@ -208,7 +208,7 @@ fn terraform_scripts(report: &mut CallAnalysis, path: &str, text: &str) {
         ));
         return;
     };
-    let starts = crate::graphql_scan::line_starts(text);
+    let lines = archguard_flow_common::match_util::LineIndex::new(text);
     let mut dynamic = 0;
     for block in body.blocks().filter(|b| b.ident.as_str() == "resource") {
         let mut found = Vec::new();
@@ -224,7 +224,7 @@ fn terraform_scripts(report: &mut CallAnalysis, path: &str, text: &str) {
         report.classes.push(class(path, id.clone()));
         for source in found {
             let at = source.span().map_or(0, |s| s.start);
-            let line = u32::try_from(starts.partition_point(|&s| s <= at)).unwrap_or(1);
+            let line = lines.line(at);
             match source_of(source) {
                 Source::Literal(text) => {
                     method(report, &id, (&format!("script@{line}"), line), &text)

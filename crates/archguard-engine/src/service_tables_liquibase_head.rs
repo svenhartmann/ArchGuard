@@ -2,7 +2,7 @@
 //! of its text. A prolog that does not end inside the head (licence header, comments) says
 //! nothing about the root: under the size limit the whole text decides, over it the file is an
 //! error, never an empty read. Later YAML documents with a `databaseChangeLog` are not read.
-use crate::project_files::read_repo_file;
+use archguard_flow_common::project_files::read_repo_file;
 use std::path::Path;
 
 pub(super) const HEAD: usize = 8192;

@@ -1,6 +1,7 @@
 //! Explicit test-report imports. Test execution and producer revision are not inferred.
 use crate::pipeline::NamedGraph;
 use archguard_core::{ArchguardError, Config, Graph};
+use archguard_flow_common::project_files;
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -90,7 +91,7 @@ fn unix(time: SystemTime) -> Option<u64> {
 
 /// Only the bounded snapshot is read. Source freshness is checked by read_test_coverage.
 pub fn test_coverage_fingerprint(root: &Path) -> String {
-    match crate::project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
+    match project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
         Ok(bytes) => hash(&bytes),
         Err(e) => format!("unavailable:{:?}", e.kind()),
     }
@@ -126,7 +127,7 @@ pub fn read_test_coverage<'a>(
     config: &Config,
     graph: impl Into<NamedGraph<'a>>,
 ) -> TestCoverageReport {
-    let bytes = match crate::project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
+    let bytes = match project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let mut report = TestCoverageReport::empty("not_imported");
@@ -198,7 +199,7 @@ pub fn read_test_coverage<'a>(
     let mut stale = 0;
     for file in &mut report.files {
         let unchanged = paths.get(&file.path) == Some(&file.node)
-            && crate::project_files::read_repo_file(root, Path::new(&file.path), MAX_SOURCE_BYTES)
+            && project_files::read_repo_file(root, Path::new(&file.path), MAX_SOURCE_BYTES)
                 .is_ok_and(|bytes| hash(&bytes) == file.source_sha256);
         if !unchanged {
             file.status = "changed_since_import".into();
@@ -296,15 +297,14 @@ pub fn import_test_coverage(
             continue;
         }
         let entry = entries[0];
-        let bytes =
-            match crate::project_files::read_repo_file(root, Path::new(&path), MAX_SOURCE_BYTES) {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    report.unmatched_files += 1;
-                    report.diagnostic(format!("{path}: cannot hash source: {e}"));
-                    continue;
-                }
-            };
+        let bytes = match project_files::read_repo_file(root, Path::new(&path), MAX_SOURCE_BYTES) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                report.unmatched_files += 1;
+                report.diagnostic(format!("{path}: cannot hash source: {e}"));
+                continue;
+            }
+        };
         report.files.push(TestCoverageFile {
             node: paths[&path].clone(),
             path,
@@ -325,7 +325,7 @@ pub fn import_test_coverage(
     if bytes.len() as u64 > MAX_BYTES {
         return Err(error("normalized snapshot exceeds 32 MiB"));
     }
-    crate::project_files::write_project_file(root, Path::new("coverage.json"), &bytes, true)?;
+    project_files::write_project_file(root, Path::new("coverage.json"), &bytes, true)?;
     Ok(report)
 }
 

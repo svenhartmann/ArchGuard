@@ -255,7 +255,7 @@ pub fn evaluate_project(
     let text = match assessment {
         // The default lives in the repository: read it without following a
         // symlink, so a parse error never quotes a file outside the root.
-        None => crate::project_files::read_repo_file(
+        None => archguard_flow_common::project_files::read_repo_file(
             root,
             Path::new(DEFAULT_ASSESSMENT_PATH),
             MAX_BYTES,
@@ -369,7 +369,7 @@ pub fn init_assessment(
             .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))?;
     } else {
         // The default lies in repository state: no symlink on the way is followed.
-        crate::project_files::write_project_file(
+        archguard_flow_common::project_files::write_project_file(
             root,
             Path::new("assessment.toml"),
             text.as_bytes(),

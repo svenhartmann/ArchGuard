@@ -86,7 +86,7 @@ fn create_next(dir: &Path) -> io::Result<File> {
 /// ENOTDIR), never followed, even if it is swapped in mid-run.
 #[cfg(unix)]
 fn create_next_in_project(root: &Path, run: &Path) -> io::Result<File> {
-    use crate::project_files::safe::{open_project_directory, open_subdirectory};
+    use archguard_flow_common::project_files::safe::{open_project_directory, open_subdirectory};
     use rustix::fs::{Dir, Mode, OFlags, openat};
     use rustix::io::Errno;
 
@@ -118,7 +118,7 @@ fn create_next_in_project(root: &Path, run: &Path) -> io::Result<File> {
 #[cfg(not(unix))]
 fn create_next_in_project(root: &Path, run: &Path) -> io::Result<File> {
     let mut dir = root.to_path_buf();
-    let project = Path::new(crate::project_files::PROJECT_DIR);
+    let project = Path::new(archguard_flow_common::project_files::PROJECT_DIR);
     for name in [project, Path::new("runtime"), run] {
         dir.push(name);
         match fs::create_dir(&dir) {

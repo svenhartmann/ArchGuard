@@ -135,8 +135,13 @@ pub fn save_register(root: &Path, register: &ReviewRegister) -> Result<(), Archg
     let relative = Path::new(REGISTER_REL_PATH)
         .strip_prefix(".archguard")
         .expect("register lives in .archguard");
-    crate::project_files::write_project_file(root, relative, format!("{text}\n").as_bytes(), true)
-        .map_err(|e| error(format!("writing {}: {e}", register_path(root).display())))?;
+    archguard_flow_common::project_files::write_project_file(
+        root,
+        relative,
+        format!("{text}\n").as_bytes(),
+        true,
+    )
+    .map_err(|e| error(format!("writing {}: {e}", register_path(root).display())))?;
     match std::fs::remove_file(root.join(LEGACY_DECISIONS_REL_PATH)) {
         Ok(()) => Ok(()),
         Err(io) if io.kind() == ErrorKind::NotFound => Ok(()),
@@ -190,7 +195,7 @@ fn lock_register(root: &Path) -> Result<std::fs::File, ArchguardError> {
 #[cfg(unix)]
 fn open_lock_file(root: &Path) -> std::io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, openat};
-    let dir = crate::project_files::safe::open_project_directory(root)?;
+    let dir = archguard_flow_common::project_files::safe::open_project_directory(root)?;
     let name = Path::new(LOCK_REL_PATH)
         .file_name()
         .expect("lock path has a file name");
@@ -214,7 +219,7 @@ fn open_lock_file(root: &Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(not(unix))]
 fn open_lock_file(root: &Path) -> std::io::Result<std::fs::File> {
-    let dir = root.join(crate::project_files::PROJECT_DIR);
+    let dir = root.join(archguard_flow_common::project_files::PROJECT_DIR);
     match std::fs::create_dir(&dir) {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}

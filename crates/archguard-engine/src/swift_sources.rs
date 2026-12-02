@@ -21,7 +21,8 @@ pub(crate) fn targets(root: &Path, files: &[SourceFile]) -> Vec<SwiftTarget> {
         if name != "Package.swift" {
             continue;
         }
-        let Ok(content) = crate::project_files::read_manifest(root, Path::new(&file.rel_path))
+        let Ok(content) =
+            archguard_flow_common::project_files::read_manifest(root, Path::new(&file.rel_path))
         else {
             continue;
         };

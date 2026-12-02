@@ -5,8 +5,8 @@
 use super::access_mapper;
 use super::liquibase_head::{self as head, ATTRIBUTES, HEAD, too_many_attributes};
 use super::sql_ddl::{Mention, Note, table};
-use crate::project_files::read_repo_file;
 use archguard_core::yaml_limit::{FLOW_BYTES, too_many_flow_bytes};
+use archguard_flow_common::project_files::read_repo_file;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::VecDeque, fmt, fs::File, io::Read, path::Path};
 

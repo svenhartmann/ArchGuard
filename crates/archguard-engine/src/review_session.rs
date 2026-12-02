@@ -1032,10 +1032,15 @@ pub fn save_review(root: &Path, report: &ReviewReport) -> Result<(), ArchguardEr
         return Err(error("review exceeds 32 MiB; narrow the project scope"));
     }
     let name = format!("reviews/{}.json", evidence::hash(&bytes));
-    match crate::project_files::write_project_file(root, Path::new(&name), &bytes, false) {
+    match archguard_flow_common::project_files::write_project_file(
+        root,
+        Path::new(&name),
+        &bytes,
+        false,
+    ) {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let existing = crate::project_files::read_repo_file(
+            let existing = archguard_flow_common::project_files::read_repo_file(
                 root,
                 &Path::new(".archguard").join(&name),
                 MAX_BYTES,
@@ -1048,7 +1053,12 @@ pub fn save_review(root: &Path, report: &ReviewReport) -> Result<(), ArchguardEr
         }
         Err(e) => return Err(e.into()),
     }
-    crate::project_files::write_project_file(root, Path::new("review.json"), &bytes, true)?;
+    archguard_flow_common::project_files::write_project_file(
+        root,
+        Path::new("review.json"),
+        &bytes,
+        true,
+    )?;
     Ok(())
 }
 fn assert_current(root: &Path, report: &ReviewReport) -> Result<(), ArchguardError> {
@@ -1091,7 +1101,11 @@ fn parse_saved_review(bytes: &[u8]) -> Result<ReviewReport, ArchguardError> {
 /// The supplied configuration must be the effective current analysis config.
 pub fn read_saved_review(root: &Path, loaded: &LoadedConfig, now: u64) -> SavedReview {
     let read = || -> Result<SavedReview, ArchguardError> {
-        let bytes = match crate::project_files::read_repo_file(root, Path::new(LATEST), MAX_BYTES) {
+        let bytes = match archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(LATEST),
+            MAX_BYTES,
+        ) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(SavedReview {

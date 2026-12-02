@@ -258,8 +258,12 @@ fn graphql_endpoint(
     unresolved: &mut Vec<GraphqlUnresolved>,
 ) -> Option<String> {
     let doc = documents.entry(e.file.clone()).or_insert_with(|| {
-        let bytes =
-            crate::project_files::read_repo_file(root, Path::new(&e.file), MAX_BYTES).ok()?;
+        let bytes = archguard_flow_common::project_files::read_repo_file(
+            root,
+            Path::new(&e.file),
+            MAX_BYTES,
+        )
+        .ok()?;
         if archguard_core::yaml_limit::too_many_flow_bytes_in(&bytes) {
             unresolved.push(GraphqlUnresolved {
                 consumer: None,
@@ -350,24 +354,27 @@ fn report(root: &Path, discovery: &Discovery, topology: &ServiceTopology) -> Opt
     let (mut links, mut unresolved) = link(&scan, &schemas);
     endpoints(root, topology, &schemas, &mut links, &mut unresolved);
     let mut diagnostics = scan.diagnostics;
-    let (comparison_status, changes) =
-        match crate::project_files::read_repo_file(root, Path::new(BASELINE), 8 * MAX_BYTES) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ("no_baseline", vec![]),
-            Ok(bytes) => match serde_json::from_slice::<Baseline>(&bytes) {
-                Ok(b) if b.schema_version == 1 => (
-                    "compared",
-                    crate::graphql_changes::changes(&b.schemas, &schemas, &links),
-                ),
-                _ => {
-                    diagnostics.push(format!("{BASELINE} is invalid; save the baseline again."));
-                    ("baseline_invalid", vec![])
-                }
-            },
-            Err(e) => {
-                diagnostics.push(format!("{BASELINE} cannot be read safely: {e}"));
+    let (comparison_status, changes) = match archguard_flow_common::project_files::read_repo_file(
+        root,
+        Path::new(BASELINE),
+        8 * MAX_BYTES,
+    ) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ("no_baseline", vec![]),
+        Ok(bytes) => match serde_json::from_slice::<Baseline>(&bytes) {
+            Ok(b) if b.schema_version == 1 => (
+                "compared",
+                crate::graphql_changes::changes(&b.schemas, &schemas, &links),
+            ),
+            _ => {
+                diagnostics.push(format!("{BASELINE} is invalid; save the baseline again."));
                 ("baseline_invalid", vec![])
             }
-        };
+        },
+        Err(e) => {
+            diagnostics.push(format!("{BASELINE} cannot be read safely: {e}"));
+            ("baseline_invalid", vec![])
+        }
+    };
     diagnostics.truncate(200);
     Some(GraphqlReport {
         status: if diagnostics.is_empty() {
@@ -417,7 +424,7 @@ pub fn save_graphql_baseline(
         schemas,
     })
     .map_err(|e| ArchguardError::Analysis(e.to_string()))?;
-    crate::project_files::write_project_file(
+    archguard_flow_common::project_files::write_project_file(
         root,
         Path::new("graphql-contracts.json"),
         &bytes,

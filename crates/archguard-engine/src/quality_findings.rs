@@ -1,6 +1,7 @@
 //! Explicit SARIF imports; no analyzer execution or remote artifact fetching.
 use crate::pipeline::NamedGraph;
 use archguard_core::{ArchguardError, Config, Graph};
+use archguard_flow_common::project_files;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -92,7 +93,7 @@ fn safe_help(value: &str) -> bool {
 
 /// Changes when the saved report changes.
 pub fn quality_findings_fingerprint(root: &Path) -> String {
-    match crate::project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
+    match project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
         Ok(bytes) => hash(&bytes),
         Err(e) => format!("unavailable:{:?}", e.kind()),
     }
@@ -132,7 +133,7 @@ pub fn read_quality_findings<'a>(
     config: &Config,
     graph: impl Into<NamedGraph<'a>>,
 ) -> QualityReport {
-    let bytes = match crate::project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
+    let bytes = match project_files::read_repo_file(root, Path::new(SNAPSHOT), MAX_BYTES) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return QualityReport::empty("not_imported");
@@ -212,7 +213,7 @@ pub fn read_quality_findings<'a>(
         }
         let path = finding.path.as_ref().expect("validated mapped path");
         let current = hashes.entry(path.clone()).or_insert_with(|| {
-            crate::project_files::read_repo_file(root, Path::new(path), MAX_SOURCE_BYTES)
+            project_files::read_repo_file(root, Path::new(path), MAX_SOURCE_BYTES)
                 .ok()
                 .map(|bytes| hash(&bytes))
         });
@@ -420,13 +421,9 @@ pub fn import_quality_findings(
             match mapping {
                 Ok(path) => {
                     let source_hash = hashes.entry(path.clone()).or_insert_with(|| {
-                        crate::project_files::read_repo_file(
-                            root,
-                            Path::new(&path),
-                            MAX_SOURCE_BYTES,
-                        )
-                        .ok()
-                        .map(|bytes| hash(&bytes))
+                        project_files::read_repo_file(root, Path::new(&path), MAX_SOURCE_BYTES)
+                            .ok()
+                            .map(|bytes| hash(&bytes))
                     });
                     if let Some(source_hash) = source_hash {
                         finding.node = Some(paths[&path].clone());
@@ -452,7 +449,7 @@ pub fn import_quality_findings(
     if bytes.len() as u64 > MAX_BYTES {
         return Err(error("normalized quality snapshot exceeds 32 MiB"));
     }
-    crate::project_files::write_project_file(root, Path::new("quality.json"), &bytes, true)?;
+    project_files::write_project_file(root, Path::new("quality.json"), &bytes, true)?;
     Ok(report)
 }
 

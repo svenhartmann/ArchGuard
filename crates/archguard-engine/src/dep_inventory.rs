@@ -64,7 +64,7 @@ const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// Read a repository file without following symlinks (a linked manifest
 /// could point outside the root and leak its lines into the SBOM).
 fn read_text(root: &Path, relative: &Path) -> std::io::Result<String> {
-    let bytes = crate::project_files::read_repo_file(root, relative, MAX_BYTES)?;
+    let bytes = archguard_flow_common::project_files::read_repo_file(root, relative, MAX_BYTES)?;
     String::from_utf8(bytes).map_err(|_| std::io::ErrorKind::InvalidData.into())
 }
 

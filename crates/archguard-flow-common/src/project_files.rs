@@ -3,15 +3,15 @@
 use std::io;
 use std::path::{Component, Path};
 
-pub(crate) use archguard_flow_common::repo_file::read_repo_file;
+pub use crate::repo_file::read_repo_file;
 
 /// The project-local ArchGuard directory below the analysed root.
-pub(crate) const PROJECT_DIR: &str = ".archguard";
+pub const PROJECT_DIR: &str = ".archguard";
 
 /// Descriptor-relative, no-follow primitives for `<root>/.archguard` on Unix,
 /// shared by project files and the graph cache.
 #[cfg(unix)]
-pub(crate) mod safe {
+pub mod safe {
     use std::fs::File;
     use std::io::Write;
     use std::path::Path;
@@ -29,7 +29,7 @@ pub(crate) mod safe {
     /// `openat` flags for a directory we traverse *into*; `follow` is
     /// only ever true for the caller-chosen root itself — everything
     /// below it is repository state and must not be a symlink.
-    pub(crate) fn dir_flags(follow: bool) -> OFlags {
+    pub fn dir_flags(follow: bool) -> OFlags {
         let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY;
         if !follow {
             flags |= OFlags::NOFOLLOW;
@@ -39,7 +39,7 @@ pub(crate) mod safe {
 
     /// Atomically commit bytes in an already opened directory. Create-only
     /// publication uses a hard link so an existing entry can never be replaced.
-    pub(crate) fn write_atomic(
+    pub fn write_atomic(
         dir_fd: &impl AsFd,
         name: &Path,
         bytes: &[u8],
@@ -84,7 +84,7 @@ pub(crate) mod safe {
         Ok(())
     }
 
-    pub(crate) fn open_subdirectory(parent: &impl AsFd, name: &Path) -> std::io::Result<OwnedFd> {
+    pub fn open_subdirectory(parent: &impl AsFd, name: &Path) -> std::io::Result<OwnedFd> {
         match mkdirat(parent, name, Mode::from_bits_retain(0o755)) {
             Ok(()) | Err(Errno::EXIST) => {}
             Err(error) => return Err(error.into()),
@@ -92,7 +92,7 @@ pub(crate) mod safe {
         Ok(openat(parent, name, dir_flags(false), Mode::empty())?)
     }
 
-    pub(crate) fn open_project_directory(dir: &Path) -> std::io::Result<OwnedFd> {
+    pub fn open_project_directory(dir: &Path) -> std::io::Result<OwnedFd> {
         // The root is chosen by the caller (CLI/MCP), so following
         // symlinks on the way there is fine — e.g. /tmp-style symlinks
         // on macOS. Only components *below* the root are untrusted.
@@ -251,7 +251,7 @@ fn write_project_file_with(
 const MANIFEST_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Read a UTF-8 project manifest without following any symlink below `root`.
-pub(crate) fn read_manifest(root: &Path, relative: &Path) -> std::io::Result<String> {
+pub fn read_manifest(root: &Path, relative: &Path) -> std::io::Result<String> {
     #[cfg(unix)]
     let file = {
         use rustix::fs::{Mode, OFlags, openat};

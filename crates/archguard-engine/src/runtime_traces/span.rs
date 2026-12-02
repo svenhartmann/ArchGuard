@@ -210,7 +210,7 @@ fn entry(value: &Value) -> Option<String> {
     if !matches!(kind(value), Some(2 | 5)) && !marked_root(value) {
         return None;
     }
-    crate::trace_sequences::operation(|key| text(value, key, MAX_NAME)).or_else(|| {
+    archguard_core::trace_sequences::operation(|key| text(value, key, MAX_NAME)).or_else(|| {
         value
             .get("name")?
             .as_str()

@@ -62,6 +62,7 @@ pub use search_quality::{
 mod datastore_engines;
 mod services;
 mod staged;
+pub mod trace_sequences;
 pub use staged::{
     ArchitectureDiffDetails, ArchitectureEdgeChange, BranchArchitectureDiff, StagedArchitectureDiff,
 };
