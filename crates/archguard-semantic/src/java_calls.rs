@@ -87,7 +87,7 @@ pub fn analyze_java_calls(root: &Path, config: &Config) -> CallAnalysis {
 
 /// A caller-validated, explicit source closure. Workspace analysis supplies only
 /// sources belonging to the current project and its declared visible projects.
-pub(crate) fn analyze_java_workspace_calls(
+pub fn analyze_java_workspace_calls(
     root: &Path,
     config: &Config,
     files: &[archguard_extract::SourceFile],

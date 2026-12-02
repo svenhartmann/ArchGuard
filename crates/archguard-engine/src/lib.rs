@@ -16,11 +16,9 @@ mod cache;
 mod change_context;
 mod change_context_graph;
 mod check_gate;
-mod class_cohesion;
-mod code_metrics;
 mod knowledge_metrics;
 mod measurement_runs;
-pub use code_metrics::{
+pub use archguard_semantic::code_metrics::{
     ClassMetrics, CodeMetricsReport, CountMetric, HalsteadMetrics, MethodMetrics, code_metrics,
 };
 pub use knowledge_metrics::{Contributor, KnowledgeMetric, KnowledgeReport, knowledge_metrics};
@@ -30,7 +28,7 @@ pub use measurement_runs::{
 };
 mod co_change;
 mod cohesion;
-pub use class_cohesion::class_cohesion;
+pub use archguard_semantic::class_cohesion;
 mod comparison;
 mod git_cmd;
 mod staged;
@@ -39,12 +37,8 @@ pub use staged::{
     compare_staged, compare_staged_cancellable, list_git_branches,
 };
 mod arc42_context;
-mod call_skips;
-mod compiler_sandbox;
-mod compiler_trust;
 mod config;
 mod coverage_review;
-mod csharp_calls;
 mod dep_inventory;
 mod duplicates;
 mod effective;
@@ -57,18 +51,12 @@ pub use evaluation::{
     parse_assessment,
 };
 mod evidence_import;
-mod go_calls;
-mod go_sources;
-mod java_calls;
 mod kpi_payload;
 mod mutation_report;
 mod ownership;
 mod patterns;
-mod performance;
-mod php_calls;
 mod pipeline;
 mod project_set;
-mod python_calls;
 mod quality_findings;
 mod quality_gate;
 mod quality_goals;
@@ -83,13 +71,9 @@ mod review_session;
 mod review_sources;
 mod risk_gap;
 mod runtime_traces;
-mod rust_calls;
-mod rust_scip;
-mod rust_types;
 mod security;
 mod security_config;
 pub mod self_trace;
-mod swift_sources;
 // Declared here, not in their modules: a test file that imports its parent
 // back would close a file cycle.
 #[cfg(test)]
@@ -100,12 +84,9 @@ pub use archguard_flow_common::extract_ctx;
 #[cfg(test)]
 mod rust_imports_tests;
 #[cfg(test)]
-mod rust_types_tests;
-#[cfg(test)]
 mod security_config_tests;
 #[cfg(test)]
 mod security_tests;
-mod semantic_calls;
 mod semantic_crates;
 mod semantic_graph;
 mod share_report;
@@ -117,7 +98,6 @@ mod target_architecture;
 mod test_clock;
 mod test_coverage;
 mod test_evidence;
-mod typescript_calls;
 pub mod ui_flow;
 pub mod ui_flow_replay;
 pub mod ui_flow_roles;
@@ -148,6 +128,12 @@ pub use archguard_search::{
     search_artifact_covers, search_builtin, search_field_analyzers, search_field_depth,
     search_field_role, search_graph, short_scope,
 };
+pub use archguard_semantic::analyze_csharp_calls;
+pub use archguard_semantic::analyze_java_calls;
+pub use archguard_semantic::analyze_typescript_calls;
+pub use archguard_semantic::index_rust_in_background;
+pub use archguard_semantic::{analyze_calls, semantic_fingerprints};
+pub use archguard_semantic::{analyze_performance, review_zones};
 pub use archguard_services::save_graphql_baseline;
 pub use archguard_services::{
     GraphqlArgument, GraphqlChange, GraphqlContract, GraphqlField, GraphqlLink, GraphqlReport,
@@ -173,7 +159,6 @@ pub use cohesion::{
 pub use comparison::{Comparison, compare_to_ref};
 pub use config::{DEFAULT_CONFIG_PATH, LoadedConfig, default_config_string, load_config};
 pub use coverage_review::{CoverageReview, CoverageReviewFile, test_coverage_review};
-pub use csharp_calls::analyze_csharp_calls;
 pub use dep_inventory::{DependencyInventory, ExternalDependency, dependency_inventory};
 pub use duplicates::{
     DuplicateGroup, DuplicateOccurrence, DuplicateScanOptions, DuplicationReport,
@@ -183,7 +168,6 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
-pub use java_calls::analyze_java_calls;
 pub use kpi_payload::ReviewKpis;
 pub use mutation_report::{
     MutationFile, MutationLocation, MutationPosition, MutationRecord, MutationReport,
@@ -196,7 +180,6 @@ pub use patterns::{
     ArchitecturePatternReport, PatternAssessment, PatternEvidence, analyze_architecture_patterns,
     architecture_patterns, pattern_inputs_fingerprint,
 };
-pub use performance::{analyze_performance, review_zones};
 pub use pipeline::{Level, NamedGraph, SourceNames};
 pub use project_set::{ProjectSet, read_project_set, resolve_project_dirs, write_project_set};
 pub use quality_findings::{
@@ -232,13 +215,11 @@ pub use review_session::{
 pub use review_sources::collect_review_sources;
 pub use risk_gap::risk_coverage_gaps;
 pub use runtime_traces::runtime_profile;
-pub use rust_scip::background::index_rust_in_background;
 pub use sbom::{Sbom, SbomComponent, SbomManifest, license_findings, purl, sbom, to_cyclonedx};
 pub use security::{
     ConfigurationFinding, SecurityFinding, SecurityReport, SecurityScanOptions, SecurityTarget,
     read_security, scan_security, security_fingerprint,
 };
-pub use semantic_calls::{analyze_calls, semantic_fingerprints};
 pub use share_report::share_report;
 pub use snapshot::{
     Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend, snapshot_record,
@@ -255,7 +236,6 @@ pub use test_evidence::{
     TestCaseEvidence, TestEvidenceReport, TestImpactMatch, TestImpactReport, TestSourceMapping,
     import_test_evidence, read_test_evidence, test_evidence_fingerprint, test_impact,
 };
-pub use typescript_calls::analyze_typescript_calls;
 pub use workspace::{analyze_workspace, analyze_workspace_with_topology};
 pub use workspace_sources::{
     WorkspaceImpactedTest, WorkspaceProjectCoverage, WorkspaceSourceFile, WorkspaceSourceReport,
@@ -273,13 +253,13 @@ pub use archguard_analysis as analysis;
 pub use archguard_core as core;
 /// Facade for L3 consumers, mirroring [`core`] for the renderers.
 pub use archguard_report as report;
+pub use archguard_semantic::trust_project_compiler;
 /// Facade for L3 consumers, mirroring [`core`] for the graph-DB mirror
 /// ([`archguard_store::QueryResult`],
 /// [`archguard_store::sanitize_query`] and — behind the `db` feature —
 /// [`archguard_store::LadybugStore`]) the CLI's `db sync|query` and the MCP's
 /// `graph_query` need (Kap. 8/9, T33).
 pub use archguard_store as store;
-pub use compiler_trust::trust_project_compiler;
 
 /// Placeholder kept from the crate skeleton; [`analyze`] is the real API.
 pub fn placeholder() -> &'static str {

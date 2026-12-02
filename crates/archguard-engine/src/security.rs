@@ -489,7 +489,7 @@ pub(crate) fn run_command(
     timeout: std::time::Duration,
     output_limit: u64,
 ) -> Result<Vec<u8>, ArchguardError> {
-    use crate::go_calls::{Stop, wait};
+    use archguard_flow_common::process::{Stop, wait};
     use std::io::Read;
     let output = tempfile::tempdir()?;
     let stdout = output.path().join("stdout");

@@ -32,8 +32,8 @@ fn key(
     contexts: &str,
 ) -> Option<String> {
     let sources = match files {
-        Some(files) => crate::cache::source_fingerprint_for(root, files),
-        None => crate::cache::source_fingerprint(root, config).ok()?,
+        Some(files) => crate::source_fingerprint::source_fingerprint_for(root, files),
+        None => crate::source_fingerprint::source_fingerprint(root, config).ok()?,
     };
     let project = serde_json::to_string(&config.project).ok()?;
     let semantic = serde_json::to_string(&config.semantic).ok()?;

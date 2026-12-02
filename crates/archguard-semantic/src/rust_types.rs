@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use archguard_core::{CallAnalysis, CallClass, CallSupertypeSite, SemanticTypeUse};
 
-use crate::pipeline::{CrateItems, ItemTarget};
+use crate::rust_imports::{CrateItems, ItemTarget};
 use crate::rust_scip::{ScipIndex, line_at, line_starts};
 
 /// A trait path in an `impl Trait for Type` header or a supertrait bound.

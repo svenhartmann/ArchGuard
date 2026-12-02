@@ -40,17 +40,12 @@ mod paths;
 use paths::{join_module, parent_dir, stem_path};
 #[path = "pipeline_report.rs"]
 mod report;
+use archguard_semantic::rust_imports;
+pub(crate) use archguard_semantic::rust_imports::{crate_directory, read_manifest};
+use archguard_semantic::scanned_file::ScannedFile;
 pub use report::Level;
-#[path = "scanned_file.rs"]
-mod scanned_file;
-use scanned_file::ScannedFile;
 #[path = "ruby_imports.rs"]
 mod ruby_imports;
-#[path = "rust_imports.rs"]
-mod rust_imports;
-pub(crate) use rust_imports::{
-    CrateItems, ItemTarget, crate_directory, hash_manifests, read_manifest,
-};
 #[path = "source_names.rs"]
 mod source_names;
 #[cfg(test)]
@@ -206,7 +201,7 @@ pub(crate) fn build_graph_included(
 
     // ---- Kap. 6 step 5: resolve every import, record its edge or warn.
     let mut go_packages: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut go_mods = crate::go_sources::GoModCache::default();
+    let mut go_mods = archguard_semantic::go_sources::GoModCache::default();
     for file in scanned.iter().filter(|file| file.lang == "go") {
         go_packages
             .entry(go_mods.package_path(root, &file.rel_path))
@@ -214,7 +209,7 @@ pub(crate) fn build_graph_included(
             .insert(parent_dir(&file.stripped).to_string());
     }
     let swift_files = scanned.iter().filter(|file| file.lang == "swift");
-    let swift_modules = crate::swift_sources::modules(
+    let swift_modules = archguard_semantic::swift_sources::modules(
         root,
         files,
         swift_files.map(|file| (file.rel_path.as_str(), file.stripped.as_str())),
@@ -897,9 +892,12 @@ mod go_graph_tests {
         assert_eq!(graph.edges.len(), 1);
         assert!(graph.nodes.iter().any(|n| n.name == "api.go"));
         assert!(graph.nodes.iter().any(|n| n.name == "store/*"));
-        let before = crate::go_sources::fingerprint(d.path(), &files);
+        let before = archguard_semantic::go_sources::fingerprint(d.path(), &files);
         std::fs::write(d.path().join("go.mod"), "module example.org/other\n").unwrap();
-        assert_ne!(before, crate::go_sources::fingerprint(d.path(), &files));
+        assert_ne!(
+            before,
+            archguard_semantic::go_sources::fingerprint(d.path(), &files)
+        );
         let (graph, warnings) = build_graph(d.path(), &files, &config).unwrap();
         assert!(graph.edges.is_empty());
         assert_eq!(warnings.len(), 1);

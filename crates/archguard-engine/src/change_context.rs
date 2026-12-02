@@ -55,7 +55,7 @@ pub fn build_change_context(
         .transpose()?;
     let run =
         crate::effective::analyze_run_quiet(&root, &declared, crate::pipeline::Level::Module)?;
-    let calls = crate::semantic_calls::analyze_calls(&root, &run.config);
+    let calls = archguard_semantic::analyze_calls(&root, &run.config);
     let source_nodes = source_nodes(&root, &run.config, &run.graph, Some(&run.source_names))?;
     let mut targets = options.targets.clone();
     let mut unresolved = vec![];
@@ -198,7 +198,7 @@ pub(crate) fn input_revision(
     hash.update(crate::cache::source_fingerprint(root, &loaded.config)?);
     hash_json(
         &mut hash,
-        &crate::semantic_calls::semantic_fingerprints(root, &loaded.config),
+        &archguard_semantic::semantic_fingerprints(root, &loaded.config),
     )?;
     // PHP symbol mappings also depend on composer.json when there is no
     // semantic provider for that language.
@@ -385,11 +385,12 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, ArchguardError> {
         .stderr(Stdio::null())
         .spawn()?;
     let bound = Duration::from_secs(60);
-    let status = match crate::go_calls::wait(&mut child, &[output.path()], bound, LIMIT) {
-        Ok(status) => status,
-        Err(crate::go_calls::Stop::Failed(error)) => return Err(error.into()),
-        Err(_) => return Err(invalid("Git context query exceeded its time/output bound.")),
-    };
+    let status =
+        match archguard_flow_common::process::wait(&mut child, &[output.path()], bound, LIMIT) {
+            Ok(status) => status,
+            Err(archguard_flow_common::process::Stop::Failed(error)) => return Err(error.into()),
+            Err(_) => return Err(invalid("Git context query exceeded its time/output bound.")),
+        };
     if !status.success() {
         return Err(invalid(
             "Could not resolve Git base or list changed files in this project.",

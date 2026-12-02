@@ -211,10 +211,10 @@ thread_local! {
 /// The Java call model, plus Kotlin's when the project has Kotlin sources. Not
 /// `analyze_calls`: one unavailable provider (e.g. TypeScript) would empty it.
 fn jvm_calls(ctx: &ExtractContext, projects: &BTreeMap<String, Project>) -> CallAnalysis {
-    let mut analysis = crate::java_calls::analyze_java_calls(ctx.root, ctx.config);
+    let mut analysis = archguard_semantic::analyze_java_calls(ctx.root, ctx.config);
     let kotlin = (projects.values().flat_map(|p| &p.1)).any(|s| s.rel.ends_with(".kt"));
     if kotlin {
-        let k = crate::semantic_calls::backend_report(Lang::Kotlin, ctx.root, ctx.config);
+        let k = archguard_semantic::backend_report(Lang::Kotlin, ctx.root, ctx.config);
         analysis.classes.extend(k.classes);
         analysis.methods.extend(k.methods);
         analysis.calls.extend(k.calls);

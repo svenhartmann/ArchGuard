@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use archguard_extract::{RawImport, TargetSpec, resolve_relative};
 
-use super::scanned_file::ScannedFile;
+use archguard_semantic::scanned_file::ScannedFile;
 
 pub(super) struct RubyImports<'a> {
     /// Walked path without `.rb` → stripped path (the node key).

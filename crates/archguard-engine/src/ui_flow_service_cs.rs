@@ -59,7 +59,7 @@ pub(crate) fn apply(ctx: &ExtractContext, flow: &mut UiFlow) {
     if sources.is_empty() {
         return;
     }
-    let analysis = crate::csharp_calls::analyze_csharp_calls(ctx.root, ctx.config);
+    let analysis = archguard_semantic::analyze_csharp_calls(ctx.root, ctx.config);
     if analysis.methods.is_empty() {
         let detail = (analysis.diagnostics.first()).map_or("no detail", String::as_str);
         flow.diagnostics.push(UiFlowDiagnostic {

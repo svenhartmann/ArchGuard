@@ -140,11 +140,11 @@ pub fn arc42_document(
     graph: &Graph,
     report: &Report,
 ) -> Result<Arc42Document, ArchguardError> {
-    let calls = crate::semantic_calls::analyze_calls(root, config);
+    let calls = archguard_semantic::analyze_calls(root, config);
     let services = archguard_services::analyze_services(root)?;
     let insights = json!({
         "patterns":crate::patterns::analyze_architecture_patterns(root,config,graph,&calls,&services),
-        "code_metrics":crate::code_metrics(&calls),
+        "code_metrics":archguard_semantic::code_metrics(&calls),
         "test_coverage":crate::test_coverage::read_test_coverage(root,config,graph),
         "quality":crate::quality_findings::read_quality_findings(root,config,graph),
         "security":crate::security::read_security(root,config),

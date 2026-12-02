@@ -114,7 +114,7 @@ fn run_backend_job(
 
 /// The call analysis of one language's backend; JavaScript is analysed with
 /// TypeScript.
-pub(crate) fn backend_report(lang: Lang, root: &Path, config: &Config) -> CallAnalysis {
+pub fn backend_report(lang: Lang, root: &Path, config: &Config) -> CallAnalysis {
     match lang {
         Lang::Java => crate::java_calls::analyze_java_calls(root, config),
         Lang::CSharp => crate::csharp_calls::analyze_csharp_calls(root, config),
@@ -169,7 +169,7 @@ fn mark_unavailable(
 }
 
 /// The language name of call analyzers and their reports.
-pub(crate) fn language_name(lang: Lang) -> &'static str {
+pub fn language_name(lang: Lang) -> &'static str {
     match lang {
         Lang::Java => "java",
         Lang::CSharp => "csharp",

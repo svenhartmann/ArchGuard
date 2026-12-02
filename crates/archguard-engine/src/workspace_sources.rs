@@ -515,7 +515,7 @@ impl SourceRun<'_> {
                 ..Default::default()
             };
         }
-        crate::java_calls::analyze_java_workspace_calls(self.root, &input.java_config(), &closure)
+        archguard_semantic::analyze_java_workspace_calls(self.root, &input.java_config(), &closure)
     }
 
     /// Java sources of the project and its visible dependencies, without
@@ -554,7 +554,7 @@ impl SourceRun<'_> {
             for file in input.files.iter().filter(|file| file.lang == Lang::Java) {
                 config.project.exclude.push(escape_glob(&file.rel_path));
             }
-            crate::semantic_calls::analyze_calls(&input.root, &config)
+            archguard_semantic::analyze_calls(&input.root, &config)
         } else {
             CallAnalysis {status:UNAVAILABLE.into(),diagnostics:vec!["Project source boundary is incomplete; non-Java compiler analysis was not run.".into()],..Default::default()}
         };
@@ -693,7 +693,7 @@ impl SourceRun<'_> {
 
     fn finish(self, semantic: SemanticCounts) -> WorkspaceSourceReport {
         let mut result = self.result;
-        let cohesion = crate::class_cohesion(&result.calls);
+        let cohesion = archguard_semantic::class_cohesion(&result.calls);
         if let Some(details) = &mut result.calls.details {
             details.cohesion = cohesion;
         }
@@ -933,8 +933,7 @@ pub fn workspace_sources_fingerprint(
         }
         hash.update(crate::test_evidence::test_evidence_fingerprint(&input.root).as_bytes());
         if input.diagnostics.is_empty() {
-            for fingerprint in
-                crate::semantic_calls::semantic_fingerprints(&input.root, &input.config)
+            for fingerprint in archguard_semantic::semantic_fingerprints(&input.root, &input.config)
             {
                 match fingerprint {
                     Ok(bytes) => hash.update(bytes),

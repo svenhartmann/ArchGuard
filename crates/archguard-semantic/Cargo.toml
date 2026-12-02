@@ -1,0 +1,47 @@
+[package]
+name = "archguard-semantic"
+description = "L2: compiler-backed semantic call/type analysis, SCIP indexing, code metrics, performance analysis, and compiler confinement (ADR 0026)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hcl-edit = "0.10.0"
+ignore = "0.4.33"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+protobuf = "=3.7.2"
+quote = "1"
+scip = "0.10.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+syn = { version = "2", features = ["full", "visit"] }
+tempfile = "3.27.0"
+toml = "1.1.8"
+tracing = "0.1.44"
+archguard-analysis = { path = "../archguard-analysis" }
+archguard-core = { path = "../archguard-core" }
+archguard-extract = { path = "../archguard-extract" }
+archguard-flow-common = { path = "../archguard-flow-common" }
+archguard-terraform = { path = "../archguard-terraform" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# ADR 0007: confine project compiler tooling with the kernel's Landlock.
+landlock = "0.4.7"
+
+[target.'cfg(windows)'.dependencies]
+# ADR 0007: the archguard-confine starter (AppContainer, ACLs, job object).
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+# CPU clock for growth-ratio tests, shared via #[path] (archguard-engine/tests/support/test_clock.rs).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.5", features = ["time"] }

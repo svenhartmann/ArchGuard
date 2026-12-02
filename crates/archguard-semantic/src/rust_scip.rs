@@ -20,7 +20,7 @@ use protobuf::Message;
 use scip::types::{Index, PositionEncoding};
 use sha2::{Digest, Sha256};
 
-pub(crate) mod background;
+pub mod background;
 mod disk;
 
 const HINT: &str = "Install rust-analyzer (rustup component add rust-analyzer, or brew install rust-analyzer) or set ARCHGUARD_RUST_ANALYZER to its executable.";

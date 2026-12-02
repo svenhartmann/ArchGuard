@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 /// `Some(None)` means an unreadable/invalid `go.mod` (stops inheritance),
 /// `Some(Some(module))` holds the declared module path.
 #[derive(Default)]
-pub(crate) struct GoModCache {
+pub struct GoModCache {
     entries: HashMap<PathBuf, Option<Option<String>>>,
 }
 
 impl GoModCache {
-    pub(crate) fn package_path(&mut self, root: &Path, relative: &str) -> String {
+    pub fn package_path(&mut self, root: &Path, relative: &str) -> String {
         let directory = Path::new(relative).parent().unwrap_or(Path::new(""));
         for ancestor in directory.ancestors() {
             let entry = self
@@ -53,7 +53,7 @@ pub(crate) fn package_path(root: &Path, relative: &str) -> String {
     GoModCache::default().package_path(root, relative)
 }
 
-pub(crate) fn fingerprint(root: &Path, files: &[SourceFile]) -> [u8; 32] {
+pub fn fingerprint(root: &Path, files: &[SourceFile]) -> [u8; 32] {
     let mut paths = std::collections::BTreeSet::new();
     for file in files
         .iter()

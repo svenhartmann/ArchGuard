@@ -710,7 +710,7 @@ impl<'a> ReviewBuilder<'a> {
                 root,
                 &run.config,
                 &run.graph,
-                &crate::semantic_calls::analyze_calls(root, &run.config),
+                &archguard_semantic::analyze_calls(root, &run.config),
                 services,
             ))
             .map_err(error)?;

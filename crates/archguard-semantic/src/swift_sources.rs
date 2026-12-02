@@ -41,7 +41,7 @@ pub(crate) fn targets(root: &Path, files: &[SourceFile]) -> Vec<SwiftTarget> {
 /// Swift target name → the stripped directories of that target that hold
 /// scanned `(rel_path, stripped)` files. Two packages declaring one name
 /// leave it ambiguous, so an `import` of it stays unresolved.
-pub(crate) fn modules<'a>(
+pub fn modules<'a>(
     root: &Path,
     files: &[SourceFile],
     scanned: impl Iterator<Item = (&'a str, &'a str)>,

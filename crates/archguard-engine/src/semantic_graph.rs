@@ -29,7 +29,7 @@ pub(crate) fn integrate_graph_named(
     graph: &mut Graph,
     names: Option<&SourceNames>,
 ) -> Result<(), ArchguardError> {
-    let calls = crate::semantic_calls::analyze_calls_with_files(root, files, config);
+    let calls = archguard_semantic::analyze_calls_with_files(root, files, config);
     let crates = crate::semantic_crates::CrateDependencies::read(root, files, config);
     let declared = crate::semantic_crates::declared_only(&calls, &crates);
     let projected = declared.as_ref().map_or(&calls, |(kept, _)| kept);

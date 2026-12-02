@@ -8,7 +8,7 @@ use archguard_core::{ArchguardError, Ref};
 use sha2::{Digest, Sha256};
 use syn::{Item, UseTree, spanned::Spanned, visit::Visit};
 
-use super::scanned_file::ScannedFile;
+use crate::scanned_file::ScannedFile;
 
 type Edge = (String, String, Ref);
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
@@ -365,7 +365,7 @@ fn resolve(unit: &Unit<'_>, import: &Import) -> Option<String> {
 
 /// Where a type path written in Rust source points, from syntax alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ItemTarget {
+pub enum ItemTarget {
     /// Declared in this crate: the declaring file and the item's path inside it.
     Project { file: String, name: String },
     /// Rooted at `std`, `core` or `alloc`, as written after following `use`.
@@ -376,13 +376,13 @@ pub(crate) enum ItemTarget {
 }
 
 /// Crate-local item resolution over the module tree of the import edges.
-pub(crate) struct CrateItems<'a> {
+pub struct CrateItems<'a> {
     units: Vec<(String, Unit<'a>)>,
     /// File → the first unit that reaches it.
     owner: BTreeMap<String, usize>,
 }
 impl<'a> CrateItems<'a> {
-    pub(crate) fn new(sources: &'a BTreeMap<String, (String, syn::File)>) -> Self {
+    pub fn new(sources: &'a BTreeMap<String, (String, syn::File)>) -> Self {
         let units = units(sources);
         let mut owner = BTreeMap::new();
         for (index, (_, unit)) in units.iter().enumerate() {
@@ -393,7 +393,7 @@ impl<'a> CrateItems<'a> {
         Self { units, owner }
     }
     /// `path` as written in `file`, inside its inline modules `inline`.
-    pub(crate) fn resolve(&self, file: &str, inline: &[String], path: &[String]) -> ItemTarget {
+    pub fn resolve(&self, file: &str, inline: &[String], path: &[String]) -> ItemTarget {
         let Some(unit) = self.owner.get(file).map(|&index| &self.units[index].1) else {
             return ItemTarget::Unresolved;
         };
@@ -536,20 +536,20 @@ fn glob(unit: &Unit<'_>, module: &[String], path: &[String], depth: u8) -> Found
     Some(only)
 }
 
-pub(crate) struct Manifest {
+pub struct Manifest {
     pub package: String,
     /// Identifier used in code → local package it names.
     pub dependencies: BTreeMap<String, String>,
 }
 /// The package directory of a source file: the parent of its `src` ancestor.
-pub(crate) fn crate_directory(file: &str) -> Option<&Path> {
+pub fn crate_directory(file: &str) -> Option<&Path> {
     Path::new(file)
         .ancestors()
         .skip(1)
         .find(|dir| dir.file_name().is_some_and(|name| name == "src"))?
         .parent()
 }
-pub(crate) fn read_manifest(root: &Path, directory: &Path) -> Option<Manifest> {
+pub fn read_manifest(root: &Path, directory: &Path) -> Option<Manifest> {
     let path = directory.join("Cargo.toml");
     let bytes =
         archguard_flow_common::project_files::read_repo_file(root, &path, MANIFEST_LIMIT).ok()?;
@@ -571,7 +571,7 @@ pub(crate) fn read_manifest(root: &Path, directory: &Path) -> Option<Manifest> {
     })
 }
 /// Hash the manifests that decide crate edges for these Rust sources.
-pub(crate) fn hash_manifests<'a>(
+pub fn hash_manifests<'a>(
     root: &Path,
     rust_files: impl Iterator<Item = &'a str>,
     hash: &mut Sha256,
@@ -790,7 +790,7 @@ fn import_edges(
 }
 
 #[tracing::instrument(skip_all)]
-pub(super) fn edges(
+pub fn edges(
     root: &Path,
     files: &[ScannedFile],
 ) -> Result<(Vec<Edge>, Vec<String>), ArchguardError> {

@@ -486,7 +486,7 @@ fn extended_metrics(
     path_nodes: &BTreeMap<String, String>,
     package_of: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, BTreeMap<String, RecordedMetric>>, ArchguardError> {
-    let metrics = crate::code_metrics(calls);
+    let metrics = archguard_semantic::code_metrics(calls);
     let mut samples = BTreeMap::<(String, String), Vec<Option<f64>>>::new();
     for class in &metrics.classes {
         let Some(package) = path_nodes.get(&class.file).and_then(|n| package_of.get(n)) else {

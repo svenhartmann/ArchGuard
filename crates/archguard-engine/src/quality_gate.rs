@@ -124,7 +124,7 @@ pub fn evaluate_quality_gate(
     }
     if options.max_complexity.is_some() || options.max_nesting.is_some() {
         if changes.iter().any(|change| !change.lines.is_empty()) {
-            let mut calls = crate::semantic_calls::analyze_calls(&root, config);
+            let mut calls = archguard_semantic::analyze_calls(&root, config);
             resolve_method_sources(&root, config, &mut calls)?;
             check_methods(&mut report, &changes, &calls, &nodes);
         } else {
@@ -356,7 +356,7 @@ fn changed_sources(
         if count > MAX_CHANGED_LINES {
             return Err(error("more than one million changed lines"));
         }
-        let language = crate::semantic_calls::language_name(source.lang);
+        let language = archguard_semantic::language_name(source.lang);
         changes.push(ChangedSource {
             path: source.rel_path,
             language: language.into(),

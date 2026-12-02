@@ -22,6 +22,7 @@ members = [
     "crates/archguard-mcp",
     "crates/archguard-report",
     "crates/archguard-search",
+    "crates/archguard-semantic",
     "crates/archguard-services",
     "crates/archguard-store",
     "crates/archguard-terraform",
