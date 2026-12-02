@@ -467,7 +467,7 @@ impl ArchguardTools {
         let topology = match params.paths {
             None => {
                 let root = tools::resolve_root(&self.root, params.path.as_deref())?;
-                archguard_engine::analyze_services(&root)
+                run_cache::cached_services(&root)
             }
             Some(paths) => {
                 if params.path.is_some() || !(2..=16).contains(&paths.len()) {
@@ -483,7 +483,7 @@ impl ArchguardTools {
                 let entries: Vec<_> = paths.iter().map(std::path::PathBuf::from).collect();
                 archguard_engine::resolve_project_dirs(&base, &entries)
                     .map_err(tools::invalid_params)?;
-                archguard_engine::analyze_service_set(&roots)
+                archguard_engine::analyze_service_set(&roots).map(std::sync::Arc::new)
             }
         }
         .map_err(insight_error)?;
@@ -716,7 +716,7 @@ impl ArchguardTools {
     ) -> Result<String, ErrorData> {
         engineering_tools::validate(&params)?;
         let root = tools::resolve_root(&self.root, params.path.as_deref())?;
-        let topology = archguard_engine::analyze_services(&root).map_err(insight_error)?;
+        let topology = run_cache::cached_services(&root).map_err(insight_error)?;
         let report = archguard_engine::read_api_contracts(&root, &topology);
         engineering_tools::contracts_value(&report, &params).map(|v| v.to_string())
     }

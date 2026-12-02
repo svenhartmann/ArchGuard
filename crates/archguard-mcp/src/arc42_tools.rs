@@ -110,7 +110,7 @@ pub fn arc42_text(
 pub fn structurizr(run: &crate::tools::Run, p: &DocumentParams) -> Result<String, ErrorData> {
     let invalid = |e: String| crate::tools::invalid_params(e);
     let topology =
-        archguard_engine::analyze_services(&run.root).map_err(|e| invalid(e.to_string()))?;
+        crate::run_cache::cached_services(&run.root).map_err(|e| invalid(e.to_string()))?;
     let service = match p.service.as_deref() {
         Some(name) => Some(archguard_engine::c4_service(&topology, name).map_err(invalid)?),
         None => None,

@@ -2,12 +2,16 @@
 //! validated via cheap `(mtime, len)` metadata stamps without reading sources.
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use archguard_engine::LoadedConfig;
+use archguard_engine::core::domain_model::DomainModel;
+use archguard_engine::core::{ArchguardError, ServiceTopology, UiFlow};
 
 const MAX_CACHED_RUNS: usize = 8;
 
@@ -101,4 +105,137 @@ fn mtime_parts(meta: &std::fs::Metadata) -> (u64, u32) {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| (d.as_secs(), d.subsec_nanos()))
         .unwrap_or((0, 0))
+}
+
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".venv",
+    "__pycache__",
+    ".terraform",
+    "dist",
+    "build",
+    "bin",
+    "obj",
+];
+
+fn stamp_dir_metadata(root: &Path, out: &mut Vec<(String, u64, u32, u64)>) {
+    let mut stack = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visit_stamp_entry(&entry, &prefix, &mut stack, out);
+        }
+    }
+}
+
+fn visit_stamp_entry(
+    entry: &std::fs::DirEntry,
+    prefix: &str,
+    stack: &mut Vec<(PathBuf, String)>,
+    out: &mut Vec<(String, u64, u32, u64)>,
+) {
+    let Ok(ft) = entry.file_type() else { return };
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let rel = if prefix.is_empty() {
+        name.clone()
+    } else {
+        format!("{prefix}/{name}")
+    };
+    if ft.is_dir() {
+        if !SKIP_DIRS.contains(&name.as_str()) {
+            stack.push((entry.path(), rel));
+        }
+        return;
+    }
+    if !ft.is_file() || (prefix == ".archguard" && (name == "cache.json" || name.ends_with(".tmp")))
+    {
+        return;
+    }
+    if let Ok(meta) = entry.metadata() {
+        let (secs, nanos) = mtime_parts(&meta);
+        out.push((rel, secs, nanos, meta.len()));
+    }
+}
+
+fn tree_stamp(roots: &[&Path], extra: &str) -> String {
+    let mut entries = Vec::new();
+    for root in roots {
+        stamp_dir_metadata(root, &mut entries);
+    }
+    entries.sort();
+    let mut hasher = DefaultHasher::new();
+    extra.hash(&mut hasher);
+    entries.hash(&mut hasher);
+    format!("{:016x}:{}", hasher.finish(), entries.len())
+}
+
+pub(crate) fn cached_services(root: &Path) -> Result<Arc<ServiceTopology>, ArchguardError> {
+    static CACHE: OnceLock<RunCache<ServiceTopology>> = OnceLock::new();
+    let cache = CACHE.get_or_init(RunCache::new);
+    let stamp = tree_stamp(&[root], "services");
+    if let Some(hit) = cache.get(root, 0, &stamp) {
+        return Ok(hit);
+    }
+    let fresh = Arc::new(archguard_engine::analyze_services(root)?);
+    cache.put(root.to_path_buf(), 0, stamp, Arc::clone(&fresh));
+    Ok(fresh)
+}
+
+pub(crate) fn cached_ui_flow(
+    root: &Path,
+    server_root: &Path,
+    loaded: &LoadedConfig,
+) -> Result<Arc<UiFlow>, ArchguardError> {
+    static CACHE: OnceLock<RunCache<UiFlow>> = OnceLock::new();
+    let cache = CACHE.get_or_init(RunCache::new);
+    let backend_paths: Vec<PathBuf> = loaded
+        .config
+        .views
+        .backends
+        .iter()
+        .map(|b| root.join(b))
+        .collect();
+    let mut roots: Vec<&Path> = vec![root];
+    roots.extend(backend_paths.iter().map(PathBuf::as_path));
+    let extra = format!(
+        "ui_flow|{}|{}",
+        server_root.display(),
+        serde_json::to_string(&loaded.config).unwrap_or_default()
+    );
+    let stamp = tree_stamp(&roots, &extra);
+    if let Some(hit) = cache.get(root, 0, &stamp) {
+        return Ok(hit);
+    }
+    let ctx = archguard_engine::extract_ctx::ExtractContext::new(root, &loaded.config)
+        .confined_to(server_root);
+    let fresh = Arc::new(archguard_engine::ui_flow::analyze_with(&ctx)?);
+    cache.put(root.to_path_buf(), 0, stamp, Arc::clone(&fresh));
+    Ok(fresh)
+}
+
+pub(crate) fn cached_domain_model(
+    root: &Path,
+    server_root: &Path,
+    loaded: &LoadedConfig,
+) -> Result<Arc<DomainModel>, ArchguardError> {
+    static CACHE: OnceLock<RunCache<DomainModel>> = OnceLock::new();
+    let cache = CACHE.get_or_init(RunCache::new);
+    let extra = format!(
+        "domain_model|{}|{}",
+        server_root.display(),
+        serde_json::to_string(&loaded.config).unwrap_or_default()
+    );
+    let stamp = tree_stamp(&[root], &extra);
+    if let Some(hit) = cache.get(root, 0, &stamp) {
+        return Ok(hit);
+    }
+    let ctx = archguard_engine::extract_ctx::ExtractContext::new(root, &loaded.config)
+        .confined_to(server_root);
+    let fresh = Arc::new(archguard_engine::domain_model::analyze_with(&ctx)?);
+    cache.put(root.to_path_buf(), 0, stamp, Arc::clone(&fresh));
+    Ok(fresh)
 }

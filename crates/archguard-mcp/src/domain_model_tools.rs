@@ -263,19 +263,17 @@ impl ArchguardTools {
         let root = crate::tools::resolve_root(&self.root, params.page.path.as_deref())?;
         let loaded = crate::tools::load_config_at(&root)?;
         let server_root = crate::tools::resolve_root(&self.root, None)?;
-        let ctx = archguard_engine::extract_ctx::ExtractContext::new(&root, &loaded.config)
-            .confined_to(&server_root);
-        let model = archguard_engine::domain_model::analyze_with(&ctx)
+        let model = crate::run_cache::cached_domain_model(&root, &server_root, &loaded)
             .map_err(crate::server::insight_error)?;
         let flow = if params.chain || params.state.is_some() {
             Some(
-                archguard_engine::ui_flow::analyze_with(&ctx)
+                crate::run_cache::cached_ui_flow(&root, &server_root, &loaded)
                     .map_err(crate::server::insight_error)?,
             )
         } else {
             None
         };
-        domain_model_value(&model, flow.as_ref(), &params).map(|v| v.to_string())
+        domain_model_value(&model, flow.as_deref(), &params).map(|v| v.to_string())
     }
 }
 
