@@ -250,8 +250,8 @@ archguard/
 | `archguard-flow-clike` | Source model, declarations, raw-text lexing and handler sends for Java, Kotlin and C# | none beyond `flow-common` |
 | `archguard-flow-backend` | Spring and ASP.NET driver (one pass over `.cs`/`.java`/`.kt`), WebFlux routes | `roxmltree` |
 | `archguard-flow-jvm`, `-dotnet`, `-python`, `-web`, `-node`, `-server`, `-rust` | One reader family each (ADR 0021, 0022); no reader crate depends on another | `serde`, `serde_yaml_ng`, `serde_json` as needed |
-| `archguard-terraform` | Terraform HCL expression evaluation and module walker ([ADR 0015](docs/adr/0015-terraform-hcl-parser.md)) | `hcl-edit` |
-| `archguard-search` | Elasticsearch index/alias/template/code map, merge, findings and graph ([ADR 0025](docs/adr/0025-elasticsearch-map.md)) | `hcl-edit`, `serde_json`, `serde_yaml_ng` |
+| `archguard-terraform` | Terraform HCL expression evaluation and module walker ([ADR 0015](docs/adr/0015-terraform-deployment-evidence.md)) | `hcl-edit` |
+| `archguard-search` | Elasticsearch index/alias/template/code map, merge, findings and graph ([ADR 0025](docs/adr/0025-search-crate.md)) | `hcl-edit`, `serde_json`, `serde_yaml_ng` |
 | `archguard-engine` | `analyze(path, config) -> Report`, config parsing **and declared/derived/default resolution** (Section 11), caching, semantic/compiler/DDL/SCIP/confinement orchestration, DB sync | `toml`, `serde`, `serde_json`, `serde_yaml_ng`, `globset`, `ignore`, `sha2`, `syn`/`quote`/`proc-macro2`, `sqlparser`, `hcl-edit`, `roxmltree`, `scip`/`protobuf`, `tracing`, `rustix`/`landlock`/`windows-sys` |
 | `archguard-mcp` | MCP tools, JSON schemas, pagination guard | `rmcp` (official MCP Rust SDK), `tokio` (only here), `schemars` |
 | `archguard-cli` | Argument parsing, exit codes, format selection | `clap`, `anyhow` |
