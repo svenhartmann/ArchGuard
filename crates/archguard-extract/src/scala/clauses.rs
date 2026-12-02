@@ -19,14 +19,14 @@ pub(super) fn clauses(content: &str) -> Vec<Clause> {
 }
 
 /// Same as [`clauses`], reusing an already-lexed token slice.
-pub(super) fn clauses_from_tokens(tokens: &[crate::lex::Token]) -> Vec<Clause> {
+pub(super) fn clauses_from_tokens(tokens: &[crate::lex::Token<'_>]) -> Vec<Clause> {
     let mut out = Vec::new();
     let mut start = true;
     let mut i = 0;
     while i < tokens.len() {
         let token = &tokens[i];
-        let opens = start && !token.literal && matches!(token.text.as_str(), "package" | "import");
-        start = !token.literal && matches!(token.text.as_str(), "\n" | ";" | "{" | "}");
+        let opens = start && !token.literal && matches!(token.text, "package" | "import");
+        start = !token.literal && matches!(token.text, "\n" | ";" | "{" | "}");
         i += 1;
         if opens {
             let clause;
@@ -38,15 +38,15 @@ pub(super) fn clauses_from_tokens(tokens: &[crate::lex::Token]) -> Vec<Clause> {
 }
 
 /// The clause opened by the keyword at `at`, and the index after it.
-fn clause_at(tokens: &[crate::lex::Token], at: usize) -> (Clause, usize) {
+fn clause_at(tokens: &[crate::lex::Token<'_>], at: usize) -> (Clause, usize) {
     let mut clause = Clause {
-        words: vec![tokens[at].text.clone()],
+        words: vec![tokens[at].text.to_owned()],
         lines: tokens[at].line..=tokens[at].line,
     };
     let mut depth = 0usize;
     let mut i = at + 1;
     while let Some(next) = tokens.get(i).filter(|t| !t.literal) {
-        match next.text.as_str() {
+        match next.text {
             "{" if clause.words[0] == "package" => break,
             "}" | "\n" | ";" if depth == 0 => break,
             "{" => depth += 1,
@@ -54,7 +54,7 @@ fn clause_at(tokens: &[crate::lex::Token], at: usize) -> (Clause, usize) {
             _ => {}
         }
         if next.text != "\n" {
-            clause.words.push(next.text.clone());
+            clause.words.push(next.text.to_owned());
             clause.lines = *clause.lines.start()..=next.line;
         }
         i += 1;

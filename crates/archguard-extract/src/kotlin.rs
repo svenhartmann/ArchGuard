@@ -91,7 +91,7 @@ impl Extractor for KotlinExtractor {
 
 /// The non-literal tokens of each source line that has any; comments and
 /// string bodies (multiline raw strings included) never reach this list.
-fn code_lines(tokens: &[crate::lex::Token]) -> Vec<(u32, Vec<&str>)> {
+fn code_lines<'a>(tokens: &'a [crate::lex::Token<'a>]) -> Vec<(u32, Vec<&'a str>)> {
     let mut lines: Vec<(u32, Vec<&str>)> = Vec::new();
     let mut fresh = true;
     for token in tokens {
@@ -104,11 +104,7 @@ fn code_lines(tokens: &[crate::lex::Token]) -> Vec<(u32, Vec<&str>)> {
             fresh = false;
         }
         if !token.literal {
-            lines
-                .last_mut()
-                .expect("pushed above")
-                .1
-                .push(token.text.as_str());
+            lines.last_mut().expect("pushed above").1.push(token.text);
         }
     }
     lines

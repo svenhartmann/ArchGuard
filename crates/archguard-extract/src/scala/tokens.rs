@@ -88,10 +88,10 @@ pub(super) fn merged(source: &str) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::new();
     let mut i = 0;
     while i < raw.len() {
-        let width = width(&raw[i..]);
+        let width = width(source, &raw[i..]);
         let (first, last) = (&raw[i], &raw[i + width - 1]);
         out.push(Tok {
-            text: raw[i..i + width].iter().map(|t| t.text.as_str()).collect(),
+            text: source[first.start..last.end].to_owned(),
             literal: last.literal,
             line: first.line,
             end_line: last.end_line,
@@ -105,7 +105,7 @@ pub(super) fn merged(source: &str) -> Vec<Tok> {
 
 /// How many lexer tokens at the start of `raw` form one token: an
 /// interpolated string or a multi-character operator.
-fn width(raw: &[crate::lex::Token]) -> usize {
+fn width(source: &str, raw: &[crate::lex::Token<'_>]) -> usize {
     let touching = |n: usize| {
         raw.get(..n)
             .filter(|part| part.windows(2).all(|w| w[0].end == w[1].start))
@@ -119,9 +119,9 @@ fn width(raw: &[crate::lex::Token]) -> usize {
     if interpolated {
         return 2;
     }
-    let operator = |part: &[crate::lex::Token]| {
-        let text: String = part.iter().map(|t| t.text.as_str()).collect();
-        part.iter().all(|t| !t.literal) && OPERATORS.contains(&text.as_str())
+    let operator = |part: &[crate::lex::Token<'_>]| {
+        part.iter().all(|t| !t.literal)
+            && OPERATORS.contains(&&source[part[0].start..part[part.len() - 1].end])
     };
     OPERATORS
         .iter()

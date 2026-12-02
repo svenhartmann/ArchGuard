@@ -7,8 +7,8 @@
 //! a label keeps its colon (`if:` in `validates :x, if: :y` is no keyword).
 //! Multi-character operators (`::`, `&&`, `&.`, `<=>`, …) are one token.
 /// One token, mapped to the shared `Token` by the parent module.
-pub(super) struct Lexeme {
-    pub text: String,
+pub(super) struct Lexeme<'a> {
+    pub text: &'a str,
     pub literal: bool,
     pub line: u32,
     pub end_line: u32,
@@ -32,7 +32,7 @@ const EXPRESSION_KEYWORDS: [&str; 14] = [
 /// Maximum nesting depth for mutually recursive `#{…}` interpolations.
 const MAX_INTERP_DEPTH: usize = 64;
 
-pub(super) fn tokens(source: &str) -> Vec<Lexeme> {
+pub(super) fn tokens(source: &str) -> Vec<Lexeme<'_>> {
     let mut lexer = Lexer {
         source,
         bytes: source.as_bytes(),
@@ -58,7 +58,7 @@ struct Lexer<'a> {
     bytes: &'a [u8],
     i: usize,
     line: u32,
-    out: Vec<Lexeme>,
+    out: Vec<Lexeme<'a>>,
     heredocs: Vec<Heredoc>,
     interp_depth: usize,
 }
@@ -166,7 +166,7 @@ impl Lexer<'_> {
 
     fn push(&mut self, start: usize, end: usize, line: u32, literal: bool) {
         self.out.push(Lexeme {
-            text: self.source[start..end].into(),
+            text: &self.source[start..end],
             literal,
             line,
             end_line: self.line,
@@ -180,11 +180,11 @@ impl Lexer<'_> {
     fn after_operand(&self) -> bool {
         self.out.last().filter(|t| t.text != "\n").is_some_and(|t| {
             t.literal
-                || matches!(t.text.as_str(), ")" | "]" | "}")
+                || matches!(t.text, ")" | "]" | "}")
                 || (t
                     .text
                     .starts_with(|c: char| is_word(c as u8) || c == '@' || c == '$')
-                    && !EXPRESSION_KEYWORDS.contains(&t.text.as_str()))
+                    && !EXPRESSION_KEYWORDS.contains(&t.text))
         })
     }
 
@@ -246,7 +246,7 @@ impl Lexer<'_> {
         let method_name = self
             .out
             .last()
-            .is_some_and(|t| matches!(t.text.as_str(), "def" | "." | "&."));
+            .is_some_and(|t| matches!(t.text, "def" | "." | "&."));
         !method_name && (!self.after_operand() || self.command_argument())
     }
 
@@ -467,7 +467,7 @@ mod tests {
         tokens(source)
             .into_iter()
             .filter(|t| !t.literal && t.text != "\n")
-            .map(|t| t.text)
+            .map(|t| t.text.to_owned())
             .collect()
     }
 

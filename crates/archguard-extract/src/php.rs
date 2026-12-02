@@ -68,8 +68,8 @@ impl Extractor for PhpExtractor {
 /// Single-segment names (`\Exception`) name the global namespace and are
 /// dropped like their `use` form; relative names (`A\B`, `namespace\A`)
 /// need alias resolution and are not reported.
-fn qualified_names(raw_tokens: &[crate::lex::Token]) -> Vec<(u32, TargetSpec)> {
-    let tokens: Vec<&crate::lex::Token> = raw_tokens
+fn qualified_names(raw_tokens: &[crate::lex::Token<'_>]) -> Vec<(u32, TargetSpec)> {
+    let tokens: Vec<&crate::lex::Token<'_>> = raw_tokens
         .iter()
         .filter(|token| token.text != "\n")
         .collect();
@@ -85,12 +85,12 @@ fn qualified_names(raw_tokens: &[crate::lex::Token]) -> Vec<(u32, TargetSpec)> {
             continue;
         }
         if statement_start {
-            skip_statement = matches!(token.text.as_str(), "use" | "namespace");
+            skip_statement = matches!(token.text, "use" | "namespace");
         }
-        statement_start = matches!(token.text.as_str(), ";" | "{" | "}");
+        statement_start = matches!(token.text, ";" | "{" | "}");
         let glued_to_name = index >= 2 && {
             let previous = tokens[index - 2];
-            previous.end == token.start && !previous.literal && is_identifier(&previous.text)
+            previous.end == token.start && !previous.literal && is_identifier(previous.text)
         };
         if skip_statement || token.text != "\\" || glued_to_name {
             continue;
@@ -99,9 +99,9 @@ fn qualified_names(raw_tokens: &[crate::lex::Token]) -> Vec<(u32, TargetSpec)> {
         let mut end = token.end;
         while let Some(&name) = tokens
             .get(index)
-            .filter(|name| !name.literal && name.start == end && is_identifier(&name.text))
+            .filter(|name| !name.literal && name.start == end && is_identifier(name.text))
         {
-            segments.push(name.text.as_str());
+            segments.push(name.text);
             index += 1;
             end = name.end;
             match tokens.get(index) {

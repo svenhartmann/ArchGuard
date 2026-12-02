@@ -44,18 +44,12 @@ pub(crate) fn merge_operators(source: &str, flavor: Flavor, operators: &[&str]) 
                 part.len() == n
                     && part.windows(2).all(|w| w[0].end == w[1].start)
                     && part.iter().all(|t| !t.literal)
-                    && operators.contains(
-                        &part
-                            .iter()
-                            .map(|t| t.text.as_str())
-                            .collect::<String>()
-                            .as_str(),
-                    )
+                    && operators.contains(&&source[part[0].start..part[n - 1].end])
             })
             .unwrap_or(1);
         let (first, last) = (&raw[i], &raw[i + width - 1]);
         out.push(Tok {
-            text: raw[i..i + width].iter().map(|t| t.text.as_str()).collect(),
+            text: source[first.start..last.end].to_owned(),
             literal: first.literal,
             line: first.line,
             end_line: last.end_line,

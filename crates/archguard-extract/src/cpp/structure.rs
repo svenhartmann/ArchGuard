@@ -170,7 +170,7 @@ pub fn scan_cpp_structure(file: &str, graph_node: &str, source: &str) -> CppStru
 
 /// Lexer tokens without line breaks and preprocessor directives, with
 /// adjacent operator characters merged.
-fn code_tokens(source: &str) -> Vec<Token> {
+fn code_tokens(source: &str) -> Vec<Token<'_>> {
     let mut code: Vec<Token> = Vec::new();
     let (mut line_start, mut directive, mut backslash) = (true, false, false);
     for token in tokens(source, Flavor::Cpp) {
@@ -188,10 +188,10 @@ fn code_tokens(source: &str) -> Vec<Token> {
             code.push(token);
         }
     }
-    merge_operators(code)
+    merge_operators(source, code)
 }
 
-fn merge_operators(raw: Vec<Token>) -> Vec<Token> {
+fn merge_operators<'a>(source: &'a str, raw: Vec<Token<'a>>) -> Vec<Token<'a>> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < raw.len() {
@@ -203,18 +203,12 @@ fn merge_operators(raw: Vec<Token>) -> Vec<Token> {
                 part.len() == n
                     && part.windows(2).all(|w| w[0].end == w[1].start)
                     && part.iter().all(|t| !t.literal)
-                    && OPERATORS.contains(
-                        &part
-                            .iter()
-                            .map(|t| t.text.as_str())
-                            .collect::<String>()
-                            .as_str(),
-                    )
+                    && OPERATORS.contains(&&source[part[0].start..part[n - 1].end])
             })
             .unwrap_or(1);
         let (first, last) = (&raw[i], &raw[i + width - 1]);
         out.push(Token {
-            text: raw[i..i + width].iter().map(|t| t.text.as_str()).collect(),
+            text: &source[first.start..last.end],
             literal: first.literal,
             line: first.line,
             end_line: last.end_line,
@@ -227,11 +221,11 @@ fn merge_operators(raw: Vec<Token>) -> Vec<Token> {
 }
 
 /// The index of the closing bracket for every opening one; `None` when unbalanced.
-fn pairs(toks: &[Token]) -> Option<BTreeMap<usize, usize>> {
+fn pairs(toks: &[Token<'_>]) -> Option<BTreeMap<usize, usize>> {
     let mut open = Vec::new();
     let mut out = BTreeMap::new();
     for (index, token) in toks.iter().enumerate().filter(|(_, t)| !t.literal) {
-        match token.text.as_str() {
+        match token.text {
             "(" | "[" | "{" => open.push(index),
             ")" | "]" | "}" => {
                 out.insert(open.pop()?, index);
@@ -243,7 +237,7 @@ fn pairs(toks: &[Token]) -> Option<BTreeMap<usize, usize>> {
 }
 
 struct Code<'a> {
-    toks: &'a [Token],
+    toks: &'a [Token<'a>],
     pairs: BTreeMap<usize, usize>,
 }
 
@@ -253,7 +247,7 @@ impl<'a> Code<'a> {
         self.toks
             .get(i)
             .filter(|t| !t.literal)
-            .map_or("", |t| t.text.as_str())
+            .map_or("", |t| t.text)
     }
     /// A name that is no keyword.
     fn is_name(&self, i: usize) -> bool {
@@ -530,9 +524,7 @@ impl Scan<'_> {
             if keyword + 1 == open {
                 return None;
             }
-            let symbol: Vec<&str> = (keyword + 1..open)
-                .map(|j| code.toks[j].text.as_str())
-                .collect();
+            let symbol: Vec<&str> = (keyword + 1..open).map(|j| code.toks[j].text).collect();
             let sep = if symbol.first().is_some_and(|s| is_identifier(s)) {
                 " "
             } else {
@@ -786,22 +778,17 @@ impl Measure {
     }
 
     fn halstead(&mut self, token: &Token) {
-        if !token.literal
-            && matches!(
-                token.text.as_str(),
-                "(" | ")" | "[" | "]" | "{" | "}" | ";" | ","
-            )
-        {
+        if !token.literal && matches!(token.text, "(" | ")" | "[" | "]" | "{" | "}" | ";" | ",") {
             return;
         }
         let operand = token.literal
             || token.text.starts_with(|c: char| c.is_ascii_digit())
-            || (is_identifier(&token.text) && !KEYWORDS.contains(&token.text.as_str()));
+            || (is_identifier(token.text) && !KEYWORDS.contains(&token.text));
         if operand {
-            self.operands.insert(token.text.clone());
+            self.operands.insert(token.text.to_owned());
             self.operand_count += 1;
         } else {
-            self.operators.insert(token.text.clone());
+            self.operators.insert(token.text.to_owned());
             self.operator_count += 1;
         }
         self.lines.insert(token.line);

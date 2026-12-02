@@ -149,7 +149,7 @@ pub fn parse_package_swift(content: &str) -> Vec<PackageTarget> {
         .into_iter()
         .filter(|t| t.text != "\n")
         .collect();
-    let text = |i: usize| tokens.get(i).map_or("", |t| t.text.as_str());
+    let text = |i: usize| tokens.get(i).map_or("", |t| t.text);
     let mut out = Vec::new();
     for i in 0..tokens.len() {
         let default = match text(i + 1) {
@@ -176,8 +176,11 @@ pub fn parse_package_swift(content: &str) -> Vec<PackageTarget> {
 
 /// The labeled arguments of the call whose `(` is at `open`: each label
 /// with its value when that is a plain string literal.
-fn arguments(tokens: &[crate::lex::Token], open: usize) -> BTreeMap<&str, Option<String>> {
-    let text = |i: usize| tokens.get(i).map_or("", |t| t.text.as_str());
+fn arguments<'a>(
+    tokens: &'a [crate::lex::Token<'a>],
+    open: usize,
+) -> BTreeMap<&'a str, Option<String>> {
+    let text = |i: usize| tokens.get(i).map_or("", |t| t.text);
     let literal = |i: usize| {
         let token = tokens.get(i).filter(|t| t.literal)?;
         let inner = token.text.strip_prefix('"')?.strip_suffix('"')?;

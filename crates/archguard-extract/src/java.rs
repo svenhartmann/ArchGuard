@@ -43,7 +43,11 @@ impl Extractor for JavaExtractor {
 /// Fully qualified type names in code such as `com.example.Order` (a
 /// lowercase package segment first, a capitalized type later). Field chains
 /// like `order.items.size()` and `System.out` never match this shape.
-fn qualified_names(rel_path: &str, content: &str, tokens: &[crate::lex::Token]) -> Vec<RawImport> {
+fn qualified_names(
+    rel_path: &str,
+    content: &str,
+    tokens: &[crate::lex::Token<'_>],
+) -> Vec<RawImport> {
     let lines: Vec<&str> = content.lines().collect();
     crate::lex::dotted_chains_from_tokens(tokens, &["package", "import"])
         .into_iter()

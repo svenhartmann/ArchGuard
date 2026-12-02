@@ -474,8 +474,8 @@ impl Measure {
         self.logic = Some((self.level, and));
     }
 
-    fn halstead(&mut self, token: &Token) {
-        let text = token.text.as_str();
+    fn halstead(&mut self, token: &Token<'_>) {
+        let text = token.text;
         if !token.literal
             && matches!(
                 text,
@@ -489,10 +489,10 @@ impl Measure {
             || (text.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '@' | '$'))
                 && !KEYWORDS.contains(&text));
         if operand {
-            self.operands.insert(token.text.clone());
+            self.operands.insert(token.text.to_owned());
             self.operand_count += 1;
         } else {
-            self.operators.insert(token.text.clone());
+            self.operators.insert(token.text.to_owned());
             self.operator_count += 1;
         }
         self.lines.insert(token.line);

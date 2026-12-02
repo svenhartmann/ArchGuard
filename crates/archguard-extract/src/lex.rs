@@ -35,8 +35,8 @@ pub(crate) fn flavor(lang: crate::walk::Lang) -> Flavor {
     }
 }
 #[derive(Debug)]
-pub(crate) struct Token {
-    pub text: String,
+pub(crate) struct Token<'a> {
+    pub text: &'a str,
     pub literal: bool,
     pub line: u32,
     pub end_line: u32,
@@ -46,7 +46,7 @@ pub(crate) struct Token {
 /// Maximum nesting depth for mutually recursive string interpolations.
 const MAX_INTERP_DEPTH: usize = 64;
 
-pub(crate) fn tokens(source: &str, flavor: Flavor) -> Vec<Token> {
+pub(crate) fn tokens(source: &str, flavor: Flavor) -> Vec<Token<'_>> {
     if flavor == Flavor::Ruby {
         return ruby::tokens(source)
             .into_iter()
@@ -85,7 +85,7 @@ struct Lexer<'a> {
     flavor: Flavor,
     i: usize,
     line: u32,
-    out: Vec<Token>,
+    out: Vec<Token<'a>>,
     /// One entry per open JS paren: whether it follows a control keyword.
     control_parens: Vec<bool>,
     after_control: bool,
@@ -95,7 +95,7 @@ struct Lexer<'a> {
     interp_depth: usize,
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
     fn peek(&self, offset: usize) -> Option<char> {
         self.chars.get(self.i + offset).map(|p| p.1)
     }
@@ -108,7 +108,7 @@ impl Lexer<'_> {
         self.i += 1;
     }
 
-    fn last_code_token(&self) -> Option<&Token> {
+    fn last_code_token(&self) -> Option<&Token<'a>> {
         self.out.iter().rev().find(|t| t.text != "\n")
     }
 
@@ -150,7 +150,7 @@ impl Lexer<'_> {
         let (at, c) = self.chars[self.i];
         if c == '\n' {
             self.out.push(Token {
-                text: "\n".into(),
+                text: "\n",
                 literal: false,
                 line: self.line,
                 end_line: self.line,
@@ -336,7 +336,7 @@ impl Lexer<'_> {
             && (self.after_control
                 || self.last_code_token().is_none_or(|t| {
                     matches!(
-                        t.text.as_str(),
+                        t.text,
                         "=" | "(" | "[" | ":" | "," | ";" | "!" | "return" | ">" | "{"
                     )
                 }))
@@ -393,7 +393,7 @@ impl Lexer<'_> {
             self.track_control(text, literal);
         }
         self.out.push(Token {
-            text: text.into(),
+            text,
             start,
             end,
             literal,
@@ -403,7 +403,7 @@ impl Lexer<'_> {
         if self.flavor == Flavor::Php && text.starts_with("<<<") && text.trim_end().ends_with(';') {
             let line = self.line.saturating_sub(1);
             self.out.push(Token {
-                text: ";".into(),
+                text: ";",
                 literal: false,
                 line,
                 end_line: line,
@@ -417,10 +417,7 @@ impl Lexer<'_> {
     fn track_control(&mut self, text: &str, literal: bool) {
         if !literal && text == "(" {
             let control = self.last_code_token().is_some_and(|t| {
-                matches!(
-                    t.text.as_str(),
-                    "if" | "while" | "for" | "with" | "catch" | "switch"
-                )
+                matches!(t.text, "if" | "while" | "for" | "with" | "catch" | "switch")
             });
             self.control_parens.push(control);
             self.after_control = false;
@@ -587,7 +584,7 @@ fn swift_interpolation(lexer: &mut Lexer) {
 fn cpp_raw_string(lexer: &mut Lexer) -> bool {
     let at = lexer.chars[lexer.i].0;
     let prefixed = lexer.last_code_token().is_some_and(|t| {
-        t.end == at && !t.literal && matches!(t.text.as_str(), "R" | "LR" | "uR" | "UR" | "u8R")
+        t.end == at && !t.literal && matches!(t.text, "R" | "LR" | "uR" | "UR" | "u8R")
     });
     if lexer.peek(0) != Some('"') || !prefixed {
         return false;
@@ -645,7 +642,11 @@ pub(crate) fn statements(source: &str, flavor: Flavor) -> Vec<Statement> {
 }
 
 /// Same as [`statements`], reusing an already-lexed token slice.
-pub(crate) fn statements_from_tokens(source: &str, ts: &[Token], flavor: Flavor) -> Vec<Statement> {
+pub(crate) fn statements_from_tokens(
+    source: &str,
+    ts: &[Token<'_>],
+    flavor: Flavor,
+) -> Vec<Statement> {
     let mut splitter = Splitter {
         flavor,
         source,
@@ -670,13 +671,13 @@ struct Splitter<'s, 't> {
     source: &'s str,
     lines: Vec<&'s str>,
     out: Vec<Statement>,
-    current: Vec<&'t Token>,
+    current: Vec<&'t Token<'t>>,
     depth: usize,
     group: usize,
 }
 
 impl<'t> Splitter<'_, 't> {
-    fn push(&mut self, token: &'t Token) {
+    fn push(&mut self, token: &'t Token<'t>) {
         if self.starts_nested_namespace(token) {
             self.current.clear();
         }
@@ -694,9 +695,9 @@ impl<'t> Splitter<'_, 't> {
     }
 
     /// `using`/`namespace` on a later line than a pending `namespace` starts a new statement.
-    fn starts_nested_namespace(&self, token: &Token) -> bool {
+    fn starts_nested_namespace(&self, token: &Token<'_>) -> bool {
         !token.literal
-            && matches!(token.text.as_str(), "using" | "namespace")
+            && matches!(token.text, "using" | "namespace")
             && self
                 .current
                 .first()
@@ -717,8 +718,8 @@ impl<'t> Splitter<'_, 't> {
     }
 
     /// Track brackets and PHP group-use braces; true when `token` closed a group and was taken.
-    fn closes_group(&mut self, token: &'t Token) -> bool {
-        match token.text.as_str() {
+    fn closes_group(&mut self, token: &'t Token<'t>) -> bool {
+        match token.text {
             "(" | "[" => self.depth += 1,
             ")" | "]" => self.depth = self.depth.saturating_sub(1),
             _ => {}
@@ -736,19 +737,19 @@ impl<'t> Splitter<'_, 't> {
         false
     }
 
-    fn ends_statement(&self, token: &Token) -> bool {
+    fn ends_statement(&self, token: &Token<'_>) -> bool {
         !token.literal
             && self.depth == 0
             && self.group == 0
             && (token.text == ";"
-                || (self.flavor != Flavor::Python && matches!(token.text.as_str(), "{" | "}")))
+                || (self.flavor != Flavor::Python && matches!(token.text, "{" | "}")))
     }
 
     fn flush(&mut self) {
         flush(&mut self.current, &self.lines, self.source, &mut self.out);
     }
 }
-fn flush(current: &mut Vec<&Token>, lines: &[&str], source: &str, out: &mut Vec<Statement>) {
+fn flush(current: &mut Vec<&Token<'_>>, lines: &[&str], source: &str, out: &mut Vec<Statement>) {
     if current.is_empty() {
         return;
     }
@@ -757,7 +758,7 @@ fn flush(current: &mut Vec<&Token>, lines: &[&str], source: &str, out: &mut Vec<
     let mut code = String::new();
     let mut previous = "";
     for token in current.iter() {
-        let text = token.text.as_str();
+        let text = token.text;
         let adjacent = matches!(
             text,
             "." | "\\" | ":" | ";" | "," | "(" | ")" | "{" | "}" | "[" | "]"
@@ -795,8 +796,11 @@ fn flush(current: &mut Vec<&Token>, lines: &[&str], source: &str, out: &mut Vec<
 /// a two-word entry such as `global using` matches the first two tokens).
 /// Segments must touch their dots, so builder calls split across lines stay
 /// apart; a chain never starts right after a `.`.
-pub(crate) fn dotted_chains_from_tokens(ts: &[Token], skip: &[&str]) -> Vec<(u32, Vec<String>)> {
-    let tokens: Vec<&Token> = ts.iter().filter(|token| token.text != "\n").collect();
+pub(crate) fn dotted_chains_from_tokens(
+    ts: &[Token<'_>],
+    skip: &[&str],
+) -> Vec<(u32, Vec<String>)> {
+    let tokens: Vec<&Token<'_>> = ts.iter().filter(|token| token.text != "\n").collect();
     let mut out = Vec::new();
     let mut statement_start = true;
     let mut skip_statement = false;
@@ -806,7 +810,7 @@ pub(crate) fn dotted_chains_from_tokens(ts: &[Token], skip: &[&str]) -> Vec<(u32
         if statement_start && !token.literal {
             skip_statement = opens_skipped(&tokens, index, skip);
         }
-        statement_start = !token.literal && matches!(token.text.as_str(), ";" | "{" | "}");
+        statement_start = !token.literal && matches!(token.text, ";" | "{" | "}");
         let after_dot = index > 0 && {
             let previous = tokens[index - 1];
             previous.text == "." && previous.end == token.start
@@ -815,8 +819,7 @@ pub(crate) fn dotted_chains_from_tokens(ts: &[Token], skip: &[&str]) -> Vec<(u32
         if skip_statement || after_dot || !token.is_name() {
             continue;
         }
-        let segments = chain_from(&tokens, &mut index);
-        if segments.len() > 1 {
+        if let Some(segments) = chain_from(&tokens, &mut index) {
             out.push((token.line, segments));
         }
     }
@@ -824,7 +827,7 @@ pub(crate) fn dotted_chains_from_tokens(ts: &[Token], skip: &[&str]) -> Vec<(u32
 }
 
 /// The statement at `tokens[index]` starts with a `skip` word or two-word pair.
-fn opens_skipped(tokens: &[&Token], index: usize, skip: &[&str]) -> bool {
+fn opens_skipped(tokens: &[&Token<'_>], index: usize, skip: &[&str]) -> bool {
     let token = tokens[index];
     skip.iter().any(|&entry| match entry.split_once(' ') {
         None => entry == token.text,
@@ -833,24 +836,32 @@ fn opens_skipped(tokens: &[&Token], index: usize, skip: &[&str]) -> bool {
 }
 
 /// Segments of the chain whose first name is `tokens[*index - 1]`; moves `index` past it.
-fn chain_from(tokens: &[&Token], index: &mut usize) -> Vec<String> {
+/// Returns `None` without allocating when no `.name` follows.
+fn chain_from(tokens: &[&Token<'_>], index: &mut usize) -> Option<Vec<String>> {
     let first = tokens[*index - 1];
-    let mut segments = vec![first.text.clone()];
-    let mut end = first.end;
+    let (Some(&dot), Some(&second)) = (tokens.get(*index), tokens.get(*index + 1)) else {
+        return None;
+    };
+    if !dot.links(second, first.end) {
+        return None;
+    }
+    let mut segments = vec![first.text.to_owned(), second.text.to_owned()];
+    let mut end = second.end;
+    *index += 2;
     while let (Some(&dot), Some(&name)) = (tokens.get(*index), tokens.get(*index + 1)) {
         if !dot.links(name, end) {
             break;
         }
-        segments.push(name.text.clone());
+        segments.push(name.text.to_owned());
         end = name.end;
         *index += 2;
     }
-    segments
+    Some(segments)
 }
 
-impl Token {
+impl Token<'_> {
     /// `self` is a `.` touching the chain end at `end` and the following `name`.
-    fn links(&self, name: &Token, end: usize) -> bool {
+    fn links(&self, name: &Token<'_>, end: usize) -> bool {
         !self.literal
             && self.text == "."
             && self.start == end
@@ -868,7 +879,7 @@ impl Token {
     }
 
     /// Preserve source positions while hiding comments and literal contents from visibility scans.
-    pub(crate) fn code_only(source: &str, ts: &[Token]) -> String {
+    pub(crate) fn code_only(source: &str, ts: &[Token<'_>]) -> String {
         let mut bytes: Vec<_> = source
             .bytes()
             .map(|b| if b == b'\n' || b == b'\r' { b } else { b' ' })

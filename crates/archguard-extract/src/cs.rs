@@ -64,7 +64,11 @@ impl Extractor for CsExtractor {
 /// Dotted names in code that start like a namespace (`B.Repo`,
 /// `Lib.Tools.Helper.Run()`); camel-case locals (`repo.Items`), `this` and
 /// `base` never do. The resolver keeps only those naming a declared type.
-fn qualified_names(rel_path: &str, content: &str, tokens: &[crate::lex::Token]) -> Vec<RawImport> {
+fn qualified_names(
+    rel_path: &str,
+    content: &str,
+    tokens: &[crate::lex::Token<'_>],
+) -> Vec<RawImport> {
     let lines: Vec<&str> = content.lines().collect();
     crate::lex::dotted_chains_from_tokens(tokens, &["using", "namespace", "global using"])
         .into_iter()

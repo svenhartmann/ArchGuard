@@ -121,15 +121,11 @@ pub(super) fn merged(source: &str) -> Vec<Tok> {
                 i + n <= raw.len()
                     && raw[i..i + n].windows(2).all(|w| w[0].end == w[1].start)
                     && raw[i..i + n].iter().all(|t| !t.literal)
-                    && raw[i..i + n]
-                        .iter()
-                        .map(|t| t.text.as_str())
-                        .collect::<String>()
-                        == **op
+                    && &source[raw[i].start..raw[i + n - 1].end] == **op
             })
             .map_or(1, |op| op.chars().count());
         out.push(Tok {
-            text: raw[i..i + width].iter().map(|t| t.text.as_str()).collect(),
+            text: source[token.start..raw[i + width - 1].end].to_owned(),
             literal: token.literal,
             line: token.line,
             start: token.start,

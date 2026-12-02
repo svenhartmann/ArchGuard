@@ -42,7 +42,7 @@ impl Extractor for TsExtractor {
         let mut imports = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             if token.literal
-                || !matches!(token.text.as_str(), "import" | "export" | "require")
+                || !matches!(token.text, "import" | "export" | "require")
                 || index > 0 && tokens[index - 1].text == "."
             {
                 continue;
@@ -61,14 +61,13 @@ impl Extractor for TsExtractor {
             } else if token.text == "import" && next.is_some_and(|t| t.literal) {
                 next.copied()
             } else if token.text != "require"
-                && next.is_some_and(|t| {
-                    token.text == "import" || matches!(t.text.as_str(), "{" | "*" | "type")
-                })
+                && next
+                    .is_some_and(|t| token.text == "import" || matches!(t.text, "{" | "*" | "type"))
             {
                 let mut found = None;
                 for j in index + 1..tokens.len() {
                     if !tokens[j].literal
-                        && matches!(tokens[j].text.as_str(), ";" | "import" | "export" | "=")
+                        && matches!(tokens[j].text, ";" | "import" | "export" | "=")
                     {
                         break;
                     }
@@ -85,7 +84,7 @@ impl Extractor for TsExtractor {
                 None
             };
             if let Some(target) = target
-                && let Some(spec) = literal_spec(&target.text)
+                && let Some(spec) = literal_spec(target.text)
                 && !spec.is_empty()
             {
                 imports.push(RawImport {

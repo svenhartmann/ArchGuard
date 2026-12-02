@@ -141,15 +141,15 @@ fn lex(lang: Lang, text: &str, normalize: bool, symbols: &mut HashMap<String, u3
         }
         let first = t.text.chars().next().unwrap_or(' ');
         let key = if !normalize {
-            t.text.as_str()
+            t.text
         } else if t.literal || first.is_ascii_digit() {
             "\0lit"
         } else if (first.is_alphabetic() || matches!(first, '_' | '$'))
-            && KEYWORDS.binary_search(&t.text.as_str()).is_err()
+            && KEYWORDS.binary_search(&t.text).is_err()
         {
             "\0id"
         } else {
-            t.text.as_str()
+            t.text
         };
         let sym = if let Some(&existing) = symbols.get(key) {
             existing

@@ -88,10 +88,10 @@ fn requires(content: &str) -> Vec<(u32, TargetSpec)> {
     let tokens = crate::lex::tokens(content, Flavor::Ruby);
     let mut out = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if token.literal || !matches!(token.text.as_str(), "require" | "require_relative") {
+        if token.literal || !matches!(token.text, "require" | "require_relative") {
             continue;
         }
-        let dotted = i > 0 && matches!(tokens[i - 1].text.as_str(), "." | "&." | "::");
+        let dotted = i > 0 && matches!(tokens[i - 1].text, "." | "&." | "::");
         let Some(path) = literal_argument(&tokens, i + 1).filter(|_| !dotted) else {
             continue;
         };
@@ -107,14 +107,14 @@ fn requires(content: &str) -> Vec<(u32, TargetSpec)> {
 
 /// The unquoted text of a sole plain string argument at `at` (with or
 /// without parentheses).
-fn literal_argument(tokens: &[crate::lex::Token], mut at: usize) -> Option<&str> {
+fn literal_argument<'a>(tokens: &'a [crate::lex::Token<'a>], mut at: usize) -> Option<&'a str> {
     if tokens.get(at).is_some_and(|t| t.text == "(") {
         at += 1;
     }
-    let text = tokens.get(at).filter(|t| t.literal)?.text.as_str();
+    let text = tokens.get(at).filter(|t| t.literal)?.text;
     let closes = tokens
         .get(at + 1)
-        .is_none_or(|t| matches!(t.text.as_str(), "\n" | ")" | ";"));
+        .is_none_or(|t| matches!(t.text, "\n" | ")" | ";"));
     let quoted = (text.starts_with('\'') && text.ends_with('\''))
         || (text.starts_with('"') && text.ends_with('"') && !text.contains("#{"));
     (closes && quoted && text.len() >= 3).then(|| &text[1..text.len() - 1])

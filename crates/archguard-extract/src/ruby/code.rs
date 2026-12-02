@@ -76,7 +76,7 @@ impl Kind {
 /// The tokens of a file (newlines included) and its block structure.
 pub(super) struct Code<'a> {
     pub source: &'a str,
-    pub toks: Vec<Token>,
+    pub toks: Vec<Token<'a>>,
     /// Opening token → its `end` or `}`.
     pub pairs: BTreeMap<usize, usize>,
     pub kinds: BTreeMap<usize, Kind>,
@@ -104,7 +104,7 @@ impl<'a> Code<'a> {
         self.toks
             .get(i)
             .filter(|t| !t.literal)
-            .map_or("", |t| t.text.as_str())
+            .map_or("", |t| t.text)
     }
 
     /// The token before `i` is a method-call dot: `x.class` is no keyword.
@@ -126,7 +126,7 @@ impl<'a> Code<'a> {
         if previous.literal {
             return false;
         }
-        let text = previous.text.as_str();
+        let text = previous.text;
         matches!(
             text,
             "\n" | ";"
@@ -157,10 +157,10 @@ impl<'a> Code<'a> {
         let previous = i.checked_sub(1).map(|k| &self.toks[k]);
         let block = previous.is_some_and(|t| {
             !t.literal
-                && (matches!(t.text.as_str(), ")" | "->")
+                && (matches!(t.text, ")" | "->")
                     || (t.text.starts_with(|c: char| c.is_alphabetic() || c == '_')
                         && !t.text.ends_with(':')
-                        && !KEYWORDS.contains(&t.text.as_str())))
+                        && !KEYWORDS.contains(&t.text)))
         });
         if block { Kind::Block } else { Kind::Hash }
     }
