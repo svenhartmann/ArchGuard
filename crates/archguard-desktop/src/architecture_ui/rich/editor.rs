@@ -910,6 +910,9 @@ impl Editor {
     /// `archguard:arc42` markers go, so the analysis no longer refreshes
     /// them and they can be edited. False if the piece has none.
     pub fn take_over(&mut self, piece: usize, drawn: &[(String, String)]) -> bool {
+        if piece >= self.doc.pieces.len() {
+            return false;
+        }
         let md = self.doc.to_markdown();
         let start = piece_start(&self.doc, piece);
         let end = start + self.doc.piece_markdown(piece).len();
@@ -921,7 +924,8 @@ impl Editor {
             return false;
         }
         self.checkpoint(false);
-        // The marker lines, from the last on, so earlier offsets hold.
+        // Merge overlapping marker lines (e.g. start/end on one line), then
+        // remove from the end so earlier offsets hold.
         let line = |at: usize| at..md[at..].find('\n').map_or(md.len(), |n| at + n + 1);
         let mut cuts: Vec<std::ops::Range<usize>> = Vec::new();
         for g in blocks {
@@ -930,11 +934,20 @@ impl Editor {
                 cuts.push(line(g.end));
             }
         }
-        cuts.sort_by_key(|r| std::cmp::Reverse(r.start));
-        let mut new = md;
-        let mut end = end;
-        for r in cuts {
-            end -= r.len();
+        cuts.sort_by_key(|r| (r.start, r.end));
+        let merged =
+            cuts.into_iter()
+                .fold(Vec::new(), |mut acc: Vec<std::ops::Range<usize>>, r| {
+                    if let Some(prev) = acc.last_mut().filter(|p| r.start <= p.end) {
+                        prev.end = prev.end.max(r.end);
+                    } else {
+                        acc.push(r);
+                    }
+                    acc
+                });
+        let (mut new, mut end) = (md, end);
+        for r in merged.into_iter().rev() {
+            end -= r.end.min(end).saturating_sub(r.start.max(start));
             new.replace_range(r, "");
         }
         // Its diagrams stay diagrams: each section a diagram block.
@@ -1754,5 +1767,26 @@ mod tests {
         assert_eq!(word_start("ab cd", 2), 0);
         assert_eq!(word_end("ab cd  ef", 2), 5);
         assert_eq!(word_end("ab", 0), 2);
+    }
+
+    #[test]
+    fn take_over_handles_out_of_bounds_and_same_line_markers() {
+        let mut e = editor("plain\n");
+        assert!(!e.take_over(99, &[]));
+
+        let same_line = "<!-- archguard:arc42:x:start -->body<!-- archguard:arc42:x:end -->\n";
+        let mut e = Editor::new(Doc::parse(
+            same_line,
+            &super::super::doc::generated(same_line),
+        ));
+        assert!(e.take_over(0, &[]));
+
+        let trailing =
+            "<!-- archguard:arc42:x:start -->\nbody\n<!-- archguard:arc42:x:end --> tail\n";
+        let mut e = Editor::new(Doc::parse(
+            trailing,
+            &super::super::doc::generated(trailing),
+        ));
+        assert!(e.take_over(0, &[]));
     }
 }

@@ -64,7 +64,11 @@ pub fn start(
 }
 
 fn arrive(doc: DocId, n: u64, outcome: Outcome) {
-    ARRIVED.with_borrow_mut(|a| a.insert(doc, (n, outcome)));
+    ARRIVED.with_borrow_mut(|a| {
+        if a.get(&doc).is_none_or(|(prev, _)| *prev < n) {
+            a.insert(doc, (n, outcome));
+        }
+    });
 }
 
 /// `status` with the result of its run for `doc`, if it arrived.
@@ -152,4 +156,21 @@ fn findings(list: &[Finding]) -> slint::ModelRc<SettingsFinding> {
                 .into(),
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_preview_run_does_not_overwrite_newer_result() {
+        let doc = DocId::default();
+        ARRIVED.with_borrow_mut(|a| a.remove(&doc));
+        arrive(doc, 2, Err(FieldError::new("a", "newer")));
+        arrive(doc, 1, Err(FieldError::new("a", "older")));
+
+        let mut status = PreviewStatus::Running(2);
+        collect(doc, &mut status);
+        assert!(matches!(status, PreviewStatus::Failed(msg) if msg.contains("newer")));
+    }
 }

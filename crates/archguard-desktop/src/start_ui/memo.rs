@@ -8,7 +8,6 @@ use super::services::KINDS;
 use super::services_view::{DIRECTIONS, SOURCES, kind_index, position};
 use super::state::{Lens, Mode, Selection, StartState};
 use crate::tab_support::index;
-use crate::ui::AppWindow;
 
 pub type Memo = Vec<(String, String)>;
 
@@ -21,13 +20,13 @@ pub fn kept() -> Memo {
 }
 
 /// Keep `s`'s view with the layout when it changed (rarely: pans and
-/// zooms are not kept), which stores the layout.
-pub fn keep(ui: &AppWindow, s: &StartState) {
+/// zooms are not kept), which stores the layout without re-syncing panes.
+pub fn keep(s: &StartState) {
     let memo = s.memo();
     if memo == kept() {
         return;
     }
-    crate::panes_ui::change(ui, |l| {
+    crate::panes_ui::update_stored(|l| {
         if let Some((p, t)) = l.find("start") {
             l.panes[p].tabs[t].world = memo;
         }

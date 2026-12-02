@@ -71,10 +71,14 @@ fn wire_sections(ui: &AppWindow, d: &ServicesData, a: &Actions<ServicesState>) {
         s.search.choose(index(i).unwrap_or(usize::MAX), len);
     }));
     d.on_more_search(a.on0(|s, _| s.search.more()));
-    d.on_clear_pattern_highlight(a.on0(|s, ui| {
-        s.patterns.highlighted = false;
-        graph_ui::mark(ui, &[], &[]);
-    }));
+    let w = ui.as_weak();
+    d.on_clear_pattern_highlight(move || {
+        let Some(ui) = w.upgrade() else { return };
+        tab_support::update(&ui, |s: &mut ServicesState, _| {
+            s.patterns.highlighted = false;
+        });
+        graph_ui::mark(&ui, &[], &[]);
+    });
     // The Graph is changed after the tab's state is put back: revealing
     // switches tabs, which may show this one again.
     let w = ui.as_weak();

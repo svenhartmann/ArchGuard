@@ -19,10 +19,6 @@ use crate::settings_file;
 use crate::tab_support::{model, with_ui};
 use crate::ui::{AppWindow, PaneItem, TabItem};
 
-fn index(i: i32) -> usize {
-    crate::tab_support::index(i).unwrap_or(usize::MAX)
-}
-
 /// How a view instance reveals a tree node: `(ui, tab id, node)`;
 /// registered by the view's module, so this module depends on none of
 /// them.
@@ -69,19 +65,20 @@ pub fn wire(ui: &AppWindow) {
             l.split_right(Some(&v), None);
         });
     }));
-    ui.on_close_pane(with_ui(ui, |ui, p: i32| {
-        change(ui, |l| l.close_pane(index(p)));
+    let idx = |i: i32| crate::tab_support::index(i).unwrap_or(usize::MAX);
+    ui.on_close_pane(with_ui(ui, move |ui, p: i32| {
+        change(ui, |l| l.close_pane(idx(p)));
     }));
-    let f = with_ui(ui, |ui, (p, t): (i32, i32)| {
-        change(ui, |l| l.select_tab(index(p), index(t)));
+    let f = with_ui(ui, move |ui, (p, t): (i32, i32)| {
+        change(ui, |l| l.select_tab(idx(p), idx(t)));
     });
     ui.on_select_view_tab(move |p, t| f((p, t)));
-    let f = with_ui(ui, |ui, (p, t): (i32, i32)| {
-        change(ui, |l| l.close_tab(index(p), index(t)));
+    let f = with_ui(ui, move |ui, (p, t): (i32, i32)| {
+        change(ui, |l| l.close_tab(idx(p), idx(t)));
     });
     ui.on_close_view_tab(move |p, t| f((p, t)));
-    ui.on_focus_pane(with_ui(ui, |ui, p: i32| {
-        change(ui, |l| l.focus(index(p)));
+    ui.on_focus_pane(with_ui(ui, move |ui, p: i32| {
+        change(ui, |l| l.focus(idx(p)));
     }));
     ui.on_set_pane_ratio(with_ui(ui, |ui, r: f32| change(ui, |l| l.set_ratio(r))));
 }
@@ -107,6 +104,20 @@ pub fn change(ui: &AppWindow, f: impl FnOnce(&mut Layout)) {
         if let Some(f) = CHANGED.with_borrow(|c| c.clone()) {
             f(ui, &before, &l);
         }
+    }
+}
+
+/// Persist layout metadata (such as the Start tab's World memo) without
+/// re-syncing views or triggering layout-change hooks.
+pub fn update_stored(f: impl FnOnce(&mut Layout)) {
+    let changed = documents::with_active_state_or(Layout::default, |l: &mut Layout| {
+        let before = l.clone();
+        f(l);
+        (*l != before).then(|| l.clone())
+    })
+    .flatten();
+    if let Some(l) = changed {
+        store(&l);
     }
 }
 

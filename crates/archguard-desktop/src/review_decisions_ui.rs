@@ -27,6 +27,8 @@ const WRITTEN: i32 = 6;
 
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    /// Monotonic token invalidating stale worker completions across close/reopen/record.
+    static RUN: Cell<u64> = const { Cell::new(0) };
     /// The row to select once the review is generated (snapshot hook).
     static PENDING: Cell<Option<i32>> = const { Cell::new(None) };
 }
@@ -37,6 +39,7 @@ pub fn wire(ui: &AppWindow) {
     d.on_show(move || with(&w, open));
     let w = ui.as_weak();
     d.on_close(move || {
+        RUN.set(RUN.get().wrapping_add(1));
         with(&w, |ui| ui.global::<ReviewDecisionsData>().set_open(false));
         SESSION.take();
     });
@@ -92,7 +95,7 @@ fn work<T: Send + 'static>(
 /// a session left for "Open in graph" with unrecorded drafts is shown
 /// again instead, so the drafts are not lost.
 fn open(ui: &AppWindow) {
-    let Some(root) = with_store(|s| s.active().map(|d| d.root.clone())) else {
+    let Some((doc, root)) = with_store(|s| s.active().map(|d| (d.id, d.root.clone()))) else {
         return;
     };
     let d = ui.global::<ReviewDecisionsData>();
@@ -104,6 +107,8 @@ fn open(ui: &AppWindow) {
     if kept {
         return;
     }
+    let run = RUN.get().wrapping_add(1);
+    RUN.set(run);
     SESSION.take();
     d.set_rows(Rc::new(VecModel::<DecisionRow>::default()).into());
     d.set_selected(-1);
@@ -116,17 +121,25 @@ fn open(ui: &AppWindow) {
     work(
         ui,
         move || Session::generate(&root, now()),
-        |ui, result| match result {
-            Ok(session) => {
-                SESSION.set(Some(session));
-                set_state(ui, 0, "");
-                push(ui);
-                if let Some(i) = PENDING.take() {
-                    select(ui, i);
-                    snapshot_markdown(ui);
-                }
+        move |ui, result| {
+            if RUN.get() != run
+                || crate::documents::active_id() != Some(doc)
+                || !ui.global::<ReviewDecisionsData>().get_open()
+            {
+                return;
             }
-            Err(e) => set_state(ui, FAILED, &e),
+            match result {
+                Ok(session) => {
+                    SESSION.set(Some(session));
+                    set_state(ui, 0, "");
+                    push(ui);
+                    if let Some(i) = PENDING.take() {
+                        select(ui, i);
+                        snapshot_markdown(ui);
+                    }
+                }
+                Err(e) => set_state(ui, FAILED, &e),
+            }
         },
     );
 }
@@ -207,9 +220,14 @@ fn add(ui: &AppWindow) {
 
 /// Import the drafts on a worker thread; the import validates them.
 fn record(ui: &AppWindow) {
+    let Some(doc) = crate::documents::active_id() else {
+        return;
+    };
     let Some(mut session) = SESSION.take() else {
         return;
     };
+    let run = RUN.get().wrapping_add(1);
+    RUN.set(run);
     set_state(ui, RECORDING, "");
     work(
         ui,
@@ -217,7 +235,10 @@ fn record(ui: &AppWindow) {
             let result = session.record(now());
             (session, result)
         },
-        |ui, (session, result)| {
+        move |ui, (session, result)| {
+            if RUN.get() != run || crate::documents::active_id() != Some(doc) {
+                return;
+            }
             SESSION.set(Some(session));
             push(ui);
             match result {

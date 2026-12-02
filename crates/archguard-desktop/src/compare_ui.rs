@@ -197,10 +197,12 @@ fn arrive(ui: &AppWindow, doc: DocId, n: u64, outcome: Outcome) {
     if RUN.get() != n {
         return;
     }
+    if documents::active_id() != Some(doc) {
+        return close(ui);
+    }
     let d = ui.global::<CompareData>();
     let result = match outcome {
-        Ok(c) if documents::active_id() == Some(doc) => c,
-        Ok(_) => return close(ui),
+        Ok(c) => c,
         Err(e) => {
             d.set_state(FAILED);
             d.set_error(e.into());

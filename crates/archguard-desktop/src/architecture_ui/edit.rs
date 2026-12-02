@@ -447,16 +447,16 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// The answer to "where should the arc42 text go": 0 `arc42.md` in the
-    /// project folder (as `archguard doc --arc42`), 1 another file in the
-    /// project, else cancel. Saves into the chosen file.
-    pub fn choose(&mut self, ui: &AppWindow, doc: &Arc42Document, choice: i32) -> Option<String> {
+    /// Apply the user's chosen path for a new arc42 file (`None` cancels)
+    /// and save into it. The caller runs any file dialog outside the state borrow.
+    pub fn choose(
+        &mut self,
+        ui: &AppWindow,
+        doc: &Arc42Document,
+        path: Option<PathBuf>,
+    ) -> Option<String> {
         self.with_open(|o| o.as_mut().map(|e| e.ask_location = false))?;
-        let path = match choice {
-            0 => self.root.join("arc42.md"),
-            1 => ask_path(ui, &self.root)?,
-            _ => return None,
-        };
+        let path = path?;
         if !arc42_file::finds(&self.root, &path) {
             self.set_error(
                 Texts::of(ui)
@@ -557,7 +557,7 @@ fn same_item(a: &RichItem, b: &RichItem) -> bool {
 }
 
 /// The save dialog for a new arc42 file; never in headless runs.
-fn ask_path(ui: &AppWindow, root: &Path) -> Option<PathBuf> {
+pub(super) fn ask_path(ui: &AppWindow, root: &Path) -> Option<PathBuf> {
     if crate::context::headless_run() {
         return None;
     }

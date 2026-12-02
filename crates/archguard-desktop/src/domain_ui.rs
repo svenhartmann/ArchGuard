@@ -30,16 +30,18 @@ use state::{Focus, build_from};
 pub fn wire(ui: &AppWindow) {
     let d = ui.global::<DomainData>();
     let a = Actions::<DomainState>::new(ui);
+    crate::screens_ui::on_role_change(|ui| tab_support::update(ui, |_: &mut DomainState, _| ()));
     d.on_select(a.on2(|s, _, kind: i32, i: i32| {
         if let Some(f) = index(i).and_then(|i| Focus::of(kind, i)) {
             s.select(f)
         }
     }));
     d.on_select_state(a.on(|s, _, name: slint::SharedString| s.select_state(&name)));
-    d.on_select_role(a.on(|s, _, i: i32| {
+    d.on_select_role(tab_support::with_ui(ui, |ui, i: i32| {
         let i = index(i).unwrap_or(0);
-        s.select_role(i);
+        tab_support::update(ui, |s: &mut DomainState, _| s.select_role(i));
         crate::screens_ui::share_role(i);
+        tab_support::update(ui, |_: &mut crate::screens_ui::ScreensState, _| ());
     }));
     d.on_select_service(a.on(|s, _, i: i32| s.select_service(index(i).unwrap_or(0))));
     d.on_toggle_group(a.on(|s, _, k: slint::SharedString| s.toggle_group(&k)));

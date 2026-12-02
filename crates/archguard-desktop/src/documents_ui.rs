@@ -550,14 +550,17 @@ impl LazyTabs {
     /// previous document's empty-state hint never leaks before the tab opens.
     fn reset_hidden(ui: &AppWindow, layout: &Layout) {
         use crate::ui::{
-            DomainData, DomainViewModel, RuntimeData, RuntimeModel, ScreensData, ScreensModel,
-            SecurityData, SecurityModel, ServicesData, ServicesModel,
+            DatabaseData, DbModel, DomainData, DomainViewModel, RuntimeData, RuntimeModel,
+            ScreensData, ScreensModel, SecurityData, SecurityModel, ServicesData, ServicesModel,
         };
         let visible: Vec<&str> = layout
             .panes
             .iter()
             .filter_map(|p| p.tabs.get(p.active).map(|t| t.kind.as_str()))
             .collect();
+        if !visible.contains(&"database") && !visible.contains(&"elasticsearch") {
+            ui.global::<DatabaseData>().set_model(DbModel::default());
+        }
         if !visible.contains(&"services") {
             ui.global::<ServicesData>()
                 .set_model(ServicesModel::default());

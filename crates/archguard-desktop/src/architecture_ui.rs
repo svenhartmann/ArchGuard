@@ -83,15 +83,7 @@ pub fn wire(ui: &AppWindow) {
         s.editor.cancel();
         ui.global::<RichData>().set_reading(true);
     }));
-    d.on_choose_location(a.on(|s, ui, choice: i32| {
-        let Ok(doc) = &s.doc else { return };
-        if let Some(path) = s.editor.choose(ui, doc, choice) {
-            let what = s.editor.label(s.chapter);
-            tab_support::saved_notice(ui, &what);
-            s.saved = path;
-            hide_dropped(s);
-        }
-    }));
+    d.on_choose_location(tab_support::with_ui(ui, choose_location));
     d.on_navigate(navigation(
         ui,
         a.on(|s, _, scope: i32| {
@@ -115,10 +107,12 @@ pub fn wire(ui: &AppWindow) {
             state.relations = state.relations.max(RELATIONS_PAGE) + RELATIONS_PAGE;
         }
     }));
-    let action = navigation(ui, a.on(|s, ui, ()| card_action(s, ui)));
+    let action = navigation(ui, tab_support::with_ui(ui, |ui, ()| card_action(ui)));
     d.on_card_action(move || action(()));
-    d.on_download(a.on(|s, ui, all: bool| download(s, ui, all)));
-    d.on_plantuml(a.on(|s, ui, unit: SharedString| plantuml(s, ui, &unit)));
+    d.on_download(tab_support::with_ui(ui, download));
+    d.on_plantuml(tab_support::with_ui(ui, |ui, unit: SharedString| {
+        plantuml(ui, &unit)
+    }));
     follow::wire();
     wire_target(ui);
 }
@@ -151,9 +145,13 @@ fn wire_target(ui: &AppWindow) {
             target::toggle_component(&mut s.target, i);
         }
     }));
-    // Graph-tab nodes are the graph's nodes.
-    d.on_target_reveal(a.on(|s, ui, name: SharedString| {
-        if let Some(n) = s.graph.nodes.iter().position(|n| n.name == name.as_str()) {
+    // Graph-tab nodes are the graph's nodes; release the state before revealing.
+    d.on_target_reveal(tab_support::with_ui(ui, |ui, name: SharedString| {
+        let node = crate::documents::with_active_state(|s: &mut ArchitectureState| {
+            s.graph.nodes.iter().position(|n| n.name == name.as_str())
+        })
+        .flatten();
+        if let Some(n) = node {
             crate::panes_ui::reveal(ui, n);
         }
     }));
@@ -368,15 +366,21 @@ fn select_card(s: &mut ArchitectureState, ui: &AppWindow, i: i32) {
     state.relations = RELATIONS_PAGE;
 }
 
-fn card_action(s: &mut ArchitectureState, ui: &AppWindow) {
-    let Some((kind, map)) = current(s, &labels(ui)) else {
-        return;
-    };
-    match map.action {
-        Action::None => {}
-        Action::OpenLevel(n) | Action::OpenPackage(n) => open_scope(s, kind, Some(n)),
-        // Graph-tab nodes are the graph's nodes.
-        Action::OpenInGraph(n) => crate::panes_ui::reveal(ui, n),
+fn card_action(ui: &AppWindow) {
+    let mut reveal = None;
+    tab_support::update(ui, |s: &mut ArchitectureState, ui| {
+        let Some((kind, map)) = current(s, &labels(ui)) else {
+            return;
+        };
+        match map.action {
+            Action::None => {}
+            Action::OpenLevel(n) | Action::OpenPackage(n) => open_scope(s, kind, Some(n)),
+            // Graph-tab nodes are the graph's nodes; reveal after releasing the state borrow.
+            Action::OpenInGraph(n) => reveal = Some(n),
+        }
+    });
+    if let Some(n) = reveal {
+        crate::panes_ui::reveal(ui, n);
     }
 }
 
@@ -447,8 +451,8 @@ fn wire_rich(ui: &AppWindow) {
     });
     let weak = ui.as_weak();
     r.on_take_over(move |piece| {
-        if let Some(ui) = weak.upgrade() {
-            on_rich(&ui, |r| r.take_over(piece as usize));
+        if let (Some(ui), Ok(piece)) = (weak.upgrade(), usize::try_from(piece)) {
+            on_rich(&ui, |r| r.take_over(piece));
         }
     });
     let weak = ui.as_weak();
@@ -483,56 +487,105 @@ fn push(ui: &AppWindow, s: &mut ArchitectureState) {
     show_editor(s, ui);
 }
 
-fn download(s: &mut ArchitectureState, ui: &AppWindow, all: bool) {
-    let Ok(doc) = &s.doc else { return };
-    let (name, content) = if all {
-        ("arc42.md".to_string(), doc.markdown(None))
-    } else {
-        (
-            format!("arc42-{:02}.md", s.chapter),
-            doc.markdown(Some(s.chapter)),
-        )
+fn choose_location(ui: &AppWindow, choice: i32) {
+    let doc_root = crate::documents::with_active_state(|s: &mut ArchitectureState| {
+        (s.editor.doc, s.root.clone())
+    });
+    let Some((doc_id, root)) = doc_root else {
+        return;
+    };
+    let path = match choice {
+        0 => Some(root.join("arc42.md")),
+        1 => edit::ask_path(ui, &root),
+        _ => None,
+    };
+    crate::documents::with_state(doc_id, |s: &mut ArchitectureState| {
+        if let Ok(doc) = &s.doc
+            && let Some(saved) = s.editor.choose(ui, doc, path)
+        {
+            let what = s.editor.label(s.chapter);
+            tab_support::saved_notice(ui, &what);
+            s.saved = saved;
+            hide_dropped(s);
+        }
+        if crate::documents::active_id() == Some(doc_id) {
+            s.push(ui);
+        }
+    });
+}
+
+fn download(ui: &AppWindow, all: bool) {
+    let prepared = crate::documents::with_active_state(|s: &mut ArchitectureState| {
+        let doc = s.doc.as_ref().ok()?;
+        let (name, content) = if all {
+            ("arc42.md".to_string(), doc.markdown(None))
+        } else {
+            (
+                format!("arc42-{:02}.md", s.chapter),
+                doc.markdown(Some(s.chapter)),
+            )
+        };
+        Some((s.editor.doc, name, content))
+    })
+    .flatten();
+    let Some((doc_id, name, content)) = prepared else {
+        return;
     };
     if let Some(saved) = save(ui, &name, &content) {
-        s.saved = saved;
+        crate::documents::with_state(doc_id, |s: &mut ArchitectureState| {
+            s.saved = saved;
+            if crate::documents::active_id() == Some(doc_id) {
+                s.push(ui);
+            }
+        });
     }
 }
 
-fn plantuml(s: &mut ArchitectureState, ui: &AppWindow, unit: &str) {
-    let Some((kind, map)) = current(s, &labels(ui)) else {
+fn plantuml(ui: &AppWindow, unit: &str) {
+    let prepared = crate::documents::with_active_state(|s: &mut ArchitectureState| {
+        let (kind, map) = current(s, &labels(ui))?;
+        let nodes: Vec<diagram::UmlNode<'_>> = map
+            .shown
+            .nodes
+            .iter()
+            .map(|n| diagram::UmlNode {
+                name: &n.name,
+                shape: match n.group {
+                    Group::Package(_) => diagram::Shape::Package,
+                    _ => diagram::Shape::Rectangle,
+                },
+                cycle: n.cycle,
+            })
+            .collect();
+        let edges: Vec<diagram::UmlEdge> = map
+            .shown
+            .edges
+            .iter()
+            .map(|e| diagram::UmlEdge {
+                from: e.from,
+                to: e.to,
+                count: e.count,
+                cycle: e.cycle,
+            })
+            .collect();
+        let name = if kind == Kind::Calls {
+            "arc42-calls.puml"
+        } else {
+            "arc42-dependencies.puml"
+        };
+        Some((s.editor.doc, name, diagram::plantuml(&nodes, &edges, unit)))
+    })
+    .flatten();
+    let Some((doc_id, name, content)) = prepared else {
         return;
     };
-    let nodes: Vec<diagram::UmlNode<'_>> = map
-        .shown
-        .nodes
-        .iter()
-        .map(|n| diagram::UmlNode {
-            name: &n.name,
-            shape: match n.group {
-                Group::Package(_) => diagram::Shape::Package,
-                _ => diagram::Shape::Rectangle,
-            },
-            cycle: n.cycle,
-        })
-        .collect();
-    let edges: Vec<diagram::UmlEdge> = map
-        .shown
-        .edges
-        .iter()
-        .map(|e| diagram::UmlEdge {
-            from: e.from,
-            to: e.to,
-            count: e.count,
-            cycle: e.cycle,
-        })
-        .collect();
-    let name = if kind == Kind::Calls {
-        "arc42-calls.puml"
-    } else {
-        "arc42-dependencies.puml"
-    };
-    if let Some(saved) = save(ui, name, &diagram::plantuml(&nodes, &edges, unit)) {
-        s.saved = saved;
+    if let Some(saved) = save(ui, name, &content) {
+        crate::documents::with_state(doc_id, |s: &mut ArchitectureState| {
+            s.saved = saved;
+            if crate::documents::active_id() == Some(doc_id) {
+                s.push(ui);
+            }
+        });
     }
 }
 

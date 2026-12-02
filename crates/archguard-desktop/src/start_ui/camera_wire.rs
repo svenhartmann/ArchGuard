@@ -16,6 +16,7 @@ use crate::tab_support::{self, Actions};
 use crate::ui::{AppWindow, StartData};
 
 struct Running {
+    doc: documents::DocId,
     glide: Glide,
     start: Instant,
 }
@@ -34,13 +35,17 @@ pub fn stop() {
 /// Glide to `target` of the pose a running glide is heading to (so two
 /// quick clicks add up), else of the current one.
 fn glide(ui: &AppWindow, target: impl FnOnce(Camera) -> Camera) {
+    let Some(doc) = documents::active_id() else {
+        return;
+    };
     let Some(now) = documents::with_active_state(|s: &mut StartState| s.cam) else {
         return;
     };
-    let base = RUNNING.with_borrow(|r| r.as_ref().map(|r| r.glide.to));
+    let base = RUNNING.with_borrow(|r| r.as_ref().filter(|r| r.doc == doc).map(|r| r.glide.to));
     let to = target(base.unwrap_or(now));
     RUNNING.with_borrow_mut(|r| {
         *r = Some(Running {
+            doc,
             glide: Glide { from: now, to },
             start: Instant::now(),
         })
@@ -49,15 +54,19 @@ fn glide(ui: &AppWindow, target: impl FnOnce(Camera) -> Camera) {
     TIMER.with(|t| {
         t.start(TimerMode::Repeated, FRAME, move || {
             let Some(ui) = w.upgrade() else { return stop() };
-            let Some((g, t)) = RUNNING.with_borrow(|r| {
+            let Some((doc, g, t)) = RUNNING.with_borrow(|r| {
                 let r = r.as_ref()?;
                 Some((
+                    r.doc,
                     r.glide,
                     r.start.elapsed().as_secs_f64() / DURATION.as_secs_f64(),
                 ))
             }) else {
                 return stop();
             };
+            if documents::active_id() != Some(doc) {
+                return stop();
+            }
             tab_support::update(&ui, |s: &mut StartState, _| s.cam = g.at(t));
             if t >= 1.0 {
                 stop();

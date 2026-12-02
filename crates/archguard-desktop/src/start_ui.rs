@@ -229,7 +229,8 @@ fn wire_selection(ui: &AppWindow, d: &StartData<'_>) {
         }),
     ));
     d.on_more(a.on0(|s, _| s.limit += 20));
-    d.on_source_graph(a.on0(source_graph));
+    let graph = tab_support::with_ui(ui, |ui, ()| source_graph(ui));
+    d.on_source_graph(move || graph(()));
     d.on_toggle_entry(a.on(|s, _, i: i32| {
         if let Some(i) = index(i) {
             s.toggle_entry(i);
@@ -288,15 +289,19 @@ fn wire_hover(ui: &AppWindow, d: &StartData<'_>) {
     d.on_hover_end(move || at.call(None));
 }
 
-/// "Source graph": reveal the selection in the Graph tab.
-fn source_graph(s: &mut StartState, ui: &AppWindow) {
-    let Some(sel) = &s.selection else { return };
-    let name = sel
-        .entity
-        .map(|e| s.ev.entity(e).node.clone())
-        .unwrap_or_else(|| s.scope.areas[sel.area].name.clone());
-    // Graph-tab nodes are the graph's nodes.
-    if let Some(n) = s.ev.graph.nodes.iter().position(|n| n.name == name) {
+/// "Source graph": reveal the selection in the Graph tab (outside the Start state's borrow).
+fn source_graph(ui: &AppWindow) {
+    let node = crate::documents::with_active_state(|s: &mut StartState| {
+        let sel = s.selection.as_ref()?;
+        let name = sel
+            .entity
+            .map(|e| s.ev.entity(e).node.clone())
+            .or_else(|| s.scope.areas.get(sel.area).map(|a| a.name.clone()))?;
+        // Graph-tab nodes are the graph's nodes.
+        s.ev.graph.nodes.iter().position(|n| n.name == name)
+    })
+    .flatten();
+    if let Some(n) = node {
         crate::panes_ui::reveal(ui, n);
     }
 }
@@ -304,7 +309,7 @@ fn source_graph(s: &mut StartState, ui: &AppWindow) {
 impl TabState for StartState {
     fn push(&mut self, ui: &AppWindow) {
         push(ui, self);
-        memo::keep(ui, self);
+        memo::keep(self);
     }
 
     /// As the web: without a selection the details close, so the next

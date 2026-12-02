@@ -20,6 +20,9 @@ mod tree;
 mod view;
 pub mod words;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use slint::ComponentHandle;
 
 use crate::context::Loaded;
@@ -28,14 +31,28 @@ use crate::ui::{AppWindow, ScreensData, ScreensModel, ScreensNote};
 pub use state::{ScreensState, role_assignment, role_names, share_role, shared_role};
 pub use view::role_picker;
 
+type RoleHook = Rc<dyn Fn(&AppWindow)>;
+
+thread_local! {
+    static ON_ROLE_CHANGE: RefCell<Option<RoleHook>> = const { RefCell::new(None) };
+}
+
+/// Register a listener notified after the Screens tab changes the shared role.
+pub fn on_role_change(f: impl Fn(&AppWindow) + 'static) {
+    ON_ROLE_CHANGE.set(Some(Rc::new(f)));
+}
+
 /// Register the tab's callbacks once at start-up.
 pub fn wire(ui: &AppWindow) {
     let d = ui.global::<ScreensData>();
     let a = Actions::<ScreensState>::new(ui);
-    d.on_select_role(a.on(|s, _, i: i32| {
+    d.on_select_role(tab_support::with_ui(ui, |ui, i: i32| {
         let i = index(i).unwrap_or(0);
-        s.select_role(i);
+        tab_support::update(ui, |s: &mut ScreensState, _| s.select_role(i));
         state::share_role(i);
+        if let Some(f) = ON_ROLE_CHANGE.with_borrow(Clone::clone) {
+            f(ui);
+        }
     }));
     d.on_set_switch(a.on2(|s, _, i: i32, v: i32| {
         if let Some(i) = index(i) {
@@ -86,6 +103,9 @@ fn open_browser_async(w: slint::Weak<AppWindow>, s: &mut ScreensState, url: &str
         return;
     }
     s.browser_note.clear();
+    let Some(doc) = crate::documents::active_id() else {
+        return;
+    };
     let url = url.to_string();
     std::thread::spawn(move || {
         let Some(msg) = crate::web::open_in_browser(&url).err() else {
@@ -93,9 +113,11 @@ fn open_browser_async(w: slint::Weak<AppWindow>, s: &mut ScreensState, url: &str
         };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = w.upgrade() else { return };
-            crate::documents::with_active_state(|s: &mut ScreensState| {
+            crate::documents::with_state(doc, |s: &mut ScreensState| {
                 s.browser_note = msg;
-                s.push(&ui);
+                if crate::documents::active_id() == Some(doc) {
+                    s.push(&ui);
+                }
             });
         });
     });
