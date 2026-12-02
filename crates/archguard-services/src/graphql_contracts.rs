@@ -396,7 +396,7 @@ fn discovery(root: &Path) -> Result<Discovery, ArchguardError> {
     Discovery::new(root, &mut ServiceTopology::default())
 }
 /// The GraphQL part of the contract report; `None` without any GraphQL document.
-pub(crate) fn read(root: &Path, topology: &ServiceTopology) -> Option<GraphqlReport> {
+pub fn read(root: &Path, topology: &ServiceTopology) -> Option<GraphqlReport> {
     match discovery(root) {
         Ok(d) => report(root, &d, topology),
         Err(e) => Some(GraphqlReport {

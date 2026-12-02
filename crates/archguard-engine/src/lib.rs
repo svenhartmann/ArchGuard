@@ -18,11 +18,6 @@ mod change_context_graph;
 mod check_gate;
 mod class_cohesion;
 mod code_metrics;
-mod graphql;
-mod graphql_changes;
-mod graphql_contracts;
-mod graphql_model;
-mod graphql_scan;
 mod knowledge_metrics;
 mod measurement_runs;
 pub use code_metrics::{
@@ -56,7 +51,6 @@ mod effective;
 mod evaluation;
 mod lockfiles;
 mod sbom;
-mod yaml_guarded;
 pub use evaluation::{
     DEFAULT_ASSESSMENT_PATH, EvaluatedFinding, Evaluation, MatchedExpectation, MissedExpectation,
     Ratio, assessment_template, evaluate, evaluate_project, finding_id, init_assessment,
@@ -104,8 +98,6 @@ pub mod domain_chain;
 pub mod domain_model;
 pub use archguard_flow_common::extract_ctx;
 #[cfg(test)]
-mod manifest_render_tests;
-#[cfg(test)]
 mod rust_imports_tests;
 #[cfg(test)]
 mod rust_types_tests;
@@ -116,9 +108,6 @@ mod security_tests;
 mod semantic_calls;
 mod semantic_crates;
 mod semantic_graph;
-mod service_flows;
-mod service_projects;
-mod services;
 mod share_report;
 mod snapshot;
 mod structurizr;
@@ -159,6 +148,12 @@ pub use archguard_search::{
     search_artifact_covers, search_builtin, search_field_analyzers, search_field_depth,
     search_field_role, search_graph, short_scope,
 };
+pub use archguard_services::save_graphql_baseline;
+pub use archguard_services::{
+    GraphqlArgument, GraphqlChange, GraphqlContract, GraphqlField, GraphqlLink, GraphqlReport,
+    GraphqlType, GraphqlUnresolved,
+};
+pub use archguard_services::{analyze_service_set, analyze_services};
 pub use architecture::architecture_context;
 pub use cache::{
     fingerprint, load_graph_if_fresh, save_graph, source_content_fingerprint, source_fingerprint,
@@ -187,11 +182,6 @@ pub use duplicates::{
 pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
-};
-pub use graphql_contracts::save_graphql_baseline;
-pub use graphql_model::{
-    GraphqlArgument, GraphqlChange, GraphqlContract, GraphqlField, GraphqlLink, GraphqlReport,
-    GraphqlType, GraphqlUnresolved,
 };
 pub use java_calls::analyze_java_calls;
 pub use kpi_payload::ReviewKpis;
@@ -250,7 +240,6 @@ pub use security::{
     read_security, scan_security, security_fingerprint,
 };
 pub use semantic_calls::{analyze_calls, semantic_fingerprints};
-pub use services::{analyze_service_set, analyze_services};
 pub use share_report::share_report;
 pub use snapshot::{
     Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend, snapshot_record,

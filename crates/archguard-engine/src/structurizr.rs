@@ -169,7 +169,7 @@ mod tests {
         let run =
             crate::effective::analyze_run_quiet(root, &loaded, crate::pipeline::Level::Module)
                 .unwrap();
-        let t = crate::services::analyze_services(root).unwrap();
+        let t = archguard_services::analyze_services(root).unwrap();
         let orders = c4_service(&t, "orders").unwrap();
         let dsl = structurizr_workspace(root, &run.config, &run.graph, &t, Some(orders)).unwrap();
         assert!(dsl.contains("= component \"api\""), "{dsl}");

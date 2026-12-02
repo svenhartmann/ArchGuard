@@ -102,7 +102,7 @@ fn inputs(
     let services = match precomputed_services {
         Some(existing) => existing,
         None => {
-            owned_services = crate::services::analyze_services(root)?;
+            owned_services = archguard_services::analyze_services(root)?;
             &owned_services
         }
     };
@@ -146,7 +146,7 @@ pub fn generate_review(
     }
     let root = root.canonicalize()?;
     let declared = crate::config::load_config(config_path, &root)?;
-    let services = crate::services::analyze_services(&root)?;
+    let services = archguard_services::analyze_services(&root)?;
     let request = ReviewRequest {
         before: inputs(&root, &declared, base, Some(&services))?,
         decision_fingerprint: decisions_fingerprint(&root),

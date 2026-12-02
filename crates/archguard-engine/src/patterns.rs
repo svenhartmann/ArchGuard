@@ -775,7 +775,7 @@ pub fn architecture_patterns(
     graph: &Graph,
 ) -> Result<ArchitecturePatternReport, archguard_core::ArchguardError> {
     let calls = crate::semantic_calls::analyze_calls(root, config);
-    let services = crate::services::analyze_services(root)?;
+    let services = archguard_services::analyze_services(root)?;
     Ok(analyze_architecture_patterns(
         root, config, graph, &calls, &services,
     ))

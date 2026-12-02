@@ -385,6 +385,7 @@ dependencies = [
  "archguard-flow-web",
  "archguard-report",
  "archguard-search",
+ "archguard-services",
  "archguard-store",
  "archguard-terraform",
  "globset",
@@ -401,7 +402,6 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
- "sqlparser",
  "syn 2.0.119",
  "tempfile",
  "toml",
@@ -570,6 +570,30 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "archguard-services"
+version = "0.3.8"
+dependencies = [
+ "archguard-analysis",
+ "archguard-core",
+ "archguard-flow-common",
+ "archguard-search",
+ "archguard-terraform",
+ "hcl-edit",
+ "ignore",
+ "roxmltree",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tempfile",
+ "toml",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 

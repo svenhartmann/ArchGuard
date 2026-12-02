@@ -18,7 +18,7 @@ use record::{MAX_DECLARATIONS, dependency, evidence, unresolved};
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
 pub fn analyze_workspace(root: &Path) -> Result<WorkspaceReport, ArchguardError> {
-    let topology = crate::services::analyze_services(root)?;
+    let topology = archguard_services::analyze_services(root)?;
     analyze_workspace_with_topology(root, &topology)
 }
 

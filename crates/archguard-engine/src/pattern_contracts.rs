@@ -1,6 +1,7 @@
 //! Bounded, local AsyncAPI projection. No server/URL contact or cross-document joins.
 use super::model::{PatternAssessment, add, assessment, evidence};
 use archguard_core::Config;
+use archguard_services::yaml_guarded;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -83,7 +84,7 @@ pub(super) fn assess(root: &Path, config: &Config) -> (PatternAssessment, String
             continue;
         }
         let document: Value =
-            match read(root, &path).and_then(|bytes| crate::yaml_guarded::from_slice(&bytes)) {
+            match read(root, &path).and_then(|bytes| yaml_guarded::from_slice(&bytes)) {
                 Ok(d) => d,
                 Err(error) => {
                     diagnostics.push(format!("{path}: {error}"));

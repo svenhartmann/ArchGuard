@@ -1,6 +1,7 @@
 //! Explicit OpenAPI imports. Configured callers do not prove operation usage.
 use archguard_core::{ArchguardError, ServiceDependencyKind, ServiceTopology};
 use archguard_flow_common::project_files;
+use archguard_services::yaml_guarded;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,7 +26,7 @@ pub struct ApiContractReport {
     /// GraphQL schemas and operation links read from the sources (ADR 0014);
     /// never stored in the OpenAPI snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub graphql: Option<crate::graphql_model::GraphqlReport>,
+    pub graphql: Option<archguard_services::GraphqlReport>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiContract {
@@ -211,7 +212,7 @@ fn with_graphql(
     root: &Path,
     topology: &ServiceTopology,
 ) -> ApiContractReport {
-    report.graphql = crate::graphql_contracts::read(root, topology);
+    report.graphql = archguard_services::graphql_contracts::read(root, topology);
     report
 }
 fn read_snapshot(root: &Path, topology: &ServiceTopology) -> ApiContractReport {
@@ -607,7 +608,7 @@ pub fn import_api_contract(
         return Err(error("A nonempty service identity is required"));
     }
     let (source_path, bytes) = input(root, report)?;
-    let doc: Value = crate::yaml_guarded::from_slice(&bytes)
+    let doc: Value = yaml_guarded::from_slice(&bytes)
         .map_err(|_| error("Invalid JSON/YAML OpenAPI document"))?;
     check_budget(&doc)?;
     let version = doc

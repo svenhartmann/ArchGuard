@@ -30,7 +30,7 @@ pub fn share_report(root: &Path, run: &AnalysisRun) -> Result<String, ArchguardE
     )
     .and_then(|s| analyze_review(&run.graph, &view, &s, &run.config.review.entry_points))
     .ok();
-    let services = crate::services::analyze_services(root).ok();
+    let services = archguard_services::analyze_services(root).ok();
     let project = root.file_name().map_or_else(
         || root.display().to_string(),
         |n| n.to_string_lossy().into_owned(),

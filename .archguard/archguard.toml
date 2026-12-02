@@ -112,9 +112,14 @@ contains = ["archguard-search", "archguard-search/**"]
 may_depend_on = ["core", "flow-common", "terraform"]
 
 [[layers]]
+name = "services"
+contains = ["archguard-services", "archguard-services/**"]
+may_depend_on = ["core", "analysis", "flow-common", "terraform", "search"]
+
+[[layers]]
 name = "engine"
 contains = ["archguard-engine", "archguard-engine/**"]
-may_depend_on = ["flow-rust", "flow-server", "flow-node", "flow-web", "flow-python", "flow-dotnet", "flow-jvm", "core", "extract", "flow-common", "flow-clike", "flow-backend", "analysis", "report", "store", "terraform", "search"]
+may_depend_on = ["flow-rust", "flow-server", "flow-node", "flow-web", "flow-python", "flow-dotnet", "flow-jvm", "core", "extract", "flow-common", "flow-clike", "flow-backend", "analysis", "report", "store", "terraform", "search", "services"]
 
 [[layers]]
 name = "mcp"
