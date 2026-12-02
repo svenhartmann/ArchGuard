@@ -7,6 +7,8 @@
 //! analysis becomes active: after its analysis and on every switch. Tabs
 //! that keep their state in [`documents`] only push it again then.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -389,12 +391,14 @@ fn push_strip(ui: &AppWindow) {
 
 /// Show the active document: strip, header, status and every tab.
 pub fn refresh(ui: &AppWindow) {
+    LAZY_SHOWN.with_borrow_mut(|s| *s = LazyShown::default());
     push_strip(ui);
     ui.set_projects_open(false);
     let doc = with_store(|s| {
         s.active().map(|d| {
             let projects: Vec<SubProject> = d.projects.clone();
             (
+                d.id,
                 d.name.clone(),
                 d.root.clone(),
                 d.status.clone(),
@@ -403,12 +407,13 @@ pub fn refresh(ui: &AppWindow) {
             )
         })
     });
-    let Some((name, root, status, analysis, projects)) = doc else {
+    let Some((id, name, root, status, analysis, projects)) = doc else {
         ui.set_has_doc(false);
         ui.set_project(SharedString::new());
         ui.set_sub_projects(vec_model(Vec::new()));
         return;
     };
+    let key = (id, documents::generation(id));
     ui.set_has_doc(true);
     ui.set_project(name.into());
     ui.set_root_path(root.display().to_string().into());
@@ -426,8 +431,33 @@ pub fn refresh(ui: &AppWindow) {
     })));
     restore_view(ui);
     if let Some(analysis) = analysis {
-        show_tabs(ui, &analysis.loaded());
+        show_tabs(ui, key, &analysis.loaded());
     }
+}
+
+const LAZY_KINDS: &[(&str, &str)] = &[
+    ("start", "start"),
+    ("architecture", "architecture"),
+    ("calls", "calls"),
+    ("services", "services"),
+    ("runtime", "runtime"),
+    ("access", "access"),
+    ("screens", "screens"),
+    ("domain", "domain"),
+    ("database", "database"),
+    ("elasticsearch", "database"),
+    ("quality", "quality"),
+    ("security", "security"),
+];
+
+#[derive(Default)]
+struct LazyShown {
+    doc: Option<(DocId, u64)>,
+    kinds: HashSet<&'static str>,
+}
+
+thread_local! {
+    static LAZY_SHOWN: RefCell<LazyShown> = RefCell::default();
 }
 
 /// On-demand activation for single-instance view tabs so opening or switching a
@@ -459,23 +489,39 @@ impl LazyTabs {
     }
 
     fn on_sync(ui: &AppWindow, layout: &Layout) -> Vec<u32> {
-        let analysis = with_store(|s| s.active().and_then(|d| d.analysis.clone()));
-        if let Some(analysis) = analysis {
-            Self::show_visible(ui, layout, &analysis.loaded());
+        let active = with_store(|s| {
+            let d = s.active()?;
+            Some((d.id, d.analysis.clone()?))
+        });
+        if let Some((id, analysis)) = active {
+            let key = (id, documents::generation(id));
+            Self::show_visible(ui, key, layout, &analysis.loaded());
         }
         Vec::new()
     }
 
-    fn visible_kinds(layout: &Layout) -> Vec<&str> {
-        layout
-            .panes
-            .iter()
-            .filter_map(|p| p.tabs.get(p.active).map(|t| t.kind.as_str()))
-            .collect()
+    /// Claim the visible single-instance tab kinds not yet shown for `key`.
+    /// Marking them before calling `*_ui::show` prevents re-entrancy into the
+    /// active tab's `RefCell` when a tab's `push` updates the pane layout
+    /// (for example `start_ui::memo::keep` calling `panes_ui::change`).
+    fn claim_visible(key: (DocId, u64), layout: &Layout) -> Vec<&'static str> {
+        LAZY_SHOWN.with_borrow_mut(|s| {
+            if s.doc != Some(key) {
+                s.doc = Some(key);
+                s.kinds.clear();
+            }
+            layout
+                .panes
+                .iter()
+                .filter_map(|p| p.tabs.get(p.active).map(|t| t.kind.as_str()))
+                .filter_map(|k| LAZY_KINDS.iter().find(|(a, _)| *a == k).map(|(_, c)| *c))
+                .filter(|&canon| s.kinds.insert(canon))
+                .collect()
+        })
     }
 
-    fn show_visible(ui: &AppWindow, layout: &Layout, data: &Loaded) {
-        for kind in Self::visible_kinds(layout) {
+    fn show_visible(ui: &AppWindow, key: (DocId, u64), layout: &Layout, data: &Loaded) {
+        for kind in Self::claim_visible(key, layout) {
             Self::show_kind(ui, data, kind);
         }
     }
@@ -507,7 +553,11 @@ impl LazyTabs {
             DomainData, DomainViewModel, RuntimeData, RuntimeModel, ScreensData, ScreensModel,
             SecurityData, SecurityModel, ServicesData, ServicesModel,
         };
-        let visible = Self::visible_kinds(layout);
+        let visible: Vec<&str> = layout
+            .panes
+            .iter()
+            .filter_map(|p| p.tabs.get(p.active).map(|t| t.kind.as_str()))
+            .collect();
         if !visible.contains(&"services") {
             ui.global::<ServicesData>()
                 .set_model(ServicesModel::default());
@@ -531,10 +581,11 @@ impl LazyTabs {
     }
 }
 
-fn show_tabs(ui: &AppWindow, data: &Loaded) {
+fn show_tabs(ui: &AppWindow, key: (DocId, u64), data: &Loaded) {
+    LAZY_SHOWN.with_borrow_mut(|s| *s = LazyShown::default());
     let layout = panes_ui::layout();
     LazyTabs::reset_hidden(ui, &layout);
-    LazyTabs::show_visible(ui, &layout, data);
+    LazyTabs::show_visible(ui, key, &layout, data);
     // Graph, Matrix and File tabs: their instances for the layout.
     panes_ui::sync(ui);
     graph_ui::show(ui);
@@ -670,5 +721,43 @@ mod tests {
             flow();
         }
         assert_eq!(runs.get(), 2, "once per analysis");
+    }
+
+    /// Regression: `StartState::push` calls `memo::keep` -> `panes_ui::change` ->
+    /// `panes_ui::sync` while `RefCell<StartState>` is mutably borrowed.
+    /// `LazyTabs::claim_visible` must only claim each visible tab once per
+    /// `(DocId, generation)` so `on_sync` never re-enters an already-shown tab.
+    #[test]
+    fn lazy_tabs_claim_each_kind_once_per_document_generation() {
+        LAZY_SHOWN.with_borrow_mut(|s| *s = LazyShown::default());
+        let doc_a = DocId::default();
+        let mut layout = Layout::default();
+        layout.navigate("start");
+
+        assert_eq!(LazyTabs::claim_visible((doc_a, 0), &layout), vec!["start"]);
+        // Re-syncing the same layout (e.g. memo::keep updating tab.world) must not re-claim.
+        assert!(LazyTabs::claim_visible((doc_a, 0), &layout).is_empty());
+
+        // Switching to a new lazy tab claims only that tab; returning to start is a no-op.
+        layout.navigate("services");
+        assert_eq!(
+            LazyTabs::claim_visible((doc_a, 0), &layout),
+            vec!["services"]
+        );
+        layout.navigate("start");
+        assert!(LazyTabs::claim_visible((doc_a, 0), &layout).is_empty());
+
+        // Database and Elasticsearch share one show pair.
+        layout.navigate("database");
+        assert_eq!(
+            LazyTabs::claim_visible((doc_a, 0), &layout),
+            vec!["database"]
+        );
+        layout.navigate("elasticsearch");
+        assert!(LazyTabs::claim_visible((doc_a, 0), &layout).is_empty());
+
+        // A new generation (re-analysis) re-claims the currently visible tab.
+        layout.navigate("start");
+        assert_eq!(LazyTabs::claim_visible((doc_a, 1), &layout), vec!["start"]);
     }
 }
