@@ -119,31 +119,57 @@ fn compute_calls(root: &Path, config: &Config) -> CallAnalysis {
         ("typescript", *counts.get(&Lang::Ts).unwrap_or(&0)),
         ("javascript", *counts.get(&Lang::Js).unwrap_or(&0)),
     ];
-    let mut reports = Vec::new();
+    let mut jobs = Vec::new();
     let mut typescript_analyzed = false;
     for (lang, count) in counts {
         let script = matches!(lang, Lang::Ts | Lang::Js);
         if script && std::mem::replace(&mut typescript_analyzed, true) {
             continue;
         }
-        let mut report = backend_report(lang, root, config);
-        if report.status == "unavailable" {
-            mark_unavailable(&mut report, lang, count, &script_counts, config);
-        }
-        reports.push((
-            if script {
-                "typescript"
-            } else {
-                language_name(lang)
-            },
-            report,
-        ));
+        jobs.push((lang, count, script));
     }
-    reports.push((
-        "painless",
-        painless_calls::analyze_painless_calls(root, config),
-    ));
+    let reports = std::thread::scope(|scope| {
+        let painless = scope.spawn(|| painless_calls::analyze_painless_calls(root, config));
+        let handles: Vec<_> = jobs
+            .iter()
+            .map(|&(lang, count, script)| {
+                let script_counts = &script_counts;
+                scope.spawn(move || {
+                    run_backend_job(lang, count, script, script_counts, root, config)
+                })
+            })
+            .collect();
+        let mut out: Vec<_> = handles
+            .into_iter()
+            .map(|h| h.join().expect("semantic backend thread panicked"))
+            .collect();
+        out.push((
+            "painless",
+            painless.join().expect("painless backend thread panicked"),
+        ));
+        out
+    });
     combine(reports)
+}
+
+fn run_backend_job(
+    lang: Lang,
+    count: usize,
+    script: bool,
+    script_counts: &[(&str, usize); 2],
+    root: &Path,
+    config: &Config,
+) -> (&'static str, CallAnalysis) {
+    let mut report = backend_report(lang, root, config);
+    if report.status == "unavailable" {
+        mark_unavailable(&mut report, lang, count, script_counts, config);
+    }
+    let label = if script {
+        "typescript"
+    } else {
+        language_name(lang)
+    };
+    (label, report)
 }
 
 /// The call analysis of one language's backend; JavaScript is analysed with

@@ -76,38 +76,35 @@ pub(crate) struct CacheEntry {
     file_scans: Option<FileScans>,
 }
 
-/// SHA-256 over the canonical byte stream of `(rel_path, mtime, len)`
-/// per file, files sorted by `rel_path` — the same list order [`archguard_extract::walk`]
-/// produces, sorted again so callers cannot perturb the result. A file
-/// whose metadata cannot be read (e.g. vanished between walk and
+/// SHA-256 over the canonical byte stream of `(project, content_hash, rel_path, mtime, len)`
+/// per file, files sorted by `rel_path` — independent of walker order. A file
+/// whose metadata or bytes cannot be read (e.g. vanished between walk and
 /// hashing) is hashed as a distinct sentinel state, never as a panic.
 pub fn fingerprint(files: &[SourceFile]) -> String {
-    let mut entries: Vec<(&str, FileStamp)> = files
-        .iter()
-        .map(|file| (file.rel_path.as_str(), file_stamp(&file.path)))
-        .collect();
-    entries.sort_unstable_by_key(|(rel_path, _)| *rel_path);
+    let mut sources: Vec<&SourceFile> = files.iter().collect();
+    sources.sort_unstable_by_key(|file| file.rel_path.as_str());
 
+    let chunks = crate::parallel::map_chunks(&sources, 16, |chunk| {
+        let mut buf = [0u8; 64 * 1024];
+        chunk
+            .iter()
+            .map(|file| FileStamp::hash_file(&file.path, &mut buf))
+            .collect::<Vec<_>>()
+    });
     let mut hasher = Sha256::new();
-    // Content identity prevents same-size edits with restored timestamps
-    // from reusing stale dependencies. Sort independently of walker order.
-    let mut sources: Vec<_> = files.iter().collect();
-    sources.sort_by_key(|file| &file.rel_path);
-    for file in sources {
+    for (file, (stamp, content)) in sources.iter().zip(chunks.into_iter().flatten()) {
         // A new or moved build manifest renames the project's files (ADR 0010).
         hasher.update(file.project.as_bytes());
         hasher.update(b"\0");
-        match fs::read(&file.path) {
-            Ok(bytes) => {
+        match content {
+            Some((len, digest)) => {
                 hasher.update([1]);
-                hasher.update((bytes.len() as u64).to_le_bytes());
-                hasher.update(bytes);
+                hasher.update(len.to_le_bytes());
+                hasher.update(digest);
             }
-            Err(_) => hasher.update([0]),
+            None => hasher.update([0]),
         }
-    }
-    for (rel_path, stamp) in &entries {
-        hasher.update(rel_path.as_bytes());
+        hasher.update(file.rel_path.as_bytes());
         hasher.update(b"\0");
         match stamp {
             FileStamp::Missing => hasher.update(b"-"),
@@ -154,7 +151,7 @@ pub fn source_stamp(root: &Path, config: &Config) -> Result<String, ArchguardErr
         hash.update(b"\0");
         hash.update(file.project.as_bytes());
         hash.update(b"\0");
-        match file_stamp(&file.path) {
+        match FileStamp::of_path(&file.path) {
             FileStamp::Missing => hash.update(b"-"),
             FileStamp::Stamped { secs, nanos, len } => {
                 hash.update(secs.to_le_bytes());
@@ -181,19 +178,26 @@ pub fn source_stamp(root: &Path, config: &Config) -> Result<String, ArchguardErr
 pub fn source_content_fingerprint(root: &Path, config: &Config) -> Result<String, ArchguardError> {
     let mut files = pipeline::walk_files(root, config)?;
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    let chunks = crate::parallel::map_chunks(&files, 16, |chunk| {
+        let mut buf = [0u8; 64 * 1024];
+        chunk
+            .iter()
+            .map(|file| FileStamp::hash_file(&file.path, &mut buf).1)
+            .collect::<Vec<_>>()
+    });
     let mut hash = Sha256::new();
-    for file in &files {
+    for (file, content) in files.iter().zip(chunks.into_iter().flatten()) {
         hash.update(file.rel_path.as_bytes());
         hash.update(b"\0");
         hash.update(file.project.as_bytes());
         hash.update(b"\0");
-        match fs::read(&file.path) {
-            Ok(bytes) => {
+        match content {
+            Some((len, digest)) => {
                 hash.update([1]);
-                hash.update((bytes.len() as u64).to_le_bytes());
-                hash.update(bytes);
+                hash.update(len.to_le_bytes());
+                hash.update(digest);
             }
-            Err(_) => hash.update([0]),
+            None => hash.update([0]),
         }
     }
     pipeline::hash_manifests(
@@ -213,23 +217,52 @@ enum FileStamp {
     Stamped { secs: i64, nanos: u32, len: u64 },
 }
 
-/// [`FileStamp`] of one path: modification time since the Unix epoch
-/// plus length; [`FileStamp::Missing`] on any metadata failure
-/// (including an unrepresentable pre-epoch mtime).
-fn file_stamp(path: &Path) -> FileStamp {
-    let Ok(metadata) = fs::metadata(path) else {
-        return FileStamp::Missing;
-    };
-    let Ok(modified) = metadata.modified() else {
-        return FileStamp::Missing;
-    };
-    let Ok(since_epoch) = modified.duration_since(UNIX_EPOCH) else {
-        return FileStamp::Missing;
-    };
-    FileStamp::Stamped {
-        secs: since_epoch.as_secs() as i64,
-        nanos: since_epoch.subsec_nanos(),
-        len: metadata.len(),
+impl FileStamp {
+    /// Single-open `fstat` + streaming SHA-256 of one file into a caller-owned
+    /// buffer, avoiding extra `stat` syscalls and per-file heap allocations.
+    fn hash_file(path: &Path, buf: &mut [u8]) -> (Self, Option<(u64, [u8; 32])>) {
+        use std::io::Read;
+        let Ok(mut file) = fs::File::open(path) else {
+            return (Self::Missing, None);
+        };
+        let stamp = file
+            .metadata()
+            .ok()
+            .map(|m| Self::from_metadata(&m))
+            .unwrap_or(Self::Missing);
+        let mut hasher = Sha256::new();
+        let mut total = 0u64;
+        loop {
+            match file.read(buf) {
+                Ok(0) => return (stamp, Some((total, hasher.finalize().into()))),
+                Ok(n) => {
+                    total += n as u64;
+                    hasher.update(&buf[..n]);
+                }
+                Err(_) => return (stamp, None),
+            }
+        }
+    }
+
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        let Ok(modified) = metadata.modified() else {
+            return Self::Missing;
+        };
+        let Ok(since_epoch) = modified.duration_since(UNIX_EPOCH) else {
+            return Self::Missing;
+        };
+        Self::Stamped {
+            secs: since_epoch.as_secs() as i64,
+            nanos: since_epoch.subsec_nanos(),
+            len: metadata.len(),
+        }
+    }
+
+    fn of_path(path: &Path) -> Self {
+        fs::metadata(path)
+            .ok()
+            .map(|m| Self::from_metadata(&m))
+            .unwrap_or(Self::Missing)
     }
 }
 
@@ -426,7 +459,7 @@ fn exe_identity(path: &Path, debug: bool) -> std::io::Result<u64> {
     if !debug {
         return file_identity(path);
     }
-    let FileStamp::Stamped { secs, nanos, len } = file_stamp(path) else {
+    let FileStamp::Stamped { secs, nanos, len } = FileStamp::of_path(path) else {
         return Err(std::io::Error::other("executable cannot be stat'ed"));
     };
     let mut hasher = std::hash::DefaultHasher::new();

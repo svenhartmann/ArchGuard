@@ -791,19 +791,29 @@ pub(super) fn edges(
     root: &Path,
     files: &[ScannedFile],
 ) -> Result<(Vec<Edge>, Vec<String>), ArchguardError> {
+    let rs_files: Vec<&ScannedFile> = files.iter().filter(|f| f.lang == "rs").collect();
+    let read_chunks = crate::parallel::map_chunks(&rs_files, 16, |chunk| {
+        let mut out = Vec::with_capacity(chunk.len());
+        for file in chunk {
+            let source =
+                String::from_utf8_lossy(&std::fs::read(root.join(&file.rel_path))?).into_owned();
+            out.push((*file, source));
+        }
+        Ok::<_, ArchguardError>(out)
+    });
     let mut sources = BTreeMap::new();
     let mut warnings = Vec::new();
-    for file in files.iter().filter(|f| f.lang == "rs") {
-        let source =
-            String::from_utf8_lossy(&std::fs::read(root.join(&file.rel_path))?).into_owned();
-        match syn::parse_file(&source) {
-            Ok(syntax) => {
-                sources.insert(file.rel_path.clone(), (source, syntax));
+    for chunk in read_chunks {
+        for (file, source) in chunk? {
+            match syn::parse_file(&source) {
+                Ok(syntax) => {
+                    sources.insert(file.rel_path.clone(), (source, syntax));
+                }
+                Err(error) => warnings.push(format!(
+                    "Rust import analysis could not parse {}: {error}",
+                    file.stripped
+                )),
             }
-            Err(error) => warnings.push(format!(
-                "Rust import analysis could not parse {}: {error}",
-                file.stripped
-            )),
         }
     }
     let names: BTreeMap<_, _> = files

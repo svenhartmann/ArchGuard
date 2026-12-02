@@ -69,6 +69,7 @@ mod java_calls;
 mod kpi_payload;
 mod mutation_report;
 mod ownership;
+mod parallel;
 mod patterns;
 mod performance;
 mod php_calls;

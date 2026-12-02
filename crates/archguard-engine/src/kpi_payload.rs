@@ -60,21 +60,30 @@ pub struct FileScans {
 impl FileScans {
     /// Scan all supported files once and keep only per-file summaries.
     pub fn collect(files: &[archguard_extract::SourceFile], source_roots: &[String]) -> Self {
-        let mut scans = Self::default();
-        for file in files {
-            if archguard_extract::extractor_for(file.lang).is_none() {
-                continue;
+        let chunks = crate::parallel::map_chunks(files, 16, |chunk| {
+            let mut part = Self::default();
+            for file in chunk {
+                if archguard_extract::extractor_for(file.lang).is_none() {
+                    continue;
+                }
+                let Ok(bytes) = std::fs::read(&file.path) else {
+                    continue;
+                };
+                part.add(&ScannedSource {
+                    path: &archguard_extract::strip_root(&file.rel_path, source_roots),
+                    lang: file.lang,
+                    content: &String::from_utf8_lossy(&bytes),
+                });
             }
-            let Ok(bytes) = std::fs::read(&file.path) else {
-                continue;
-            };
-            scans.add(&ScannedSource {
-                path: &archguard_extract::strip_root(&file.rel_path, source_roots),
-                lang: file.lang,
-                content: &String::from_utf8_lossy(&bytes),
-            });
+            part
+        });
+        let mut merged = Self::default();
+        for part in chunks {
+            merged.visibility.extend(part.visibility);
+            merged.markers.extend(part.markers);
+            merged.loc += part.loc;
         }
-        scans
+        merged
     }
 
     /// Scan one source; its text can be dropped afterwards.

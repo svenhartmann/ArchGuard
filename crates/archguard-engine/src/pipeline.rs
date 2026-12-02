@@ -242,39 +242,48 @@ pub(crate) fn build_graph_included(
 /// the result keeps the walk's file order.
 fn scan(files: &[SourceFile], config: &Config) -> Result<Vec<ScannedFile>, ArchguardError> {
     let languages: BTreeSet<&str> = files.iter().map(|file| lang_name(file.lang)).collect();
-    let mut scanned = Vec::new();
+    let mut scanned = Vec::with_capacity(files.len());
     for language in languages {
         let name = format!("extract {language}");
         let _span = tracing::info_span!("extract", otel.name = name.as_str()).entered();
-        let of_language = files.iter().enumerate();
-        for (index, file) in of_language.filter(|(_, f)| lang_name(f.lang) == language) {
-            let Some(extractor) = archguard_extract::extractor_for(file.lang) else {
-                continue; // a language walk accepted but no scanner registered
-            };
-            let bytes = fs::read(&file.path)?;
-            let content = match decode_text(&bytes) {
-                Decoded::Clean(text) | Decoded::Lossy(text) => text,
-                // shortcut: no gap channel in this build, the file keeps its node with
-                // lossy text as before; report unread files here once the build has one
-                Decoded::Unreadable => String::from_utf8_lossy(&bytes).into_owned(),
-            };
-            let stripped =
-                archguard_extract::strip_root(&file.rel_path, &config.project.source_roots);
-            let extraction = source_names::extract(extractor.as_ref(), &stripped, &content);
-            let node_name = file_node_name(file, &stripped, &extraction.declarations);
-            let prefix = source_names::project_prefix(file, &stripped).to_string();
-            let lang = lang_name(file.lang);
-            scanned.push((
-                index,
-                ScannedFile {
-                    rel_path: file.rel_path.clone(),
-                    stripped,
-                    prefix,
-                    node_name,
-                    lang,
-                    extraction,
-                },
-            ));
+        let lang_files: Vec<(usize, &SourceFile)> = files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| lang_name(f.lang) == language)
+            .collect();
+        let chunks = crate::parallel::map_chunks(&lang_files, 16, |chunk| {
+            let mut out = Vec::with_capacity(chunk.len());
+            for &(index, file) in chunk {
+                let Some(extractor) = archguard_extract::extractor_for(file.lang) else {
+                    continue; // a language walk accepted but no scanner registered
+                };
+                let bytes = fs::read(&file.path)?;
+                let content = match decode_text(&bytes) {
+                    Decoded::Clean(text) | Decoded::Lossy(text) => text,
+                    Decoded::Unreadable => String::from_utf8_lossy(&bytes).into_owned(),
+                };
+                let stripped =
+                    archguard_extract::strip_root(&file.rel_path, &config.project.source_roots);
+                let extraction = source_names::extract(extractor.as_ref(), &stripped, &content);
+                let node_name = file_node_name(file, &stripped, &extraction.declarations);
+                let prefix = source_names::project_prefix(file, &stripped).to_string();
+                let lang = lang_name(file.lang);
+                out.push((
+                    index,
+                    ScannedFile {
+                        rel_path: file.rel_path.clone(),
+                        stripped,
+                        prefix,
+                        node_name,
+                        lang,
+                        extraction,
+                    },
+                ));
+            }
+            Ok::<_, ArchguardError>(out)
+        });
+        for chunk in chunks {
+            scanned.extend(chunk?);
         }
     }
     scanned.sort_by_key(|(index, _)| *index);
