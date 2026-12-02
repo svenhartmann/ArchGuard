@@ -27,8 +27,10 @@ const ROOT_MANIFESTS: &[&str] = &[
     "tsconfig.json",
 ];
 
+type CacheMap<T> = HashMap<(PathBuf, u8), (String, Arc<T>)>;
+
 pub(crate) struct RunCache<T> {
-    entries: Mutex<HashMap<(PathBuf, u8), (String, Arc<T>)>>,
+    entries: Mutex<CacheMap<T>>,
 }
 
 impl<T> RunCache<T> {

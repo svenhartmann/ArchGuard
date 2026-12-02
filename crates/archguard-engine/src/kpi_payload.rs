@@ -49,7 +49,8 @@ const RISK_TOP: usize = 10;
 
 /// Per-file scan results, filled one source at a time so the caller
 /// never holds the text of every file at once.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FileScans {
     visibility: Vec<Visibility>,
     markers: Vec<DebtMarker>,

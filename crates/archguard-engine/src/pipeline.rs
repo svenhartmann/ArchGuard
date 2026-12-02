@@ -38,6 +38,9 @@ pub(crate) use cpp_includes::cpp_include_dirs;
 #[path = "pipeline_paths.rs"]
 mod paths;
 use paths::{join_module, parent_dir, stem_path};
+#[path = "pipeline_report.rs"]
+mod report;
+pub use report::Level;
 #[path = "scanned_file.rs"]
 mod scanned_file;
 use scanned_file::ScannedFile;
@@ -61,12 +64,10 @@ use std::path::Path;
 
 use archguard_flow_common::text_decode::{Decoded, decode_text};
 
-use archguard_analysis::{
-    check_layers, compute_metrics, find_sccs, sample_cycles_bounded, suggest_cuts, summarize,
-};
+use archguard_analysis::{Scc, check_layers, compute_metrics, find_sccs, summarize};
 use archguard_core::{
-    ArchguardError, Config, ConfigSource, Cut, DenyCycles, Finding, FindingKind, Graph,
-    GraphBuilder, NodeId, Ref, Report, Severity, Status, Summary, aggregate,
+    ArchguardError, Config, ConfigSource, Cut, Graph, GraphBuilder, NodeId, Ref, Report, Severity,
+    aggregate,
 };
 use archguard_extract::{
     DeclMap, Declaration, Lang, RawImport, SourceFile, SymbolTarget, TargetSpec, parse_psr4,
@@ -75,12 +76,6 @@ use archguard_extract::{
 
 /// `schema_version` of the emitted [`Report`] (Kap. 5).
 const REPORT_SCHEMA_VERSION: u32 = 1;
-/// Cycle sampling bound per SCC (Kap. 7: `max_cycles_per_scc`).
-pub(crate) const MAX_CYCLES_PER_SCC: usize = 100;
-/// Maximum cycle length in nodes (Kap. 7: `max_cycle_len`).
-pub(crate) const MAX_CYCLE_LEN: usize = 20;
-/// Cut suggestions per SCC finding.
-const MAX_CUTS_PER_SCC: usize = 5;
 /// Upper bound of external-import warnings echoed to stderr per run.
 const MAX_PRINTED_WARNINGS: usize = 20;
 /// The [`Report`] config sections whose provenance `analyze` reports.
@@ -97,15 +92,6 @@ pub(crate) const PROVENANCE_KEYS: [&str; 11] = [
     "ownership_rules",
     "store",
 ];
-
-/// The granularity [`analyze`](crate::effective::analyze) reports at (CLI/MCP `--level`, Kap. 9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    /// The default view: modules named by `modules.depth` (Kap. 5.2).
-    Module,
-    /// Every source file is a node of its own (raw tree, `--level file`).
-    File,
-}
 
 /// Echo the collected external-import warnings to stderr the way
 /// [`analyze`] does (bounded, with an overflow note).
@@ -137,9 +123,22 @@ fn warning_line(warning: &str) -> String {
 /// Kap. 6 step 3 alone: the walk with the configured exclude globs.
 /// Crate-internal so the graph cache (T23) can fingerprint exactly the
 /// file set [`build_graph`] would extract.
-#[tracing::instrument(skip_all)]
 pub(crate) fn walk_files(root: &Path, config: &Config) -> Result<Vec<SourceFile>, ArchguardError> {
-    let mut files = walk(root, &config.project.exclude)?;
+    walk_or_reuse_files(root, config, None)
+}
+
+/// Same as [`walk_files`], reusing an already-walked file list when the caller
+/// walked `root` with the exact same exclude set (e.g. project derivation).
+#[tracing::instrument(name = "walk_files", skip_all)]
+pub(crate) fn walk_or_reuse_files(
+    root: &Path,
+    config: &Config,
+    prewalked: Option<Vec<SourceFile>>,
+) -> Result<Vec<SourceFile>, ArchguardError> {
+    let mut files = match prewalked {
+        Some(files) => files,
+        None => walk(root, &config.project.exclude)?,
+    };
     let languages = &config.project.languages;
     if !languages.is_empty() && !languages.iter().any(|language| language == "auto") {
         files.retain(|file| languages.iter().any(|l| l == lang_name(file.lang)));
@@ -351,55 +350,47 @@ fn resolve_imports(
 /// Kap. 6 steps 8–10 over a complete graph: default view, analyses
 /// (SCCs, cycles, cuts, layers, metrics) and the [`Report`]. Cheap
 /// enough to rerun on every cached run (T23).
-#[tracing::instrument(skip_all)]
+#[cfg(test)]
 pub(crate) fn build_report(
     full: &Graph,
     config: &Config,
     level: Level,
 ) -> Result<Report, ArchguardError> {
-    // ---- Kap. 6 step 8: the default view, itself a Graph.
-    let cut = match level {
-        Level::Module => Cut::at_depth(full, config.modules.depth as usize),
-        // No module is that deep: every file node is its own visible
-        // ancestor-or-self, exactly the `--level file` view.
-        Level::File => Cut::at_depth(full, usize::MAX),
-    };
-    let view = aggregate(full, &cut);
+    build_report_with_view(full, config, level, None)
+}
 
-    // ---- Kap. 6 step 9: analyse the view.
-    let sccs = find_sccs(&view);
-    let severity = if deny_matches(config.rules.deny_cycles, level) {
+/// Same as [`build_report`], reusing a precomputed `(view, sccs)` for `level`.
+#[tracing::instrument(name = "build_report", skip_all)]
+pub(crate) fn build_report_with_view(
+    full: &Graph,
+    config: &Config,
+    level: Level,
+    precomputed: Option<(&Graph, &[Scc])>,
+) -> Result<Report, ArchguardError> {
+    let owned_view;
+    let owned_sccs;
+    let (view, sccs): (&Graph, &[Scc]) = match precomputed {
+        Some(pair) => pair,
+        None => {
+            let depth = if level == Level::File {
+                usize::MAX
+            } else {
+                config.modules.depth as usize
+            };
+            owned_view = aggregate(full, &Cut::at_depth(full, depth));
+            owned_sccs = find_sccs(&owned_view);
+            (&owned_view, &owned_sccs)
+        }
+    };
+    let severity = if report::deny_matches(config.rules.deny_cycles, level) {
         Severity::Error
     } else {
         Severity::Warning
     };
-    let mut findings = cycle_findings(&view, &sccs, severity, "");
-    // Display zoom cannot turn the configured cycle gate off. Keep the
-    // display findings as warnings and add a separately identified gate view.
-    let gate_level = match config.rules.deny_cycles {
-        DenyCycles::Module => Some(Level::Module),
-        DenyCycles::File => Some(Level::File),
-        DenyCycles::Off => None,
-    };
-    if let Some(gate_level) = gate_level.filter(|gate| *gate != level) {
-        let depth = match gate_level {
-            Level::Module => config.modules.depth as usize,
-            Level::File => usize::MAX,
-        };
-        let gate_view = aggregate(full, &Cut::at_depth(full, depth));
-        let prefix = if gate_level == Level::File {
-            "file-"
-        } else {
-            "module-"
-        };
-        findings.extend(cycle_findings(
-            &gate_view,
-            &find_sccs(&gate_view),
-            Severity::Error,
-            prefix,
-        ));
-    }
-    findings.extend(check_layers(&view, &config.layers)?);
+    let mut findings = report::cycle_findings(view, sccs, severity, "");
+    let (extra_cycles, file_gate) = report::cross_level_cycle_findings(full, config, level);
+    findings.extend(extra_cycles);
+    findings.extend(check_layers(view, &config.layers)?);
     findings.extend(archguard_analysis::check_dependency_rules(
         full,
         &config.dependency_rules,
@@ -408,12 +399,20 @@ pub(crate) fn build_report(
     findings.extend(crate::target_architecture::check_target_architecture(
         full, config,
     )?);
-    let metrics = compute_metrics(&view, &sccs);
-    let mut summary = summarize(&view, &sccs, &findings);
-    // At module level the summary measured the gates' module view already.
-    let module_acd = (level == Level::Module).then_some(summary.acd);
-    let gates = metric_findings(full, config, module_acd)?;
-    add_gates(&mut findings, &mut summary, gates);
+    let metrics = compute_metrics(view, sccs);
+    let mut summary = summarize(view, sccs, &findings);
+    let module_cache = (level == Level::Module).then_some(report::ModuleViewCache {
+        view,
+        sccs,
+        metrics: &metrics,
+        acd: summary.acd,
+    });
+    let file_cache = file_gate
+        .as_ref()
+        .map(|(g, s)| (g, s.as_slice()))
+        .or_else(|| (level == Level::File).then_some((view, sccs)));
+    let gates = report::metric_findings(full, config, module_cache, file_cache)?;
+    report::add_gates(&mut findings, &mut summary, gates);
     findings.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.id.cmp(&b.id)));
     Ok(Report {
         semantic: full.semantic.clone(),
@@ -427,155 +426,6 @@ pub(crate) fn build_report(
         findings,
         metrics,
     })
-}
-
-/// Metric gates join the findings after the summary; an Error gate fails it.
-fn add_gates(findings: &mut Vec<Finding>, summary: &mut Summary, gates: Vec<Finding>) {
-    if gates.iter().any(|gate| gate.severity == Severity::Error) {
-        summary.status = Status::Fail;
-    }
-    findings.extend(gates);
-}
-
-/// Metric gates always use the configured module view; SCC size follows
-/// the file policy when enabled. Baselines only accept Cycle findings.
-/// `module_acd` is that view's Lakos ACD when the caller measured it.
-#[tracing::instrument(skip_all)]
-fn metric_findings(
-    full: &Graph,
-    config: &Config,
-    module_acd: Option<f64>,
-) -> Result<Vec<Finding>, ArchguardError> {
-    let view = aggregate(full, &Cut::at_depth(full, config.modules.depth as usize));
-    let file_view;
-    let scc_view = if config.rules.deny_cycles == DenyCycles::File {
-        file_view = aggregate(full, &Cut::at_depth(full, usize::MAX));
-        &file_view
-    } else {
-        &view
-    };
-    let mut findings = Vec::new();
-    let mut emit = |id: String, nodes: Vec<String>, edges: u32| {
-        findings.push(Finding {
-            message: None,
-            evidence: Vec::new(),
-            kind: FindingKind::MetricThreshold,
-            id,
-            severity: Severity::Error,
-            nodes,
-            edge_count: edges,
-            cycles_sampled: 0,
-            sampling: None,
-            suggested_cuts: Vec::new(),
-        })
-    };
-    for scc in find_sccs(scc_view) {
-        if scc.node_ids.len() > config.rules.max_scc_size as usize {
-            emit(
-                format!("metric-max-scc-size-{}", scc.id),
-                scc.node_ids
-                    .iter()
-                    .filter_map(|id| scc_view.node_name(*id).map(str::to_owned))
-                    .collect(),
-                scc.edges.len() as u32,
-            );
-        }
-    }
-    let acd = || module_acd.unwrap_or_else(|| archguard_analysis::lakos_metrics(&view).1);
-    if config.rules.max_acd > 0.0 && acd() > config.rules.max_acd as f64 {
-        emit(
-            "metric-max-acd".into(),
-            view.nodes.iter().map(|node| node.name.clone()).collect(),
-            view.edges.len() as u32,
-        );
-    }
-    if config.rules.max_instability_core > 0.0 {
-        let mut sets = Vec::new();
-        for layer in &config.layers {
-            let mut builder = globset::GlobSetBuilder::new();
-            for pattern in &layer.contains {
-                builder.add(
-                    globset::Glob::new(pattern)
-                        .map_err(|err| ArchguardError::Config(err.to_string()))?,
-                );
-            }
-            sets.push(
-                builder
-                    .build()
-                    .map_err(|err| ArchguardError::Config(err.to_string()))?,
-            );
-        }
-        let metrics = compute_metrics(&view, &find_sccs(&view));
-        for (name, metric) in metrics {
-            let Some(index) = sets.iter().position(|set| set.is_match(&name)) else {
-                continue;
-            };
-            let layer = &config.layers[index];
-            if layer.origin == archguard_core::LayerOrigin::Declared
-                && layer.may_depend_on.is_empty()
-                && metric.instability > config.rules.max_instability_core
-            {
-                emit(
-                    format!("metric-max-instability-core-{name}"),
-                    vec![name],
-                    metric.fan_out,
-                );
-            }
-        }
-    }
-    Ok(findings)
-}
-
-#[tracing::instrument(skip_all)]
-fn cycle_findings(
-    view: &Graph,
-    sccs: &[archguard_analysis::Scc],
-    severity: Severity,
-    prefix: &str,
-) -> Vec<Finding> {
-    sccs.iter()
-        .map(|scc| {
-            let sample = sample_cycles_bounded(
-                view,
-                scc,
-                MAX_CYCLES_PER_SCC,
-                MAX_CYCLE_LEN,
-                archguard_analysis::DEFAULT_EDGE_BUDGET,
-            );
-            let cycles = sample.cycles;
-            let mut suggested_cuts = suggest_cuts(view, scc, &cycles, MAX_CUTS_PER_SCC);
-            for cut in &mut suggested_cuts {
-                cut.reason
-                    .push_str("; root-limited sample, not an exhaustive cycle search");
-            }
-            Finding {
-                message: None,
-                evidence: Vec::new(),
-                kind: FindingKind::Cycle,
-                id: format!("{prefix}{}", scc.id),
-                severity,
-                nodes: scc
-                    .node_ids
-                    .iter()
-                    .filter_map(|&id| view.node_name(id).map(str::to_string))
-                    .collect(),
-                edge_count: scc.edges.len() as u32,
-                cycles_sampled: cycles.len() as u32,
-                sampling: Some(sample.sampling),
-                suggested_cuts,
-            }
-        })
-        .collect()
-}
-
-/// Whether `deny_cycles` forbids cycles *at* `level` (Kap. 11):
-/// `"module"` forbids module cycles, `"file"` file cycles — each one
-/// makes findings of its own level gate failures; `"off"` never does.
-fn deny_matches(deny: DenyCycles, level: Level) -> bool {
-    matches!(
-        (deny, level),
-        (DenyCycles::Module, Level::Module) | (DenyCycles::File, Level::File)
-    )
 }
 
 /// The [`Lang`] id written to the `lang` field of file nodes; also the
@@ -947,7 +797,9 @@ fn psr4_declarations(
 
 #[cfg(test)]
 mod tests {
+    use super::report::deny_matches;
     use super::*;
+    use archguard_core::DenyCycles;
 
     #[test]
     fn a_warning_escapes_repository_control_chars() {

@@ -27,12 +27,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use archguard_analysis::{find_sccs, infer_layers, suggest_depth};
+use archguard_analysis::{DerivedLayers, Scc, find_sccs, infer_layers, suggest_depth};
 use archguard_core::{
     ArchguardError, Config, ConfigSource, Cut, DenyCycles, Finding, FindingKind, Graph,
     LayerConfig, LayerOrigin, ProjectConfig, Report, Severity, Status, aggregate,
 };
-use archguard_extract::{parse_psr4, strip_root, walk};
+use archguard_extract::{SourceFile, parse_psr4, strip_root, walk};
 
 use crate::config::LoadedConfig;
 use crate::pipeline::{self, Level};
@@ -146,71 +146,36 @@ fn run_inner(
     let mut sources = loaded.sources.clone();
 
     // ---- Kap. 6 step 2: project derivation, before the walk.
-    if !is_declared(&sources, "project") {
-        let (roots, languages) = derive_project_hints(root)?;
-        config.project.source_roots = roots;
-        config.project.languages = languages;
-        sources.insert("project".to_string(), ConfigSource::Derived);
-    }
+    let prewalked = PrecomputedView::derive_project(root, &mut config, &mut sources)?;
 
     // ---- Kap. 6 steps 3–6: walk, extract, resolve, build.
-    let files = pipeline::walk_files(root, &config)?;
-    let (mut graph, names, mut warnings, cache_hit) =
+    let files = pipeline::walk_or_reuse_files(root, &config, prewalked)?;
+    let (mut graph, names, mut warnings, cached_scans, cache_hit) =
         crate::cache::extract(root, &files, &config, cached)?;
-    // The disk cache contains imports only. Compiler evidence is projected on
-    // every run using its own source/project/toolchain fingerprints, so a warm
-    // import cache cannot hide changed method bodies or recovered toolchains.
     crate::semantic_calls::integrate_graph_named(root, &files, &config, &mut graph, Some(&names))?;
 
     // ---- Kap. 6 step 7a: the zoom, measured on the finished graph.
-    if !is_declared(&sources, "modules") {
+    if sources.get("modules") != Some(&ConfigSource::Declared) {
         config.modules.depth = suggest_depth(&graph, VIEW_MIN, VIEW_MAX);
         sources.insert("modules".to_string(), ConfigSource::Derived);
     }
 
-    // The view and its SCCs, computed once: both feed the derivation
-    // and `build_report` rederives them cheaply from the same inputs.
-    let cut = match level {
-        Level::Module => Cut::at_depth(&graph, config.modules.depth as usize),
-        Level::File => Cut::at_depth(&graph, usize::MAX),
+    // View and SCCs computed once, shared across layer derivation, KPIs and report.
+    let depth = if level == Level::File {
+        usize::MAX
+    } else {
+        config.modules.depth as usize
     };
-    let view = aggregate(&graph, &cut);
+    let view = aggregate(&graph, &Cut::at_depth(&graph, depth));
     let sccs = find_sccs(&view);
 
     // ---- Kap. 6 step 7b: layer derivation and the merge per name.
-    let derived = config.derive_layers.then(|| infer_layers(&view, &sccs));
-    config.layers = merge_layers(
-        &config.layers,
-        derived.as_ref().map_or_else(Vec::new, |d| d.layers.clone()),
-    );
-    let has_declared = config
-        .layers
-        .iter()
-        .any(|layer| layer.origin == LayerOrigin::Declared);
-    let has_derived_layer = config
-        .layers
-        .iter()
-        .any(|layer| layer.origin == LayerOrigin::Derived);
-    sources.insert(
-        "layers".to_string(),
-        match (has_declared, has_derived_layer) {
-            (true, true) => ConfigSource::Mixed,
-            (true, false) => ConfigSource::Declared,
-            (false, true) => ConfigSource::Derived,
-            (false, false) => ConfigSource::Default,
-        },
-    );
+    let derived = PrecomputedView::apply_layers(&view, &sccs, &mut config, &mut sources);
 
-    // ---- R23: attach the review KPIs here, not in `build_graph`: the
-    // graph cache is keyed by the project section only, so the KPIs
-    // must see the fully effective config (depth, declared layers) and
-    // must be recomputed on every run — including a cache hit, which
-    // replays an imports-only graph without them. A source that
-    // vanished since the walk is skipped, exactly like the extractor
-    // skips files it cannot read. Attaching before the report is built
-    // lets the report inherit them like `semantic` (R26).
-    // Scanned one file at a time: only per-file results stay, not texts.
-    let scans = crate::kpi_payload::FileScans::collect(&files, &config.project.source_roots);
+    // ---- R23: attach the review KPIs against the fully effective config.
+    let scans = cached_scans.unwrap_or_else(|| {
+        crate::kpi_payload::FileScans::collect(&files, &config.project.source_roots)
+    });
     let precomputed = matches!(level, Level::Module).then_some((&view, sccs.as_slice()));
     graph.review_kpis = Some(crate::kpi_payload::compute_review_kpis_with_view(
         root,
@@ -222,8 +187,18 @@ fn run_inner(
 
     // ---- Kap. 6 steps 8–10: analyse and report with the effective config.
     crate::config::validate_layer_targets(&config)?;
-    let (mut report, policy_warnings) =
-        build_effective_report(root, (&graph, &names), &config, level)?;
+    let view_cache = PrecomputedView {
+        view: &view,
+        sccs: &sccs,
+        derived: derived.as_ref(),
+    };
+    let (mut report, policy_warnings) = PrecomputedView::build_report(
+        root,
+        (&graph, &names).into(),
+        &config,
+        level,
+        Some(view_cache),
+    )?;
     warnings.extend(policy_warnings);
 
     // ---- Kap. 5: the provenance of every tracked section.
@@ -248,40 +223,109 @@ fn run_inner(
     })
 }
 
-/// Analyse with already effective policy values, preserving declared/derived
-/// layer origins. Shared with Git comparison, where derivation must stay frozen.
-#[tracing::instrument(skip_all)]
-pub(crate) fn build_effective_report<'a>(
-    root: &Path,
-    graph: impl Into<pipeline::NamedGraph<'a>>,
-    config: &Config,
-    level: Level,
-) -> Result<(Report, Vec<String>), ArchguardError> {
-    let named = graph.into();
-    let graph = named.graph;
-    let mut report = pipeline::build_report(graph, config, level)?;
-    let mut warnings = Vec::new();
-    if !config.ownership_rules.is_empty() {
-        let ownership_sources = crate::review_sources::collect_file_sources(root, config, named)?;
+/// Already-computed view data passed from [`run_inner`] into report generation
+/// so the view, SCCs and layer inference run once.
+struct PrecomputedView<'a> {
+    view: &'a Graph,
+    sccs: &'a [Scc],
+    derived: Option<&'a DerivedLayers>,
+}
+
+impl PrecomputedView<'_> {
+    fn derive_project(
+        root: &Path,
+        config: &mut Config,
+        sources: &mut BTreeMap<String, ConfigSource>,
+    ) -> Result<Option<Vec<SourceFile>>, ArchguardError> {
+        if sources.get("project") == Some(&ConfigSource::Declared) {
+            return Ok(None);
+        }
+        let (roots, languages, walked) = derive_project_hints_with_files(root)?;
+        let prewalked =
+            (config.project.exclude == ProjectConfig::default().exclude).then_some(walked);
+        config.project.source_roots = roots;
+        config.project.languages = languages;
+        sources.insert("project".to_string(), ConfigSource::Derived);
+        Ok(prewalked)
+    }
+
+    fn apply_layers(
+        view: &Graph,
+        sccs: &[Scc],
+        config: &mut Config,
+        sources: &mut BTreeMap<String, ConfigSource>,
+    ) -> Option<DerivedLayers> {
+        let derived = config.derive_layers.then(|| infer_layers(view, sccs));
+        config.layers = merge_layers(
+            &config.layers,
+            derived.as_ref().map_or_else(Vec::new, |d| d.layers.clone()),
+        );
+        let has_declared = config
+            .layers
+            .iter()
+            .any(|l| l.origin == LayerOrigin::Declared);
+        let has_derived = config
+            .layers
+            .iter()
+            .any(|l| l.origin == LayerOrigin::Derived);
+        let source = match (has_declared, has_derived) {
+            (true, true) => ConfigSource::Mixed,
+            (true, false) => ConfigSource::Declared,
+            (false, true) => ConfigSource::Derived,
+            (false, false) => ConfigSource::Default,
+        };
+        sources.insert("layers".to_string(), source);
+        derived
+    }
+
+    fn build_report(
+        root: &Path,
+        named: pipeline::NamedGraph<'_>,
+        config: &Config,
+        level: Level,
+        precomputed: Option<PrecomputedView<'_>>,
+    ) -> Result<(Report, Vec<String>), ArchguardError> {
+        let graph = named.graph;
+        let view_sccs = precomputed.as_ref().map(|p| (p.view, p.sccs));
+        let mut report = pipeline::build_report_with_view(graph, config, level, view_sccs)?;
+        let warnings = Self::apply_ownership(root, named, config, &mut report)?;
+        if let Some(hint) = Self::unranked_hint(graph, config, level, precomputed) {
+            report.findings.push(hint);
+            report
+                .findings
+                .sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.id.cmp(&b.id)));
+        }
+        Ok((report, warnings))
+    }
+
+    fn apply_ownership(
+        root: &Path,
+        named: pipeline::NamedGraph<'_>,
+        config: &Config,
+        report: &mut Report,
+    ) -> Result<Vec<String>, ArchguardError> {
+        if config.ownership_rules.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sources = crate::review_sources::collect_file_sources(root, config, named)?;
         let ownership = crate::ownership::analyze_ownership(
             root,
-            graph,
-            &ownership_sources,
+            named.graph,
+            &sources,
             &config.ownership_rules,
         )?;
         if ownership.status != crate::ownership::OwnershipStatus::Available || !ownership.complete {
+            let preview = ownership
+                .warnings
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; ");
             return Err(ArchguardError::Config(format!(
-                "ownership_rules require complete CODEOWNERS coverage: {}",
-                ownership
-                    .warnings
-                    .iter()
-                    .take(4)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("; ")
+                "ownership_rules require complete CODEOWNERS coverage: {preview}"
             )));
         }
-        warnings.extend(ownership.warnings);
         report.findings.extend(ownership.findings);
         report
             .findings
@@ -289,36 +333,40 @@ pub(crate) fn build_effective_report<'a>(
         if report
             .findings
             .iter()
-            .any(|finding| finding.severity == Severity::Error)
+            .any(|f| f.severity == Severity::Error)
         {
             report.summary.status = Status::Fail;
         }
+        Ok(ownership.warnings)
     }
 
-    // A cycle that blocked ranking is one Info hint, not a gate —
-    // Info findings never fail the run (Kap. 11 layer promotion).
-    let view = aggregate(
-        graph,
-        &Cut::at_depth(
-            graph,
-            if level == Level::File {
+    fn unranked_hint(
+        graph: &Graph,
+        config: &Config,
+        level: Level,
+        precomputed: Option<PrecomputedView<'_>>,
+    ) -> Option<Finding> {
+        let has_derived = config
+            .layers
+            .iter()
+            .any(|l| l.origin == LayerOrigin::Derived);
+        if !has_derived || !config.derive_layers {
+            return None;
+        }
+        let owned = precomputed.is_none().then(|| {
+            let depth = if level == Level::File {
                 usize::MAX
             } else {
                 config.modules.depth as usize
-            },
-        ),
-    );
-    let derived = config
-        .derive_layers
-        .then(|| infer_layers(&view, &find_sccs(&view)));
-    if config
-        .layers
-        .iter()
-        .any(|layer| layer.origin == LayerOrigin::Derived)
-        && let Some(derived) = &derived
-        && !derived.unranked.is_empty()
-    {
-        report.findings.push(Finding {
+            };
+            let view = aggregate(graph, &Cut::at_depth(graph, depth));
+            infer_layers(&view, &find_sccs(&view))
+        });
+        let derived = precomputed.and_then(|p| p.derived).or(owned.as_ref())?;
+        if derived.unranked.is_empty() {
+            return None;
+        }
+        Some(Finding {
             message: None,
             evidence: Vec::new(),
             kind: FindingKind::LayerUnranked,
@@ -334,13 +382,20 @@ pub(crate) fn build_effective_report<'a>(
             cycles_sampled: 0,
             sampling: None,
             suggested_cuts: Vec::new(),
-        });
-        report
-            .findings
-            .sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.id.cmp(&b.id)));
+        })
     }
+}
 
-    Ok((report, warnings))
+/// Analyse with already effective policy values, preserving declared/derived
+/// layer origins. Shared with Git comparison, where derivation must stay frozen.
+#[tracing::instrument(skip_all)]
+pub(crate) fn build_effective_report<'a>(
+    root: &Path,
+    graph: impl Into<pipeline::NamedGraph<'a>>,
+    config: &Config,
+    level: Level,
+) -> Result<(Report, Vec<String>), ArchguardError> {
+    PrecomputedView::build_report(root, graph.into(), config, level, None)
 }
 
 /// Kap. 6 step 2: source roots and languages from the project itself.
@@ -355,6 +410,14 @@ pub(crate) fn build_effective_report<'a>(
 /// files the same stripped path are dropped in favour of `["."]`.
 #[tracing::instrument(skip_all)]
 pub fn derive_project_hints(root: &Path) -> Result<(Vec<String>, Vec<String>), ArchguardError> {
+    let (roots, languages, _) = derive_project_hints_with_files(root)?;
+    Ok((roots, languages))
+}
+
+type ProjectHints = (Vec<String>, Vec<String>, Vec<SourceFile>);
+
+#[tracing::instrument(skip_all)]
+fn derive_project_hints_with_files(root: &Path) -> Result<ProjectHints, ArchguardError> {
     let files = walk(root, &ProjectConfig::default().exclude)?;
 
     let mut per_dir: BTreeMap<&str, usize> = BTreeMap::new();
@@ -421,7 +484,7 @@ pub fn derive_project_hints(root: &Path) -> Result<(Vec<String>, Vec<String>), A
     if languages.is_empty() {
         languages.push(AUTO_LANGUAGE.to_string());
     }
-    Ok((roots, languages))
+    Ok((roots, languages, files))
 }
 
 /// The [`effective_config_string`] of `root` as one complete run, kept
@@ -434,17 +497,12 @@ pub fn effective_config_string(root: &Path) -> String {
     match effective_run(root, &loaded, Level::Module) {
         Ok(run) => render_effective_toml(
             &run.config,
-            archguard_analysis::lakos_metrics(&run.view).1 as f32,
+            run.report.summary.acd as f32,
             measured_core_instability(&run.config, &run.report),
         ),
         // An unanalysable root still gets a valid starting file.
         Err(_) => render_effective_toml(&Config::default(), 0.0, 0.0),
     }
-}
-
-/// Whether `sources` marks `key` as written by the user.
-fn is_declared(sources: &BTreeMap<String, ConfigSource>, key: &str) -> bool {
-    sources.get(key) == Some(&ConfigSource::Declared)
 }
 
 /// Kap. 6 step 7b "Korrektur pro Name": every declared entry is kept

@@ -29,7 +29,7 @@
 //! cheap and always rerun on a hit, so a changed `archguard.toml` never
 //! requires cache invalidation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -39,6 +39,7 @@ use archguard_extract::SourceFile;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::kpi_payload::FileScans;
 use crate::pipeline::{self, SourceNames};
 
 /// Cache directory under the analysed root (hidden, hence never walked).
@@ -59,6 +60,8 @@ struct CacheEntryRef<'a> {
     graph: &'a Graph,
     source_names: &'a SourceNames,
     warnings: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_scans: Option<&'a FileScans>,
 }
 
 /// Owned [`CacheEntryRef`] for deserialisation.
@@ -69,6 +72,8 @@ pub(crate) struct CacheEntry {
     graph: Graph,
     source_names: SourceNames,
     warnings: Vec<String>,
+    #[serde(default)]
+    file_scans: Option<FileScans>,
 }
 
 /// SHA-256 over the canonical byte stream of `(rel_path, mtime, len)`
@@ -236,7 +241,7 @@ fn file_stamp(path: &Path) -> FileStamp {
 /// never depends on the cache being writable.
 #[tracing::instrument(skip_all)]
 pub fn save_graph(dir: &Path, graph: &Graph, fp: &str) -> Result<(), ArchguardError> {
-    save_entry(dir, graph, &SourceNames::new(), fp, &[])
+    save_entry(dir, graph, &SourceNames::new(), fp, &[], None)
 }
 
 #[tracing::instrument(skip_all)]
@@ -246,6 +251,7 @@ fn save_entry(
     source_names: &SourceNames,
     fp: &str,
     warnings: &[String],
+    file_scans: Option<&FileScans>,
 ) -> Result<(), ArchguardError> {
     let json = serde_json::to_vec(&CacheEntryRef {
         schema_version: CACHE_SCHEMA,
@@ -253,6 +259,7 @@ fn save_entry(
         graph,
         source_names,
         warnings,
+        file_scans,
     })
     .map_err(|e| ArchguardError::Analysis(e.to_string()))?;
     safe::save(dir, &json).map_err(ArchguardError::Io)
@@ -268,10 +275,38 @@ pub fn load_graph_if_fresh(dir: &Path, fp: &str) -> Option<Graph> {
 
 #[tracing::instrument(skip_all)]
 fn load_entry(dir: &Path, fp: &str) -> Option<CacheEntry> {
-    let raw = safe::load(dir)?;
+    let raw = safe::load_matching(dir, CACHE_SCHEMA, fp)?;
     let entry: CacheEntry = serde_json::from_str(&raw).ok()?;
     (entry.schema_version == CACHE_SCHEMA && entry.fingerprint == fp && valid_graph(&entry.graph))
         .then_some(entry)
+}
+
+/// Fast-reject compact cache entries whose leading `schema_version` or
+/// `fingerprint` does not match, avoiding full I/O and JSON deserialisation
+/// on misses. Returns `false` for non-compact layouts so `serde_json` decides.
+fn header_mismatch(prefix: &[u8], schema: u32, fp: &str) -> bool {
+    let Some(rest) = prefix.strip_prefix(b"{\"schema_version\":") else {
+        return false;
+    };
+    let Some(comma) = rest.iter().position(|&b| b == b',') else {
+        return false;
+    };
+    let Ok(s) = std::str::from_utf8(&rest[..comma]) else {
+        return false;
+    };
+    let Ok(parsed_schema) = s.parse::<u32>() else {
+        return false;
+    };
+    if parsed_schema != schema {
+        return true;
+    }
+    let Some(fp_rest) = rest[comma..].strip_prefix(b",\"fingerprint\":\"") else {
+        return false;
+    };
+    let Some(end) = fp_rest.iter().position(|&b| b == b'"') else {
+        return false;
+    };
+    &fp_rest[..end] != fp.as_bytes()
 }
 
 /// Only canonical hierarchical extraction graphs are trusted as cache input.
@@ -280,24 +315,17 @@ fn valid_graph(graph: &Graph) -> bool {
     if graph.schema_version != 1 {
         return false;
     }
-    let mut names = BTreeSet::new();
+    let len = graph.nodes.len();
+    let mut names = HashSet::with_capacity(len);
     for (index, node) in graph.nodes.iter().enumerate() {
-        if node.id.0 as usize != index || !names.insert(&node.name) {
+        if node.id.0 as usize != index || !names.insert(node.name.as_str()) {
             return false;
         }
-        let mut seen = BTreeSet::from([node.id]);
-        let mut parent = node.parent;
-        while let Some(id) = parent {
-            let Some(ancestor) = graph.nodes.get(id.0 as usize) else {
-                return false;
-            };
-            if !seen.insert(id) || ancestor.kind != NodeKind::Module {
-                return false;
-            }
-            parent = ancestor.parent;
-        }
     }
-    let mut pairs = BTreeSet::new();
+    if !valid_parent_chains(graph) {
+        return false;
+    }
+    let mut pairs = HashSet::with_capacity(graph.edges.len());
     graph.edges.iter().all(|edge| {
         edge.from != edge.to
             && pairs.insert((edge.from, edge.to))
@@ -311,6 +339,57 @@ fn valid_graph(graph: &Graph) -> bool {
                 .count
                 .is_some_and(|count| count >= edge.refs.len() as u64)
     })
+}
+
+/// O(V) memoised check that every node's parent chain is acyclic and all modules.
+fn valid_parent_chains(graph: &Graph) -> bool {
+    use archguard_core::NodeKind;
+    // 0 = unvisited, 1 = on current path, 2 = verified module chain.
+    let mut state = vec![0u8; graph.nodes.len()];
+    let mut chain = Vec::new();
+    for (index, node) in graph.nodes.iter().enumerate() {
+        if state[index] == 2 {
+            continue;
+        }
+        let is_mod = node.kind == NodeKind::Module;
+        if is_mod {
+            state[index] = 1;
+        }
+        if !walk_parent_chain(graph, node.parent, &mut state, &mut chain) {
+            return false;
+        }
+        if is_mod {
+            state[index] = 2;
+        }
+        for idx in chain.drain(..) {
+            state[idx] = 2;
+        }
+    }
+    true
+}
+
+fn walk_parent_chain(
+    graph: &Graph,
+    mut parent: Option<archguard_core::NodeId>,
+    state: &mut [u8],
+    chain: &mut Vec<usize>,
+) -> bool {
+    while let Some(id) = parent {
+        let idx = id.0 as usize;
+        let Some(ancestor) = graph.nodes.get(idx) else {
+            return false;
+        };
+        if ancestor.kind != archguard_core::NodeKind::Module || state[idx] == 1 {
+            return false;
+        }
+        if state[idx] == 2 {
+            break;
+        }
+        state[idx] = 1;
+        chain.push(idx);
+        parent = ancestor.parent;
+    }
+    true
 }
 
 /// [`extraction_key`] of this release; reads the C/C++ include directories itself.
@@ -435,7 +514,35 @@ pub(crate) mod safe {
         write_atomic(&cache, Path::new(CACHE_FILE), json, true)
     }
 
+    #[cfg(test)]
     pub fn load(dir: &Path) -> Option<String> {
+        let mut file = open_cache_file(dir)?;
+        let mut raw = String::new();
+        file.read_to_string(&mut raw).ok()?;
+        Some(raw)
+    }
+
+    pub fn load_matching(dir: &Path, schema: u32, fp: &str) -> Option<String> {
+        let mut file = open_cache_file(dir)?;
+        let mut head = [0u8; 256];
+        let mut filled = 0;
+        while filled < head.len() {
+            match file.read(&mut head[filled..]).ok()? {
+                0 => break,
+                n => filled += n,
+            }
+        }
+        if super::header_mismatch(&head[..filled], schema, fp) {
+            return None;
+        }
+        let cap = file.metadata().map(|m| m.len() as usize).unwrap_or(filled);
+        let mut buf = Vec::with_capacity(cap.max(filled));
+        buf.extend_from_slice(&head[..filled]);
+        file.read_to_end(&mut buf).ok()?;
+        String::from_utf8(buf).ok()
+    }
+
+    fn open_cache_file(dir: &Path) -> Option<File> {
         let root = openat(rustix::fs::CWD, dir, dir_flags(true), Mode::empty()).ok()?;
         let cache = openat(&root, CACHE_DIR, dir_flags(false), Mode::empty()).ok()?;
         let entry = openat(
@@ -445,9 +552,7 @@ pub(crate) mod safe {
             Mode::empty(),
         )
         .ok()?;
-        let mut raw = String::new();
-        File::from(entry).read_to_string(&mut raw).ok()?;
-        Some(raw)
+        Some(File::from(entry))
     }
 }
 
@@ -470,11 +575,16 @@ mod safe {
         let bytes = read_repo_file(dir, &Path::new(CACHE_DIR).join(CACHE_FILE), u64::MAX - 1);
         String::from_utf8(bytes.ok()?).ok()
     }
+
+    pub fn load_matching(dir: &Path, schema: u32, fp: &str) -> Option<String> {
+        let raw = load(dir)?;
+        (!super::header_mismatch(raw.as_bytes(), schema, fp)).then_some(raw)
+    }
 }
 
-/// The extraction of `files`: graph, [`SourceNames`], warnings and whether
-/// the cache served them.
-pub(crate) type Extracted = (Graph, SourceNames, Vec<String>, bool);
+/// The extraction of `files`: graph, [`SourceNames`], warnings, optional
+/// cached [`FileScans`] and whether the cache served them.
+pub(crate) type Extracted = (Graph, SourceNames, Vec<String>, Option<FileScans>, bool);
 
 /// [`extract_cached`] when `cached`, else a plain build that leaves the cache alone.
 pub(crate) fn extract(
@@ -487,7 +597,7 @@ pub(crate) fn extract(
         return extract_cached(root, files, config);
     }
     let (graph, names, warnings) = pipeline::build_graph_named(root, files, config)?;
-    Ok((graph, names, warnings, false))
+    Ok((graph, names, warnings, None, false))
 }
 
 pub(crate) fn extract_cached(
@@ -500,19 +610,26 @@ pub(crate) fn extract_cached(
     let key = || extraction_key(root, files, config, build_identity(), &cpp_dirs);
     let fp = key()?;
     if let Some(entry) = load_entry(root, &fp) {
-        return Ok((entry.graph, entry.source_names, entry.warnings, true));
+        return Ok((
+            entry.graph,
+            entry.source_names,
+            entry.warnings,
+            entry.file_scans,
+            true,
+        ));
     }
     let (full, names, mut warnings) =
         pipeline::build_graph_included(root, files, config, cpp_dirs.clone())?;
+    let scans = FileScans::collect(files, &config.project.source_roots);
     // A source changing during extraction must not be saved under an old key.
     if key()? != fp {
         warnings.insert(
             0,
             "sources changed during extraction; cache was not written".into(),
         );
-        return Ok((full, names, warnings, false));
+        return Ok((full, names, warnings, Some(scans), false));
     }
-    if let Err(e) = save_entry(root, &full, &names, &fp, &warnings) {
+    if let Err(e) = save_entry(root, &full, &names, &fp, &warnings, Some(&scans)) {
         warnings.insert(
             0,
             format!(
@@ -521,7 +638,7 @@ pub(crate) fn extract_cached(
             ),
         );
     }
-    Ok((full, names, warnings, false))
+    Ok((full, names, warnings, Some(scans), false))
 }
 
 #[cfg(test)]
@@ -634,12 +751,13 @@ mod tests {
                 graph: &old_graph,
                 source_names: &SourceNames::new(),
                 warnings: &[],
+                file_scans: None,
             })
             .unwrap(),
         )
         .unwrap();
 
-        let (graph, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
+        let (graph, _, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
         assert!(
             !hit,
             "old extractor results must not survive a semantic change"
@@ -656,8 +774,9 @@ mod tests {
                 .iter()
                 .any(|node| node.name == "Elsewhere/Widget.cs")
         );
-        let (warm, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
+        let (warm, _, _, scans, hit) = extract_cached(dir.path(), &files, &config).unwrap();
         assert!(hit, "the rebuilt current-version cache is reusable");
+        assert!(scans.is_some(), "warm hit carries cached FileScans");
         assert_eq!(warm, graph);
     }
 
@@ -690,12 +809,13 @@ mod tests {
                 graph: &old_graph,
                 source_names: &SourceNames::new(),
                 warnings: &[],
+                file_scans: None,
             })
             .unwrap(),
         )
         .unwrap();
 
-        let (graph, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
+        let (graph, _, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
         assert!(!hit, "schema 5 results lack qualified-name edges");
         assert_eq!(graph.edges.len(), 1);
     }
@@ -729,12 +849,13 @@ mod tests {
                 graph: &old_graph,
                 source_names: &SourceNames::new(),
                 warnings: &[],
+                file_scans: None,
             })
             .unwrap(),
         )
         .unwrap();
 
-        let (graph, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
+        let (graph, _, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
         assert!(!hit, "schema 6 results lack Java qualified-name edges");
         assert_eq!(graph.edges.len(), 1);
     }
@@ -805,10 +926,10 @@ mod tests {
         let stale = archguard_core::GraphBuilder::new().build("stale".into());
         save_graph(dir.path(), &stale, &old.unwrap()).unwrap();
 
-        let (graph, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
+        let (graph, _, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
         assert!(!hit, "a result of another build must not be served");
         assert_ne!(graph, stale);
-        let (warm, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
+        let (warm, _, _, _, hit) = extract_cached(dir.path(), &files, &config).unwrap();
         assert!(hit, "the same build reuses its own entry");
         assert_eq!(warm, graph);
     }
@@ -918,5 +1039,59 @@ mod tests {
         let _ = safe::save(root.path(), b"{}");
         assert_eq!(fs::read_to_string(&target).expect("victim"), "keep");
         assert!(safe::load(root.path()).is_none());
+    }
+
+    #[test]
+    fn header_mismatch_fast_rejects_compact_and_defers_non_compact() {
+        let compact = br#"{"schema_version":9,"fingerprint":"deadbeef","graph":{}}"#;
+        assert!(!header_mismatch(compact, 9, "deadbeef"));
+        assert!(header_mismatch(compact, 8, "deadbeef"));
+        assert!(header_mismatch(compact, 9, "cafebabe"));
+        // Pretty-printed or reordered JSON defers to full serde_json parse.
+        let pretty = b"{\n  \"schema_version\": 9,\n  \"fingerprint\": \"deadbeef\"\n}";
+        assert!(!header_mismatch(pretty, 9, "other"));
+    }
+
+    #[test]
+    fn valid_graph_rejects_parent_cycles_and_file_parents() {
+        use archguard_core::{Node, NodeId, NodeKind};
+        let mk = |id, name: &str, kind, parent: Option<u32>| Node {
+            id: NodeId(id),
+            name: name.into(),
+            kind,
+            parent: parent.map(NodeId),
+            lang: None,
+        };
+        let base = |nodes| Graph {
+            semantic: None,
+            review_kpis: None,
+            schema_version: 1,
+            root: "r".into(),
+            nodes,
+            edges: Vec::new(),
+        };
+        // Valid: m0 <- m1 <- f2
+        assert!(valid_graph(&base(vec![
+            mk(0, "a", NodeKind::Module, None),
+            mk(1, "a/b", NodeKind::Module, Some(0)),
+            mk(2, "a/b/c.rs", NodeKind::File, Some(1)),
+        ])));
+        // Cycle: m0 <-> m1
+        assert!(!valid_graph(&base(vec![
+            mk(0, "a", NodeKind::Module, Some(1)),
+            mk(1, "b", NodeKind::Module, Some(0)),
+        ])));
+        // Self-loop on module
+        assert!(!valid_graph(&base(vec![mk(
+            0,
+            "a",
+            NodeKind::Module,
+            Some(0)
+        )])));
+        // File as parent
+        assert!(!valid_graph(&base(vec![
+            mk(0, "a.rs", NodeKind::File, None),
+            mk(1, "b.rs", NodeKind::File, Some(0)),
+        ])));
     }
 }
