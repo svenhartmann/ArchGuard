@@ -8,16 +8,16 @@ license.workspace = true
 autotests = false
 
 [dependencies]
-globset = "0.4"
-ignore = "0.4.33"
-roxmltree = "0.21.1"
+globset.workspace = true
+ignore.workspace = true
+roxmltree.workspace = true
 # T41 snapshot files are serde documents, like the core types.
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-serde_yaml_ng = "0.10"
-sha2 = "0.10"
-toml = "1.1.8"
-tempfile = "3.27.0"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+sha2.workspace = true
+toml.workspace = true
+tempfile.workspace = true
 archguard-analysis = { path = "../archguard-analysis" }
 archguard-core = { path = "../archguard-core" }
 archguard-extract = { path = "../archguard-extract" }
@@ -38,25 +38,25 @@ archguard-semantic = { path = "../archguard-semantic" }
 archguard-services = { path = "../archguard-services" }
 # Self-instrumentation (ADR 0004): spans at the pipeline phases, written as
 # OTLP JSON Lines only with ARCHGUARD_PROBE=1 (src/self_trace.rs).
-tracing = "0.1.44"
+tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 # F03: descriptor-relative, no-follow cache writes (mkdirat/openat/
 # renameat with O_NOFOLLOW). Already vendored via tempfile, no new
 # transitive closure.
-rustix = { version = "1.1.5", features = ["fs", "time"] }
+rustix = { workspace = true, features = ["fs", "time"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # CPU clock for growth-ratio tests (tests/support/test_clock.rs).
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [features]
 db = ["archguard-store/db"]
 
 [dev-dependencies]
-hcl-edit = "0.10.0"
-tempfile = "3.27.0"
+hcl-edit.workspace = true
+tempfile.workspace = true
 
 [[test]]
 name = "all"

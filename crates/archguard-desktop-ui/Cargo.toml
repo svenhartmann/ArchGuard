@@ -14,11 +14,11 @@ doctest = false
 # Its own crate so that Rust changes in the desktop app do not recompile
 # the generated code (ADR 0009).
 [dependencies]
-slint = "1.18"
+slint.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Same renderer choice as archguard-desktop (src/platform.rs).
-slint = { version = "1.18", features = ["renderer-skia"] }
+slint = { workspace = true, features = ["renderer-skia"] }
 
 [build-dependencies]
 slint-build = "1.18"

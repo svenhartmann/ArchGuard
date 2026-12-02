@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 archguard-core = { path = "../archguard-core" }
-serde_json = "1"
+serde_json.workspace = true
 # Pinned LadybugDB backend (ARCHITECTURE.md Kap. 8.1): `lbug` is the official
 # Rust crate of LadybugDB, the maintained successor of the archived Kuzu.
 # Optional: enabled only via the `db` feature. lbug requests `cxx` and
@@ -20,7 +20,7 @@ serde_json = "1"
 lbug = { version = "=0.22.3", optional = true }
 
 [dev-dependencies]
-tempfile = "3.27.0"
+tempfile.workspace = true
 
 [features]
 # Enables the graph-database backend (LadybugStore on top of lbug).

@@ -34,6 +34,26 @@ version = "0.3.8"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[workspace.dependencies]
+flate2 = "1"
+globset = "0.4.20"
+hcl-edit = "0.10.0"
+ignore = "0.4.33"
+petgraph = "0.8"
+roxmltree = "0.21.1"
+rustix = "1.1.5"
+serde = "1"
+serde_json = "1"
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+slint = "1.18"
+tar = "0.4"
+tempfile = "3.27.0"
+toml = "1.1.8"
+tracing = "0.1.44"
+windows-sys = "0.61.2"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
 # Keep target/debug small: line tables are enough for backtraces with file:line,
 # dependencies carry no debug info at all. Dependencies are optimized, so the
 # desktop app's renderer (Slint) runs smoothly with a plain `cargo run`; the

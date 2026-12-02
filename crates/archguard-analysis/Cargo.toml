@@ -8,22 +8,22 @@ license.workspace = true
 [dependencies]
 archguard-core = { path = "../archguard-core" }
 # Only the SCC detection needs an external crate; Kosaraju is petgraph's.
-petgraph = "0.8"
+petgraph.workspace = true
 # The layer check matches `contains` globs against node names (Kap. 9).
-globset = "0.4"
+globset.workspace = true
 # The baseline hashes cycle memberships with SHA-256 (Kap. 7, T17).
-sha2 = "0.10"
+sha2.workspace = true
 # Spans for ArchGuard's self-instrumentation (ADR 0004); inert without a subscriber.
-tracing = "0.1.44"
+tracing.workspace = true
 # `Baseline` is persisted as `.archguard/baseline.json` via serde (Kap. 9).
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-serde_json = "1"
+serde_json.workspace = true
 
 # CPU clock for growth-ratio tests, shared via #[path] (archguard-engine/tests/support/test_clock.rs).
 [target.'cfg(unix)'.dev-dependencies]
-rustix = { version = "1.1.5", features = ["time"] }
+rustix = { workspace = true, features = ["time"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
