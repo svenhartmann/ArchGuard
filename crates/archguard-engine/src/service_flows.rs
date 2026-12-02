@@ -178,10 +178,6 @@ fn cut(text: &str, n: usize) -> &str {
     &text[..end]
 }
 
-fn line_of(text: &str, at: usize) -> u32 {
-    text[..at.min(text.len())].matches('\n').count() as u32 + 1
-}
-
 /// A found route: method, path and where its handler starts.
 struct Found {
     method: String,
@@ -358,10 +354,11 @@ fn calls_in(segment: &str, targets: &Targets) -> Vec<RouteStep> {
             .map(|(topic, at)| (at, events::step(topic))),
     );
     steps.sort_by_key(|(at, _)| *at);
+    let line_index = archguard_flow_common::match_util::LineIndex::new(segment);
     steps
         .into_iter()
         .map(|(at, mut s)| {
-            s.line = line_of(segment, at);
+            s.line = line_index.line(at);
             s.parallel = parallel.iter().any(|(a, b)| (*a..*b).contains(&at));
             s
         })
@@ -441,6 +438,7 @@ fn catches(segment: &str) -> bool {
 /// `HttpError(409, 'Insufficient stock')`, `HTTPException(status_code=404, …)`,
 /// `http.Error(w, "msg", 409)`: a 4xx/5xx status with its message.
 fn failures_in(segment: &str) -> Vec<RouteFailure> {
+    let line_index = archguard_flow_common::match_util::LineIndex::new(segment);
     let mut out: Vec<RouteFailure> = Vec::new();
     for marker in ["Error(", "Exception(", "abort(", "status(", "StatusCode("] {
         for (at, _) in segment.match_indices(marker) {
@@ -461,7 +459,7 @@ fn failures_in(segment: &str) -> Vec<RouteFailure> {
                 out.push(RouteFailure {
                     status,
                     message: message.into(),
-                    line: line_of(segment, at),
+                    line: line_index.line(at),
                 });
             }
         }
@@ -472,6 +470,7 @@ fn failures_in(segment: &str) -> Vec<RouteFailure> {
 
 /// Timeouts, retries, circuit breakers and fallbacks in `text`.
 fn resilience_in(text: &str, service: &str, file: &str) -> Vec<ServiceResilience> {
+    let line_index = archguard_flow_common::match_util::LineIndex::new(text);
     let mut out = Vec::new();
     let mut add = |kind: &str, detail: String, at: usize| {
         out.push(ServiceResilience {
@@ -479,7 +478,7 @@ fn resilience_in(text: &str, service: &str, file: &str) -> Vec<ServiceResilience
             kind: kind.into(),
             detail,
             file: file.into(),
-            line: line_of(text, at),
+            line: line_index.line(at),
         });
     };
     for (marker, unit) in [

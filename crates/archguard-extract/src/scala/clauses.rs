@@ -15,7 +15,11 @@ pub(super) struct Clause {
 /// beginning of a statement and ends at a line break, `;` or an unmatched
 /// `}` outside its own braces; a nested `package a {` ends at its `{`.
 pub(super) fn clauses(content: &str) -> Vec<Clause> {
-    let tokens = crate::lex::tokens(content, Flavor::Kotlin);
+    clauses_from_tokens(&crate::lex::tokens(content, Flavor::Kotlin))
+}
+
+/// Same as [`clauses`], reusing an already-lexed token slice.
+pub(super) fn clauses_from_tokens(tokens: &[crate::lex::Token]) -> Vec<Clause> {
     let mut out = Vec::new();
     let mut start = true;
     let mut i = 0;
@@ -26,7 +30,7 @@ pub(super) fn clauses(content: &str) -> Vec<Clause> {
         i += 1;
         if opens {
             let clause;
-            (clause, i) = clause_at(&tokens, i - 1);
+            (clause, i) = clause_at(tokens, i - 1);
             out.push(clause);
         }
     }

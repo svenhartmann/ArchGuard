@@ -795,16 +795,6 @@ fn flush(current: &mut Vec<&Token>, lines: &[&str], source: &str, out: &mut Vec<
 /// a two-word entry such as `global using` matches the first two tokens).
 /// Segments must touch their dots, so builder calls split across lines stay
 /// apart; a chain never starts right after a `.`.
-pub(crate) fn dotted_chains(
-    source: &str,
-    flavor: Flavor,
-    skip: &[&str],
-) -> Vec<(u32, Vec<String>)> {
-    let ts = tokens(source, flavor);
-    dotted_chains_from_tokens(&ts, skip)
-}
-
-/// Same as [`dotted_chains`], reusing an already-lexed token slice without cloning tokens.
 pub(crate) fn dotted_chains_from_tokens(ts: &[Token], skip: &[&str]) -> Vec<(u32, Vec<String>)> {
     let tokens: Vec<&Token> = ts.iter().filter(|token| token.text != "\n").collect();
     let mut out = Vec::new();
@@ -876,18 +866,24 @@ impl Token {
                 .next()
                 .is_some_and(|c| c.is_alphabetic() || c == '_')
     }
+
+    /// Preserve source positions while hiding comments and literal contents from visibility scans.
+    pub(crate) fn code_only(source: &str, ts: &[Token]) -> String {
+        let mut bytes: Vec<_> = source
+            .bytes()
+            .map(|b| if b == b'\n' || b == b'\r' { b } else { b' ' })
+            .collect();
+        for token in ts.iter().filter(|t| !t.literal) {
+            bytes[token.start..token.end]
+                .copy_from_slice(&source.as_bytes()[token.start..token.end]);
+        }
+        String::from_utf8(bytes).expect("tokens retain complete UTF-8 codepoints")
+    }
 }
 
 /// Preserve source positions while hiding comments and literal contents from visibility scans.
 pub(crate) fn code_only(source: &str, flavor: Flavor) -> String {
-    let mut bytes: Vec<_> = source
-        .bytes()
-        .map(|b| if b == b'\n' || b == b'\r' { b } else { b' ' })
-        .collect();
-    for token in tokens(source, flavor).iter().filter(|t| !t.literal) {
-        bytes[token.start..token.end].copy_from_slice(&source.as_bytes()[token.start..token.end]);
-    }
-    String::from_utf8(bytes).expect("tokens retain complete UTF-8 codepoints")
+    Token::code_only(source, &tokens(source, flavor))
 }
 
 #[cfg(test)]

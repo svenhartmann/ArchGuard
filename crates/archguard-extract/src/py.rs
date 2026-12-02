@@ -203,27 +203,31 @@ fn collect_dunder_all(code: &str, exported: &mut std::collections::BTreeSet<Stri
 
 pub fn scan_visibility(content: &str) -> archguard_core::Visibility {
     let mut visibility = archguard_core::Visibility::default();
-    let clean = crate::lex::code_only(content, crate::lex::Flavor::Python);
+    let tokens = crate::lex::tokens(content, crate::lex::Flavor::Python);
+    let clean = crate::lex::Token::code_only(content, &tokens);
     let lines: Vec<&str> = clean.lines().collect();
 
     // `__all__` wins: exported is exactly its names (possibly a
     // multi-line list or tuple), everything else a file declares is internal.
-    let statements = crate::lex::statements(content, crate::lex::Flavor::Python);
-    let explicit_all = statements.iter().find(|statement| {
-        !statement.raw.starts_with(char::is_whitespace)
-            && statement
-                .code
-                .strip_prefix("__all__")
-                .is_some_and(|rest| rest.trim_start().starts_with('='))
-    });
-    if let Some(statement) = explicit_all {
-        collect_dunder_all(&statement.code, &mut visibility.exported);
-        for name in top_level_names(&lines) {
-            if !visibility.exported.contains(&name) {
-                visibility.internal.insert(name);
+    if content.contains("__all__") {
+        let statements =
+            crate::lex::statements_from_tokens(content, &tokens, crate::lex::Flavor::Python);
+        let explicit_all = statements.iter().find(|statement| {
+            !statement.raw.starts_with(char::is_whitespace)
+                && statement
+                    .code
+                    .strip_prefix("__all__")
+                    .is_some_and(|rest| rest.trim_start().starts_with('='))
+        });
+        if let Some(statement) = explicit_all {
+            collect_dunder_all(&statement.code, &mut visibility.exported);
+            for name in top_level_names(&lines) {
+                if !visibility.exported.contains(&name) {
+                    visibility.internal.insert(name);
+                }
             }
+            return visibility;
         }
-        return visibility;
     }
 
     for name in top_level_names(&lines) {

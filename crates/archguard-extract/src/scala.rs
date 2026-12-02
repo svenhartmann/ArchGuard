@@ -22,7 +22,7 @@ pub use symbols::{ScalaCallSite, ScalaClassFacts, ScalaImport, ScalaSymbols, Sca
 use crate::extract::{Declaration, Extraction, Extractor, RawImport, TargetSpec};
 use crate::lex::Flavor;
 use crate::walk::Lang;
-use clauses::{clauses, dotted, import_targets};
+use clauses::{clauses_from_tokens, dotted, import_targets};
 
 /// Scala scanner. See the [module documentation](self).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +43,10 @@ impl Extractor for ScalaExtractor {
                 .unwrap_or("")
                 .to_string()
         };
+        let tokens = crate::lex::tokens(content, Flavor::Kotlin);
         let mut header = BTreeSet::new();
         let mut package = Vec::new();
-        for clause in clauses(content) {
+        for clause in clauses_from_tokens(&tokens) {
             header.extend(clause.lines.clone());
             let words: Vec<&str> = clause.words.iter().map(String::as_str).collect();
             match words.split_first() {
@@ -72,7 +73,7 @@ impl Extractor for ScalaExtractor {
             });
         }
         extraction.imports.extend(
-            crate::lex::dotted_chains(content, Flavor::Kotlin, &[])
+            crate::lex::dotted_chains_from_tokens(&tokens, &[])
                 .into_iter()
                 .filter(|(line, segments)| {
                     !header.contains(line) && crate::java::is_qualified_type(segments)

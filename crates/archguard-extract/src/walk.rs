@@ -97,10 +97,58 @@ fn is_manifest(name: &str) -> bool {
 ///
 /// An invalid exclude glob yields [`ArchguardError::Config`]; filesystem
 /// failures during the walk yield [`ArchguardError::Io`].
+type WalkShared = std::sync::Mutex<(
+    Vec<SourceFile>,
+    std::collections::BTreeSet<String>,
+    Option<ArchguardError>,
+)>;
+
+struct WorkerBuf<'a> {
+    shared: &'a WalkShared,
+    files: Vec<SourceFile>,
+    projects: std::collections::BTreeSet<String>,
+}
+
+impl Drop for WorkerBuf<'_> {
+    fn drop(&mut self) {
+        if self.files.is_empty() && self.projects.is_empty() {
+            return;
+        }
+        let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        guard.0.append(&mut self.files);
+        guard.1.append(&mut self.projects);
+    }
+}
+
+fn collect_entry(
+    root: &Path,
+    entry: &ignore::DirEntry,
+    files: &mut Vec<SourceFile>,
+    projects: &mut std::collections::BTreeSet<String>,
+) {
+    // Depth 0 is `root` itself; only plain files can be sources (entries
+    // with unknown file type, e.g. broken links, are skipped as well).
+    if entry.depth() == 0 || !entry.file_type().is_some_and(|t| t.is_file()) {
+        return;
+    }
+    let path = entry.path();
+    if entry.depth() > 1 && entry.file_name().to_str().is_some_and(is_manifest) {
+        let dir = relative_path(root, path.parent().unwrap_or(root));
+        projects.insert(dir);
+    }
+    let Some(lang) = Lang::from_path(path) else {
+        return;
+    };
+    files.push(SourceFile {
+        path: path.to_path_buf(),
+        rel_path: relative_path(root, path),
+        lang,
+        project: String::new(),
+    });
+}
+
 pub fn walk(root: &Path, excludes: &[String]) -> Result<Vec<SourceFile>, ArchguardError> {
     let excluded = Excludes::new(excludes)?;
-    let mut files = Vec::new();
-    let mut projects = std::collections::BTreeSet::new();
     let mut builder = WalkBuilder::new(root);
     builder.require_git(false);
     if !excluded.is_empty() {
@@ -113,28 +161,31 @@ pub fn walk(root: &Path, excludes: &[String]) -> Result<Vec<SourceFile>, Archgua
                 )
         });
     }
-    let walker = builder.build();
-    for entry in walker {
-        let entry = entry.map_err(|e| ArchguardError::Io(std::io::Error::other(e.to_string())))?;
-        // Depth 0 is `root` itself; only plain files can be sources (entries
-        // with unknown file type, e.g. broken links, are skipped as well).
-        if entry.depth() == 0 || !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let path = entry.path();
-        if entry.depth() > 1 && entry.file_name().to_str().is_some_and(is_manifest) {
-            let dir = relative_path(root, path.parent().unwrap_or(root));
-            projects.insert(dir);
-        }
-        let Some(lang) = Lang::from_path(path) else {
-            continue;
+    let collected: WalkShared =
+        std::sync::Mutex::new((Vec::new(), std::collections::BTreeSet::new(), None));
+    builder.build_parallel().run(|| {
+        let mut buf = WorkerBuf {
+            shared: &collected,
+            files: Vec::new(),
+            projects: std::collections::BTreeSet::new(),
         };
-        files.push(SourceFile {
-            path: path.to_path_buf(),
-            rel_path: relative_path(root, path),
-            lang,
-            project: String::new(),
-        });
+        Box::new(move |entry| match entry {
+            Ok(entry) => {
+                collect_entry(root, &entry, &mut buf.files, &mut buf.projects);
+                ignore::WalkState::Continue
+            }
+            Err(err) => {
+                let mut guard = buf.shared.lock().unwrap_or_else(|e| e.into_inner());
+                guard.2.get_or_insert_with(|| {
+                    ArchguardError::Io(std::io::Error::other(err.to_string()))
+                });
+                ignore::WalkState::Quit
+            }
+        })
+    });
+    let (mut files, projects, err) = collected.into_inner().unwrap_or_else(|e| e.into_inner());
+    if let Some(err) = err {
+        return Err(err);
     }
     if !projects.is_empty() {
         for file in &mut files {
