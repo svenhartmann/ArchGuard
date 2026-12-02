@@ -64,6 +64,16 @@ pub struct Link {
     pub refs: Vec<Ref>,
 }
 
+/// Lazily cached Lakos ACD on [`TreeView`] that stays transparent to equality.
+#[derive(Debug, Default, Clone)]
+struct CachedAcd(std::cell::OnceCell<f64>);
+
+impl PartialEq for CachedAcd {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeView {
     pub rows: Vec<Row>,
@@ -75,6 +85,7 @@ pub struct TreeView {
     /// Cycle groups of the scope rows, the base [`TreeView::acd`] uses
     /// too (expanded containers carry no links).
     pub cycle_groups: usize,
+    acd: CachedAcd,
 }
 
 /// Sibling order of the tree, as the web viewer's "Order" option.
@@ -316,6 +327,7 @@ impl Tree {
             outgoing,
             in_cycle,
             cycle_groups,
+            acd: CachedAcd::default(),
         }
     }
 
@@ -382,9 +394,13 @@ fn components(n: usize, links: impl Iterator<Item = (usize, usize)>) -> Vec<usiz
 
 impl TreeView {
     /// Lakos ACD of the scope rows and their links, as the web viewer
-    /// shows it for the current scope.
+    /// shows it for the current scope. Cached once per view so row clicks
+    /// do not rebuild the graph and rerun transitive closure.
     pub fn acd(&self, tree: &Tree) -> f64 {
-        archguard_engine::analysis::lakos_metrics(&self.as_graph(tree)).1
+        *self
+            .acd
+            .0
+            .get_or_init(|| archguard_engine::analysis::lakos_metrics(&self.as_graph(tree)).1)
     }
 
     /// The scope rows as a flat view graph: a node's id is its row index,

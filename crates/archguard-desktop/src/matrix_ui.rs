@@ -18,7 +18,7 @@ use crate::format::Locale;
 use crate::instances::{self, Instance};
 use crate::kpi::{self, Value};
 use crate::matrix::{Column, Matrix, MatrixRow, Target};
-use crate::model_sync::{sync_rows, sync_rows_with};
+use crate::model_sync::sync_rows;
 use crate::panes::Layout;
 use crate::panes_ui;
 use crate::tab_support::{self, Texts, index, model};
@@ -380,7 +380,12 @@ fn count(locale: Locale, n: usize, exact: bool) -> String {
     }
 }
 
-fn row_items(m: &MatrixState, rows: &[MatrixRow], locale: Locale) -> Vec<MatrixRowItem> {
+fn row_items(
+    m: &MatrixState,
+    rows: &[MatrixRow],
+    locale: Locale,
+    old_rows: &slint::ModelRc<MatrixRowItem>,
+) -> Vec<MatrixRowItem> {
     let mx = &m.matrix;
     let path: BTreeSet<usize> = m
         .cycle
@@ -393,9 +398,21 @@ fn row_items(m: &MatrixState, rows: &[MatrixRow], locale: Locale) -> Vec<MatrixR
     shown
         .into_iter()
         .zip(parents)
-        .map(|(r, parent)| {
+        .enumerate()
+        .map(|(i, (r, parent))| {
             let n = &m.tree.nodes[r.node];
             let cells = mx.cells.get(&r.node);
+            let cell_values = (0..mx.columns.len()).map(|c| {
+                cells
+                    .and_then(|row| row.get(&c))
+                    .map(|cell| count(locale, cell.count as usize, cell.exact))
+                    .unwrap_or_default()
+                    .into()
+            });
+            let cells_model = match old_rows.row_data(i) {
+                Some(prev) => sync_rows(&prev.cells, cell_values),
+                None => model(cell_values),
+            };
             MatrixRowItem {
                 node: r.node as i32,
                 label: label(m, r).into(),
@@ -408,13 +425,7 @@ fn row_items(m: &MatrixState, rows: &[MatrixRow], locale: Locale) -> Vec<MatrixR
                 badges: badges(mx, r.node).into(),
                 own_col: mx.owner.get(&r.node).map_or(-1, |&c| c as i32),
                 parent,
-                cells: model((0..mx.columns.len()).map(|c| {
-                    cells
-                        .and_then(|row| row.get(&c))
-                        .map(|cell| count(locale, cell.count as usize, cell.exact))
-                        .unwrap_or_default()
-                        .into()
-                })),
+                cells: cells_model,
             }
         })
         .collect()
@@ -457,9 +468,7 @@ fn data(
     MatrixData {
         id: id as i32,
         columns: sync_rows(&old.columns, mx.columns.iter().map(|c| column(m, c))),
-        rows: sync_rows_with(&old.rows, row_items(m, rows, texts.locale()), |o, n| {
-            n.cells = sync_rows(&o.cells, n.cells.iter());
-        }),
+        rows: sync_rows(&old.rows, row_items(m, rows, texts.locale(), &old.rows)),
         kpis: sync_rows(
             &old.kpis,
             [
@@ -751,7 +760,7 @@ mod tests {
     /// Top row labels and package column labels with their tooltips.
     fn labels(m: &mut MatrixState) -> (Vec<String>, Vec<(String, String)>) {
         let rows = m.visible_rows();
-        let items = row_items(m, &rows, Locale::En);
+        let items = row_items(m, &rows, Locale::En, &slint::ModelRc::default());
         let rows = items
             .iter()
             .filter(|r| r.depth == 0)
@@ -829,7 +838,7 @@ mod tests {
         m.expanded
             .insert(named(&m, "crates/archguard-analysis/src"));
         let rows = m.visible_rows();
-        let items = row_items(&m, &rows, Locale::En);
+        let items = row_items(&m, &rows, Locale::En, &slint::ModelRc::default());
         let lib = &items[1];
         assert_eq!((lib.depth, lib.label.as_str()), (1, "lib.rs"));
         assert_eq!(lib.path, "crates/archguard-analysis/src/lib.rs");

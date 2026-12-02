@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use archguard_engine::core::domain_model::DomainModel;
 use archguard_engine::core::{CallAnalysis, Config, ServiceTopology, UiFlow};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -432,6 +433,48 @@ impl Flow {
     }
 }
 
+/// A document's domain-model analysis. Screens and Domain both need it; it
+/// runs once per analysis of the document, in the first worker that asks.
+#[derive(Clone)]
+pub struct Domain {
+    root: PathBuf,
+    slot: Shared<Arc<Result<DomainModel, String>>>,
+}
+
+impl Domain {
+    /// The active document's domain model (UI thread).
+    pub fn of(data: &Loaded) -> Self {
+        Domain {
+            root: data.root.to_path_buf(),
+            slot: Shared::active(),
+        }
+    }
+
+    /// A domain model of `root` shared with nothing (tests).
+    #[cfg(test)]
+    pub fn unshared(root: &Path) -> Self {
+        Domain {
+            root: root.to_path_buf(),
+            slot: Shared::new(),
+        }
+    }
+
+    /// Blocking: runs the analysis, or waits for the worker running it.
+    pub fn get(&self) -> Arc<Result<DomainModel, String>> {
+        self.get_with(|r| archguard_engine::domain_model::analyze(r).map_err(|e| e.to_string()))
+    }
+
+    /// [`Domain::get`] with the analysis injected (tests count its runs).
+    pub fn get_with(
+        &self,
+        analyze: impl FnOnce(&Path) -> Result<DomainModel, String>,
+    ) -> Arc<Result<DomainModel, String>> {
+        self.slot
+            .get_or_init(|| Arc::new(analyze(&self.root)))
+            .clone()
+    }
+}
+
 /// Translated templates for text Rust composes from data, read from the
 /// `Templates` global (`ui/texts.slint`, translated with `@tr` like all
 /// UI text). Keys are the English texts; an unknown key reads as itself.
@@ -440,14 +483,32 @@ impl Flow {
 pub struct Texts(Arc<HashMap<String, String>>);
 
 impl Texts {
-    /// The window's current language (UI thread).
+    /// The window's current language (UI thread). Cached per UI thread keyed
+    /// on the leading language sentinel (`"en"` → `"en"` / `"de"`) and template
+    /// count so repeated clicks reuse the `Arc` map without cloning every string.
     pub fn of(ui: &AppWindow) -> Self {
+        thread_local! {
+            static CACHE: std::cell::RefCell<Option<(slint::SharedString, usize, Texts)>> =
+                const { std::cell::RefCell::new(None) };
+        }
         let all = ui.global::<Templates>().get_all();
-        Texts(Arc::new(
-            all.iter()
-                .map(|t| (t.key.to_string(), t.text.to_string()))
-                .collect(),
-        ))
+        let len = all.row_count();
+        let lang = all.row_data(0).map(|t| t.text).unwrap_or_default();
+        CACHE.with(|cell| {
+            if let Some((cached_lang, cached_len, texts)) = cell.borrow().as_ref()
+                && *cached_lang == lang
+                && *cached_len == len
+            {
+                return texts.clone();
+            }
+            let texts = Texts(Arc::new(
+                all.iter()
+                    .map(|t| (t.key.to_string(), t.text.to_string()))
+                    .collect(),
+            ));
+            *cell.borrow_mut() = Some((lang, len, texts.clone()));
+            texts
+        })
     }
 
     pub fn t<'a>(&'a self, key: &'a str) -> &'a str {
