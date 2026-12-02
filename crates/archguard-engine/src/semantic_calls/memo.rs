@@ -5,6 +5,7 @@
 //! tools. Kept in memory only; an unavailable result is never kept, as a
 //! missing tool or a timeout may be transient.
 use archguard_core::{CallAnalysis, Config};
+use archguard_extract::SourceFile;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -24,8 +25,16 @@ static MEMO: OnceLock<Mutex<Kept>> = OnceLock::new();
 /// background rust-analyzer runs finished for the root. Layers,
 /// rules and module depth are not read, so the loaded and the derived
 /// configuration share one result. `None` when the sources cannot be listed.
-fn key(root: &Path, config: &Config, contexts: &str) -> Option<String> {
-    let sources = crate::cache::source_fingerprint(root, config).ok()?;
+fn key(
+    root: &Path,
+    files: Option<&[SourceFile]>,
+    config: &Config,
+    contexts: &str,
+) -> Option<String> {
+    let sources = match files {
+        Some(files) => crate::cache::source_fingerprint_for(root, files),
+        None => crate::cache::source_fingerprint(root, config).ok()?,
+    };
     let project = serde_json::to_string(&config.project).ok()?;
     let semantic = serde_json::to_string(&config.semantic).ok()?;
     let trusted = crate::compiler_trust::trusted();
@@ -36,13 +45,25 @@ fn key(root: &Path, config: &Config, contexts: &str) -> Option<String> {
 }
 
 /// `compute` for `root`, or the kept result of an unchanged project.
+#[cfg(test)]
 pub(super) fn cached(
     root: &Path,
     config: &Config,
     contexts: &str,
     compute: impl FnOnce() -> CallAnalysis,
 ) -> CallAnalysis {
-    let Some(key) = key(root, config, contexts) else {
+    cached_for(root, None, config, contexts, compute)
+}
+
+/// [`cached`] reusing an already-walked file list when available.
+pub(super) fn cached_for(
+    root: &Path,
+    files: Option<&[SourceFile]>,
+    config: &Config,
+    contexts: &str,
+    compute: impl FnOnce() -> CallAnalysis,
+) -> CallAnalysis {
+    let Some(key) = key(root, files, config, contexts) else {
         return compute();
     };
     let memo = MEMO.get_or_init(Mutex::default);

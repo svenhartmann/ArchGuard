@@ -126,8 +126,13 @@ pub fn fingerprint(files: &[SourceFile]) -> String {
 /// Content identity of the configured source set, without extraction or analysis.
 pub fn source_fingerprint(root: &Path, config: &Config) -> Result<String, ArchguardError> {
     let files = pipeline::walk_files(root, config)?;
+    Ok(source_fingerprint_for(root, &files))
+}
+
+/// [`source_fingerprint`] over an already-walked file slice.
+pub(crate) fn source_fingerprint_for(root: &Path, files: &[SourceFile]) -> String {
     let mut hash = Sha256::new();
-    hash.update(fingerprint(&files));
+    hash.update(fingerprint(files));
     pipeline::hash_manifests(
         root,
         files
@@ -136,7 +141,7 @@ pub fn source_fingerprint(root: &Path, config: &Config) -> Result<String, Archgu
             .map(|file| file.rel_path.as_str()),
         &mut hash,
     );
-    Ok(format!("{:x}", hash.finalize()))
+    format!("{:x}", hash.finalize())
 }
 
 /// Cheap change detector for polling: hash of `(rel_path, mtime, len)` of

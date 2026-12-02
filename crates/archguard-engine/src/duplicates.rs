@@ -425,30 +425,42 @@ fn read_scan_files(
     max_bytes: u64,
     report: &mut DuplicationReport,
 ) -> Result<Vec<ScanFile>, ArchguardError> {
-    let mut files = vec![];
-    for file in crate::pipeline::walk_files(root, config)? {
-        let read = crate::project_files::read_repo_file(root, Path::new(&file.rel_path), max_bytes)
-            .map_err(|e| e.to_string())
-            .and_then(|b| {
-                let hash = evidence::hash(&b);
-                String::from_utf8(b)
-                    .map(|text| (text, hash))
-                    .map_err(|_| "not UTF-8".into())
-            });
+    let walked = crate::pipeline::walk_files(root, config)?;
+    let chunks = crate::parallel::map_chunks(&walked, 16, |chunk| {
+        chunk
+            .iter()
+            .map(|file| {
+                let res = crate::project_files::read_repo_file(
+                    root,
+                    Path::new(&file.rel_path),
+                    max_bytes,
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|b| {
+                    let hash = evidence::hash(&b);
+                    String::from_utf8(b)
+                        .map(|text| (text, hash))
+                        .map_err(|_| "not UTF-8".into())
+                });
+                (file.rel_path.clone(), file.lang, res)
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut files = Vec::with_capacity(walked.len());
+    for (path, lang, read) in chunks.into_iter().flatten() {
         match read {
             Ok((text, hash)) => files.push(ScanFile {
-                path: file.rel_path,
-                lang: file.lang,
+                path,
+                lang,
                 text,
                 hash,
             }),
             Err(e) => {
                 report.producer_errors += 1;
                 if report.diagnostics.len() < 100 {
-                    report.diagnostics.push(format!(
-                        "skipped {}: {e} (limit {max_bytes} bytes)",
-                        file.rel_path
-                    ));
+                    report
+                        .diagnostics
+                        .push(format!("skipped {path}: {e} (limit {max_bytes} bytes)"));
                 }
             }
         }
@@ -553,9 +565,12 @@ pub fn scan_duplicates(
         report.producer_errors += 1;
         report.diagnostics.push(format!("Scan truncated: {reason}"));
     }
-    let sources = Sources::new(&root, config, graph, None)?;
-    for clone in &cap_groups(scan.groups, &mut report) {
-        report.groups.push(scan_group(&files, &sources, clone)?);
+    let capped = cap_groups(scan.groups, &mut report);
+    if !capped.is_empty() {
+        let sources = Sources::new(&root, config, graph, None)?;
+        for clone in &capped {
+            report.groups.push(scan_group(&files, &sources, clone)?);
+        }
     }
     report.groups.sort_by(|a, b| a.id.cmp(&b.id));
     validate(&report)?;

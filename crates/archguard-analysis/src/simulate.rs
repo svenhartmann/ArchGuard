@@ -74,13 +74,13 @@
 //! Everything is deterministic (Kap. 12): `BTreeSet`/`BTreeMap`
 //! throughout, sorted results.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use archguard_core::{ArchguardError, Cut, Graph, LayerConfig, NodeId, NodeKind, Ref, aggregate};
 use serde::{Deserialize, Serialize};
 
-use crate::lakos::lakos_metrics;
-use crate::layers::check_layers;
+use crate::lakos::lakos_metrics_with_sccs;
+use crate::layers::{assign_layers, check_layers_with_sets, compile_layers};
 use crate::scc::find_sccs;
 
 /// One virtual refactoring step — the frozen JSON contract of Kap. 7
@@ -150,9 +150,10 @@ pub fn simulate(
     let after = apply_ops(g, ops)?;
     let before_view = aggregate(g, cut);
     let after_view = aggregate(&after, &translate_cut(g, &after, cut, ops));
+    let compiled = compile_layers(layers)?;
 
-    let before = snapshot(&before_view, g, layers)?;
-    let after = snapshot(&after_view, &after, layers)?;
+    let before = snapshot(&before_view, g, layers, &compiled);
+    let after = snapshot(&after_view, &after, layers, &compiled);
     let mut resolved_findings: Vec<_> = before
         .findings
         .iter()
@@ -333,6 +334,11 @@ fn node_id(g: &Graph, name: &str) -> Result<NodeId, ArchguardError> {
 /// The node with `id`; panics only for ids that were resolved from `g`
 /// itself (via [`node_id`] or a tree walk over `g`).
 fn lookup(g: &Graph, id: NodeId) -> &archguard_core::Node {
+    if let Some(node) = g.nodes.get(id.0 as usize)
+        && node.id == id
+    {
+        return node;
+    }
     g.nodes
         .iter()
         .find(|n| n.id == id)
@@ -343,7 +349,7 @@ fn lookup(g: &Graph, id: NodeId) -> &archguard_core::Node {
 /// `BTreeSet` for deterministic iteration. The children are indexed in
 /// one pass; asking the graph per visited node would scan it every time.
 fn subtree(g: &Graph, root: NodeId) -> BTreeSet<NodeId> {
-    let mut children = BTreeMap::<NodeId, Vec<NodeId>>::new();
+    let mut children = HashMap::<NodeId, Vec<NodeId>>::with_capacity(g.nodes.len() / 2);
     for node in &g.nodes {
         if let Some(parent) = node.parent {
             children.entry(parent).or_default().push(node.id);
@@ -486,9 +492,10 @@ fn snapshot(
     view: &Graph,
     source: &Graph,
     layers: &[LayerConfig],
-) -> Result<Snapshot, ArchguardError> {
+    compiled: &[globset::GlobSet],
+) -> Snapshot {
     let sccs = find_sccs(view);
-    let source_ids: BTreeMap<_, _> = source
+    let source_ids: HashMap<&str, NodeId> = source
         .nodes
         .iter()
         .map(|n| (n.name.as_str(), n.id))
@@ -506,21 +513,22 @@ fn snapshot(
         members.sort();
         findings.insert(FindingIdentity::Cycle(members), scc.id.clone());
     }
-    let assignment = crate::layers::assign_layers(view, &crate::layers::compile_layers(layers)?);
-    let view_ids: BTreeMap<_, _> = view.nodes.iter().map(|n| (n.name.as_str(), n.id)).collect();
-    for finding in check_layers(view, layers)? {
+    let assignment = assign_layers(view, compiled);
+    let view_ids: HashMap<&str, NodeId> =
+        view.nodes.iter().map(|n| (n.name.as_str(), n.id)).collect();
+    for finding in check_layers_with_sets(view, layers, compiled) {
         // Every layer finding contains at least one real violating pair.
         // All its evidence pairs share the same source/target layer indices.
         let from = assignment[&view_ids[finding.nodes[0].as_str()]];
         let to = assignment[&view_ids[finding.nodes[1].as_str()]];
         findings.insert(FindingIdentity::Layer(from, to), finding.id);
     }
-    let (_ccd, acd, _nccd) = lakos_metrics(view);
-    Ok(Snapshot {
+    let (_ccd, acd, _nccd) = lakos_metrics_with_sccs(view, &sccs);
+    Snapshot {
         findings,
         scc_count: sccs.len() as u32,
         acd,
-    })
+    }
 }
 
 #[cfg(test)]

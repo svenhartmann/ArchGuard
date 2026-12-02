@@ -49,7 +49,18 @@ const MAX_PAIRS_PER_FINDING: usize = 10;
 /// slice leaves every node unconstrained and yields no findings.
 #[tracing::instrument(skip_all)]
 pub fn check_layers(graph: &Graph, layers: &[LayerConfig]) -> Result<Vec<Finding>, ArchguardError> {
-    Ok(collect_violations(graph, layers)?
+    let sets = compile_layers(layers)?;
+    Ok(check_layers_with_sets(graph, layers, &sets))
+}
+
+/// [`check_layers`] reusing precompiled layer `GlobSet`s (e.g. across before/after
+/// simulation views).
+pub(crate) fn check_layers_with_sets(
+    graph: &Graph,
+    layers: &[LayerConfig],
+    sets: &[GlobSet],
+) -> Vec<Finding> {
+    collect_violations_with_sets(graph, layers, sets)
         .into_iter()
         .enumerate()
         .map(|(index, ((_, _), violation))| Finding {
@@ -64,7 +75,7 @@ pub fn check_layers(graph: &Graph, layers: &[LayerConfig]) -> Result<Vec<Finding
             sampling: None,
             suggested_cuts: Vec::new(),
         })
-        .collect())
+        .collect()
 }
 
 /// Node id -> index of its layer in `layers`, by the same first-match rule
@@ -142,12 +153,12 @@ pub fn check_layer_pairs(
     Ok(findings)
 }
 
-fn collect_violations(
+fn collect_violations_with_sets(
     graph: &Graph,
     layers: &[LayerConfig],
-) -> Result<BTreeMap<(usize, usize), Violation>, ArchguardError> {
-    let sets = compile_layers(layers)?;
-    let assignment = assign_layers(graph, &sets);
+    sets: &[GlobSet],
+) -> BTreeMap<(usize, usize), Violation> {
+    let assignment = assign_layers(graph, sets);
 
     // (source layer, target layer) -> sorted distinct node-name pairs.
     // BTreeMap over layer *indices* fixes both grouping and output order.
@@ -178,7 +189,7 @@ fn collect_violations(
             .insert((src_name.to_string(), tgt_name.to_string()));
     }
 
-    Ok(violations)
+    violations
 }
 
 /// One aggregated violation group: the distinct node-name pairs and the

@@ -33,7 +33,7 @@ pub(crate) fn integrate_graph_named(
     graph: &mut archguard_core::Graph,
     names: Option<&crate::pipeline::SourceNames>,
 ) -> Result<(), archguard_core::ArchguardError> {
-    let calls = analyze_calls(root, config);
+    let calls = analyze_calls_with_files(root, files, config);
     let crates = crate::semantic_crates::CrateDependencies::read(root, files, config);
     let declared = crate::semantic_crates::declared_only(&calls, &crates);
     let projected = declared.as_ref().map_or(&calls, |(kept, _)| kept);
@@ -87,30 +87,39 @@ pub(crate) fn integrate_graph_named(
 /// Reuses the last result for `root` while configuration and sources are
 /// unchanged (`memo`).
 pub fn analyze_calls(root: &Path, config: &Config) -> CallAnalysis {
-    memo::cached(root, config, &contexts(root, config), || {
-        compute_calls(root, config)
+    match crate::pipeline::walk_files(root, config) {
+        Ok(files) => analyze_calls_with_files(root, &files, config),
+        Err(error) => CallAnalysis {
+            status: "unavailable".into(),
+            java_release: 0,
+            diagnostics: vec![error.to_string()],
+            ..Default::default()
+        },
+    }
+}
+
+fn analyze_calls_with_files(
+    root: &Path,
+    files: &[archguard_extract::SourceFile],
+    config: &Config,
+) -> CallAnalysis {
+    let ctx = format!("{:?}", semantic_fingerprints_for(root, config, files));
+    memo::cached_for(root, Some(files), config, &ctx, || {
+        compute_calls(root, files, config)
     })
 }
 
-/// The build contexts the compiler scanners read (pom.xml, .csproj,
-/// tsconfig, go.mod), as part of the kept analysis' key.
+#[cfg(test)]
 fn contexts(root: &Path, config: &Config) -> String {
     format!("{:?}", semantic_fingerprints(root, config))
 }
 
 #[tracing::instrument(skip_all)]
-fn compute_calls(root: &Path, config: &Config) -> CallAnalysis {
-    let files = match crate::pipeline::walk_files(root, config) {
-        Ok(files) => files,
-        Err(error) => {
-            return CallAnalysis {
-                status: "unavailable".into(),
-                java_release: 0,
-                diagnostics: vec![error.to_string()],
-                ..Default::default()
-            };
-        }
-    };
+fn compute_calls(
+    root: &Path,
+    files: &[archguard_extract::SourceFile],
+    config: &Config,
+) -> CallAnalysis {
     let mut counts = BTreeMap::new();
     for file in files {
         *counts.entry(file.lang).or_insert(0usize) += 1;
@@ -249,12 +258,48 @@ pub(crate) fn language_name(lang: Lang) -> &'static str {
 
 /// Live reports also invalidate on project settings and reference changes,
 /// even when every source file and import edge remains identical.
+/// Skips language fingerprinters for languages absent from the walked source set.
 pub fn semantic_fingerprints(root: &Path, config: &Config) -> Vec<Result<[u8; 32], String>> {
+    match crate::pipeline::walk_files(root, config) {
+        Ok(files) => semantic_fingerprints_for(root, config, &files),
+        Err(_) => vec![
+            crate::java_calls::java_calls_fingerprint(root, config),
+            crate::csharp_calls::csharp_calls_fingerprint(root, config),
+            crate::typescript_calls::typescript_calls_fingerprint(root, config),
+            crate::go_calls::go_calls_fingerprint(root, config),
+            painless_calls::painless_calls_fingerprint(root, config),
+        ],
+    }
+}
+
+fn semantic_fingerprints_for(
+    root: &Path,
+    config: &Config,
+    files: &[archguard_extract::SourceFile],
+) -> Vec<Result<[u8; 32], String>> {
+    let has = |lang| files.iter().any(|f| f.lang == lang);
+    let absent = || Ok([0u8; 32]);
     vec![
-        crate::java_calls::java_calls_fingerprint(root, config),
-        crate::csharp_calls::csharp_calls_fingerprint(root, config),
-        crate::typescript_calls::typescript_calls_fingerprint(root, config),
-        crate::go_calls::go_calls_fingerprint(root, config),
+        if has(Lang::Java) {
+            crate::java_calls::java_calls_fingerprint(root, config)
+        } else {
+            absent()
+        },
+        if has(Lang::CSharp) {
+            crate::csharp_calls::csharp_calls_fingerprint(root, config)
+        } else {
+            absent()
+        },
+        if has(Lang::Ts) || has(Lang::Js) {
+            crate::typescript_calls::typescript_calls_fingerprint(root, config)
+        } else {
+            absent()
+        },
+        if has(Lang::Go) {
+            crate::go_calls::go_calls_fingerprint(root, config)
+        } else {
+            absent()
+        },
         painless_calls::painless_calls_fingerprint(root, config),
     ]
 }
