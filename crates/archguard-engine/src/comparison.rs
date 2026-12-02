@@ -72,7 +72,7 @@ pub fn compare_to_ref(
     let config = &loaded.config;
     let files = crate::pipeline::walk_files(&base_root, config)?;
     let (mut base_graph, _) = crate::pipeline::build_graph(&base_root, &files, config)?;
-    crate::semantic_calls::integrate_graph(&base_root, &files, config, &mut base_graph)?;
+    crate::semantic_graph::integrate_graph(&base_root, &files, config, &mut base_graph)?;
     let (previous, _) = crate::effective::build_effective_report(
         &base_root,
         &base_graph,

@@ -28,7 +28,7 @@ struct File {
 
 #[tracing::instrument(skip_all)]
 pub(crate) fn analyze_swift_calls(root: &Path, config: &Config) -> CallAnalysis {
-    let walked = crate::pipeline::walk_files(root, config).unwrap_or_default();
+    let walked = archguard_extract::walk_files(root, config).unwrap_or_default();
     let targets = crate::swift_sources::targets(root, &walked);
     let scanned = RefCell::new(BTreeMap::new());
     let mut report = super::token_calls::token_calls(
@@ -45,7 +45,7 @@ pub(crate) fn analyze_swift_calls(root: &Path, config: &Config) -> CallAnalysis 
                 }
                 None => path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string(),
             };
-            let node = crate::pipeline::file_node_name(file, path, &[]);
+            let node = archguard_extract::file_node_name(file, path, &[]);
             let found = scan_swift_structure(path, &node, &package, content);
             let imports = SwiftExtractor
                 .extract(path, content)

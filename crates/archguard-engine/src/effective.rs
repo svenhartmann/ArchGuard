@@ -152,7 +152,7 @@ fn run_inner(
     let files = pipeline::walk_or_reuse_files(root, &config, prewalked)?;
     let (mut graph, names, mut warnings, cached_scans, cache_hit) =
         crate::cache::extract(root, &files, &config, cached)?;
-    crate::semantic_calls::integrate_graph_named(root, &files, &config, &mut graph, Some(&names))?;
+    crate::semantic_graph::integrate_graph_named(root, &files, &config, &mut graph, Some(&names))?;
 
     // ---- Kap. 6 step 7a: the zoom, measured on the finished graph.
     if sources.get("modules") != Some(&ConfigSource::Declared) {

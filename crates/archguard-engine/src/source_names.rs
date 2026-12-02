@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use archguard_core::{ArchguardError, Graph};
-use archguard_extract::{Declaration, Extraction, Extractor, SourceFile, extractor_for};
+use archguard_extract::{Extraction, Extractor, SourceFile, extractor_for};
 
 /// Graph node name of every extracted file, keyed by its walked `rel_path`.
 /// A `rel_path` the walk produced twice (lossy display paths) is left out,
@@ -51,38 +51,7 @@ pub(super) fn names<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Sour
     names
 }
 
-/// The graph node name of a scanned file: its declared module path plus
-/// the file name when the file declares a module, else its stripped
-/// path (Kap. 6.1: logical hierarchies hang under their declaration,
-/// physical ones under their directory). A declared module hangs under
-/// the file's project directory (ADR 0010), so projects of a monorepo
-/// that share a package stay apart.
-pub(crate) fn file_node_name(
-    file: &SourceFile,
-    stripped: &str,
-    declarations: &[Declaration],
-) -> String {
-    let file_name = stripped.rsplit('/').next().unwrap_or(stripped);
-    match declarations
-        .first()
-        .map(|declaration| declaration.module_path.as_str())
-        .filter(|module| !module.is_empty())
-    {
-        Some(module) => match project_prefix(file, stripped) {
-            "" => format!("{module}/{file_name}"),
-            prefix => format!("{prefix}/{module}/{file_name}"),
-        },
-        None => stripped.to_string(),
-    }
-}
-
-/// The file's project directory as the stripped paths spell it: without
-/// the source root `strip_root` cut off, `""` at or above that root.
-pub(crate) fn project_prefix<'a>(file: &'a SourceFile, stripped: &str) -> &'a str {
-    let cut = file.rel_path.len().saturating_sub(stripped.len());
-    let root = &file.rel_path[..cut];
-    file.project.strip_prefix(root).unwrap_or("")
-}
+pub(crate) use archguard_extract::{file_node_name, project_prefix};
 
 /// The graph node name of one walked file, `None` without a registered
 /// extractor. Taken from `names` when the build recorded it; otherwise the

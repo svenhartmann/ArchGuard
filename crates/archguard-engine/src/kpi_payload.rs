@@ -60,7 +60,7 @@ pub struct FileScans {
 impl FileScans {
     /// Scan all supported files once and keep only per-file summaries.
     pub fn collect(files: &[archguard_extract::SourceFile], source_roots: &[String]) -> Self {
-        let chunks = crate::parallel::map_chunks(files, 16, |chunk| {
+        let chunks = archguard_flow_common::parallel::map_chunks(files, 16, |chunk| {
             let mut part = Self::default();
             for file in chunk {
                 if archguard_extract::extractor_for(file.lang).is_none() {

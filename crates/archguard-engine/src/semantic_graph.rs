@@ -9,6 +9,74 @@ use archguard_extract::{SourceFile, strip_root};
 
 use crate::pipeline::SourceNames;
 
+/// Enrich the import graph before any SCC, gate or metric is calculated.
+/// Only compiler-resolved source relationships are projected; unsupported
+/// languages and missing references remain explicit coverage limitations.
+pub(crate) fn integrate_graph(
+    root: &std::path::Path,
+    files: &[SourceFile],
+    config: &Config,
+    graph: &mut Graph,
+) -> Result<(), ArchguardError> {
+    integrate_graph_named(root, files, config, graph, None)
+}
+
+/// [`integrate_graph`] reusing the build's node names instead of extracting again.
+pub(crate) fn integrate_graph_named(
+    root: &std::path::Path,
+    files: &[SourceFile],
+    config: &Config,
+    graph: &mut Graph,
+    names: Option<&SourceNames>,
+) -> Result<(), ArchguardError> {
+    let calls = crate::semantic_calls::analyze_calls_with_files(root, files, config);
+    let crates = crate::semantic_crates::CrateDependencies::read(root, files, config);
+    let declared = crate::semantic_crates::declared_only(&calls, &crates);
+    let projected = declared.as_ref().map_or(&calls, |(kept, _)| kept);
+    let projection = apply_semantic_dependencies(files, config, graph, projected, names)?;
+    let mut diagnostics = calls.diagnostics;
+    if let Some((_, left_out)) = declared {
+        diagnostics.push(format!(
+            "{left_out} Rust calls, type uses and supertypes reach a workspace crate the caller's manifest does not declare (through a re-export); their import edge stands for them."
+        ));
+    }
+    if projection.skipped_project_calls > 0
+        || projection.skipped_supertypes > 0
+        || projection.skipped_type_uses > 0
+    {
+        diagnostics.push(format!(
+            "{} project calls and {} supertype relationships could not be mapped to unique source files; no dependency was invented.",
+            projection.skipped_project_calls, projection.skipped_supertypes
+        ));
+    }
+    if projection.skipped_type_uses > 0 {
+        diagnostics.push(format!(
+            "{} resolved type uses have ambiguous source-file mappings and were not projected.",
+            projection.skipped_type_uses
+        ));
+    }
+    let status = if calls.status == "ready"
+        && (projection.skipped_project_calls > 0
+            || projection.skipped_supertypes > 0
+            || projection.skipped_type_uses > 0)
+    {
+        "partial".to_string()
+    } else {
+        calls.status
+    };
+    graph.semantic = Some(archguard_core::SemanticDependencyCoverage {
+        status,
+        analyzers: calls.analyzers,
+        projected_calls: projection.projected_calls,
+        projected_supertypes: projection.projected_supertypes,
+        projected_type_uses: projection.projected_type_uses,
+        skipped_type_uses: projection.skipped_type_uses,
+        skipped_project_calls: projection.skipped_project_calls,
+        diagnostics,
+    });
+    Ok(())
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectionSummary {
     pub projected_calls: usize,

@@ -25,7 +25,7 @@ pub(crate) fn analyze_scala_calls(root: &Path, config: &Config) -> CallAnalysis 
         |file, path, content| {
             // The graph names a Scala file after its package, as the pipeline does.
             let declarations = ScalaExtractor.extract(path, content).declarations;
-            let node = crate::pipeline::file_node_name(file, path, &declarations);
+            let node = archguard_extract::file_node_name(file, path, &declarations);
             let mut found = scan_scala_structure(path, &node, content);
             if !found.symbols.measured {
                 // The package still marks its imports as the project's own.
@@ -63,7 +63,7 @@ pub(crate) fn analyze_scala_calls(root: &Path, config: &Config) -> CallAnalysis 
 fn jvm_packages(root: &Path, config: &Config) -> Option<HashSet<String>> {
     const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
     let mut packages = HashSet::new();
-    let files = crate::pipeline::walk_files(root, config).ok()?;
+    let files = archguard_extract::walk_files(root, config).ok()?;
     for file in files
         .iter()
         .filter(|file| matches!(file.lang, Lang::Java | Lang::Kotlin))

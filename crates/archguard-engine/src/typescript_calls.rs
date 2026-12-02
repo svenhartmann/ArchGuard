@@ -247,7 +247,7 @@ fn prepare(root: &Path, config: &Config, trusted: bool) -> Result<Input, String>
     let mut sources = Vec::new();
     let mut directories = BTreeSet::from([root.clone()]);
     let mut total_bytes = 0;
-    for file in crate::pipeline::walk_files(&root, config).map_err(|e| e.to_string())? {
+    for file in archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())? {
         if !matches!(file.lang, Lang::Ts | Lang::Js) {
             continue;
         }

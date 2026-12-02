@@ -280,7 +280,7 @@ fn compare_snapshots(
     // Freeze the target policy and derived zoom/layers for the baseline.
     let files = crate::pipeline::walk_files(&base_root, &run.config)?;
     let (mut base_graph, _) = crate::pipeline::build_graph(&base_root, &files, &run.config)?;
-    crate::semantic_calls::integrate_graph(&base_root, &files, &run.config, &mut base_graph)?;
+    crate::semantic_graph::integrate_graph(&base_root, &files, &run.config, &mut base_graph)?;
     let (base_report, _) = crate::effective::build_effective_report(
         &base_root,
         &base_graph,

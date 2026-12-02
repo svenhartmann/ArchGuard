@@ -27,7 +27,7 @@ pub(crate) fn analyze_kotlin_calls(root: &Path, config: &Config) -> CallAnalysis
         |file, path, content| {
             // The graph names a Kotlin file after its package, as the pipeline does.
             let declarations = KotlinExtractor.extract(path, content).declarations;
-            let node = crate::pipeline::file_node_name(file, path, &declarations);
+            let node = archguard_extract::file_node_name(file, path, &declarations);
             let found = scan_kotlin_structure(path, &node, content);
             scanned.borrow_mut().push((path.to_string(), found.symbols));
             (
@@ -122,7 +122,7 @@ fn java_declarations(root: &Path, config: &Config) -> index::JavaDeclarations {
 fn java_types(root: &Path, config: &Config) -> Option<index::JavaTypes> {
     const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
     let mut java = index::JavaTypes::default();
-    let files = crate::pipeline::walk_files(root, config).ok()?;
+    let files = archguard_extract::walk_files(root, config).ok()?;
     for file in files.iter().filter(|file| file.lang == Lang::Java) {
         let bytes = archguard_flow_common::project_files::read_repo_file(
             root,

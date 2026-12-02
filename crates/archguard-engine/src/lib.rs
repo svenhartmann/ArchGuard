@@ -63,7 +63,6 @@ mod java_calls;
 mod kpi_payload;
 mod mutation_report;
 mod ownership;
-mod parallel;
 mod patterns;
 mod performance;
 mod php_calls;
@@ -78,6 +77,7 @@ mod reference_paths;
 mod review_decision_doc;
 mod review_markdown;
 mod review_metrics;
+mod review_performance;
 mod review_register;
 mod review_session;
 mod review_sources;
@@ -196,9 +196,7 @@ pub use patterns::{
     ArchitecturePatternReport, PatternAssessment, PatternEvidence, analyze_architecture_patterns,
     architecture_patterns, pattern_inputs_fingerprint,
 };
-pub use performance::{
-    analyze_performance, measure_review_zones, review_performance, review_zones,
-};
+pub use performance::{analyze_performance, review_zones};
 pub use pipeline::{Level, NamedGraph, SourceNames};
 pub use project_set::{ProjectSet, read_project_set, resolve_project_dirs, write_project_set};
 pub use quality_findings::{
@@ -221,6 +219,7 @@ pub use reference_paths::source_reference_paths;
 pub use review_decision_doc::review_decision_document;
 pub use review_markdown::{markdown_cell, review_markdown};
 pub use review_metrics::{ReviewMetrics, review_metrics};
+pub use review_performance::{measure_review_zones, review_performance};
 pub use review_register::{
     LEGACY_DECISIONS_REL_PATH, REGISTER_REL_PATH, check_adr_gate, iso_from_unix, load_register,
     register_path, save_register, upsert_decision,

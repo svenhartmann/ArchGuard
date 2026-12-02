@@ -25,7 +25,7 @@ pub(crate) fn analyze_ruby_calls(root: &Path, config: &Config) -> CallAnalysis {
         (Lang::Ruby, "ruby", LIMITATION),
         |file, path, content| {
             // Ruby files declare no module: the graph names them by path.
-            let node = crate::pipeline::file_node_name(file, path, &[]);
+            let node = archguard_extract::file_node_name(file, path, &[]);
             let found = scan_ruby_structure(path, &node, content);
             scanned.borrow_mut().push((path.to_string(), found.symbols));
             (

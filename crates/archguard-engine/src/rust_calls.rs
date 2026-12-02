@@ -605,7 +605,7 @@ pub(crate) fn analyze_with(root: &Path, config: &Config, analyzer: Option<&OsStr
         java_release: 0,
         ..Default::default()
     };
-    let files = match crate::pipeline::walk_files(root, config) {
+    let files = match archguard_extract::walk_files(root, config) {
         Ok(files) => files,
         Err(error) => {
             report.status = "unavailable".into();

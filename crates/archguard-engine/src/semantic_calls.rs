@@ -13,81 +13,12 @@ mod scala_calls;
 mod swift_calls;
 pub(crate) mod token_calls;
 
-/// Enrich the import graph before any SCC, gate or metric is calculated.
-/// Only compiler-resolved source relationships are projected; unsupported
-/// languages and missing references remain explicit coverage limitations.
-pub(crate) fn integrate_graph(
-    root: &Path,
-    files: &[archguard_extract::SourceFile],
-    config: &Config,
-    graph: &mut archguard_core::Graph,
-) -> Result<(), archguard_core::ArchguardError> {
-    integrate_graph_named(root, files, config, graph, None)
-}
-
-/// [`integrate_graph`] reusing the build's node names instead of extracting again.
-pub(crate) fn integrate_graph_named(
-    root: &Path,
-    files: &[archguard_extract::SourceFile],
-    config: &Config,
-    graph: &mut archguard_core::Graph,
-    names: Option<&crate::pipeline::SourceNames>,
-) -> Result<(), archguard_core::ArchguardError> {
-    let calls = analyze_calls_with_files(root, files, config);
-    let crates = crate::semantic_crates::CrateDependencies::read(root, files, config);
-    let declared = crate::semantic_crates::declared_only(&calls, &crates);
-    let projected = declared.as_ref().map_or(&calls, |(kept, _)| kept);
-    let projection =
-        crate::semantic_graph::apply_semantic_dependencies(files, config, graph, projected, names)?;
-    let mut diagnostics = calls.diagnostics;
-    if let Some((_, left_out)) = declared {
-        diagnostics.push(format!(
-            "{left_out} Rust calls, type uses and supertypes reach a workspace crate the caller's manifest does not declare (through a re-export); their import edge stands for them."
-        ));
-    }
-    if projection.skipped_project_calls > 0
-        || projection.skipped_supertypes > 0
-        || projection.skipped_type_uses > 0
-    {
-        diagnostics.push(format!(
-            "{} project calls and {} supertype relationships could not be mapped to unique source files; no dependency was invented.",
-            projection.skipped_project_calls, projection.skipped_supertypes
-        ));
-    }
-    if projection.skipped_type_uses > 0 {
-        diagnostics.push(format!(
-            "{} resolved type uses have ambiguous source-file mappings and were not projected.",
-            projection.skipped_type_uses
-        ));
-    }
-    let status = if calls.status == "ready"
-        && (projection.skipped_project_calls > 0
-            || projection.skipped_supertypes > 0
-            || projection.skipped_type_uses > 0)
-    {
-        "partial".to_string()
-    } else {
-        calls.status
-    };
-    graph.semantic = Some(archguard_core::SemanticDependencyCoverage {
-        status,
-        analyzers: calls.analyzers,
-        projected_calls: projection.projected_calls,
-        projected_supertypes: projection.projected_supertypes,
-        projected_type_uses: projection.projected_type_uses,
-        skipped_type_uses: projection.skipped_type_uses,
-        skipped_project_calls: projection.skipped_project_calls,
-        diagnostics,
-    });
-    Ok(())
-}
-
 /// Detect source languages once and combine independently reported providers.
 /// Unavailable or partial providers remain explicit coverage gaps, not clean call graphs.
 /// Reuses the last result for `root` while configuration and sources are
 /// unchanged (`memo`).
 pub fn analyze_calls(root: &Path, config: &Config) -> CallAnalysis {
-    match crate::pipeline::walk_files(root, config) {
+    match archguard_extract::walk_files(root, config) {
         Ok(files) => analyze_calls_with_files(root, &files, config),
         Err(error) => CallAnalysis {
             status: "unavailable".into(),
@@ -98,7 +29,7 @@ pub fn analyze_calls(root: &Path, config: &Config) -> CallAnalysis {
     }
 }
 
-fn analyze_calls_with_files(
+pub fn analyze_calls_with_files(
     root: &Path,
     files: &[archguard_extract::SourceFile],
     config: &Config,
@@ -260,7 +191,7 @@ pub(crate) fn language_name(lang: Lang) -> &'static str {
 /// even when every source file and import edge remains identical.
 /// Skips language fingerprinters for languages absent from the walked source set.
 pub fn semantic_fingerprints(root: &Path, config: &Config) -> Vec<Result<[u8; 32], String>> {
-    match crate::pipeline::walk_files(root, config) {
+    match archguard_extract::walk_files(root, config) {
         Ok(files) => semantic_fingerprints_for(root, config, &files),
         Err(_) => vec![
             crate::java_calls::java_calls_fingerprint(root, config),

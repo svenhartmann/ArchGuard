@@ -17,7 +17,7 @@ pub(crate) fn analyze_cpp_calls(root: &Path, config: &Config) -> CallAnalysis {
         config,
         (Lang::Cpp, "cpp", LIMITATION),
         |file, path, content| {
-            let node = crate::pipeline::file_node_name(file, path, &[]);
+            let node = archguard_extract::file_node_name(file, path, &[]);
             let found = scan_cpp_structure(path, &node, content);
             (
                 found.classes,

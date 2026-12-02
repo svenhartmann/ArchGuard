@@ -20,6 +20,7 @@ mod ident;
 pub mod java;
 pub mod kotlin;
 mod lex;
+pub mod names;
 pub mod painless;
 pub mod php;
 pub mod php_structure;
@@ -43,6 +44,7 @@ pub use extract::{Declaration, Extraction, Extractor, RawImport, TargetSpec};
 pub use go::GoExtractor;
 pub use java::JavaExtractor;
 pub use kotlin::KotlinExtractor;
+pub use names::{file_node_name, filter_languages, lang_name, project_prefix, walk_files};
 pub use php::{PhpExtractor, parse_psr4};
 pub use php_structure::{
     PhpCallSite, PhpClassFacts, PhpClassRef, PhpFunctionFacts, PhpStructure, PhpSymbols, PhpTarget,

@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 
 /// Worker count capped by `items` and available CPU threads.
-pub(crate) fn worker_count(items: usize, min_per_worker: usize) -> usize {
+pub fn worker_count(items: usize, min_per_worker: usize) -> usize {
     let min_chunk = min_per_worker.max(1);
     if items < min_chunk.saturating_mul(2) {
         return 1;
@@ -17,7 +17,7 @@ pub(crate) fn worker_count(items: usize, min_per_worker: usize) -> usize {
 /// Process contiguous slices of `items` across scoped OS threads and return
 /// per-chunk results in exact input order. Small slices stay on the calling
 /// thread to avoid thread-spawn overhead and preserve span context.
-pub(crate) fn map_chunks<T, R, F>(items: &[T], min_per_worker: usize, f: F) -> Vec<R>
+pub fn map_chunks<T, R, F>(items: &[T], min_per_worker: usize, f: F) -> Vec<R>
 where
     T: Sync,
     R: Send,

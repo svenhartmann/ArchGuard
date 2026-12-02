@@ -433,7 +433,7 @@ fn read_scan_files(
     report: &mut DuplicationReport,
 ) -> Result<Vec<ScanFile>, ArchguardError> {
     let walked = crate::pipeline::walk_files(root, config)?;
-    let chunks = crate::parallel::map_chunks(&walked, 16, |chunk| {
+    let chunks = archguard_flow_common::parallel::map_chunks(&walked, 16, |chunk| {
         chunk
             .iter()
             .map(|file| {

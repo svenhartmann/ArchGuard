@@ -225,7 +225,7 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
     let mut skipped = Vec::new();
     let mut source_bytes = 0;
     if enabled {
-        let walked = crate::pipeline::walk_files(&root, config).map_err(|e| e.to_string())?;
+        let walked = archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())?;
         for file in walked.into_iter().filter(|f| f.lang == Lang::CSharp) {
             let path = file.path.canonicalize().map_err(|e| e.to_string())?;
             if !path.starts_with(&root) {
@@ -236,7 +236,8 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
             };
             let stripped = strip_root(&file.rel_path, &config.project.source_roots);
             let extraction = CsExtractor.extract(&stripped, &content);
-            let node = crate::pipeline::file_node_name(&file, &stripped, &extraction.declarations);
+            let node =
+                archguard_extract::file_node_name(&file, &stripped, &extraction.declarations);
             part(&mut hash, path.to_string_lossy().as_bytes());
             part(&mut hash, stripped.as_bytes());
             part(&mut hash, node.as_bytes());

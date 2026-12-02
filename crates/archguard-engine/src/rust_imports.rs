@@ -795,7 +795,7 @@ pub(super) fn edges(
     files: &[ScannedFile],
 ) -> Result<(Vec<Edge>, Vec<String>), ArchguardError> {
     let rs_files: Vec<&ScannedFile> = files.iter().filter(|f| f.lang == "rs").collect();
-    let read_chunks = crate::parallel::map_chunks(&rs_files, 16, |chunk| {
+    let read_chunks = archguard_flow_common::parallel::map_chunks(&rs_files, 16, |chunk| {
         let mut out = Vec::with_capacity(chunk.len());
         for file in chunk {
             let source =

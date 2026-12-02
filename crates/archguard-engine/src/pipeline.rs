@@ -70,7 +70,7 @@ use archguard_core::{
     aggregate,
 };
 use archguard_extract::{
-    DeclMap, Declaration, Lang, RawImport, SourceFile, SymbolTarget, TargetSpec, parse_psr4,
+    DeclMap, Declaration, RawImport, SourceFile, SymbolTarget, TargetSpec, parse_psr4,
     resolve_relative, strip_root, walk,
 };
 
@@ -139,10 +139,7 @@ pub(crate) fn walk_or_reuse_files(
         Some(files) => files,
         None => walk(root, &config.project.exclude)?,
     };
-    let languages = &config.project.languages;
-    if !languages.is_empty() && !languages.iter().any(|language| language == "auto") {
-        files.retain(|file| languages.iter().any(|l| l == lang_name(file.lang)));
-    }
+    archguard_extract::filter_languages(&mut files, config);
     Ok(files)
 }
 
@@ -251,7 +248,7 @@ fn scan(files: &[SourceFile], config: &Config) -> Result<Vec<ScannedFile>, Archg
             .enumerate()
             .filter(|(_, f)| lang_name(f.lang) == language)
             .collect();
-        let chunks = crate::parallel::map_chunks(&lang_files, 16, |chunk| {
+        let chunks = archguard_flow_common::parallel::map_chunks(&lang_files, 16, |chunk| {
             let mut out = Vec::with_capacity(chunk.len());
             for &(index, file) in chunk {
                 let Some(extractor) = archguard_extract::extractor_for(file.lang) else {
@@ -439,23 +436,7 @@ pub(crate) fn build_report_with_view(
 
 /// The [`Lang`] id written to the `lang` field of file nodes; also the
 /// derived `[project].languages` entry for that language (T46).
-pub(crate) fn lang_name(lang: Lang) -> &'static str {
-    match lang {
-        Lang::Rust => "rs",
-        Lang::Ts => "ts",
-        Lang::Js => "js",
-        Lang::Py => "py",
-        Lang::Java => "java",
-        Lang::CSharp => "cs",
-        Lang::Php => "php",
-        Lang::Go => "go",
-        Lang::Kotlin => "kt",
-        Lang::Cpp => "cpp",
-        Lang::Swift => "swift",
-        Lang::Ruby => "rb",
-        Lang::Scala => "scala",
-    }
-}
+pub(crate) use archguard_extract::lang_name;
 
 /// Lookup tables [`resolve_imports`] reads: import indexes per family, Go
 /// package directories, Swift target directories, the file node per

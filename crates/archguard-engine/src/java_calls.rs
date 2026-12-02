@@ -278,7 +278,7 @@ fn hash_part(hash: &mut Sha256, value: &[u8]) {
 /// class in one compilation (ADR 0010).
 fn prepare_scopes(root: &Path, config: &Config) -> Result<Vec<(String, Input)>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let files = crate::pipeline::walk_files(&root, config).map_err(|e| e.to_string())?;
+    let files = archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())?;
     let Some(groups) = conflict_free_groups(&files, config) else {
         return Ok(vec![(
             String::new(),
@@ -353,7 +353,7 @@ fn conflict_free_groups(
 #[cfg(test)]
 fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let files = crate::pipeline::walk_files(&root, config).map_err(|e| e.to_string())?;
+    let files = archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())?;
     prepare_sources(&root, config, &files)
 }
 
@@ -404,7 +404,7 @@ fn prepare_sources(
         };
         let stripped = strip_root(&file.rel_path, &config.project.source_roots);
         let extraction = JavaExtractor.extract(&stripped, &content);
-        let node = crate::pipeline::file_node_name(file, &stripped, &extraction.declarations);
+        let node = archguard_extract::file_node_name(file, &stripped, &extraction.declarations);
         let absolute = file.path.to_str().ok_or("Java source path is not UTF-8")?;
         add_directories(&mut directories, &file.path, &root);
         for field in [absolute, &stripped, &node] {
@@ -780,7 +780,7 @@ mod tests {
             fs::write(dir.join("Bad.java"), b"\xFF\xFEa").unwrap();
         }
         let config = Config::default();
-        let files = crate::pipeline::walk_files(root.path(), &config).unwrap();
+        let files = archguard_extract::walk_files(root.path(), &config).unwrap();
         let groups = conflict_free_groups(&files, &config).expect("twin T.java");
         assert_eq!(groups.len(), 2, "{groups:?}");
     }

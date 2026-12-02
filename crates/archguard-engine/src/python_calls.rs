@@ -47,7 +47,7 @@ fn python_executable() -> OsString {
 
 #[tracing::instrument(skip_all)]
 fn analyze_with(root: &Path, config: &Config, python: &OsStr) -> CallAnalysis {
-    let files = match crate::pipeline::walk_files(root, config) {
+    let files = match archguard_extract::walk_files(root, config) {
         Ok(files) => files,
         Err(error) => return unavailable(0, error.to_string()),
     };

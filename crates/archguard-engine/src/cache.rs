@@ -84,7 +84,7 @@ pub fn fingerprint(files: &[SourceFile]) -> String {
     let mut sources: Vec<&SourceFile> = files.iter().collect();
     sources.sort_unstable_by_key(|file| file.rel_path.as_str());
 
-    let chunks = crate::parallel::map_chunks(&sources, 16, |chunk| {
+    let chunks = archguard_flow_common::parallel::map_chunks(&sources, 16, |chunk| {
         let mut buf = [0u8; 64 * 1024];
         chunk
             .iter()
@@ -183,7 +183,7 @@ pub fn source_stamp(root: &Path, config: &Config) -> Result<String, ArchguardErr
 pub fn source_content_fingerprint(root: &Path, config: &Config) -> Result<String, ArchguardError> {
     let mut files = pipeline::walk_files(root, config)?;
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    let chunks = crate::parallel::map_chunks(&files, 16, |chunk| {
+    let chunks = archguard_flow_common::parallel::map_chunks(&files, 16, |chunk| {
         let mut buf = [0u8; 64 * 1024];
         chunk
             .iter()

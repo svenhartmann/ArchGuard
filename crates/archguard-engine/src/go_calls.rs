@@ -19,7 +19,7 @@ type CachedAnalysis = ([u8; 32], CallAnalysis);
 static CACHE: OnceLock<Mutex<Option<CachedAnalysis>>> = OnceLock::new();
 
 fn prepare(root: &Path, config: &Config) -> Result<(Vec<serde_json::Value>, [u8; 32]), String> {
-    let files = crate::pipeline::walk_files(root, config).map_err(|e| e.to_string())?;
+    let files = archguard_extract::walk_files(root, config).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     hash.update(HELPER);
     hash.update(root.to_string_lossy().as_bytes());

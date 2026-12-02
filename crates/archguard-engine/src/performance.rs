@@ -29,7 +29,7 @@ pub fn analyze_performance(
     for node in &full.nodes {
         by_name.insert(node.name.as_str(), node);
     }
-    for file in crate::pipeline::walk_files(root, config)? {
+    for file in archguard_extract::walk_files(root, config)? {
         if !matches!(file.lang, Lang::Py | Lang::Ts | Lang::Js) {
             continue;
         }
@@ -47,7 +47,7 @@ pub fn analyze_performance(
         };
         let stripped = strip_root(&file.rel_path, &config.project.source_roots);
         let extraction = extractor.extract(&stripped, &content);
-        let name = crate::pipeline::file_node_name(&file, &stripped, &extraction.declarations);
+        let name = archguard_extract::file_node_name(&file, &stripped, &extraction.declarations);
         let Some(node) = by_name.get(name.as_str()) else {
             continue;
         };
@@ -635,39 +635,6 @@ fn scope_boundary_degrees(idx: &AbstractionIndex<'_>, ids: &BTreeSet<NodeId>) ->
         .filter(|to| !ids.contains(to))
         .collect();
     (incoming.len(), outgoing.len())
-}
-/// The review chain behind the structural performance report: review
-/// sources, configured entry points, call analysis (runs compiler helpers
-/// such as javac, hence expensive) and [`analyze_performance`].
-pub fn review_performance(
-    root: &Path,
-    config: &Config,
-    full: &Graph,
-    view: &Graph,
-) -> Result<PerformanceReport, ArchguardError> {
-    let sources = crate::review_sources::collect_review_sources(
-        root,
-        config,
-        full,
-        &config.review.git_since,
-    )?;
-    let ids =
-        archguard_analysis::match_review_entry_points(full, &sources, &config.review.entry_points)?;
-    let calls = crate::semantic_calls::analyze_calls(root, config);
-    analyze_performance(root, config, full, view, &sources, &calls, &ids)
-}
-/// Opt-in zone measurement for consumers whose pipeline KPI block leaves
-/// `zones` unmeasured: [`review_performance`] then [`review_zones`].
-pub fn measure_review_zones(
-    root: &Path,
-    config: &Config,
-    full: &Graph,
-    view: &Graph,
-) -> Result<Option<ZoneStats>, ArchguardError> {
-    Ok(review_zones(
-        view,
-        &review_performance(root, config, full, view)?,
-    ))
 }
 /// Martin A/I zone counts for the review KPIs from the node-scope
 /// abstraction metrics of `report`. SCC metrics are skipped because their
