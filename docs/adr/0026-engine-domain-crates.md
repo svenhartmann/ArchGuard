@@ -1,6 +1,6 @@
 # ADR 0026: Extract `archguard-services` and `archguard-semantic` from `archguard-engine`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-02
 
 ## Context
@@ -191,18 +191,30 @@ compiler confinement from the core graph pipeline.
 
 ## Consequences
 
-- `archguard-engine` shrinks from **~89.6k LOC (201 files)** to **~50.6k LOC (~109
-  files)** across two low-risk, reversible cuts.
-- `sqlparser`, `scip`, `protobuf`, `hcl-edit`, `proc-macro2`, `landlock`, and
-  `windows-sys` are isolated to the crates that actually use them.
-- Two additional workspace crates (`23 → 25`) require updating `ALLOWED` in
+- `archguard-engine` shrank from **89,584 LOC (201 `.rs` files)** to **47,503 LOC
+  (101 `.rs` files)** across two reversible cuts, with **`archguard-services`** at
+  26,087 LOC (62 `.rs` files) and **`archguard-semantic`** at 15,304 LOC (40 `.rs`
+  files).
+- `sqlparser`, `scip`, `protobuf`, `syn`, `quote`, `proc-macro2`, `hcl-edit` (from
+  normal deps), `landlock`, `windows-sys` (from normal deps), and `archguard-terraform`
+  are completely removed from `archguard-engine` and isolated to the crates that use
+  them.
+- Two additional workspace crates (`23 → 25`, `55 → 66` allowed edges) updated in
   `scripts/checks/check_architecture.py`, `ARCHITECTURE.md` §3.2/§4/§12, and
-  `.archguard/archguard.toml` layer globs.
-- Open branches touching `crates/archguard-engine/src/service_*.rs` or
-  `semantic_calls/` will need to rebase across the file moves; therefore Stage 1
-  waits until active `Cargo.lock` work (`slint-size`) merges first.
+  `.archguard/archguard.toml`.
+
+### Measured incremental build times (2026-12-02, dev profile, median of 3 runs)
+
+| Target / edit | Before split (`archguard-engine`) | After split (target crate) | Change |
+| --- | --- | --- | --- |
+| `cargo build` after editing `services.rs` | 2.13 s | **0.95 s** (`archguard-services`) | **−55% (2.2× faster)** |
+| `cargo test --no-run` after editing `services.rs` | 3.25 s | **1.14 s** (`archguard-services`) | **−65% (2.9× faster)** |
+| `cargo build` after editing `semantic_calls.rs` | 2.05 s | **0.57 s** (`archguard-semantic`) | **−72% (3.6× faster)** |
+| `cargo build` after editing `pipeline.rs` | 2.13 s | **1.70 s** (`archguard-engine`) | **−20%** |
+| `cargo test --no-run` after editing `pipeline.rs` | 3.25 s | **2.62 s** (`archguard-engine`) | **−19%** |
 
 ## History
 
-- **2026-12-02:** Proposed after architecture & performance review; implementation
-  deferred until `slint-size` releases `Cargo.lock`.
+- **2026-12-02:** Proposed and accepted; Stages 0, 1, 1b, 2a, and 2b implemented and
+  verified on `main` after confirming the stale `slint-size` lock entry had no active
+  session.
