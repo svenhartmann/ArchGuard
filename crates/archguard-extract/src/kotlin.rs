@@ -45,9 +45,9 @@ impl Extractor for KotlinExtractor {
                 .unwrap_or("")
                 .to_string()
         };
+        let tokens = crate::lex::tokens(content, Flavor::Kotlin);
         let mut header = BTreeSet::new();
-        for (line, words) in code_lines(content) {
-            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        for (line, words) in code_lines(&tokens) {
             match words.split_first() {
                 Some((&"package", rest)) => {
                     header.insert(line);
@@ -73,7 +73,7 @@ impl Extractor for KotlinExtractor {
             }
         }
         extraction.imports.extend(
-            crate::lex::dotted_chains(content, Flavor::Kotlin, &[])
+            crate::lex::dotted_chains_from_tokens(&tokens, &[])
                 .into_iter()
                 .filter(|(line, segments)| {
                     !header.contains(line) && crate::java::is_qualified_type(segments)
@@ -91,11 +91,10 @@ impl Extractor for KotlinExtractor {
 
 /// The non-literal tokens of each source line that has any; comments and
 /// string bodies (multiline raw strings included) never reach this list.
-fn code_lines(content: &str) -> Vec<(u32, Vec<String>)> {
-    let tokens = crate::lex::tokens(content, Flavor::Kotlin);
-    let mut lines: Vec<(u32, Vec<String>)> = Vec::new();
+fn code_lines(tokens: &[crate::lex::Token]) -> Vec<(u32, Vec<&str>)> {
+    let mut lines: Vec<(u32, Vec<&str>)> = Vec::new();
     let mut fresh = true;
-    for token in &tokens {
+    for token in tokens {
         if token.text == "\n" {
             fresh = true;
             continue;
@@ -109,7 +108,7 @@ fn code_lines(content: &str) -> Vec<(u32, Vec<String>)> {
                 .last_mut()
                 .expect("pushed above")
                 .1
-                .push(token.text.clone());
+                .push(token.text.as_str());
         }
     }
     lines

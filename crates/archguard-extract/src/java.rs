@@ -18,7 +18,9 @@ impl Extractor for JavaExtractor {
 
     fn extract(&self, rel_path: &str, content: &str) -> Extraction {
         let mut extraction = Extraction::default();
-        for statement in crate::lex::statements(content, crate::lex::Flavor::C) {
+        let tokens = crate::lex::tokens(content, crate::lex::Flavor::C);
+        for statement in crate::lex::statements_from_tokens(content, &tokens, crate::lex::Flavor::C)
+        {
             let code = statement.code.trim();
             if let Some(declaration) = package_declaration(rel_path, code) {
                 extraction.declarations.push(declaration);
@@ -33,7 +35,7 @@ impl Extractor for JavaExtractor {
         }
         extraction
             .imports
-            .extend(qualified_names(rel_path, content));
+            .extend(qualified_names(rel_path, content, &tokens));
         extraction
     }
 }
@@ -41,9 +43,9 @@ impl Extractor for JavaExtractor {
 /// Fully qualified type names in code such as `com.example.Order` (a
 /// lowercase package segment first, a capitalized type later). Field chains
 /// like `order.items.size()` and `System.out` never match this shape.
-fn qualified_names(rel_path: &str, content: &str) -> Vec<RawImport> {
+fn qualified_names(rel_path: &str, content: &str, tokens: &[crate::lex::Token]) -> Vec<RawImport> {
     let lines: Vec<&str> = content.lines().collect();
-    crate::lex::dotted_chains(content, crate::lex::Flavor::C, &["package", "import"])
+    crate::lex::dotted_chains_from_tokens(tokens, &["package", "import"])
         .into_iter()
         .filter(|(_, segments)| is_qualified_type(segments))
         .map(|(line, segments)| RawImport {

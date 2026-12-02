@@ -26,26 +26,33 @@ pub(crate) fn augment(report: &mut ServiceTopology) {
 
 /// Glob with `*` only (any run of characters, also none); everything else is literal.
 fn glob(pattern: &str, value: &str) -> bool {
-    let parts: Vec<&str> = pattern.split('*').collect();
-    let (first, rest) = parts.split_first().expect("split yields one part");
+    let mut parts = pattern.split('*');
+    let first = parts.next().expect("split yields one part");
     let Some(mut tail) = value.strip_prefix(first) else {
         return false;
     };
-    let Some((last, middle)) = rest.split_last() else {
+    let Some(mut prev) = parts.next() else {
         return tail.is_empty();
     };
-    for m in middle {
-        match tail.find(m) {
-            Some(i) => tail = &tail[i + m.len()..],
-            None => return false,
-        }
+    for next in parts {
+        let Some(i) = tail.find(prev) else {
+            return false;
+        };
+        tail = &tail[i + prev.len()..];
+        prev = next;
     }
-    tail.ends_with(last)
+    tail.ends_with(prev)
 }
 
 /// Pattern against name is a glob; pattern against pattern: either one matches the other with
 /// its `*` removed.
 fn covers(a: &str, b: &str) -> bool {
+    if !b.contains('*') {
+        return glob(a, b);
+    }
+    if !a.contains('*') {
+        return glob(b, a);
+    }
     glob(a, &b.replace('*', "")) || glob(b, &a.replace('*', ""))
 }
 

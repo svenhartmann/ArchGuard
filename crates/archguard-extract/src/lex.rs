@@ -66,7 +66,7 @@ pub(crate) fn tokens(source: &str, flavor: Flavor) -> Vec<Token> {
         flavor,
         i: 0,
         line: 1,
-        out: Vec::new(),
+        out: Vec::with_capacity(source.len() / 6),
         control_parens: Vec::new(),
         after_control: false,
         php: flavor != Flavor::Php || !source.contains("<?"),
@@ -641,6 +641,11 @@ pub(crate) struct Statement {
 /// Split statement boundaries outside literals and Python continuations. Keep PHP group-use braces.
 pub(crate) fn statements(source: &str, flavor: Flavor) -> Vec<Statement> {
     let ts = tokens(source, flavor);
+    statements_from_tokens(source, &ts, flavor)
+}
+
+/// Same as [`statements`], reusing an already-lexed token slice.
+pub(crate) fn statements_from_tokens(source: &str, ts: &[Token], flavor: Flavor) -> Vec<Statement> {
     let mut splitter = Splitter {
         flavor,
         source,
@@ -650,7 +655,7 @@ pub(crate) fn statements(source: &str, flavor: Flavor) -> Vec<Statement> {
         depth: 0,
         group: 0,
     };
-    for token in &ts {
+    for token in ts {
         splitter.push(token);
     }
     if matches!(flavor, Flavor::Python | Flavor::Php) {
@@ -795,26 +800,29 @@ pub(crate) fn dotted_chains(
     flavor: Flavor,
     skip: &[&str],
 ) -> Vec<(u32, Vec<String>)> {
-    let tokens: Vec<_> = tokens(source, flavor)
-        .into_iter()
-        .filter(|token| token.text != "\n")
-        .collect();
+    let ts = tokens(source, flavor);
+    dotted_chains_from_tokens(&ts, skip)
+}
+
+/// Same as [`dotted_chains`], reusing an already-lexed token slice without cloning tokens.
+pub(crate) fn dotted_chains_from_tokens(ts: &[Token], skip: &[&str]) -> Vec<(u32, Vec<String>)> {
+    let tokens: Vec<&Token> = ts.iter().filter(|token| token.text != "\n").collect();
     let mut out = Vec::new();
     let mut statement_start = true;
     let mut skip_statement = false;
     let mut index = 0;
     while index < tokens.len() {
-        let token = &tokens[index];
+        let token = tokens[index];
         if statement_start && !token.literal {
             skip_statement = opens_skipped(&tokens, index, skip);
         }
         statement_start = !token.literal && matches!(token.text.as_str(), ";" | "{" | "}");
         let after_dot = index > 0 && {
-            let previous = &tokens[index - 1];
+            let previous = tokens[index - 1];
             previous.text == "." && previous.end == token.start
         };
         index += 1;
-        if skip_statement || after_dot || !is_name(token) {
+        if skip_statement || after_dot || !token.is_name() {
             continue;
         }
         let segments = chain_from(&tokens, &mut index);
@@ -826,21 +834,21 @@ pub(crate) fn dotted_chains(
 }
 
 /// The statement at `tokens[index]` starts with a `skip` word or two-word pair.
-fn opens_skipped(tokens: &[Token], index: usize, skip: &[&str]) -> bool {
-    let token = &tokens[index];
-    let pair = tokens
-        .get(index + 1)
-        .map(|next| format!("{} {}", token.text, next.text));
-    skip.contains(&token.text.as_str()) || pair.is_some_and(|pair| skip.contains(&pair.as_str()))
+fn opens_skipped(tokens: &[&Token], index: usize, skip: &[&str]) -> bool {
+    let token = tokens[index];
+    skip.iter().any(|&entry| match entry.split_once(' ') {
+        None => entry == token.text,
+        Some((a, b)) => a == token.text && tokens.get(index + 1).is_some_and(|n| n.text == b),
+    })
 }
 
 /// Segments of the chain whose first name is `tokens[*index - 1]`; moves `index` past it.
-fn chain_from(tokens: &[Token], index: &mut usize) -> Vec<String> {
-    let first = &tokens[*index - 1];
+fn chain_from(tokens: &[&Token], index: &mut usize) -> Vec<String> {
+    let first = tokens[*index - 1];
     let mut segments = vec![first.text.clone()];
     let mut end = first.end;
-    while let (Some(dot), Some(name)) = (tokens.get(*index), tokens.get(*index + 1)) {
-        if !links(dot, name, end) {
+    while let (Some(&dot), Some(&name)) = (tokens.get(*index), tokens.get(*index + 1)) {
+        if !dot.links(name, end) {
             break;
         }
         segments.push(name.text.clone());
@@ -850,18 +858,24 @@ fn chain_from(tokens: &[Token], index: &mut usize) -> Vec<String> {
     segments
 }
 
-/// `dot` is a `.` touching the chain end at `end` and the following `name`.
-fn links(dot: &Token, name: &Token, end: usize) -> bool {
-    !dot.literal && dot.text == "." && dot.start == end && name.start == dot.end && is_name(name)
-}
+impl Token {
+    /// `self` is a `.` touching the chain end at `end` and the following `name`.
+    fn links(&self, name: &Token, end: usize) -> bool {
+        !self.literal
+            && self.text == "."
+            && self.start == end
+            && name.start == self.end
+            && name.is_name()
+    }
 
-fn is_name(token: &Token) -> bool {
-    !token.literal
-        && token
-            .text
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphabetic() || c == '_')
+    fn is_name(&self) -> bool {
+        !self.literal
+            && self
+                .text
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+    }
 }
 
 /// Preserve source positions while hiding comments and literal contents from visibility scans.

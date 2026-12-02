@@ -172,6 +172,30 @@ fn merge_project(base: &mut ServiceTopology, seen: &mut Seen, name: &str, other:
     merge_gaps(base, name, other.diagnostics, other.complete);
 }
 
+fn extend_unique_by<T: PartialEq, K: Eq + std::hash::Hash>(
+    into: &mut Vec<T>,
+    from: Vec<T>,
+    key: impl Fn(&T) -> K,
+) {
+    if from.is_empty() {
+        return;
+    }
+    if into.len() + from.len() <= 8 {
+        for item in from {
+            if !into.contains(&item) {
+                into.push(item);
+            }
+        }
+        return;
+    }
+    let mut seen: std::collections::HashSet<K> = into.iter().map(&key).collect();
+    for item in from {
+        if seen.insert(key(&item)) {
+            into.push(item);
+        }
+    }
+}
+
 fn merge_artifact(into: &mut SearchArtifact, from: SearchArtifact, name: &str) {
     if !into.origins.iter().any(|o| o == name) {
         into.origins.push(name.to_owned());
@@ -179,21 +203,18 @@ fn merge_artifact(into: &mut SearchArtifact, from: SearchArtifact, name: &str) {
     if into.detail.is_none() {
         into.detail = from.detail;
     }
-    for e in from.evidence {
-        if !into.evidence.contains(&e) {
-            into.evidence.push(e);
-        }
-    }
-    for p in from.patterns {
-        if !into.patterns.contains(&p) {
-            into.patterns.push(p);
-        }
-    }
-    for r in from.references {
-        if !into.references.contains(&r) {
-            into.references.push(r);
-        }
-    }
+    extend_unique_by(&mut into.evidence, from.evidence, |e| {
+        (
+            e.file.clone(),
+            e.pointer.clone(),
+            e.line,
+            e.description.clone(),
+        )
+    });
+    extend_unique_by(&mut into.patterns, from.patterns, Clone::clone);
+    extend_unique_by(&mut into.references, from.references, |r| {
+        (r.kind.clone(), r.name.clone())
+    });
 }
 
 /// Elasticsearch gaps of a member, prefixed; other incompleteness is named, never dropped.

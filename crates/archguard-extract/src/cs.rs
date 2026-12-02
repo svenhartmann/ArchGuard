@@ -21,7 +21,9 @@ impl Extractor for CsExtractor {
         let mut depth = 0usize;
         let mut namespaces: Vec<(usize, String)> = Vec::new();
         let mut file_namespace = String::new();
-        for statement in crate::lex::statements(content, crate::lex::Flavor::C) {
+        let tokens = crate::lex::tokens(content, crate::lex::Flavor::C);
+        for statement in crate::lex::statements_from_tokens(content, &tokens, crate::lex::Flavor::C)
+        {
             let code = statement.code.trim();
             if code == "}" {
                 depth = depth.saturating_sub(1);
@@ -54,7 +56,7 @@ impl Extractor for CsExtractor {
         }
         extraction
             .imports
-            .extend(qualified_names(rel_path, content));
+            .extend(qualified_names(rel_path, content, &tokens));
         extraction
     }
 }
@@ -62,26 +64,22 @@ impl Extractor for CsExtractor {
 /// Dotted names in code that start like a namespace (`B.Repo`,
 /// `Lib.Tools.Helper.Run()`); camel-case locals (`repo.Items`), `this` and
 /// `base` never do. The resolver keeps only those naming a declared type.
-fn qualified_names(rel_path: &str, content: &str) -> Vec<RawImport> {
+fn qualified_names(rel_path: &str, content: &str, tokens: &[crate::lex::Token]) -> Vec<RawImport> {
     let lines: Vec<&str> = content.lines().collect();
-    crate::lex::dotted_chains(
-        content,
-        crate::lex::Flavor::C,
-        &["using", "namespace", "global using"],
-    )
-    .into_iter()
-    .filter(|(_, segments)| segments[0].starts_with(char::is_uppercase))
-    .map(|(line, segments)| RawImport {
-        source: rel_path.to_string(),
-        target: TargetSpec::Qualified(segments),
-        line,
-        raw: lines
-            .get((line - 1) as usize)
-            .copied()
-            .unwrap_or("")
-            .to_string(),
-    })
-    .collect()
+    crate::lex::dotted_chains_from_tokens(tokens, &["using", "namespace", "global using"])
+        .into_iter()
+        .filter(|(_, segments)| segments[0].starts_with(char::is_uppercase))
+        .map(|(line, segments)| RawImport {
+            source: rel_path.to_string(),
+            target: TargetSpec::Qualified(segments),
+            line,
+            raw: lines
+                .get((line - 1) as usize)
+                .copied()
+                .unwrap_or("")
+                .to_string(),
+        })
+        .collect()
 }
 
 /// The [`Declaration`] of a comment-stripped `namespace A.B;` (file-scoped)
