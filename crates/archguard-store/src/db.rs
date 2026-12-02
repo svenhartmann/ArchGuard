@@ -1,5 +1,5 @@
 //! The `db` backend: [`LadybugStore`], the file-based graph-DB mirror on top
-//! of the pinned `lbug = "=0.22.1"` crate (LadybugDB, the maintained Kuzu fork;
+//! of the pinned `lbug = "=0.22.3"` crate (LadybugDB, the maintained Kuzu fork;
 //! storage format 49, see ARCHITECTURE.md Kap. 8.1/8.2).
 //!
 //! lbug's `Connection` borrows the `Database`, so the store keeps only the
@@ -181,48 +181,6 @@ impl LadybugStore {
         Ok(())
     }
 
-    /// Inserts (or replaces the row values of) one module node. `metrics`
-    /// supplies fan-in/out, instability and `in_cycle` when the report has
-    /// metrics for this name.
-    fn execute_module(
-        &self,
-        conn: &Connection<'_>,
-        stmt: &mut lbug::PreparedStatement,
-        name: &str,
-        lang: Option<&str>,
-        metrics: Option<&ModuleMetrics>,
-    ) -> Result<(), ArchguardError> {
-        conn.execute(
-            stmt,
-            vec![
-                ("name", Value::String(name.to_string())),
-                (
-                    "lang",
-                    lang.map_or_else(
-                        || null_value(LogicalType::String),
-                        |lang| Value::String(lang.to_string()),
-                    ),
-                ),
-                ("layer", null_value(LogicalType::String)),
-                (
-                    "fan_in",
-                    Value::Int64(metrics.map_or(0, |m| i64::from(m.fan_in))),
-                ),
-                (
-                    "fan_out",
-                    Value::Int64(metrics.map_or(0, |m| i64::from(m.fan_out))),
-                ),
-                (
-                    "instability",
-                    Value::Double(metrics.map_or(0.0, |m| f64::from(m.instability))),
-                ),
-                ("in_cycle", Value::Bool(metrics.is_some_and(|m| m.in_cycle))),
-            ],
-        )
-        .map_err(db_error)?;
-        Ok(())
-    }
-
     /// Idempotent full refresh (Kap. 8.2): delete all rows of the mirror
     /// tables (the T41 `snapshot` table is deliberately not among them),
     /// then bulk-insert modules, `depends_on` edges (`ref_count` = the
@@ -276,31 +234,34 @@ impl LadybugStore {
         insert_edges(conn, g, r)?;
         insert_findings(conn, r)
     }
+}
 
+/// Rows sent per `UNWIND` batch in [`LadybugStore::sync`], reducing FFI
+/// roundtrips from one per row to one per batch while keeping parameter
+/// buffers small.
+const SYNC_BATCH: usize = 512;
+
+impl LadybugStore {
     /// One `module` row per graph node, plus placeholder rows for modules
-    /// that findings name but the graph does not contain.
+    /// that findings name but the graph does not contain, inserted in
+    /// `UNWIND` batches.
     fn insert_modules(
         &self,
         conn: &Connection<'_>,
         g: &Graph,
         r: &Report,
     ) -> Result<(), ArchguardError> {
-        let module_stmt = "CREATE (m:module {name: $name, lang: $lang, layer: $layer, \
-                           fan_in: $fan_in, fan_out: $fan_out, instability: $instability, \
-                           in_cycle: $in_cycle});";
-        let mut module_stmt = conn.prepare(module_stmt).map_err(db_error)?;
-
-        let graph_names: HashSet<&str> = g.nodes.iter().map(|n| n.name.as_str()).collect();
+        let mut rows: Vec<(&str, Option<&str>, Option<&ModuleMetrics>)> =
+            Vec::with_capacity(g.nodes.len());
+        let mut graph_names: HashSet<&str> = HashSet::with_capacity(g.nodes.len());
         for node in &g.nodes {
-            self.execute_module(
-                conn,
-                &mut module_stmt,
-                &node.name,
+            graph_names.insert(node.name.as_str());
+            rows.push((
+                node.name.as_str(),
                 node.lang.as_deref(),
                 r.metrics.get(&node.name),
-            )?;
+            ));
         }
-
         // Modules named by findings but absent from the graph.
         let mut placeholders: BTreeSet<&str> = BTreeSet::new();
         for finding in &r.findings {
@@ -311,24 +272,80 @@ impl LadybugStore {
             }
         }
         for name in placeholders {
-            self.execute_module(conn, &mut module_stmt, name, None, r.metrics.get(name))?;
+            rows.push((name, None, r.metrics.get(name)));
         }
-
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut stmt = conn
+            .prepare(
+                "UNWIND range(1, size($name)) AS i \
+                 CREATE (m:module {name: $name[i], lang: $lang[i], layer: $layer[i], \
+                 fan_in: $fan_in[i], fan_out: $fan_out[i], instability: $instability[i], \
+                 in_cycle: $in_cycle[i]});",
+            )
+            .map_err(db_error)?;
+        for chunk in rows.chunks(SYNC_BATCH) {
+            execute_module_batch(conn, &mut stmt, chunk)?;
+        }
         Ok(())
     }
 }
 
-/// `depends_on` rels between the mirrored modules.
+fn execute_module_batch(
+    conn: &Connection<'_>,
+    stmt: &mut lbug::PreparedStatement,
+    chunk: &[(&str, Option<&str>, Option<&ModuleMetrics>)],
+) -> Result<(), ArchguardError> {
+    let n = chunk.len();
+    let (mut names, mut langs, mut layers) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
+    let (mut fan_in, mut fan_out, mut instab, mut in_cycle) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
+    for &(name, lang, metrics) in chunk {
+        names.push(Value::String(name.to_string()));
+        langs.push(lang.map_or_else(
+            || null_value(LogicalType::String),
+            |l| Value::String(l.to_string()),
+        ));
+        layers.push(null_value(LogicalType::String));
+        fan_in.push(Value::Int64(metrics.map_or(0, |m| i64::from(m.fan_in))));
+        fan_out.push(Value::Int64(metrics.map_or(0, |m| i64::from(m.fan_out))));
+        instab.push(Value::Double(
+            metrics.map_or(0.0, |m| f64::from(m.instability)),
+        ));
+        in_cycle.push(Value::Bool(metrics.is_some_and(|m| m.in_cycle)));
+    }
+    conn.execute(
+        stmt,
+        vec![
+            ("name", Value::List(LogicalType::String, names)),
+            ("lang", Value::List(LogicalType::String, langs)),
+            ("layer", Value::List(LogicalType::String, layers)),
+            ("fan_in", Value::List(LogicalType::Int64, fan_in)),
+            ("fan_out", Value::List(LogicalType::Int64, fan_out)),
+            ("instability", Value::List(LogicalType::Double, instab)),
+            ("in_cycle", Value::List(LogicalType::Bool, in_cycle)),
+        ],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+/// `depends_on` rels between the mirrored modules, inserted in `UNWIND` batches.
 fn insert_edges(conn: &Connection<'_>, g: &Graph, r: &Report) -> Result<(), ArchguardError> {
-    // An edge lies on a cycle exactly when both endpoints are in the same
-    // cycle finding (same SCC ⇒ a back-path exists).
+    if g.edges.is_empty() {
+        return Ok(());
+    }
     let cycles = cycle_memberships(r);
-    let mut edge_stmt = conn
-        .prepare(
-            "MATCH (a:module {name: $from}), (b:module {name: $to}) \
-             CREATE (a)-[:depends_on {ref_count: $ref_count, cyclic: $cyclic}]->(b);",
-        )
-        .map_err(db_error)?;
+    let mut rows: Vec<(&str, &str, i64, bool)> = Vec::with_capacity(g.edges.len());
     for edge in &g.edges {
         let from = g.node_name(edge.from).ok_or_else(|| {
             ArchguardError::Analysis(format!("edge references unknown node {:?}", edge.from))
@@ -336,66 +353,122 @@ fn insert_edges(conn: &Connection<'_>, g: &Graph, r: &Report) -> Result<(), Arch
         let to = g.node_name(edge.to).ok_or_else(|| {
             ArchguardError::Analysis(format!("edge references unknown node {:?}", edge.to))
         })?;
-        let cyclic = in_same_cycle(&cycles, from, to);
+        rows.push((
+            from,
+            to,
+            edge.weight() as i64,
+            in_same_cycle(&cycles, from, to),
+        ));
+    }
+    let mut edge_stmt = conn
+        .prepare(
+            "UNWIND range(1, size($from)) AS i \
+             MATCH (a:module {name: $from[i]}), (b:module {name: $to[i]}) \
+             CREATE (a)-[:depends_on {ref_count: $ref_count[i], cyclic: $cyclic[i]}]->(b);",
+        )
+        .map_err(db_error)?;
+    for chunk in rows.chunks(SYNC_BATCH) {
+        let n = chunk.len();
+        let (mut froms, mut tos, mut refs, mut cycs) = (
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
+        for &(from, to, ref_count, cyclic) in chunk {
+            froms.push(Value::String(from.to_string()));
+            tos.push(Value::String(to.to_string()));
+            refs.push(Value::Int64(ref_count));
+            cycs.push(Value::Bool(cyclic));
+        }
         conn.execute(
             &mut edge_stmt,
             vec![
-                ("from", Value::String(from.to_string())),
-                ("to", Value::String(to.to_string())),
-                ("ref_count", Value::Int64(edge.weight() as i64)),
-                ("cyclic", Value::Bool(cyclic)),
+                ("from", Value::List(LogicalType::String, froms)),
+                ("to", Value::List(LogicalType::String, tos)),
+                ("ref_count", Value::List(LogicalType::Int64, refs)),
+                ("cyclic", Value::List(LogicalType::Bool, cycs)),
             ],
         )
         .map_err(db_error)?;
     }
-
     Ok(())
 }
 
-/// `finding` rows and their `involves` rels.
+/// `finding` rows and their `involves` rels, inserted in `UNWIND` batches.
 fn insert_findings(conn: &Connection<'_>, r: &Report) -> Result<(), ArchguardError> {
+    if r.findings.is_empty() {
+        return Ok(());
+    }
     let mut finding_stmt = conn
         .prepare(
-            "CREATE (f:finding {id: $id, kind: $kind, severity: $severity, \
-             detail: $detail});",
+            "UNWIND range(1, size($id)) AS i \
+             CREATE (f:finding {id: $id[i], kind: $kind[i], severity: $severity[i], \
+             detail: $detail[i]});",
         )
         .map_err(db_error)?;
-    for finding in &r.findings {
+    for chunk in r.findings.chunks(SYNC_BATCH) {
+        let n = chunk.len();
+        let (mut ids, mut kinds, mut sevs, mut details) = (
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
+        for finding in chunk {
+            ids.push(Value::String(finding.id.clone()));
+            kinds.push(Value::String(
+                archguard_core::finding_kind_name(finding.kind).to_string(),
+            ));
+            sevs.push(Value::String(severity_name(finding.severity).to_string()));
+            details.push(Value::String(finding_detail(finding)));
+        }
         conn.execute(
             &mut finding_stmt,
             vec![
-                ("id", Value::String(finding.id.clone())),
-                (
-                    "kind",
-                    Value::String(archguard_core::finding_kind_name(finding.kind).to_string()),
-                ),
-                (
-                    "severity",
-                    Value::String(severity_name(finding.severity).to_string()),
-                ),
-                ("detail", Value::String(finding_detail(finding))),
+                ("id", Value::List(LogicalType::String, ids)),
+                ("kind", Value::List(LogicalType::String, kinds)),
+                ("severity", Value::List(LogicalType::String, sevs)),
+                ("detail", Value::List(LogicalType::String, details)),
             ],
         )
         .map_err(db_error)?;
     }
+    insert_involves(conn, &r.findings)
+}
 
+fn insert_involves(conn: &Connection<'_>, findings: &[Finding]) -> Result<(), ArchguardError> {
+    let pairs: Vec<(&str, &str)> = findings
+        .iter()
+        .flat_map(|f| f.nodes.iter().map(move |n| (f.id.as_str(), n.as_str())))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(());
+    }
     let mut involves_stmt = conn
         .prepare(
-            "MATCH (f:finding {id: $id}), (m:module {name: $name}) \
+            "UNWIND range(1, size($id)) AS i \
+             MATCH (f:finding {id: $id[i]}), (m:module {name: $name[i]}) \
              CREATE (f)-[:involves]->(m);",
         )
         .map_err(db_error)?;
-    for finding in &r.findings {
-        for name in &finding.nodes {
-            conn.execute(
-                &mut involves_stmt,
-                vec![
-                    ("id", Value::String(finding.id.clone())),
-                    ("name", Value::String(name.clone())),
-                ],
-            )
-            .map_err(db_error)?;
+    for chunk in pairs.chunks(SYNC_BATCH) {
+        let (mut ids, mut names) = (
+            Vec::with_capacity(chunk.len()),
+            Vec::with_capacity(chunk.len()),
+        );
+        for &(id, name) in chunk {
+            ids.push(Value::String(id.to_string()));
+            names.push(Value::String(name.to_string()));
         }
+        conn.execute(
+            &mut involves_stmt,
+            vec![
+                ("id", Value::List(LogicalType::String, ids)),
+                ("name", Value::List(LogicalType::String, names)),
+            ],
+        )
+        .map_err(db_error)?;
     }
     Ok(())
 }
@@ -1549,5 +1622,52 @@ mod tests {
             6,
             "the mirror itself was refreshed"
         );
+    }
+
+    #[test]
+    fn sync_handles_multiple_unwind_batches_and_null_fields() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = open_store(dir.path());
+        let count = SYNC_BATCH + 20;
+        let nodes = (0..count)
+            .map(|i| Node {
+                id: NodeId(i as u32),
+                name: format!("m{i:04}"),
+                kind: NodeKind::Module,
+                parent: None,
+                lang: (i % 2 == 0).then(|| "rs".to_string()),
+            })
+            .collect();
+        let edges = (0..count - 1)
+            .map(|i| Edge {
+                from: NodeId(i as u32),
+                to: NodeId((i + 1) as u32),
+                refs: Vec::new(),
+                count: Some(1),
+            })
+            .collect();
+        let g = Graph {
+            review_kpis: None,
+            semantic: None,
+            schema_version: 1,
+            root: "/abs/project".to_string(),
+            nodes,
+            edges,
+        };
+        let mut r = sample_report();
+        r.findings.clear();
+        r.metrics.clear();
+
+        store.sync(&g, &r).expect("multi-batch sync");
+
+        let total_mods = rows(&store, "MATCH (m:module) RETURN count(m);");
+        assert_eq!(total_mods, vec![vec![JsonValue::from(count as i64)]]);
+        let null_langs = rows(
+            &store,
+            "MATCH (m:module) WHERE m.lang IS NULL RETURN count(m);",
+        );
+        assert_eq!(null_langs, vec![vec![JsonValue::from((count / 2) as i64)]]);
+        let total_edges = rows(&store, "MATCH ()-[d:depends_on]->() RETURN count(d);");
+        assert_eq!(total_edges, vec![vec![JsonValue::from((count - 1) as i64)]]);
     }
 }
