@@ -1,4 +1,4 @@
-use archguard_engine::analyze_services;
+use archguard_services::analyze_services;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tempfile::tempdir;

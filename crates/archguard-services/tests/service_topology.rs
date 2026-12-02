@@ -1,4 +1,5 @@
-use archguard_engine::{analyze_services, core::ServiceDependencyKind};
+use archguard_core::ServiceDependencyKind;
+use archguard_services::analyze_services;
 use std::fs;
 
 fn compose(text: &str) -> tempfile::TempDir {

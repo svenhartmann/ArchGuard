@@ -1,5 +1,5 @@
 use archguard_core::ServiceDependencyKind as Kind;
-use archguard_engine::analyze_services;
+use archguard_services::analyze_services;
 use std::{fs, path::Path};
 use tempfile::tempdir;
 fn put(r: &Path, p: &str, s: &str) {

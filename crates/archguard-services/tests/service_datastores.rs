@@ -1,7 +1,5 @@
-use archguard_engine::{
-    analyze_services,
-    core::{ServiceTopology, SharedDatastoreScope},
-};
+use archguard_core::{ServiceTopology, SharedDatastoreScope};
+use archguard_services::analyze_services;
 use std::{fs, path::Path};
 
 fn put(root: &Path, path: &str, text: &str) {

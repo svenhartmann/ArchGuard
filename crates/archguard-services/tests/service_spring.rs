@@ -1,4 +1,5 @@
-use archguard_engine::{analyze_services, core::ServiceDependencyKind as Kind};
+use archguard_core::ServiceDependencyKind as Kind;
+use archguard_services::analyze_services;
 use std::{fs, path::Path};
 fn put(root: &Path, path: &str, text: &str) {
     let p = root.join(path);

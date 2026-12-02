@@ -1,6 +1,6 @@
 //! Terraform HCL as static deployment evidence (ADR 0015).
 use archguard_core::{ServiceDependencyKind as Kind, ServiceTopology};
-use archguard_engine::analyze_services;
+use archguard_services::analyze_services;
 use std::path::Path;
 
 fn fixture() -> ServiceTopology {

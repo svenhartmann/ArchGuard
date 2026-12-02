@@ -1,4 +1,5 @@
-use archguard_engine::{analyze_services, core::ServiceDependencyKind};
+use archguard_core::ServiceDependencyKind;
+use archguard_services::analyze_services;
 use std::{collections::BTreeSet, path::PathBuf};
 
 #[test]

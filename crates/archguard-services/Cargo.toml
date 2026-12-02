@@ -4,6 +4,7 @@ description = "L2: static service topology, datastores, SQL/DDL tables, deployme
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [dependencies]
 hcl-edit = "0.10.0"
@@ -33,3 +34,7 @@ rustix = { version = "1.1.5", features = ["time"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

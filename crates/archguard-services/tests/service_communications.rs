@@ -1,4 +1,4 @@
-use archguard_engine::analyze_services;
+use archguard_services::analyze_services;
 use std::fs;
 fn write(root: &std::path::Path, name: &str, text: &str) {
     let p = root.join(name);
