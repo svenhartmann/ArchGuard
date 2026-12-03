@@ -28,10 +28,10 @@ const heroViews = {
 const views = {
   'world-complexity': {
     file: 'world-complexity.png',
-    title: german ? 'Komplexitäts-Hotspots sofort erkennen' : 'Spot complexity hotspots on the map',
+    title: german ? 'World View: WMC-Komplexität und Kopplung nach Paket' : 'World View: WMC complexity and coupling by package',
     description: german
-      ? 'Sieh auf einen Blick, in welchen Paketen sich Komplexität, Kopplung und Zyklen ballen — und springe direkt zu den Klassen mit dem größten Hebel.'
-      : 'See which packages accumulate branching complexity, coupling and cycles — then drill directly into the classes that need refactoring first.',
+      ? 'Färbt Klassenflächen nach zyklomatischer Komplexität (WMC) und hebt SCC-Zyklusgruppen direkt im Pakethierarchie-Layout hervor.'
+      : 'Colors class footprints by cyclomatic complexity (WMC) and highlights SCC cycle groups directly inside the containment layout.',
     project: 'Apache Commons Collections · Java',
     alt: german
       ? 'Apache Commons Collections in der World View, Klassenflächen nach zyklomatischer Komplexität eingefärbt'
@@ -39,10 +39,10 @@ const views = {
   },
   'eshop-world': {
     file: 'eshop-world.png',
-    title: german ? 'Service-Grenzen und Event-Zyklen aufdecken' : 'Uncover service boundaries and event cycles',
+    title: german ? 'Service-Topologie: HTTP, gRPC, Datastores und Event-Zyklen' : 'Service topology: HTTP, gRPC, datastores, and event cycles',
     description: german
-      ? 'Kombiniere Deployment-Manifeste und Handler-Code zu einer interaktiven Service-Karte — inklusive synchroner HTTP/gRPC-Aufrufe und asynchroner Events.'
-      : 'Combine deployment manifests and handler code into one interactive service map — including HTTP/gRPC calls, datastores and asynchronous event cycles.',
+      ? 'Kombiniert Deployment-Manifeste (.NET Aspire, Compose, K8s, Terraform) und Handler-Code zu einer Service-Karte mit synchronen Aufrufen und asynchronen Event-Zyklen.'
+      : 'Combines deployment manifests (.NET Aspire, Compose, K8s, Terraform) and handler code into one service map covering synchronous calls and asynchronous event cycles.',
     project: 'Microsoft eShop · .NET Aspire',
     alt: german
       ? 'Microsoft eShop Services und Infrastruktur in der ArchGuard Service-Karte mit markiertem Event-Zyklus'
@@ -50,10 +50,10 @@ const views = {
   },
   graph: {
     file: 'graph.png',
-    title: german ? 'Modulgrenzen und Zyklen bis zur Zeile prüfen' : 'Trace module boundaries down to the import line',
+    title: german ? 'Hierarchischer Abhängigkeitsgraph mit Drill-down' : 'Hierarchical dependency graph with line-level drill-down',
     description: german
-      ? 'Klappe Pakete auf, fokussiere einzelne Zyklusgruppen und prüfe die konkreten Quellstellen hinter jeder strittigen Abhängigkeit.'
-      : 'Expand packages, isolate cycle groups and jump straight to the exact source lines establishing any disputed dependency.',
+      ? 'Kontraktion und Expansion beliebiger Paketebenen im Containment-Baum; einzelne SCC-Zyklusgruppen lassen sich isolieren und bis zur Import-Zeile prüfen.'
+      : 'Expand or collapse any level of the containment tree, isolate individual SCC cycle groups, and inspect the exact import lines behind every edge.',
     project: 'Apache Commons Collections · Java',
     alt: german
       ? 'Abhängigkeitsgraph von Apache Commons Collections in der ArchGuard Desktop-App'
@@ -61,10 +61,10 @@ const views = {
   },
   screens: {
     file: 'screens.png',
-    title: german ? 'UI-Flows und Zugriffsrechte abgleichen' : 'Connect UI screens, routes and access rules',
+    title: german ? 'UI-Flows und Rollen-Simulation' : 'UI flows and role-based access simulation',
     description: german
-      ? 'Simuliere anonyme oder angemeldete Rollen über deine Frontend-Routen hinweg und erkenne Abweichungen zwischen UI-Navigation und Backend-Endpunkten.'
-      : 'Simulate anonymous or signed-in roles across frontend routes and spot mismatches between UI navigation and backend endpoint permissions.',
+      ? 'Verfolgt Frontend-Screens, Routen und HTTP-Aktionen bis zu Backend-Handlern und simuliert anonyme sowie rollenbasierte Pfade auf Zugriffs-Abweichungen.'
+      : 'Traces frontend screens, routes, and HTTP actions to backend handlers and simulates anonymous or role-based paths to flag access mismatches.',
     project: 'JHipster · Angular / Spring',
     alt: german
       ? 'JHipster in der ArchGuard Screens-Ansicht mit Navigation und Zugriffsdeklarationen'
@@ -72,10 +72,10 @@ const views = {
   },
   quality: {
     file: 'quality.png',
-    title: german ? 'Refactoring-Kandidaten mit Klassen-Metriken priorisieren' : 'Prioritize reviews with class metrics',
+    title: german ? 'CK-Klassenmetriken in der Heatmap' : 'CK class metrics heatmap',
     description: german
-      ? 'Vergleiche CBO, RFC, DIT, WMC und LCOM4 in einer Heatmap — sortiert nach Prüfpriorität, mit expliziter Kennzeichnung fehlender Werte.'
-      : 'Compare CBO, RFC, DIT, WMC and LCOM4 in one prioritized heatmap — with unmeasured values kept visibly distinct from zero.',
+      ? 'Zeigt CBO, RFC, DIT, WMC und LCOM4 pro Klasse nach Prüfpriorität sortiert — fehlende Messwerte bleiben sichtbar von 0 getrennt.'
+      : 'Displays CBO, RFC, DIT, WMC, and LCOM4 per class ranked by review priority — keeping unmeasured values visibly distinct from zero.',
     project: 'Apache Commons Collections · Java',
     alt: german
       ? 'ArchGuard Qualitäts-Heatmap mit CBO-, RFC-, DIT-, WMC- und LCOM4-Werten pro Klasse'
@@ -83,10 +83,10 @@ const views = {
   },
   matrix: {
     file: 'matrix.png',
-    title: german ? 'Dichte Kopplung kompakt in der Matrix bewerten' : 'Read dense coupling in the tree matrix',
+    title: german ? 'Dependency Structure Matrix (DSM)' : 'Dependency Structure Matrix (DSM)',
     description: german
-      ? 'Wo klassische Graphen unübersichtlich werden, macht die Baum-Matrix bidirektionale Kopplung und Zykluscluster sofort lesbar.'
-      : 'Where node-link graphs get noisy, the dependency structure matrix makes bidirectional coupling and cycle clusters immediately legible.',
+      ? 'Macht bei dichter Kopplung bidirektionale Abhängigkeiten, Schichtverstöße oberhalb der Diagonalen und Zykluscluster kompakt lesbar.'
+      : 'Makes dense bidirectional coupling, layer violations above the diagonal, and SCC cycle clusters legible where node-link graphs saturate.',
     project: 'Apache Commons Collections · Java',
     alt: german
       ? 'ArchGuard Baum-Matrix mit Paketabhängigkeiten und Zyklusgruppen für Apache Commons Collections'
@@ -94,10 +94,10 @@ const views = {
   },
   'eshop-docs': {
     file: 'marketing/eshop-docs.png',
-    title: german ? 'arc42-Dokumentation direkt mit dem Code abgleichen' : 'Keep arc42 documentation aligned with code',
+    title: german ? 'arc42-Kapitel direkt aus dem Modell' : 'arc42 chapters generated from the model',
     description: german
-      ? 'Erzeuge Kontext- und Bausteinsichten direkt aus deiner Codebasis, behalte eigene Entscheidungstexte und exportiere als Markdown, AsciiDoc oder Word.'
-      : 'Generate context and building-block views directly from source, preserve hand-written architecture prose and export to Markdown, AsciiDoc or Word.',
+      ? 'Aktualisiert Kontext- und Bausteinsichten aus der Codebasis, behält handgeschriebene Architekturtexte bei und exportiert nach Markdown, AsciiDoc, Word (.docx) und Structurizr DSL.'
+      : 'Refreshes context and building-block views from source while preserving hand-written prose; exports Markdown, AsciiDoc, Word (.docx), and Structurizr DSL.',
     project: 'Microsoft eShop · arc42 Ch. 3',
     alt: german
       ? 'Microsoft eShop Kontextabgrenzung in der ArchGuard arc42-Ansicht'
@@ -106,10 +106,10 @@ const views = {
   'es-filter-stop': {
     file: 'marketing/es-filter-stop.png',
     lightStage: true,
-    title: german ? 'Elasticsearch- & OpenSearch-Indizes als UML-Diagramm' : 'Elasticsearch & OpenSearch indices as a live diagram',
+    title: german ? 'Elasticsearch- & OpenSearch-Lineage als UML-Diagramm' : 'Elasticsearch & OpenSearch static lineage diagram',
     description: german
-      ? 'Verfolge Felder, Analyzer-Ketten, Tokenizer, Stoppwort-Filter und lesende/schreibende Dienste rein statisch aus Terraform, JSON/YAML, Spring Data, Python und Client-Code.'
-      : 'Trace fields, analyzer chains, tokenizers, stopword filters and reading/writing services statically from Terraform, JSON/YAML, Spring Data, Python and client code.',
+      ? 'Zeigt Indizes, Felder, Analyzer-Ketten, Tokenizer, Filter sowie lesende und schreibende Services statisch aus Terraform, JSON/YAML, Spring Data, Python-DSL und Client-Code.'
+      : 'Maps indices, fields, analyzer chains, tokenizers, filters, and reading/writing services statically from Terraform, JSON/YAML, Spring Data, Python DSL, and client code.',
     project: 'elastic/examples · Database view',
     alt: german
       ? 'Elasticsearch Index-Diagramm in ArchGuard: Index als UML-Box neben zwei Analyzern und dem gemeinsamen Stoppwort-Filter english_stop_questions'
@@ -130,7 +130,7 @@ const esViews = {
   tokenizer: {
     file: 'marketing/es-tokenizer-pattern.png',
     caption: german
-      ? '<strong>Analyzer-Kette &amp; Pattern-Tokenizer:</strong> Verfolge den <code>url</code>-Analyzer direkt bis zum <code>non_word_pattern_tokenizer</code> samt Regex-Pattern und Flags.'
+      ? '<strong>Analyzer-Kette &amp; Pattern-Tokenizer:</strong> Vom <code>url</code>-Analyzer direkt bis zum <code>non_word_pattern_tokenizer</code> samt Regex-Pattern und Flags.'
       : '<strong>Analyzer chain &amp; pattern tokenizer:</strong> Follow the <code>url</code> analyzer straight to <code>non_word_pattern_tokenizer</code> with its exact regex pattern and flags.',
     alt: german
       ? 'Der Elasticsearch-Analyzer url mit seinem Pattern-Tokenizer non_word_pattern_tokenizer und dessen Parametern'

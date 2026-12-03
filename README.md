@@ -2,7 +2,7 @@
 
 [Deutsch](README_DE.md)
 
-**See your real software architecture — and keep it clean.**
+**Architecture analysis for code, services, and agents — local, deterministic, open source.**
 
 ArchGuard analyzes software dependencies, service topologies, UI flows, and domain models straight from source code and project configuration. It ships as a **native Rust desktop app**, a **CLI for CI gates**, and a **local MCP server for coding agents** — with zero config to start, 100% local, and no telemetry.
 
