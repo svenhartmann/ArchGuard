@@ -53,13 +53,16 @@ pub fn test_path(rel: &str) -> bool {
 /// The services whose source scope (build context or project path) is the
 /// deepest one containing `rel`; several when their scopes tie.
 pub fn owners(topology: &ServiceTopology, rel: &str) -> Vec<String> {
+    let mut projects = std::collections::HashMap::with_capacity(topology.projects.len());
+    for p in &topology.projects {
+        projects.entry(p.id.as_str()).or_insert(p.path.as_str());
+    }
     let mut best: Option<(usize, std::collections::BTreeSet<&str>)> = None;
     for s in &topology.services {
         let project = s
             .project
-            .as_ref()
-            .and_then(|id| topology.projects.iter().find(|p| p.id == *id))
-            .map(|p| p.path.as_str());
+            .as_deref()
+            .and_then(|id| projects.get(id).copied());
         for dir in s.build_context.as_deref().into_iter().chain(project) {
             let dir = dir.trim_end_matches('/');
             let depth = if dir == "." || dir.is_empty() {

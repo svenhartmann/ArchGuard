@@ -337,6 +337,7 @@ dependencies = [
  "arboard",
  "archguard-desktop-ui",
  "archguard-engine",
+ "archguard-test-support",
  "archguard-update",
  "i-slint-backend-testing",
  "objc2 0.6.5",

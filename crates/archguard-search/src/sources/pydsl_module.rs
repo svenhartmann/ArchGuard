@@ -109,6 +109,8 @@ pub(super) struct Module<'a> {
     class_at: HashMap<String, usize>,
     /// (parent class, class name) -> index of the first class so nested, in `defs`.
     nested_at: HashMap<(usize, String), usize>,
+    /// Precomputed result of whether any bound import falls under `ROOTS`.
+    has_dsl_import: bool,
 }
 
 /// What a class body member says about a field.
@@ -160,7 +162,7 @@ impl<'a> Module<'a> {
                 nested_at.entry((of, d.name.clone())).or_insert(i);
             }
         }
-        Self {
+        let mut m = Self {
             src,
             defs,
             masked,
@@ -171,7 +173,10 @@ impl<'a> Module<'a> {
             import_at,
             class_at,
             nested_at,
-        }
+            has_dsl_import: false,
+        };
+        m.has_dsl_import = m.bound.keys().any(|n| m.dsl(n).is_some());
+        m
     }
 
     /// The value range of a top-level `NAME = …`.
@@ -214,7 +219,7 @@ impl<'a> Module<'a> {
 
     /// Whether the file imports anything below a DSL root.
     pub(super) fn imports_dsl(&self) -> bool {
-        self.bound.keys().any(|n| self.dsl(n).is_some())
+        self.has_dsl_import
     }
 
     /// The base class names of `class` as written (`Base`, `models.Base`).

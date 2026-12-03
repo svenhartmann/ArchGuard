@@ -11,6 +11,7 @@ pub(crate) mod snapshot;
 use std::path::Path;
 
 use archguard_engine::core::Config;
+use archguard_engine::core::display::one_line;
 use archguard_engine::{SecurityFinding, SecurityReport};
 use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
@@ -155,12 +156,24 @@ fn model(s: &SecurityState, texts: &Texts) -> SecurityModel {
         metrics: rows(metrics),
         severities: strings(counts.by_severity.map(|n| shown_if(available, n))),
         scanner: match &r.scanner_version {
-            Some(v) => format!("{} {v}", r.scanner),
-            None => r.scanner.clone(),
+            Some(v) => format!("{} {}", one_line(&r.scanner), one_line(v)),
+            None => one_line(&r.scanner).into_owned(),
         }
         .into(),
-        scanned_at: r.scanned_at.clone().unwrap_or_default().into(),
-        database_updated_at: r.database_updated_at.clone().unwrap_or_default().into(),
+        scanned_at: r
+            .scanned_at
+            .as_deref()
+            .map(one_line)
+            .unwrap_or_default()
+            .as_ref()
+            .into(),
+        database_updated_at: r
+            .database_updated_at
+            .as_deref()
+            .map(one_line)
+            .unwrap_or_default()
+            .as_ref()
+            .into(),
         command: s.command.as_str().into(),
         targets: rows(
             r.targets
@@ -196,12 +209,18 @@ fn keep(old: &SecurityModel, new: &mut SecurityModel) {
 fn finding(f: &SecurityFinding) -> SecurityFindingItem {
     SecurityFindingItem {
         severity: SEVERITIES[snapshot::severity_rank(&f.severity)].into(),
-        package: f.package.as_str().into(),
-        id: f.id.as_str().into(),
-        title: f.title.as_str().into(),
-        ecosystem: f.ecosystem.as_str().into(),
-        installed: f.installed_version.as_str().into(),
-        fixed: f.fixed_version.clone().unwrap_or_default().into(),
+        package: one_line(&f.package).as_ref().into(),
+        id: one_line(&f.id).as_ref().into(),
+        title: one_line(&f.title).as_ref().into(),
+        ecosystem: one_line(&f.ecosystem).as_ref().into(),
+        installed: one_line(&f.installed_version).as_ref().into(),
+        fixed: f
+            .fixed_version
+            .as_deref()
+            .map(one_line)
+            .unwrap_or_default()
+            .as_ref()
+            .into(),
         url: safe_url(f.url.as_deref()).unwrap_or_default().into(),
         targets: rows(f.targets.iter().map(|t| line(t.clone(), -1))),
     }
@@ -209,7 +228,7 @@ fn finding(f: &SecurityFinding) -> SecurityFindingItem {
 
 fn line(text: String, packages: i32) -> SecurityLine {
     SecurityLine {
-        text: text.into(),
+        text: one_line(&text).as_ref().into(),
         packages,
     }
 }
@@ -381,5 +400,53 @@ mod tests {
         assert_eq!(m.configuration.row_count(), 1);
         let m = model(&state(report("not_scanned", Vec::new())), &Texts::default());
         assert_eq!(m.configuration.row_count(), 0);
+    }
+
+    #[test]
+    fn hostile_scan_strings_stay_on_one_line() {
+        let mut f = row("CVE-1\n2", "pkg\u{202e}rev", "1.0\n0", "high");
+        f.title = "line1\nline2".into();
+        f.ecosystem = "npm\r\nx".into();
+        f.fixed_version = Some("2.0\u{1b}[31m".into());
+        f.targets = vec!["a\nb/package-lock.json".into()];
+        let mut r = report("stale", vec![f]);
+        r.scanner = "trivy\nx".into();
+        r.scanner_version = Some("0.50\u{202e}1".into());
+        r.scanned_at = Some("2026-01-01\nT00:00".into());
+        r.database_updated_at = Some("2026-01-01\rT00:00".into());
+        r.diagnostics = vec!["warn\nforged".into()];
+        r.targets = vec![
+            serde_json::from_value(
+                serde_json::json!({"path":"a\nb.lock","ecosystem":"npm\rc","packages":1}),
+            )
+            .expect("target"),
+        ];
+        let m = model(&state(r), &Texts::default());
+        let item = m.findings.row_data(0).expect("finding");
+        for s in [
+            m.scanner.as_str(),
+            m.scanned_at.as_str(),
+            m.database_updated_at.as_str(),
+            item.package.as_str(),
+            item.id.as_str(),
+            item.title.as_str(),
+            item.ecosystem.as_str(),
+            item.installed.as_str(),
+            item.fixed.as_str(),
+        ] {
+            assert!(
+                !s.contains(['\n', '\r', '\u{1b}', '\u{202e}']),
+                "raw: {s:?}"
+            );
+        }
+        assert_eq!(m.diagnostics.row_data(0).unwrap().text, r"warn\u{a}forged");
+        assert_eq!(
+            m.targets.row_data(0).unwrap().text,
+            r"a\u{a}b.lock · npm\u{d}c"
+        );
+        assert_eq!(
+            item.targets.row_data(0).unwrap().text,
+            r"a\u{a}b/package-lock.json"
+        );
     }
 }

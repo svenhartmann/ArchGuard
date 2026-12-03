@@ -113,6 +113,7 @@ impl DbState {
                 text: one_line(&l.text).as_ref().into(),
                 detail: one_line(&l.detail).as_ref().into(),
                 file: one_line(&l.file).as_ref().into(),
+                open_file: l.file.as_str().into(),
                 line: l.line,
                 clickable: l.clickable,
                 expandable: l.expandable,
@@ -314,6 +315,16 @@ mod tests {
         assert_eq!(
             all.iter().filter(bad).collect::<Vec<_>>(),
             Vec::<&String>::new()
+        );
+        let raw_files: Vec<String> = m
+            .rel
+            .iter()
+            .filter(|r| r.clickable)
+            .map(|r| r.open_file.to_string())
+            .collect();
+        assert!(
+            raw_files.iter().any(|f| f.contains('\n')),
+            "clickable rows keep the raw open_file path: {raw_files:?}"
         );
     }
 }

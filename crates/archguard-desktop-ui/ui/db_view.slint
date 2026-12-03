@@ -33,6 +33,7 @@ export struct DbRel {
     text: string,
     detail: string,
     file: string,
+    open-file: string,
     line: int,
     clickable: bool,
     // A table with columns or keys: the expander opens its detail, `key` names it.
@@ -176,7 +177,7 @@ component RelLine inherits HorizontalLayout {
         TouchArea {
             enabled: r.clickable;
             mouse-cursor: r.clickable ? pointer : default;
-            clicked => { DatabaseData.open(r.file, r.line); }
+            clicked => { DatabaseData.open(r.open-file, r.line); }
         }
     }
 }

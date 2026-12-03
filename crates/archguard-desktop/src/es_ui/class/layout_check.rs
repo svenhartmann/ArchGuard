@@ -242,15 +242,12 @@ fn edge_ends_follow_the_style() {
 fn layout_time_grows_about_linearly() {
     let best = |n: usize| {
         let (d, cs) = synthetic(n);
-        (0..3)
-            .map(|_| {
-                let t = std::time::Instant::now();
-                std::hint::black_box(layout(&d, &cs));
-                t.elapsed().as_secs_f64()
-            })
-            .fold(f64::MAX, f64::min)
+        archguard_test_support::test_clock::fastest(3, || {
+            std::hint::black_box(layout(&d, &cs));
+        })
     };
     let (small, large) = (best(200), best(800));
+    assert!(small >= 0.02, "small run too short to measure: {small}s");
     assert!(large / small < 8.0, "{small} -> {large}");
 }
 

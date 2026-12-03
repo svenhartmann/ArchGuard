@@ -37,7 +37,7 @@ ALLOWED = {
     "engine": {"flow-rust", "flow-server", "flow-node", "flow-web", "flow-python", "flow-dotnet", "flow-jvm", "core", "extract", "flow-common", "flow-clike", "flow-backend", "analysis", "report", "store", "search", "semantic", "services", "test-support"},
     "mcp": {"engine"},
     "cli": {"engine", "mcp", "update"},
-    "desktop": {"engine", "update", "desktop-ui"},
+    "desktop": {"engine", "update", "desktop-ui", "test-support"},
 }
 
 
