@@ -408,6 +408,7 @@ pub fn refresh(ui: &AppWindow) {
         })
     });
     let Some((id, name, root, status, analysis, projects)) = doc else {
+        LazyTabs::reset_hidden(ui, &Layout::default());
         ui.set_has_doc(false);
         ui.set_project(SharedString::new());
         ui.set_sub_projects(vec_model(Vec::new()));
@@ -432,6 +433,8 @@ pub fn refresh(ui: &AppWindow) {
     restore_view(ui);
     if let Some(analysis) = analysis {
         show_tabs(ui, key, &analysis.loaded());
+    } else {
+        LazyTabs::reset_hidden(ui, &Layout::default());
     }
 }
 

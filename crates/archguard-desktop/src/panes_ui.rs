@@ -301,3 +301,53 @@ pub fn reveal_in_view(ui: &AppWindow, kind: &str, node: usize) {
         reveal_in(ui, l.panes[p].tabs[t].key(), node);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::Path;
+
+    #[test]
+    fn update_stored_persists_world_without_triggering_sync_or_change() {
+        with_store(|s| {
+            *s = documents::Store::default();
+            s.open(Path::new("/memo-test"));
+        });
+        settings_file::init(None);
+        SYNCS.with_borrow_mut(Vec::clear);
+        CHANGED.set(None);
+
+        let syncs = Rc::new(Cell::new(0usize));
+        let changes = Rc::new(Cell::new(0usize));
+        let syncs_c = syncs.clone();
+        on_sync("probe", move |_, _| {
+            syncs_c.set(syncs_c.get() + 1);
+            Vec::new()
+        });
+        let changes_c = changes.clone();
+        on_change(move |_, _, _| changes_c.set(changes_c.get() + 1));
+
+        // Simulate an active RefCell<Guard> borrow (like StartState::push -> memo::keep).
+        struct Guard;
+        let doc = documents::active_id().expect("active doc");
+        documents::set_state(doc, Guard);
+        documents::with_active_state(|_: &mut Guard| {
+            update_stored(|l| {
+                l.navigate("start");
+                if let Some((p, t)) = l.find("start") {
+                    l.panes[p].tabs[t].world = vec![("lens".into(), "1".into())];
+                }
+            });
+        });
+
+        assert_eq!(syncs.get(), 0, "update_stored must not invoke on_sync");
+        assert_eq!(changes.get(), 0, "update_stored must not invoke on_change");
+        let saved = layout();
+        let (p, t) = saved.find("start").expect("start tab");
+        assert_eq!(
+            saved.panes[p].tabs[t].world,
+            vec![("lens".to_string(), "1".to_string())]
+        );
+    }
+}

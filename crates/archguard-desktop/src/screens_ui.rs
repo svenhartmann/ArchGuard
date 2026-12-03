@@ -351,3 +351,42 @@ fn snapshot_note(s: &mut ScreensState, spec: &str) {
 
 #[cfg(not(feature = "snapshot"))]
 fn snapshot_overrides(_: &mut ScreensState) {}
+
+#[cfg(test)]
+mod role_sync_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn shared_role_tracks_latest_selection_and_browser_note_targets_origin_doc() {
+        let (doc_a, doc_b) = crate::documents::with_store(|s| {
+            *s = crate::documents::Store::default();
+            let (a, _) = s.open(Path::new("/screens-a"));
+            let (b, _) = s.open(Path::new("/screens-b"));
+            (a, b)
+        });
+        assert_eq!(crate::documents::active_id(), Some(doc_b));
+        share_role(2);
+        assert_eq!(shared_role(), Some(2));
+        share_role(0);
+        assert_eq!(shared_role(), Some(0));
+
+        // Updating a non-active doc by DocId must never touch the active doc.
+        let mut updated_b = false;
+        crate::documents::set_state(doc_a, "note-a".to_string());
+        crate::documents::set_state(doc_b, "note-b".to_string());
+        crate::documents::with_state(doc_a, |s: &mut String| {
+            *s = "browser error for a".into();
+            updated_b = crate::documents::active_id() == Some(doc_a);
+        });
+        assert!(!updated_b);
+        assert_eq!(
+            crate::documents::with_state(doc_a, |s: &mut String| s.clone()),
+            Some("browser error for a".to_string())
+        );
+        assert_eq!(
+            crate::documents::with_state(doc_b, |s: &mut String| s.clone()),
+            Some("note-b".to_string())
+        );
+    }
+}

@@ -19,22 +19,32 @@ use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptio
 use slint::ComponentHandle;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 
-use crate::documents::{Status, with_store};
-use crate::ui::{AppWindow, ArchitectureData};
-use crate::{documents_ui, format, settings_file, shell_ui};
+use crate::documents::{self, Status, with_store};
+use crate::ui::{
+    AppWindow, ArchitectureData, DatabaseData, DbModel, DomainData, RichData, ScreensData,
+    ServicesData, StartData,
+};
+use crate::{
+    compare_ui, documents_ui, format, review_decisions_ui, screens_ui, settings_file, shell_ui,
+};
 
 /// The analysis of the small example takes a few seconds; a debug build
 /// on a busy machine more.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Each view of the view bar: its id (`AppWindow::tab`) and English label.
-const VIEWS: [(&str, &str); 8] = [
+/// Every view of the view bar: its id (`AppWindow::tab`) and English label.
+const VIEWS: [(&str, &str); 13] = [
     ("start", "Start"),
     ("architecture", "Architecture"),
     ("graph", "Graph"),
     ("dsm", "Matrix"),
     ("calls", "Calls"),
     ("services", "Services"),
+    ("database", "Database"),
+    ("runtime", "Runtime"),
+    ("screens", "Screens"),
+    ("access", "Access layers"),
+    ("domain", "Domain"),
     ("quality", "Quality"),
     ("security", "Security"),
 ];
@@ -84,6 +94,8 @@ thread_local! {
     static CLICKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The views shown after each click, once clicked.
     static VIEWS_SHOWN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    /// Interactive regression checks ran once Start and Architecture loaded.
+    static REGRESSIONS_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A key press and release, then a moment as between a person's keys
@@ -184,35 +196,142 @@ fn type_into_editor(ui: &AppWindow) -> Result<String, String> {
     Ok(ui.global::<ArchitectureData>().get_draft().to_string())
 }
 
+/// Exercise crash-prone interactive flows on the real wired window:
+/// Start clicks (`memo::keep`), Split-View + Follow-Left reveals from Start
+/// and Architecture, out-of-bounds `RichData::take_over`, Services highlight
+/// clear, Screens↔Domain shared role sync, stale Compare/Review guards, and
+/// `DatabaseData` reset on document switch.
+fn exercise_regressions(ui: &AppWindow, second_project: &Path) -> Result<(), String> {
+    // 1. Start clicks (memo::keep) + Split-View + Follow-Left source_graph.
+    ui.invoke_navigate("start".into());
+    let start = ui.global::<StartData>();
+    start.invoke_pick_area(1);
+    start.invoke_set_lens(1);
+    start.invoke_set_kpi(1);
+    ui.invoke_split_view("dsm".into());
+    ui.invoke_toggle_follow();
+    ui.invoke_focus_pane(1);
+    start.invoke_source_graph();
+
+    // 2. Architecture Split-View + Follow-Left reveal + RichData bounds.
+    ui.invoke_focus_pane(0);
+    ui.invoke_navigate("architecture".into());
+    ui.invoke_focus_pane(1);
+    ui.invoke_navigate("dsm".into());
+    let arch = ui.global::<ArchitectureData>();
+    let first_node = with_store(|s| {
+        s.active()?
+            .analysis
+            .as_ref()?
+            .run
+            .graph
+            .nodes
+            .first()
+            .map(|n| n.name.clone())
+    });
+    if let Some(name) = first_node {
+        arch.invoke_target_reveal(name.into());
+    }
+    arch.invoke_card_action();
+    let rich = ui.global::<RichData>();
+    rich.invoke_take_over(-1);
+    rich.invoke_take_over(999);
+
+    // 3. Services highlight clear + Screens↔Domain shared role sync.
+    ui.global::<ServicesData>().invoke_clear_pattern_highlight();
+    ui.global::<ScreensData>().invoke_select_role(1);
+    if screens_ui::shared_role() != Some(1) {
+        return Err("Screens role selection did not update shared_role".into());
+    }
+    ui.global::<DomainData>().invoke_select_role(0);
+    if screens_ui::shared_role() != Some(0) {
+        return Err("Domain role selection did not update shared_role".into());
+    }
+
+    // 4. Stale Compare/Review dialog guards + DatabaseData reset on doc switch.
+    review_decisions_ui::check_stale_close_invalidates_run(ui);
+    let doc_0 = documents::active_id().ok_or("no active doc 0")?;
+    ui.global::<DatabaseData>().set_model(DbModel {
+        state: 1,
+        ..Default::default()
+    });
+    documents_ui::open(ui, second_project.to_path_buf());
+    if ui.global::<DatabaseData>().get_model().state != 0 {
+        return Err("DatabaseData was not reset on document switch".into());
+    }
+    compare_ui::check_stale_doc_error_closes_dialog(ui, doc_0);
+
+    // Return to Doc 0 in single-pane layout for the chapter edit + save check.
+    ui.invoke_select_doc(0);
+    ui.invoke_close_pane(1);
+    Ok(())
+}
+
+/// Wait for Start and Architecture states, then run [`exercise_regressions`] once.
+/// Returns `Ok(true)` once done, `Ok(false)` while still waiting for worker threads.
+fn run_regressions(
+    ui: &AppWindow,
+    started: Instant,
+    second_project: &Path,
+) -> Result<bool, String> {
+    if REGRESSIONS_DONE.get() {
+        return Ok(true);
+    }
+    let ready = documents::with_active_state(|_: &mut crate::start_ui::StartState| ()).is_some()
+        && documents::with_active_state(|_: &mut crate::architecture_ui::ArchitectureState| ())
+            .is_some();
+    if !ready {
+        return if started.elapsed() < TIMEOUT {
+            Ok(false)
+        } else {
+            Err(format!("tab states not ready after {TIMEOUT:?}"))
+        };
+    }
+    REGRESSIONS_DONE.set(true);
+    exercise_regressions(ui, second_project)?;
+    Ok(false)
+}
+
+fn step_ready(
+    ui: &AppWindow,
+    started: Instant,
+    second_project: &Path,
+) -> Option<Result<Walk, String>> {
+    if VIEWS_SHOWN.with_borrow(Option::is_none) {
+        let views = VIEWS
+            .iter()
+            .map(|(_, label)| {
+                view_tab(ui, label).mock_single_click(PointerEventButton::Left);
+                ui.get_tab().to_string()
+            })
+            .collect();
+        VIEWS_SHOWN.set(Some(views));
+    }
+    match run_regressions(ui, started, second_project) {
+        Ok(false) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(true) => {}
+    }
+    let draft = match edit_chapter(ui) {
+        None if started.elapsed() < TIMEOUT => return None,
+        None => Err(format!("no chapter to edit after {TIMEOUT:?}")),
+        Some(draft) => draft,
+    };
+    let views = VIEWS_SHOWN.take().unwrap_or_default();
+    Some(draft.and_then(|draft| Ok((views, draft, save_chapter(ui)?))))
+}
+
 /// One step on the event loop: advance the mock clock (so the app's own
 /// timers fire), then, once the analysis has landed, click through the
 /// views. `None` while the analysis is still running.
-fn step(ui: &AppWindow, started: Instant) -> Option<Result<Walk, String>> {
+fn step(ui: &AppWindow, started: Instant, second_project: &Path) -> Option<Result<Walk, String>> {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
     match status() {
         Some(Status::Loading) if started.elapsed() < TIMEOUT => None,
         Some(Status::Loading) => Some(Err(format!("analysis still loading after {TIMEOUT:?}"))),
         Some(Status::Failed(e)) => Some(Err(format!("analysis failed: {e}"))),
         None => Some(Err("no document open".into())),
-        Some(Status::Ready) => {
-            if VIEWS_SHOWN.with_borrow(Option::is_none) {
-                let views = VIEWS
-                    .iter()
-                    .map(|(_, label)| {
-                        view_tab(ui, label).mock_single_click(PointerEventButton::Left);
-                        ui.get_tab().to_string()
-                    })
-                    .collect();
-                VIEWS_SHOWN.set(Some(views));
-            }
-            let draft = match edit_chapter(ui) {
-                None if started.elapsed() < TIMEOUT => return None,
-                None => Err(format!("no chapter to edit after {TIMEOUT:?}")),
-                Some(draft) => draft,
-            };
-            let views = VIEWS_SHOWN.take().unwrap_or_default();
-            Some(draft.and_then(|draft| Ok((views, draft, save_chapter(ui)?))))
-        }
+        Some(Status::Ready) => step_ready(ui, started, second_project),
     }
 }
 
@@ -227,6 +346,8 @@ fn every_view_opens_from_the_view_bar_after_a_project_loads() {
 
     let dir = tempfile::tempdir().expect("temp dir");
     let project = dir.path().join("service-shop");
+    let second_project = dir.path().join("second-empty");
+    std::fs::create_dir_all(&second_project).expect("second dir");
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/service-shop"),
         &project,
@@ -239,6 +360,8 @@ fn every_view_opens_from_the_view_bar_after_a_project_loads() {
     format::wire(&ui);
     documents_ui::wire(&ui);
     shell_ui::wire(&ui);
+    review_decisions_ui::wire(&ui);
+    compare_ui::wire(&ui);
     documents_ui::open(&ui, project.clone());
     ui.show().expect("shown");
     // A shown window has the keyboard, as on screen: focused inputs keep it.
@@ -256,11 +379,12 @@ fn every_view_opens_from_the_view_bar_after_a_project_loads() {
             while !done.load(std::sync::atomic::Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(100));
                 let weak = weak.clone();
+                let second = second_project.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         OUTCOME.with(|o| {
                             if o.borrow().is_none() {
-                                *o.borrow_mut() = step(&ui, started);
+                                *o.borrow_mut() = step(&ui, started, &second);
                             }
                             if o.borrow().is_some() {
                                 let _ = slint::quit_event_loop();

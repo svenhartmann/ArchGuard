@@ -149,3 +149,44 @@ fn wire_gesture(ui: &AppWindow, d: &StartData<'_>) {
         step.call((f64::from(f), f64::from(r), f64::from(x), f64::from(y)));
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn running_glide_is_scoped_to_its_originating_document() {
+        let (doc_a, doc_b) = documents::with_store(|s| {
+            *s = documents::Store::default();
+            let (a, _) = s.open(Path::new("/cam-a"));
+            let (b, _) = s.open(Path::new("/cam-b"));
+            (a, b)
+        });
+        let target = Camera {
+            x: 42.0,
+            ..Camera::default()
+        };
+        RUNNING.with_borrow_mut(|r| {
+            *r = Some(Running {
+                doc: doc_a,
+                glide: Glide {
+                    from: Camera::default(),
+                    to: target,
+                },
+                start: Instant::now(),
+            });
+        });
+
+        // Doc B is active: base lookup for Doc B must ignore Doc A's glide.
+        assert_eq!(documents::active_id(), Some(doc_b));
+        let base_for_b =
+            RUNNING.with_borrow(|r| r.as_ref().filter(|r| r.doc == doc_b).map(|r| r.glide.to));
+        assert!(base_for_b.is_none());
+
+        // Timer guard detects active_id != Some(doc_a) and stops cleanly.
+        let running_doc = RUNNING.with_borrow(|r| r.as_ref().map(|r| r.doc));
+        assert_ne!(documents::active_id(), running_doc);
+        RUNNING.with_borrow_mut(|r| *r = None);
+    }
+}

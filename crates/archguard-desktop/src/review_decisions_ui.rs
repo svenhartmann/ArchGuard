@@ -342,6 +342,19 @@ fn snapshot_view() -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(test)]
+pub(crate) fn check_stale_close_invalidates_run(ui: &AppWindow) {
+    let d = ui.global::<ReviewDecisionsData>();
+    let before = RUN.get();
+    d.invoke_close();
+    assert!(!d.get_open(), "close must hide dialog");
+    assert_ne!(RUN.get(), before, "close must advance RUN token");
+    assert!(
+        SESSION.with_borrow(Option::is_none),
+        "close must clear SESSION"
+    );
+}
+
 #[cfg(feature = "snapshot")]
 fn snapshot_markdown(ui: &AppWindow) {
     if snapshot_view()

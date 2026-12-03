@@ -361,3 +361,27 @@ pub fn snapshot_hook(ui: &AppWindow) {
         d.get_rows().row_count()
     );
 }
+
+#[cfg(test)]
+pub(crate) fn check_stale_doc_error_closes_dialog(ui: &AppWindow, stale_doc: DocId) {
+    let d = ui.global::<CompareData>();
+    d.set_dialog(true);
+    d.set_state(RUNNING);
+    d.set_error("".into());
+    let run = RUN.get() + 1;
+    RUN.set(run);
+
+    // An error arriving for a non-active document must close the dialog, not display over the active doc.
+    arrive(ui, stale_doc, run, Err("stale branch error".into()));
+    assert!(!d.get_dialog(), "stale error must close dialog");
+    assert_eq!(d.get_state(), 0, "stale error must reset dialog state");
+    assert!(d.get_error().is_empty(), "stale error must not leak text");
+
+    // A stale run number for the active document must also be ignored.
+    if let Some(active) = documents::active_id() {
+        d.set_dialog(true);
+        arrive(ui, active, run, Err("old run error".into()));
+        assert!(d.get_error().is_empty(), "stale run must be ignored");
+        d.set_dialog(false);
+    }
+}
