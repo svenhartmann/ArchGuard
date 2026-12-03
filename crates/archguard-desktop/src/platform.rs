@@ -7,6 +7,15 @@ use slint::ComponentHandle;
 
 use crate::ui::{AppWindow, Theme};
 
+/// User-visible desktop application name (macOS menu bar & app menu items).
+#[cfg(any(target_os = "macos", test))]
+pub const APP_NAME: &str = "ArchGuard";
+
+/// Cross-platform desktop application identifier (macOS `CFBundleIdentifier`,
+/// Linux XDG `app_id` / `StartupWMClass`, Windows `AppUserModelID`).
+#[cfg(any(not(target_os = "macos"), test))]
+pub const APP_ID: &str = "eu.svenhartmann.archguard";
+
 /// The desktop platforms with their own look, as `Theme.platform` numbers
 /// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +90,37 @@ pub fn font_family() -> String {
     std::env::var("ARCHGUARD_DESKTOP_FONT").unwrap_or_else(|_| Platform::current().ui_font().into())
 }
 
+/// Register the desktop app's process-level OS identity before initializing
+/// the GUI backend so macOS menu bar items and Windows taskbar grouping use
+/// `ArchGuard` / `eu.svenhartmann.archguard` instead of `archguard-desktop`.
+/// Linux sets the XDG `app_id` in [`apply`] once the Slint context exists.
+pub fn set_app_identity() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSProcessInfo, NSString};
+        let info = NSProcessInfo::processInfo();
+        info.setProcessName(&NSString::from_str(APP_NAME));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+        let wide: Vec<u16> = APP_ID.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is NUL-terminated UTF-16 valid for the call duration.
+        unsafe {
+            let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
+        }
+    }
+}
+
+/// Rewrite a macOS app menu item title that carries the raw binary name
+/// (`archguard-desktop`) to the user-visible app name (`ArchGuard`).
+#[cfg(any(target_os = "macos", test))]
+pub fn app_menu_title(title: &str) -> Option<String> {
+    title
+        .contains("archguard-desktop")
+        .then(|| title.replace("archguard-desktop", APP_NAME))
+}
+
 /// On macOS the window renders with Skia, so text uses the system font
 /// with its weights. `SLINT_BACKEND` set by the user wins.
 pub fn select_renderer() -> Result<(), slint::PlatformError> {
@@ -93,6 +133,10 @@ pub fn select_renderer() -> Result<(), slint::PlatformError> {
 }
 
 pub fn apply(ui: &AppWindow) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = slint::set_xdg_app_id(APP_ID);
+    }
     let platform = Platform::current();
     let theme = ui.global::<Theme>();
     theme.set_platform(platform as i32);
@@ -116,6 +160,21 @@ mod tests {
         if cfg!(any(target_os = "macos", target_os = "windows")) {
             assert!(!family.is_empty());
         }
+    }
+
+    #[test]
+    fn desktop_identity_matches_bundle_metadata() {
+        assert_eq!(super::APP_NAME, "ArchGuard");
+        assert_eq!(super::APP_ID, "eu.svenhartmann.archguard");
+        assert_eq!(
+            super::app_menu_title("Quit archguard-desktop").as_deref(),
+            Some("Quit ArchGuard")
+        );
+        assert_eq!(
+            super::app_menu_title("Hide archguard-desktop").as_deref(),
+            Some("Hide ArchGuard")
+        );
+        assert_eq!(super::app_menu_title("Quit ArchGuard"), None);
     }
 
     /// `font-size`/`font-weight` values in `text` that name a number

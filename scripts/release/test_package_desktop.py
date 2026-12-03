@@ -33,6 +33,7 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(section['Type'], 'Application')
         self.assertEqual(section['Exec'], 'archguard-desktop')
         self.assertEqual(section['Icon'], 'archguard')
+        self.assertEqual(section['StartupWMClass'], 'eu.svenhartmann.archguard')
         self.assertEqual(section['Terminal'], 'false')
         self.assertTrue(section['Categories'].endswith(';'))
 
@@ -45,6 +46,9 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual([f.get('Source') for f in files], ['archguard-desktop.exe'])
         shortcut = root.find('.//' + WIX + 'Shortcut')
         self.assertEqual(shortcut.get('Target'), '[INSTALLFOLDER]archguard-desktop.exe')
+        prop = shortcut.find(WIX + 'ShortcutProperty')
+        self.assertEqual(prop.get('Key'), 'System.AppUserModel.ID')
+        self.assertEqual(prop.get('Value'), 'eu.svenhartmann.archguard')
         menus = [d for d in root.iter(WIX + 'StandardDirectory') if d.get('Id') == 'ProgramMenuFolder']
         self.assertEqual(len(menus), 1)
         refs = {ref.get('Id') for ref in root.iter(WIX + 'ComponentRef')}

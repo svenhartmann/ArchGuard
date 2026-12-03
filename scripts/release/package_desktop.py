@@ -76,7 +76,8 @@ def desktop_entry():
     return ('[Desktop Entry]\nType=Application\nName=ArchGuard\n'
             'GenericName=Architecture viewer\n'
             'Comment=Explore and check the module architecture of a code base\n'
-            f'Exec={BINARY}\nIcon=archguard\nTerminal=false\nCategories=Development;\n')
+            f'Exec={BINARY}\nIcon=archguard\nStartupWMClass={BUNDLE_ID}\n'
+            'Terminal=false\nCategories=Development;\n')
 
 
 def wxs(version, source):
@@ -95,7 +96,9 @@ def wxs(version, source):
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut">
         <Shortcut Id="ArchGuardShortcut" Name="ArchGuard" Description="ArchGuard architecture viewer"
-                  Target="[INSTALLFOLDER]{BINARY}.exe" WorkingDirectory="INSTALLFOLDER" />
+                  Target="[INSTALLFOLDER]{BINARY}.exe" WorkingDirectory="INSTALLFOLDER">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="{BUNDLE_ID}" />
+        </Shortcut>
         <RegistryValue Root="HKCU" Key="Software\\ArchGuard" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>

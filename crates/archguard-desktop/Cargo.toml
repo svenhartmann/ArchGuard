@@ -47,7 +47,10 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] 
 slint = { workspace = true, features = ["renderer-skia"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSProcessInfo", "NSString"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_UI_Shell"] }
 
 [dev-dependencies]
 archguard-test-support = { path = "../archguard-test-support" }

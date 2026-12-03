@@ -99,6 +99,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(feature = "snapshot")]
     headless::install()?;
     if !context::headless_run() {
+        platform::set_app_identity();
         platform::select_renderer()?;
     }
     let ui = AppWindow::new()?;

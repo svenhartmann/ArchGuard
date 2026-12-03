@@ -319,6 +319,7 @@ fn route_app_quit() {}
 fn patch_app_quit() {
     use objc2::{MainThreadMarker, sel};
     use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
     if crate::context::headless_run() {
         return;
     }
@@ -326,17 +327,22 @@ fn patch_app_quit() {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
-    let Some(app_menu) = app
-        .mainMenu()
-        .and_then(|m| m.itemAtIndex(0))
-        .and_then(|i| i.submenu())
-    else {
+    let Some(app_item) = app.mainMenu().and_then(|m| m.itemAtIndex(0)) else {
         return;
     };
+    let Some(app_menu) = app_item.submenu() else {
+        return;
+    };
+    let app_name = NSString::from_str(crate::platform::APP_NAME);
+    app_item.setTitle(&app_name);
+    app_menu.setTitle(&app_name);
     for i in 0..app_menu.numberOfItems() {
         let Some(item) = app_menu.itemAtIndex(i) else {
             continue;
         };
+        if let Some(clean) = crate::platform::app_menu_title(&item.title().to_string()) {
+            item.setTitle(&NSString::from_str(&clean));
+        }
         if item.action() == Some(sel!(terminate:)) {
             // SAFETY: on the main thread; `performClose:` is a standard
             // NSWindow action, sent to the key window (target nil).

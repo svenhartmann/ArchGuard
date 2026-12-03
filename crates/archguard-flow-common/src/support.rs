@@ -202,6 +202,7 @@ impl Discovery {
             .require_git(false)
             .git_global(false)
             .max_depth(Some(64))
+            .sort_by_file_name(std::cmp::Ord::cmp)
             .filter_entry(move |entry| {
                 if entry.depth() == 0 {
                     return true;

@@ -35,7 +35,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>ArchGuard</string>
   <key>CFBundleDisplayName</key><string>ArchGuard</string>
-  <key>CFBundleIdentifier</key><string>com.github.svenhartmann.archguard</string>
+  <key>CFBundleIdentifier</key><string>eu.svenhartmann.archguard</string>
   <key>CFBundleExecutable</key><string>archguard-desktop</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

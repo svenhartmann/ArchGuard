@@ -1594,7 +1594,7 @@ fn a_full_class_takes_nothing_from_any_other_class() {
             "@Entity\n@Table(name = \"ent\")\npublic class E {}\n",
         );
         put(dir.path(), "a/zz.sql", "create table late (id int);\n");
-        put(dir.path(), "a/conf/m.xml", &mapper("mt"));
+        put(dir.path(), "a/zz/m.xml", &mapper("mt"));
         let report = analyze_services(dir.path()).unwrap();
         let found = tables(&report, "compose.yaml::a");
         assert_eq!(found, ["ent", "late"], "{ext}");

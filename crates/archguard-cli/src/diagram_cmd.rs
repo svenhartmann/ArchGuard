@@ -241,13 +241,18 @@ const TITLE: usize = 60;
 /// Written past `emit`'s filter to keep the colours, so every string of
 /// the entry (repository names, labels, title) is neutralised first.
 fn drawing(entry: &Value, ascii: bool) -> String {
+    let stdout = std::io::stdout().is_terminal();
+    let color = stdout && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    drawing_with_color(entry, ascii, color)
+}
+
+fn drawing_with_color(entry: &Value, ascii: bool, color: bool) -> String {
     let mut entry = entry.clone();
     neutralise(&mut entry);
     let d: Diagram = serde_json::from_value(entry.clone()).expect("a catalogue diagram");
-    let stdout = std::io::stdout().is_terminal();
     let style = Style {
         unicode: !ascii,
-        color: stdout && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+        color,
         width: std::env::var("COLUMNS")
             .ok()
             .and_then(|c| c.parse().ok())
@@ -298,7 +303,7 @@ mod tests {
         }))
         .unwrap();
         d.kind = DiagramKind::Packages;
-        let out = super::drawing(&serde_json::to_value(&d).unwrap(), true);
+        let out = super::drawing_with_color(&serde_json::to_value(&d).unwrap(), true, false);
         assert!(!out.contains(['\x1b', '\x07']), "{out:?}");
         assert!(
             out.starts_with("x\\u{1b}]0;X\\u{7}\\u{1b}[31m\ny ["),

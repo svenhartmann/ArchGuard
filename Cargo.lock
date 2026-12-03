@@ -354,6 +354,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
