@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-analysis"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-test-support",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-cli"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-engine",
  "archguard-mcp",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-core"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-test-support",
  "globset",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-desktop"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "arboard",
  "archguard-desktop-ui",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-desktop-ui"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "slint",
  "slint-build",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-engine"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-analysis",
  "archguard-core",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-extract"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "ignore",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-backend"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-clike",
@@ -426,14 +426,14 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-clike"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-flow-common",
 ]
 
 [[package]]
 name = "archguard-flow-common"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-test-support",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-dotnet"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-clike",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-jvm"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-clike",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-node"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-common",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-python"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-common",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-rust"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-common",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-server"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-extract",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-flow-web"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-common",
@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-mcp"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "archguard-engine",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-report"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-test-support",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-search"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-common",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-semantic"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-analysis",
  "archguard-core",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-services"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-analysis",
  "archguard-core",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-store"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "lbug",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-terraform"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "archguard-core",
  "archguard-flow-common",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-test-support"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "archguard-update"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "flate2",
  "self-replace",
