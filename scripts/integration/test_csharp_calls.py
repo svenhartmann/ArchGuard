@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
-HELPER = REPO / "crates/archguard-engine/src/ArchguardCallScanner.cs"
+HELPER = REPO / "crates/archguard-semantic/src/ArchguardCallScanner.cs"
 
 
 def compile_helper(directory):

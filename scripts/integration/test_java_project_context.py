@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-HELPER = Path(__file__).resolve().parents[2] / "crates/archguard-engine/src/ArchguardCallScanner.java"
+HELPER = Path(__file__).resolve().parents[2] / "crates/archguard-semantic/src/ArchguardCallScanner.java"
 JAVAC_API = "jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED"
 ENV = {k: v for k, v in os.environ.items() if k not in ("JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")}
 

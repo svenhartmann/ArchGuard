@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
-HELPER = REPO / "crates/archguard-engine/src/ArchguardCallScanner.cjs"
+HELPER = REPO / "crates/archguard-semantic/src/ArchguardCallScanner.cjs"
 
 
 def analyze(compiler, sources, config=None, project=None, extra=None):

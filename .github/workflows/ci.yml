@@ -75,8 +75,8 @@ jobs:
         run: |
           go version
           echo "ARCHGUARD_GO=$(command -v go)" >> "$GITHUB_ENV"
-          go test crates/archguard-engine/src/ArchguardCallScanner.go crates/archguard-engine/src/ArchguardCallScanner_test.go
-          go vet crates/archguard-engine/src/ArchguardCallScanner.go
+          go test crates/archguard-semantic/src/ArchguardCallScanner.go crates/archguard-semantic/src/ArchguardCallScanner_test.go
+          go vet crates/archguard-semantic/src/ArchguardCallScanner.go
 
       # archguard-desktop links Slint, whose font lookup builds against the
       # system fontconfig via pkg-config (yeslogic-fontconfig-sys).

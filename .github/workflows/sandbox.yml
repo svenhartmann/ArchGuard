@@ -5,13 +5,17 @@ name: Compiler sandbox
 on:
   push:
     paths:
-      - crates/archguard-engine/src/compiler_sandbox*.rs
+      - crates/archguard-semantic/src/compiler_sandbox*.rs
+      - crates/archguard-semantic/src/confine.rs
+      - crates/archguard-semantic/Cargo.toml
       - crates/archguard-engine/src/bin/archguard-confine.rs
       - crates/archguard-engine/Cargo.toml
       - .github/workflows/sandbox.yml
   pull_request:
     paths:
-      - crates/archguard-engine/src/compiler_sandbox*.rs
+      - crates/archguard-semantic/src/compiler_sandbox*.rs
+      - crates/archguard-semantic/src/confine.rs
+      - crates/archguard-semantic/Cargo.toml
       - crates/archguard-engine/src/bin/archguard-confine.rs
       - crates/archguard-engine/Cargo.toml
       - .github/workflows/sandbox.yml
@@ -53,7 +57,7 @@ jobs:
         run: cargo build -p archguard-engine --bin archguard-confine
 
       - name: Sandbox tests
-        run: cargo test -p archguard-engine --lib compiler_sandbox -- --nocapture
+        run: cargo test -p archguard-semantic --lib compiler_sandbox -- --nocapture
 
       - name: Clippy for the sandbox code
-        run: cargo clippy -p archguard-engine --all-targets
+        run: cargo clippy -p archguard-semantic -p archguard-engine --all-targets
