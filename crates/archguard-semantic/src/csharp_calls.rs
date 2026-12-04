@@ -247,6 +247,7 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
         }
     }
     if !sources.is_empty() {
+        let mut seen = std::collections::HashSet::new();
         for path in context_files(&root)? {
             part(
                 &mut hash,
@@ -261,7 +262,7 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
             if path.file_name().is_some_and(|n| n == "project.assets.json") {
                 for reference in package_reference_paths(&bytes) {
                     part(&mut hash, reference.to_string_lossy().as_bytes());
-                    hash_package_reference(&mut hash, &reference)?;
+                    hash_package_reference(&mut hash, &reference, &mut seen)?;
                 }
             }
         }
@@ -279,8 +280,18 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
 }
 
 /// The path comes from a repository file: only bounded regular files are read,
-/// so a device, FIFO or sparse file cannot stall the analysis.
-fn hash_package_reference(hash: &mut Sha256, reference: &Path) -> Result<(), String> {
+/// so a device, FIFO or sparse file cannot stall the analysis. Projects share
+/// most packages: an assembly already in `seen` is not read again (241
+/// `project.assets.json` named 15k references to 292 files on one solution).
+fn hash_package_reference(
+    hash: &mut Sha256,
+    reference: &Path,
+    seen: &mut std::collections::HashSet<PathBuf>,
+) -> Result<(), String> {
+    if !seen.insert(reference.to_path_buf()) {
+        part(hash, b"seen");
+        return Ok(());
+    }
     let metadata = match fs::metadata(reference) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -878,6 +889,36 @@ mod tests {
             present,
             prepare(root.path(), &config).unwrap().fingerprint,
             "changed assembly bytes must invalidate semantic evidence"
+        );
+    }
+
+    /// Each package assembly is read once per fingerprint, also when many
+    /// projects reference it; a change still invalidates the cache.
+    #[test]
+    fn a_package_shared_by_projects_still_invalidates_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let packages = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("A.cs"), "class A {}").unwrap();
+        let assets = json!({
+            "targets":{"net8.0":{"Example/1.0":{"compile":{"lib/net8.0/Example.dll":{}}}}},
+            "libraries":{"Example/1.0":{"type":"package","path":"example/1.0"}},
+            "packageFolders":{packages.path().to_str().unwrap():{}}
+        });
+        for project in ["obj", "B/obj"] {
+            let obj = root.path().join(project);
+            fs::create_dir_all(&obj).unwrap();
+            fs::write(obj.join("project.assets.json"), assets.to_string()).unwrap();
+        }
+        let dll = packages.path().join("example/1.0/lib/net8.0/Example.dll");
+        fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        fs::write(&dll, b"version1").unwrap();
+        let config = Config::default();
+        let before = prepare(root.path(), &config).unwrap().fingerprint;
+        fs::write(&dll, b"version2").unwrap();
+        assert_ne!(
+            before,
+            prepare(root.path(), &config).unwrap().fingerprint,
+            "a shared assembly's bytes must still invalidate semantic evidence"
         );
     }
 
