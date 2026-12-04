@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn long_chain_scales() {
         const N_SMALL: u32 = 10_000;
-        let run = |n: u32| {
+        let build = |n: u32| {
             let edge = |from: u32, to: u32| Edge {
                 from: NodeId(from),
                 to: NodeId(to),
@@ -316,7 +316,7 @@ mod tests {
             };
             let mut edges: Vec<Edge> = (1..n).map(|i| edge(i - 1, i)).collect();
             edges.push(edge(n - 1, n - 2));
-            let g = Graph {
+            Graph {
                 review_kpis: None,
                 semantic: None,
                 schema_version: 1,
@@ -331,19 +331,27 @@ mod tests {
                     })
                     .collect(),
                 edges,
-            };
-            let mut ccd = 0;
-            let secs = archguard_test_support::test_clock::fastest(5, || {
-                for _ in 0..3 {
-                    ccd = lakos_metrics(&g).0;
-                }
-            });
-            // Node i < n-2 reaches n - i nodes; both cycle members reach 2.
-            let n = u64::from(n);
-            assert_eq!(ccd, n * (n + 1) / 2 + 1);
-            secs
+            }
         };
-        let (small, large) = (run(N_SMALL), run(4 * N_SMALL));
+        let (g_small, g_large) = (build(N_SMALL), build(4 * N_SMALL));
+        let (mut ccd_s, mut ccd_l) = (0, 0);
+        let (small, large) = archguard_test_support::test_clock::fastest_pair(
+            5,
+            || {
+                for _ in 0..3 {
+                    ccd_s = lakos_metrics(&g_small).0;
+                }
+            },
+            || {
+                for _ in 0..3 {
+                    ccd_l = lakos_metrics(&g_large).0;
+                }
+            },
+        );
+        // Node i < n-2 reaches n - i nodes; both cycle members reach 2.
+        let expected = |n: u32| u64::from(n) * (u64::from(n) + 1) / 2 + 1;
+        assert_eq!(ccd_s, expected(N_SMALL));
+        assert_eq!(ccd_l, expected(4 * N_SMALL));
         assert!(small >= 0.02, "small run too short for a ratio: {small}s");
         let ratio = large / small;
         assert!(

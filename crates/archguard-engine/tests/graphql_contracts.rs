@@ -202,25 +202,32 @@ fn many(root: &Path, n: usize) {
     }
     fs::write(root.join("ops.graphql"), ops).unwrap();
 }
-/// CPU seconds of `read_api_contracts` alone, topology built outside the clock.
-fn linking_cpu(n: usize) -> f64 {
+/// Prepare `n` schemas and operations with their topology outside the clock.
+fn linking_fixture(n: usize) -> (tempfile::TempDir, archguard_core::ServiceTopology, usize) {
     let dir = tempfile::tempdir().unwrap();
     many(dir.path(), n);
     let topology = analyze_services(dir.path()).unwrap();
-    test_clock::fastest(3, || {
-        let report = serde_json::to_value(read_api_contracts(dir.path(), &topology)).unwrap();
-        let graphql = &report["graphql"];
-        assert_eq!(graphql["schemas"].as_array().unwrap().len(), n);
-        assert_eq!(graphql["unresolved"].as_array().unwrap().len(), n);
-    })
+    (dir, topology, n)
 }
 
 #[test]
 fn many_schemas_and_operations_link_without_rescanning_every_source() {
     // Linking used to rescan all sources per operation and schema: n³ steps.
-    let small = linking_cpu(1000);
+    let (s_dir, s_top, s_n) = linking_fixture(1000);
+    let (l_dir, l_top, l_n) = linking_fixture(4000);
+    let check = |dir: &tempfile::TempDir, top: &archguard_core::ServiceTopology, n: usize| {
+        let report = serde_json::to_value(read_api_contracts(dir.path(), top)).unwrap();
+        let graphql = &report["graphql"];
+        assert_eq!(graphql["schemas"].as_array().unwrap().len(), n);
+        assert_eq!(graphql["unresolved"].as_array().unwrap().len(), n);
+    };
+    let (small, large) = test_clock::fastest_pair(
+        3,
+        || check(&s_dir, &s_top, s_n),
+        || check(&l_dir, &l_top, l_n),
+    );
     assert!(small >= 0.02, "small run too short to measure: {small}s");
-    let ratio = linking_cpu(4000) / small;
+    let ratio = large / small;
     assert!(
         ratio < 8.0,
         "4x schemas took {ratio:.1}x as long; linear is about 4, quadratic 16"

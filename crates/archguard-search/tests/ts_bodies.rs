@@ -343,32 +343,37 @@ fn an_exported_top_level_constant_is_not_shadowed_by_itself() {
     );
 }
 
-fn time_of(lines: usize) -> f64 {
-    let root =
-        std::env::temp_dir().join(format!("archguard-26-perf-{lines}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let text = "import { Client } from '@elastic/elasticsearch';\n".to_owned()
-        + &"// @elastic/elasticsearch\n".repeat(lines);
-    std::fs::write(root.join("a.ts"), text).unwrap();
-    let best = (0..3)
-        .map(|_| {
+fn time_pair(small_src: String, large_src: String) -> (f64, f64) {
+    let prep = |src: String| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("a.ts"), src).unwrap();
+        let mut report = ServiceTopology::default();
+        let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
+        (dir, discovery)
+    };
+    let (s_dir, s_disc) = prep(small_src);
+    let (l_dir, l_disc) = prep(large_src);
+    let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
+    archguard_test_support::test_clock::fastest_pair(
+        3,
+        || {
             let mut report = ServiceTopology::default();
-            let discovery = Discovery::new(&root, &mut report).expect("discovery");
-            let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-            archguard_test_support::test_clock::cpu(|| {
-                archguard_search::analyze(&root, &discovery, &read, &mut report);
-            })
-            .as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min);
-    std::fs::remove_dir_all(&root).unwrap();
-    best
+            archguard_search::analyze(s_dir.path(), &s_disc, &read, &mut report);
+        },
+        || {
+            let mut report = ServiceTopology::default();
+            archguard_search::analyze(l_dir.path(), &l_disc, &read, &mut report);
+        },
+    )
 }
 
 #[test]
 fn package_mentions_in_comments_do_not_scan_quadratically() {
-    let (small, large) = (time_of(12_000), time_of(48_000));
+    let build = |lines: usize| {
+        "import { Client } from '@elastic/elasticsearch';\n".to_owned()
+            + &"// @elastic/elasticsearch\n".repeat(lines)
+    };
+    let (small, large) = time_pair(build(12_000), build(48_000));
     // 4x the input: linear is about 4x, quadratic about 16x.
     assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(large / small < 8.0, "{small}s -> {large}s");
@@ -387,36 +392,18 @@ fn an_unread_body_constant_is_never_silent() {
     }
 }
 
-fn time_of_refs(calls: usize) -> f64 {
-    let root =
-        std::env::temp_dir().join(format!("archguard-26-refs-{calls}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let mut text = "import { Client } from '@elastic/elasticsearch';\n".to_owned()
-        + "const client = new Client({ node: 'http://localhost:9200' });\n"
-        + &format!("const BIG = [{}];\n", "0,".repeat(20_000));
-    for i in 0..calls {
-        text += &format!("client.indices.create({{ index: 'i{i}', settings: BIG }});\n");
-    }
-    std::fs::write(root.join("a.ts"), text).unwrap();
-    let best = (0..3)
-        .map(|_| {
-            let mut report = ServiceTopology::default();
-            let discovery = Discovery::new(&root, &mut report).expect("discovery");
-            let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-            archguard_test_support::test_clock::cpu(|| {
-                archguard_search::analyze(&root, &discovery, &read, &mut report);
-            })
-            .as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min);
-    std::fs::remove_dir_all(&root).unwrap();
-    best
-}
-
 #[test]
 fn many_references_to_a_huge_constant_share_one_budget_per_file() {
-    let (small, large) = (time_of_refs(100), time_of_refs(400));
+    let build = |calls: usize| {
+        let mut text = "import { Client } from '@elastic/elasticsearch';\n".to_owned()
+            + "const client = new Client({ node: 'http://localhost:9200' });\n"
+            + &format!("const BIG = [{}];\n", "0,".repeat(20_000));
+        for i in 0..calls {
+            text += &format!("client.indices.create({{ index: 'i{i}', settings: BIG }});\n");
+        }
+        text
+    };
+    let (small, large) = time_pair(build(100), build(400));
     // 4x the calls: one budget per file stays flat, a budget per call grows about 4x.
     assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(large / small < 2.0, "{small}s -> {large}s");
@@ -465,34 +452,16 @@ fn an_unowned_let_body_constant_is_a_gap_at_its_call() {
     );
 }
 
-fn time_of_nested(depth: usize) -> f64 {
-    let root =
-        std::env::temp_dir().join(format!("archguard-26-nest-{depth}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let mut text = "import { Client } from '@elastic/elasticsearch';\nconst client = new Client({ node: 'http://localhost:9200' });\n".to_owned();
-    text += &"client.indices.create({ index: 'n', x: ".repeat(depth);
-    text += "1";
-    text += &" });".repeat(depth);
-    std::fs::write(root.join("a.ts"), text).unwrap();
-    let best = (0..3)
-        .map(|_| {
-            let mut report = ServiceTopology::default();
-            let discovery = Discovery::new(&root, &mut report).expect("discovery");
-            let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-            archguard_test_support::test_clock::cpu(|| {
-                archguard_search::analyze(&root, &discovery, &read, &mut report);
-            })
-            .as_secs_f64()
-        })
-        .fold(f64::MAX, f64::min);
-    std::fs::remove_dir_all(&root).unwrap();
-    best
-}
-
 #[test]
 fn nested_client_calls_do_not_scan_quadratically() {
-    let (small, large) = (time_of_nested(2_000), time_of_nested(8_000));
+    let build = |depth: usize| {
+        let mut text = "import { Client } from '@elastic/elasticsearch';\nconst client = new Client({ node: 'http://localhost:9200' });\n".to_owned();
+        text += &"client.indices.create({ index: 'n', x: ".repeat(depth);
+        text += "1";
+        text += &" });".repeat(depth);
+        text
+    };
+    let (small, large) = time_pair(build(2_000), build(8_000));
     // 4x the depth: linear is about 4x, quadratic about 16x.
     assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(large / small < 8.0, "{small}s -> {large}s");

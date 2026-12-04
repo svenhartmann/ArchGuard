@@ -504,14 +504,19 @@ fn big_stream(n: usize) -> String {
 #[test]
 fn the_later_document_scan_grows_linearly() {
     let (small, large) = (big_stream(2_000), big_stream(8_000));
-    let time = |text: &str| {
-        archguard_test_support::test_clock::fastest(3, || {
+    let (s, l) = archguard_test_support::test_clock::fastest_pair(
+        3,
+        || {
             for _ in 0..20 {
-                run("a.yaml", text);
+                run("a.yaml", &small);
             }
-        })
-    };
-    let (s, l) = (time(&small), time(&large));
+        },
+        || {
+            for _ in 0..20 {
+                run("a.yaml", &large);
+            }
+        },
+    );
     eprintln!("RATIO later-documents {:.2} (small {s:.4}s)", l / s);
     assert!(s >= 0.02, "small run {s}");
     assert!(l / s < 8.0, "ratio {}", l / s);

@@ -23,14 +23,6 @@ fn nested(n: usize) -> String {
     format!("a: {}1{}\n", "[".repeat(n), "]".repeat(n))
 }
 
-fn best_of_three(text: &str) -> f64 {
-    archguard_test_support::test_clock::fastest(3, || {
-        for _ in 0..REPEATS {
-            run(text);
-        }
-    })
-}
-
 #[test]
 fn a_file_over_the_bracket_limit_is_not_read_and_named() {
     let (documents, report) = run(&brackets(LIMIT + 2));
@@ -66,7 +58,19 @@ fn a_normal_file_with_many_empty_mappings_is_read_as_before() {
 fn growth_above_the_limit_is_linear() {
     let (small, large) = (nested(LIMIT * 2), nested(LIMIT * 8));
     assert_eq!(run(&large).0, 0);
-    let (small_s, large_s) = (best_of_three(&small), best_of_three(&large));
+    let (small_s, large_s) = archguard_test_support::test_clock::fastest_pair(
+        3,
+        || {
+            for _ in 0..REPEATS {
+                run(&small);
+            }
+        },
+        || {
+            for _ in 0..REPEATS {
+                run(&large);
+            }
+        },
+    );
     let ratio = large_s / small_s.max(1e-9);
     eprintln!("RATIO deployments {ratio:.2} small {small_s:.4}s");
     assert!(small_s >= 0.02, "small run too short: {small_s}");

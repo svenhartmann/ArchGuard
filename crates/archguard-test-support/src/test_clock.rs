@@ -36,11 +36,49 @@ pub fn cpu(f: impl FnOnce()) -> Duration {
     now() - start
 }
 
+/// Minimum CPU duration (20 ms) for the small input in growth-ratio tests,
+/// keeping the denominator above timer noise.
+pub const MIN_SMALL_SECS: f64 = 0.02;
+
 /// Seconds of CPU time of the fastest of `runs` runs of `f`.
 pub fn fastest(runs: usize, mut f: impl FnMut()) -> f64 {
     (0..runs)
         .map(|_| cpu(&mut f).as_secs_f64())
         .fold(f64::MAX, f64::min)
+}
+
+/// CPU seconds of `(small, large)` as the fastest of `runs` batches, repeating
+/// both closures equally (`reps = 1, ...`) until the fastest `small` batch
+/// spends at least [`MIN_SMALL_SECS`] of thread CPU time.
+///
+/// Repeating both inputs the same number of times leaves `large / small`
+/// invariant while preventing fast CPUs or fast filesystems from tripping the
+/// 20 ms clock floor.
+pub fn fastest_pair(runs: usize, mut small: impl FnMut(), mut large: impl FnMut()) -> (f64, f64) {
+    const MAX_REPS: usize = 4096;
+    let mut reps = 1usize;
+    let s = loop {
+        let t = fastest(runs, || {
+            for _ in 0..reps {
+                small();
+            }
+        });
+        if t >= MIN_SMALL_SECS || reps >= MAX_REPS {
+            break t;
+        }
+        let scale = if t > 0.0 {
+            ((MIN_SMALL_SECS * 1.25 / t).ceil() as usize).clamp(2, MAX_REPS)
+        } else {
+            2
+        };
+        reps = reps.saturating_mul(scale).min(MAX_REPS);
+    };
+    let l = fastest(runs, || {
+        for _ in 0..reps {
+            large();
+        }
+    });
+    (s, l)
 }
 
 #[cfg(test)]
@@ -53,15 +91,35 @@ mod tests {
 
     #[test]
     fn busy_work_counts_in_proportion_and_sleeping_does_not() {
-        let small = fastest(3, || {
-            spin(20_000_000);
-        });
-        let large = fastest(3, || {
-            spin(40_000_000);
-        });
+        let (small, large) = fastest_pair(
+            3,
+            || {
+                spin(20_000_000);
+            },
+            || {
+                spin(40_000_000);
+            },
+        );
+        assert!(small >= MIN_SMALL_SECS, "small {small}s");
         let ratio = large / small;
         assert!((1.5..2.7).contains(&ratio), "ratio {ratio}");
         let slept = cpu(|| std::thread::sleep(Duration::from_millis(200)));
         assert!(slept < Duration::from_millis(20), "{slept:?}");
+    }
+
+    #[test]
+    fn fastest_pair_lifts_fast_small_runs_above_the_clock_floor() {
+        let (small, large) = fastest_pair(
+            3,
+            || {
+                spin(500_000);
+            },
+            || {
+                spin(1_000_000);
+            },
+        );
+        assert!(small >= MIN_SMALL_SECS, "small {small}s");
+        let ratio = large / small;
+        assert!((1.4..3.0).contains(&ratio), "ratio {ratio}");
     }
 }

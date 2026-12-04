@@ -208,19 +208,18 @@ mod tests {
     fn table_uses_grow_linearly() {
         let schemas: Vec<String> = (0..40_000).map(|i| format!("s{i}")).collect();
         let run = |n: usize| {
-            archguard_test_support::test_clock::fastest(3, || {
-                let names = (0..n).flat_map(|i| {
-                    let s = schemas[i].as_str();
-                    [
-                        ("b", "orders", None, Some(AccessMode::Read)),
-                        ("a", "orders", None, Some(AccessMode::Write)),
-                        ("a", "orders", Some(s), Some(AccessMode::Write)),
-                    ]
-                });
-                assert_eq!(table_uses(names)["orders"].shared_writers, 1);
-            })
+            let names = (0..n).flat_map(|i| {
+                let s = schemas[i].as_str();
+                [
+                    ("b", "orders", None, Some(AccessMode::Read)),
+                    ("a", "orders", None, Some(AccessMode::Write)),
+                    ("a", "orders", Some(s), Some(AccessMode::Write)),
+                ]
+            });
+            assert_eq!(table_uses(names)["orders"].shared_writers, 1);
         };
-        let (small, large) = (run(10_000), run(40_000));
+        let (small, large) =
+            archguard_test_support::test_clock::fastest_pair(3, || run(10_000), || run(40_000));
         assert!(small >= 0.02, "small run too short for a ratio: {small}s");
         assert!(large / small < 8.0, "4x took {:.1}x CPU", large / small);
     }

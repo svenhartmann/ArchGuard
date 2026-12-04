@@ -2133,16 +2133,23 @@ fn python_tablename_reading_grows_linearly_and_keeps_wrapped_lines() {
             .map(|i| format!("{head}__tablename__ =\n        \"t{i}\"\n"))
             .collect()
     };
-    let run = |n: usize| {
+    let site = |n: usize| {
         let dir = tempfile::tempdir().unwrap();
         put(dir.path(), "compose.yaml", &two_on_shop("./a", "./b"));
         // No class lines: the python reader scans to the next `class`, and a class-free file is its worst case.
         put(dir.path(), "a/m.py", &source(n, ""));
-        min_of_3(|| {
-            analyze_services(dir.path()).unwrap();
-        })
+        dir
     };
-    let (small, large) = (run(1_500), run(6_000));
+    let (s_dir, l_dir) = (site(1_500), site(6_000));
+    let (small, large) = test_clock::fastest_pair(
+        3,
+        || {
+            analyze_services(s_dir.path()).unwrap();
+        },
+        || {
+            analyze_services(l_dir.path()).unwrap();
+        },
+    );
     assert!(
         small >= 0.02,
         "small run {small} s is below the clock floor"

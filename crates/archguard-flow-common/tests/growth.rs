@@ -5,10 +5,7 @@ use archguard_test_support::test_clock;
 
 fn assert_linear(label: &str, input: impl Fn(usize) -> String, run: impl Fn(&str)) {
     let (small, large) = (input(1_500), input(6_000));
-    // Repeating a run lifts the small one over 20 ms without growing the input.
-    let rep = |input: &str| (0..15).for_each(|_| run(input));
-    let t_small = test_clock::fastest(3, || rep(&small));
-    let t_large = test_clock::fastest(3, || rep(&large));
+    let (t_small, t_large) = test_clock::fastest_pair(3, || run(&small), || run(&large));
     assert!(
         t_small >= 0.020,
         "{label}: small run {t_small}s is below 20 ms"

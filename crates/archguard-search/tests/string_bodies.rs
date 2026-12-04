@@ -195,24 +195,20 @@ fn hostile_unclosed_calls_end_as_gaps_without_panic() {
 
 #[test]
 fn hostile_nested_java_calls_do_not_scan_quadratically() {
-    let time = |n: usize| {
+    let write = |n: usize| {
         let root = scratch(&format!("hostile-java-{n}"));
         let text = "c.indices().create(".repeat(n) + &")".repeat(n);
         std::fs::write(root.join("svc/Hostile.java"), text).unwrap();
-        let mut empty = false;
-        let secs = (0..3)
-            .map(|_| {
-                archguard_test_support::test_clock::cpu(|| {
-                    empty = code(&analyze(&root, &["svc"])).is_empty()
-                })
-                .as_secs_f64()
-            })
-            .fold(f64::MAX, f64::min);
-        std::fs::remove_dir_all(&root).unwrap();
-        assert!(empty);
-        secs
+        root
     };
-    let (small, large) = (time(8_000), time(32_000));
+    let (s_root, l_root) = (write(8_000), write(32_000));
+    let (small, large) = archguard_test_support::test_clock::fastest_pair(
+        3,
+        || assert!(code(&analyze(&s_root, &["svc"])).is_empty()),
+        || assert!(code(&analyze(&l_root, &["svc"])).is_empty()),
+    );
+    std::fs::remove_dir_all(&s_root).unwrap();
+    std::fs::remove_dir_all(&l_root).unwrap();
     assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(large / small < 8.0, "{small}s -> {large}s");
 }

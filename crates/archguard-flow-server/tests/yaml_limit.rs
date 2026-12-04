@@ -17,13 +17,6 @@ fn site(deep: usize) -> tempfile::TempDir {
     dir
 }
 
-fn cpu_oathkeeper(deep: usize) -> f64 {
-    let dir = site(deep);
-    test_clock::fastest(3, || {
-        ui_flow_go::extract(dir.path());
-    })
-}
-
 #[test]
 fn oathkeeper_yaml_over_the_flow_limit_is_a_note() {
     let flow = ui_flow_go::extract(site(10_001).path());
@@ -36,8 +29,16 @@ fn oathkeeper_yaml_over_the_flow_limit_is_a_note() {
 
 #[test]
 fn oathkeeper_yaml_over_the_flow_limit_costs_no_more_cpu_when_it_grows() {
-    let small = cpu_oathkeeper(20_000);
-    let big = cpu_oathkeeper(80_000);
+    let (s_dir, l_dir) = (site(20_000), site(80_000));
+    let (small, big) = test_clock::fastest_pair(
+        3,
+        || {
+            ui_flow_go::extract(s_dir.path());
+        },
+        || {
+            ui_flow_go::extract(l_dir.path());
+        },
+    );
     assert!(small >= 0.02, "small run too short: {small}");
     assert!(big / small < 8.0, "{small} -> {big}");
 }

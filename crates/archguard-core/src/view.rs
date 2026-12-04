@@ -983,7 +983,7 @@ mod tests {
     /// both are linear: 4x the files must cost under 8x CPU.
     #[test]
     fn at_depth_and_aggregate_scale_linearly() {
-        let run = |modules: u32| {
+        let build = |modules: u32| {
             let mut builder = GraphBuilder::new();
             let mut files = Vec::new();
             for m in 0..modules {
@@ -1008,22 +1008,25 @@ mod tests {
             }
             let g = builder.build("/abs/scale".to_string());
             assert_eq!(files.len(), modules as usize * 400);
-
-            let mut cut = Cut::at_depth(&g, 1);
-            let mut view = aggregate(&g, &cut);
-            let secs = archguard_test_support::test_clock::fastest(3, || {
-                for _ in 0..8 {
-                    cut = Cut::at_depth(&g, 1);
-                    view = aggregate(&g, &cut);
-                }
-            });
-            let m = modules as usize;
-            assert_eq!(cut.len(), m * 20);
-            assert_eq!(view.nodes.len(), m * 20);
-            assert_eq!(view.edges.len(), m * 20 - 1);
-            secs
+            g
         };
-        let (small, large) = (run(25), run(100));
+        let (g_small, g_large) = (build(25), build(100));
+        let check = |g: &Graph, modules: usize| {
+            let mut cut = Cut::at_depth(g, 1);
+            let mut view = aggregate(g, &cut);
+            for _ in 0..8 {
+                cut = Cut::at_depth(g, 1);
+                view = aggregate(g, &cut);
+            }
+            assert_eq!(cut.len(), modules * 20);
+            assert_eq!(view.nodes.len(), modules * 20);
+            assert_eq!(view.edges.len(), modules * 20 - 1);
+        };
+        let (small, large) = archguard_test_support::test_clock::fastest_pair(
+            3,
+            || check(&g_small, 25),
+            || check(&g_large, 100),
+        );
         assert!(small >= 0.02, "small run too short for a ratio: {small}s");
         let ratio = large / small;
         assert!(

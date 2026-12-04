@@ -154,16 +154,18 @@ fn hostile_inputs_neither_panic_nor_hang() {
     run("a.php", &line);
 }
 
-/// Minimum CPU seconds of three runs of the reader over `text`.
-fn best(file: &str, text: &str) -> f64 {
-    archguard_test_support::test_clock::fastest(3, || {
-        run(file, text);
-    })
-}
-
 fn growth(file: &str, head: &str, item: impl Fn(usize) -> String, n: usize) {
     let build = |n: usize| format!("{head}{}", (0..n).map(&item).collect::<String>());
-    let (small, large) = (best(file, &build(n)), best(file, &build(4 * n)));
+    let (s_text, l_text) = (build(n), build(4 * n));
+    let (small, large) = archguard_test_support::test_clock::fastest_pair(
+        3,
+        || {
+            run(file, &s_text);
+        },
+        || {
+            run(file, &l_text);
+        },
+    );
     eprintln!(
         "growth {file}: small {:.1} ms, large {:.1} ms, ratio {:.2}",
         small * 1e3,

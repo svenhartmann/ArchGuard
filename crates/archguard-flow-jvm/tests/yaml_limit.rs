@@ -33,13 +33,6 @@ fn site(pom: &str, deep: usize) -> tempfile::TempDir {
     dir
 }
 
-fn cpu_reader(pom: &str, deep: usize, extract: Extract) -> f64 {
-    let dir = site(pom, deep);
-    test_clock::fastest(3, || {
-        extract(dir.path());
-    })
-}
-
 fn is_a_gap(pom: &str, extract: Extract) {
     let flow = extract(site(pom, 10_001).path());
     assert!(
@@ -54,8 +47,16 @@ fn is_a_gap(pom: &str, extract: Extract) {
 }
 
 fn grows_linearly(pom: &str, extract: Extract) {
-    let small = cpu_reader(pom, 20_000, extract);
-    let big = cpu_reader(pom, 80_000, extract);
+    let (s_dir, l_dir) = (site(pom, 20_000), site(pom, 80_000));
+    let (small, big) = test_clock::fastest_pair(
+        3,
+        || {
+            extract(s_dir.path());
+        },
+        || {
+            extract(l_dir.path());
+        },
+    );
     assert!(small >= 0.02, "small run too short: {small}");
     assert!(big / small < 8.0, "{small} -> {big}");
 }

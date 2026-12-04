@@ -104,7 +104,7 @@ fn unreadable_definition_under_an_elasticsearch_path_is_a_gap_elsewhere_it_is_no
 /// Ratio only: four times the files must stay below 8x (linear ~4x, quadratic ~16x) of the time.
 #[test]
 fn scan_time_grows_linearly_with_the_file_count() {
-    let time = |n: usize| {
+    let fixture = |n: usize| {
         let dir = tempfile::tempdir().expect("tempdir");
         for i in 0..n {
             let sub = dir.path().join(format!("elasticsearch/d{}", i % 20));
@@ -114,16 +114,24 @@ fn scan_time_grows_linearly_with_the_file_count() {
         }
         let mut report = ServiceTopology::default();
         let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
-        let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-        let secs = test_clock::cpu(|| {
-            archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
-        })
-        .as_secs_f64();
-        assert_eq!(report.elasticsearch.artifacts.len(), n);
-        secs
+        (dir, discovery, n)
     };
-    let best = |n| (0..3).map(|_| time(n)).fold(f64::MAX, f64::min);
-    let (small, large) = (best(300), best(1200));
+    let (s_dir, s_disc, s_n) = fixture(300);
+    let (l_dir, l_disc, l_n) = fixture(1200);
+    let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
+    let (small, large) = test_clock::fastest_pair(
+        3,
+        || {
+            let mut report = ServiceTopology::default();
+            archguard_search::analyze(s_dir.path(), &s_disc, &read, &mut report);
+            assert_eq!(report.elasticsearch.artifacts.len(), s_n);
+        },
+        || {
+            let mut report = ServiceTopology::default();
+            archguard_search::analyze(l_dir.path(), &l_disc, &read, &mut report);
+            assert_eq!(report.elasticsearch.artifacts.len(), l_n);
+        },
+    );
     assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(
         large < small * 8.0,

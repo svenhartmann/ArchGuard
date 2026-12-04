@@ -6,9 +6,8 @@ use std::path::Path;
 
 use archguard_test_support::test_clock;
 
-/// CPU seconds to analyze a definition file with `deep` nested `[`, plus `pad` bytes of comments
-/// (the pad keeps the run above the clock's noise once the parse is skipped).
-fn cpu(deep: usize, pad: usize) -> f64 {
+/// Prepare a definition file with `deep` nested `[`, plus `pad` bytes of comments.
+fn yaml_fixture(deep: usize, pad: usize) -> (tempfile::TempDir, Discovery) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("elasticsearch")).unwrap();
     let text = format!(
@@ -20,24 +19,25 @@ fn cpu(deep: usize, pad: usize) -> f64 {
     std::fs::write(dir.path().join("elasticsearch/m.yaml"), text).unwrap();
     let mut report = ServiceTopology::default();
     let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
+    (dir, discovery)
+}
+
+#[test]
+fn a_definition_file_over_the_flow_limit_costs_linear_cpu() {
+    let (s_dir, s_disc) = yaml_fixture(20_000, 2 << 20);
+    let (l_dir, l_disc) = yaml_fixture(80_000, 8 << 20);
     let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-    let seconds = test_clock::fastest(3, || {
+    let check = |dir: &tempfile::TempDir, disc: &Discovery| {
         let mut out = ServiceTopology::default();
-        archguard_search::analyze(dir.path(), &discovery, &read, &mut out);
+        archguard_search::analyze(dir.path(), disc, &read, &mut out);
         assert!(
             out.diagnostics
                 .iter()
                 .any(|d| d.file == "elasticsearch/m.yaml")
         );
-    });
-    drop(report);
-    seconds
-}
-
-#[test]
-fn a_definition_file_over_the_flow_limit_costs_linear_cpu() {
-    let small = cpu(20_000, 2 << 20);
-    let big = cpu(80_000, 8 << 20);
+    };
+    let (small, big) =
+        test_clock::fastest_pair(3, || check(&s_dir, &s_disc), || check(&l_dir, &l_disc));
     assert!(small >= 0.02, "small run too short: {small}");
     assert!(big / small < 8.0, "{small} -> {big}");
 }

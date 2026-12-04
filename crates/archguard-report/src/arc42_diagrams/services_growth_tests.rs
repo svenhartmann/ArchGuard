@@ -2,7 +2,7 @@
 
 use super::services::diagrams;
 use archguard_core::{DocLang, ServiceTopology};
-use archguard_test_support::test_clock::fastest;
+use archguard_test_support::test_clock::fastest_pair;
 
 /// `n` pairs of an app and its own postgres, each pair with one table and one SQL object.
 fn pairs(n: usize) -> ServiceTopology {
@@ -40,9 +40,11 @@ fn pairs(n: usize) -> ServiceTopology {
 #[test]
 fn diagram_objects_cost_linear_time() {
     let (small, large) = (pairs(1500), pairs(6000));
-    let run =
-        |t: &ServiceTopology| fastest(3, || drop(std::hint::black_box(diagrams(DocLang::En, t))));
-    let (a, b) = (run(&small), run(&large));
+    let (a, b) = fastest_pair(
+        3,
+        || drop(std::hint::black_box(diagrams(DocLang::En, &small))),
+        || drop(std::hint::black_box(diagrams(DocLang::En, &large))),
+    );
     assert!(a >= 0.020, "small run too short: {a}");
     assert!(
         b / a < 8.0,

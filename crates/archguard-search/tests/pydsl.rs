@@ -321,24 +321,33 @@ fn non_literal_parts_are_gaps_that_name_the_attribute() {
     assert!(partial.detail.is_none(), "all or nothing per attribute");
 }
 
-/// CPU time of `analyze` over one `.py` file made by `body(n)`; the file imports the DSL so every
+/// Prepare one `.py` file made by `body(n)`; the file imports the DSL so every
 /// class is classified.
-fn analyze_secs(n: usize, body: impl Fn(usize) -> String) -> f64 {
+fn pydsl_fixture(n: usize, body: impl Fn(usize) -> String) -> (tempfile::TempDir, Discovery) {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = format!("from elasticsearch_dsl import Document\n\n{}", body(n));
     std::fs::write(dir.path().join("models.py"), src).expect("file");
     let mut report = ServiceTopology::default();
     let discovery = Discovery::new(dir.path(), &mut report).expect("discovery");
-    let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
-    archguard_test_support::test_clock::fastest(3, || {
-        let mut report = ServiceTopology::default();
-        archguard_search::analyze(dir.path(), &discovery, &read, &mut report);
-    })
+    (dir, discovery)
 }
 
 /// Ratio only: four times the classes must stay below 8x (linear ~4x, quadratic ~16x).
 fn assert_linear(n: usize, body: impl Fn(usize) -> String + Copy) {
-    let (small, large) = (analyze_secs(n, body), analyze_secs(4 * n, body));
+    let (s_dir, s_disc) = pydsl_fixture(n, body);
+    let (l_dir, l_disc) = pydsl_fixture(4 * n, body);
+    let read = |_: &Path, p: &Path| std::fs::read_to_string(p).ok();
+    let (small, large) = archguard_test_support::test_clock::fastest_pair(
+        3,
+        || {
+            let mut report = ServiceTopology::default();
+            archguard_search::analyze(s_dir.path(), &s_disc, &read, &mut report);
+        },
+        || {
+            let mut report = ServiceTopology::default();
+            archguard_search::analyze(l_dir.path(), &l_disc, &read, &mut report);
+        },
+    );
     assert!(small >= 0.02, "small run too short for a ratio: {small}s");
     assert!(
         large < small * 8.0,
