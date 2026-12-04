@@ -115,7 +115,7 @@ fn main() -> Result<(), slint::PlatformError> {
     compare_ui::wire(&ui);
     project_set_ui::wire(&ui, documents_ui::open);
     help_ui::wire(&ui);
-    shell_ui::start(&ui, args);
+    shell_ui::start(&ui, args, settings_file::default_path());
     let _update = update_ui::wire(&ui); // kept until run() returns: starts a restart or installer
 
     ui.run()

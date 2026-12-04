@@ -4,12 +4,16 @@ import io
 import os
 import platform
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / 'install.sh'
+PS_SCRIPT = Path(__file__).resolve().parent / 'install.ps1'
+RELEASE_SCRIPTS = Path(__file__).resolve().parents[1] / 'release'
 VERSION = '9.9.9'
 
 
@@ -38,6 +42,12 @@ def fake_desktop(directory, corrupt=False, target=None):
         package = directory / f'ArchGuard-{VERSION}-{target.removesuffix("-musl")}-gnu.AppImage'
         package.write_text(VERSION)
         installed = 'bin/archguard-desktop'
+    elif target.endswith('-windows-msvc'):
+        stem = f'ArchGuard-{VERSION}-{target}-portable'
+        package = directory / f'{stem}.zip'
+        with zipfile.ZipFile(package, 'w') as bundle:
+            bundle.writestr(f'{stem}/archguard-desktop.exe', VERSION)
+        installed = 'bin/archguard-desktop.exe'
     digest = '0' * 64 if corrupt else hashlib.sha256(package.read_bytes()).hexdigest()
     (directory / 'SHA256SUMS-desktop').write_text(f'{digest}  {package.name}\n')
     return installed
@@ -47,11 +57,16 @@ def fake_release(directory, corrupt=False, target=None):
     target = target or host_target()
     stem = f'archguard-{VERSION}-{target}'
     binary = b'#!/bin/sh\necho "archguard ' + VERSION.encode() + b'"\n'
-    archive = directory / f'{stem}.tar.gz'
-    with tarfile.open(archive, 'w:gz') as bundle:
-        info = tarfile.TarInfo(f'{stem}/archguard')
-        info.size, info.mode = len(binary), 0o755
-        bundle.addfile(info, io.BytesIO(binary))
+    if target.endswith('-windows-msvc'):
+        archive = directory / f'{stem}.zip'
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr(f'{stem}/archguard.exe', binary)
+    else:
+        archive = directory / f'{stem}.tar.gz'
+        with tarfile.open(archive, 'w:gz') as bundle:
+            info = tarfile.TarInfo(f'{stem}/archguard')
+            info.size, info.mode = len(binary), 0o755
+            bundle.addfile(info, io.BytesIO(binary))
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if corrupt:
         digest = '0' * 64
@@ -109,6 +124,27 @@ class InstallScriptTest(unittest.TestCase):
                                      PATH=f'{fake}{os.pathsep}{os.environ["PATH"]}')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.desktop.read_text(), VERSION)
+
+    def test_installs_the_windows_portable_zip(self):
+        fake = Path(tempfile.mkdtemp())
+        (fake / 'uname').write_text('#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo MINGW64_NT-10.0 ;; esac\n')
+        (fake / 'uname').chmod(0o755)
+        result, _ = self.run_install(desktop='ok', target='x86_64-pc-windows-msvc',
+                                     PATH=f'{fake}{os.pathsep}{os.environ["PATH"]}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.desktop.read_text(), VERSION)
+
+    def test_install_scripts_match_desktop_package_names(self):
+        sys.path.insert(0, str(RELEASE_SCRIPTS))
+        try:
+            import package_desktop as desktop
+        finally:
+            sys.path.remove(str(RELEASE_SCRIPTS))
+        win_zip_suffix = next(s for s in desktop.KINDS['x86_64-pc-windows-msvc'] if s.endswith('.zip'))
+        self.assertIn(f'"ArchGuard-$version-$target{win_zip_suffix}"', PS_SCRIPT.read_text())
+        self.assertIn(f'"ArchGuard-$version-$target{win_zip_suffix}"', SCRIPT.read_text())
+        self.assertIn(desktop.SUMS, PS_SCRIPT.read_text())
+        self.assertIn(desktop.SUMS, SCRIPT.read_text())
 
     def test_desktop_opt_out(self):
         result, binary = self.run_install(desktop='ok', ARCHGUARD_DESKTOP='0')

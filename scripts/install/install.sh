@@ -106,7 +106,7 @@ install_desktop() {
         *apple-darwin) package="ArchGuard-$version-$target.dmg" ;;
         # The CLI is musl, the desktop AppImage is glibc-based.
         *-unknown-linux-musl) package="ArchGuard-$version-${target%-musl}-gnu.AppImage" ;;
-        *windows*) package="ArchGuard-$version-$target.zip" ;;
+        *windows*) package="ArchGuard-$version-$target-portable.zip" ;;
         *) echo "No desktop app for $target; skipped."; return 0 ;;
     esac
     if ! fetch "$base/$package" "$tmp/$package" 2>/dev/null || ! fetch "$base/SHA256SUMS-desktop" "$tmp/SHA256SUMS-desktop" 2>/dev/null; then

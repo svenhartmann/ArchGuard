@@ -54,9 +54,9 @@ $ProgressPreference = 'SilentlyContinue'
         Copy-Item $binary (Join-Path $installDir 'archguard.exe') -Force
         Write-Host "Installed $installDir\archguard.exe"
 
-        # Desktop app: ZIP from the same release, checked against SHA256SUMS-desktop.
+        # Desktop app: portable ZIP from the same release, checked against SHA256SUMS-desktop.
         if ($env:ARCHGUARD_DESKTOP -ne '0') {
-            $package = "ArchGuard-$version-$target.zip"
+            $package = "ArchGuard-$version-$target-portable.zip"
             try {
                 Invoke-WebRequest "$base/$package" -OutFile (Join-Path $tmp $package) -UseBasicParsing
                 Invoke-WebRequest "$base/SHA256SUMS-desktop" -OutFile (Join-Path $tmp 'SHA256SUMS-desktop') -UseBasicParsing

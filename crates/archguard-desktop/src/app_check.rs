@@ -16,8 +16,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
-use slint::ComponentHandle;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, Model};
 
 use crate::documents::{self, Status, with_store};
 use crate::ui::{
@@ -335,6 +335,49 @@ fn step(ui: &AppWindow, started: Instant, second_project: &Path) -> Option<Resul
     }
 }
 
+/// Write a temporary `desktop.toml` with an empty session and one recent project.
+fn seed_empty_session(config: &Path, recent: &Path) {
+    let (mut doc, mut s) =
+        crate::settings::parse("trust_project_compiler = false\n").expect("empty settings");
+    s.language = "en".into();
+    s.add_recent(recent);
+    s.session = Some(crate::settings::Session::default());
+    settings_file::save(config, &mut doc, &s).expect("write desktop.toml");
+}
+
+/// Starting without an open project (or with a broken path) must show the
+/// empty start screen with its recent projects, never the loading screen;
+/// clicking a recent project opens it.
+fn check_empty_start(ui: &AppWindow, config: &Path, missing: &Path, recent_label: &str) {
+    shell_ui::start(ui, vec![missing.to_path_buf()], Some(config.to_path_buf()));
+    assert!(
+        !ui.get_has_doc(),
+        "failed startup path must not show loading"
+    );
+    assert_eq!(ui.get_notice_kind(), 16, "unopenable path sets notice 16");
+    assert_eq!(ui.get_recent().row_count(), 1, "recent list populated");
+    ui.set_notice(slint::SharedString::new());
+
+    shell_ui::start(ui, Vec::new(), Some(config.to_path_buf()));
+    let _ = slint::select_bundled_translation("en");
+    assert!(!ui.get_has_doc(), "empty startup must show EmptyStart");
+    assert!(!ui.get_loading(), "empty startup must not be loading");
+    assert_eq!(ui.get_recent().row_count(), 1, "recent project listed");
+    ui.show().expect("shown");
+    assert!(
+        ElementHandle::find_by_accessible_label(ui, "Analyzing architecture …")
+            .all(|e| e.size().width == 0.0),
+        "loading screen must not be shown without an open project"
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(ui, "Recent projects")
+            .any(|e| e.size().width > 0.0),
+        "Recent projects heading must be visible on EmptyStart"
+    );
+    click(ui, recent_label).expect("click recent project");
+    assert!(ui.get_has_doc(), "clicking a recent project opens it");
+}
+
 #[test]
 fn every_view_opens_from_the_view_bar_after_a_project_loads() {
     // Mock time: the simulated clicks advance Slint's clock themselves.
@@ -347,13 +390,13 @@ fn every_view_opens_from_the_view_bar_after_a_project_loads() {
     let dir = tempfile::tempdir().expect("temp dir");
     let project = dir.path().join("service-shop");
     let second_project = dir.path().join("second-empty");
+    let config = dir.path().join("desktop.toml");
     std::fs::create_dir_all(&second_project).expect("second dir");
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/service-shop"),
         &project,
     );
-    settings_file::init(Some(dir.path().join("desktop.toml")));
-    let _ = slint::select_bundled_translation("en");
+    seed_empty_session(&config, &project);
 
     let ui = AppWindow::new().expect("window");
     ui.window().set_size(slint::LogicalSize::new(1480.0, 920.0));
@@ -362,8 +405,12 @@ fn every_view_opens_from_the_view_bar_after_a_project_loads() {
     shell_ui::wire(&ui);
     review_decisions_ui::wire(&ui);
     compare_ui::wire(&ui);
-    documents_ui::open(&ui, project.clone());
-    ui.show().expect("shown");
+    check_empty_start(
+        &ui,
+        &config,
+        &dir.path().join("missing.archguard-set.toml"),
+        "service-shop",
+    );
     // A shown window has the keyboard, as on screen: focused inputs keep it.
     ui.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));

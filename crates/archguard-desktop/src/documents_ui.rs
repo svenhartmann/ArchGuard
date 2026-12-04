@@ -410,6 +410,10 @@ pub fn refresh(ui: &AppWindow) {
     let Some((id, name, root, status, analysis, projects)) = doc else {
         LazyTabs::reset_hidden(ui, &Layout::default());
         ui.set_has_doc(false);
+        ui.set_loading(false);
+        ui.set_error(SharedString::new());
+        ui.set_status(SharedString::new());
+        ui.set_root_path(SharedString::new());
         ui.set_project(SharedString::new());
         ui.set_sub_projects(vec_model(Vec::new()));
         return;

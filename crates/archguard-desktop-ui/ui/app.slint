@@ -80,7 +80,7 @@ export component AppWindow inherits Window {
     // Documents: one tab per open project (src/documents_ui.rs).
     in property <[DocItem]> docs;
     in property <int> active-doc: -1;
-    in property <bool> has-doc: true;
+    in property <bool> has-doc: false;
     in property <[SubProjectItem]> sub-projects;
     in-out property <bool> projects-open;
     out property <string> open-title: @tr("Open project folder");
@@ -140,7 +140,7 @@ export component AppWindow inherits Window {
 
     in property <string> project;
     in property <string> root-path;
-    in property <bool> loading: true;
+    in property <bool> loading: false;
     in property <string> status;
     in property <string> error;
 

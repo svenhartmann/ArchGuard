@@ -22,8 +22,8 @@ thread_local! {
 
 /// Load the settings, apply them and open the start documents: `args`, or
 /// without them the last session.
-pub fn start(ui: &AppWindow, args: Vec<PathBuf>) {
-    let notice = settings_file::init(settings_file::default_path());
+pub fn start(ui: &AppWindow, args: Vec<PathBuf>, settings_path: Option<PathBuf>) {
+    let notice = settings_file::init(settings_path);
     // The app runs project compilers so Rust and TypeScript calls resolve
     // (arc42 runtime scenarios); `trust_project_compiler = false` turns it off.
     archguard_engine::trust_project_compiler(!settings_file::get(|s| s.distrust_project_compiler));
@@ -35,9 +35,16 @@ pub fn start(ui: &AppWindow, args: Vec<PathBuf>) {
         documents_ui::open(ui, root);
     }
     documents_ui::activate(ui, active);
+    if documents::active_id().is_none() {
+        documents_ui::refresh(ui);
+    }
     documents_ui::push_recent(ui);
     if let Some(notice) = notice {
         show_notice(ui, 1, &notice);
+    }
+    #[cfg(feature = "snapshot")]
+    if documents::active_id().is_none() {
+        crate::snapshot::schedule(ui);
     }
 }
 
