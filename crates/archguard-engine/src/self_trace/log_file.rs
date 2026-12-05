@@ -17,6 +17,9 @@ use tracing_subscriber::fmt::{self, MakeWriter, format::FmtSpan};
 /// Directory instead of the default.
 pub const LOG_DIR_ENV: &str = "ARCHGUARD_LOG_DIR";
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// Extra bytes to write before retrying a rotation that failed (e.g. Windows
+/// lock held by another process).
+const RETRY_BYTES: u64 = 1024 * 1024;
 const KEEP: u32 = 3;
 
 // ponytail: one log per service and process; two instances of the same
@@ -126,6 +129,7 @@ struct Rotating {
     path: PathBuf,
     file: File,
     len: u64,
+    next_rotate: u64,
 }
 
 impl Rotating {
@@ -133,11 +137,16 @@ impl Rotating {
         fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let len = file.metadata()?.len();
-        Ok(Rotating { path, file, len })
+        Ok(Rotating {
+            path,
+            file,
+            len,
+            next_rotate: MAX_BYTES,
+        })
     }
 
     fn write_line(&mut self, buf: &[u8]) -> io::Result<()> {
-        if self.len > 0 && self.len + buf.len() as u64 > MAX_BYTES {
+        if self.len > 0 && self.len + buf.len() as u64 > self.next_rotate {
             self.rotate()?;
         }
         self.file.write_all(buf)?;
@@ -146,14 +155,19 @@ impl Rotating {
     }
 
     fn rotate(&mut self) -> io::Result<()> {
+        // Move the active log aside first: if Windows rejects the rename
+        // because another process holds the file, existing `.1.log`..`.3.log`
+        // stay untouched and we retry after another chunk instead of every line.
+        let staged = numbered(&self.path, 0);
+        if fs::rename(&self.path, &staged).is_err() {
+            self.next_rotate = self.len.saturating_add(RETRY_BYTES);
+            return Ok(());
+        }
         for n in (1..KEEP).rev() {
             let _ = fs::rename(numbered(&self.path, n), numbered(&self.path, n + 1));
         }
-        // Windows cannot rename an open file another process holds: keep
-        // appending then, the next write tries again.
-        if fs::rename(&self.path, numbered(&self.path, 1)).is_ok() {
-            *self = Rotating::open(self.path.clone())?;
-        }
+        let _ = fs::rename(&staged, numbered(&self.path, 1));
+        *self = Rotating::open(self.path.clone())?;
         Ok(())
     }
 }
@@ -194,5 +208,26 @@ mod tests {
         names.sort();
         assert_eq!(names, ["app.1.log", "app.2.log", "app.3.log", "app.log"]);
         assert!(fs::metadata(&path).unwrap().len() <= MAX_BYTES);
+    }
+
+    #[test]
+    fn failed_rotation_keeps_archived_files_untouched_and_backs_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        let mut log = Rotating::open(path.clone()).unwrap();
+        fs::write(dir.path().join("app.1.log"), b"first").unwrap();
+        fs::write(dir.path().join("app.2.log"), b"second").unwrap();
+        // Force `rename(&self.path, _)` to fail, as on a locked Windows file.
+        fs::remove_file(&path).unwrap();
+        log.len = MAX_BYTES;
+        log.rotate().unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("app.1.log")).unwrap(),
+            b"first",
+            "existing archives must not be shifted when active log cannot rotate"
+        );
+        assert_eq!(fs::read(dir.path().join("app.2.log")).unwrap(), b"second");
+        assert!(!dir.path().join("app.3.log").exists());
+        assert_eq!(log.next_rotate, MAX_BYTES + RETRY_BYTES);
     }
 }

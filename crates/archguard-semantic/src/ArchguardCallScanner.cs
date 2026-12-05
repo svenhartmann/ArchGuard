@@ -670,7 +670,7 @@ sealed class ArchguardCallScanner
                 return id;
             }
             // Generated trees: their types, fields and properties only.
-            foreach (var node in tree.GetRoot().DescendantNodes().Where(n=>n is BaseTypeDeclarationSyntax or VariableDeclaratorSyntax or PropertyDeclarationSyntax || !generated && n is ParameterSyntax or MethodDeclarationSyntax or AttributeSyntax or IdentifierNameSyntax or AccessorDeclarationSyntax))
+            foreach (var node in tree.GetRoot().DescendantNodes().Where(n=>n is BaseTypeDeclarationSyntax or PropertyDeclarationSyntax || n is VariableDeclaratorSyntax && n.Parent?.Parent is FieldDeclarationSyntax || !generated && n is ParameterSyntax or MethodDeclarationSyntax or AttributeSyntax or IdentifierNameSyntax or AccessorDeclarationSyntax))
             {
                 var ownerNode=node is BaseTypeDeclarationSyntax ? node : node.Ancestors().FirstOrDefault(n=>n is BaseTypeDeclarationSyntax);
                 if(ownerNode==null)continue;

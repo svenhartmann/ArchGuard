@@ -38,9 +38,8 @@ fn key(
     let project = serde_json::to_string(&config.project).ok()?;
     let semantic = serde_json::to_string(&config.semantic).ok()?;
     let trusted = crate::compiler_trust::trusted();
-    let index = crate::rust_scip::background::generation(root);
     Some(format!(
-        "{sources}\n{contexts}\n{project}\n{semantic}\n{trusted}\n{index}"
+        "{sources}\n{contexts}\n{project}\n{semantic}\n{trusted}"
     ))
 }
 
@@ -63,30 +62,35 @@ pub(super) fn cached_for(
     contexts: &str,
     compute: impl FnOnce() -> CallAnalysis,
 ) -> CallAnalysis {
-    let Some(key) = key(root, files, config, contexts) else {
+    let Some(base_key) = key(root, files, config, contexts) else {
         return compute();
     };
+    let index = crate::rust_scip::background::generation(root);
+    let memo_key = format!("{base_key}\n{index}");
     let memo = MEMO.get_or_init(Mutex::default);
     let root = root.to_path_buf();
     {
         let guard = memo.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((kept, calls)) = guard.1.get(&root)
-            && *kept == key
+            && *kept == memo_key
         {
             return calls.clone();
         }
     }
-    let disk_key = super::disk::key(&root, &key);
+    let disk_key = super::disk::key(&root, &base_key);
     if let Some(calls) = super::disk::load(&root, &disk_key) {
-        keep(memo, root, key, &calls);
+        keep(memo, root, memo_key, &calls);
         return calls;
     }
     let calls = compute();
-    if calls.status != "unavailable" {
+    if calls.status != "unavailable" && !super::disk::transient_failure(&calls) {
         if super::disk::keepable(&calls) {
-            super::disk::store(&root, &disk_key, &calls);
+            // Recompute after `compute`: rust-analyzer may have written its
+            // SCIP index during the run, changing `index_stamp(root)`.
+            let store_key = super::disk::key(&root, &base_key);
+            super::disk::store(&root, &store_key, &calls);
         }
-        keep(memo, root, key, &calls);
+        keep(memo, root, memo_key, &calls);
     }
     calls
 }
@@ -174,5 +178,33 @@ mod tests {
         cached(dir.path(), &config, "", compute);
         cached(dir.path(), &config, "", compute);
         assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn partial_results_with_a_transient_analyzer_failure_are_not_kept() {
+        let dir = project();
+        let config = Config::default();
+        let runs = Cell::new(0);
+        let compute = || {
+            runs.set(runs.get() + 1);
+            CallAnalysis {
+                status: "partial".into(),
+                analyzers: vec![archguard_core::CallAnalyzer {
+                    language: "csharp".into(),
+                    backend: "roslyn".into(),
+                    status: "unavailable".into(),
+                    files: 1,
+                    version: None,
+                    project: None,
+                    diagnostics: vec![
+                        "C# analyze exceeded its 600 second or 64 MiB output limit".into(),
+                    ],
+                }],
+                ..Default::default()
+            }
+        };
+        cached(dir.path(), &config, "", compute);
+        cached(dir.path(), &config, "", compute);
+        assert_eq!(runs.get(), 2, "transient failure must remain retryable");
     }
 }

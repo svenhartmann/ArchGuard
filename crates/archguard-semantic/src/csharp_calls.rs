@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::call_skips::with_skipped;
+use crate::csharp_context::{part, read_limited};
 
 const HELPER: &str = include_str!("ArchguardCallScanner.cs");
 /// Bounds for one helper process, grown with the analyzed source text. File
@@ -147,30 +148,7 @@ fn unavailable(files: usize, message: String) -> CallAnalysis {
         ..CallAnalysis::default()
     }
 }
-pub(crate) fn part(hash: &mut Sha256, bytes: &[u8]) {
-    hash.update((bytes.len() as u64).to_le_bytes());
-    hash.update(bytes);
-}
 const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
-
-pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    let meta = file.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("not a regular file".into());
-    }
-    if meta.len() > limit {
-        return Err(format!("file exceeds {limit}-byte limit"));
-    }
-    let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > limit {
-        return Err(format!("file exceeds {limit}-byte limit"));
-    }
-    Ok(bytes)
-}
 
 /// shortcut: only a file that cannot be read or is broken UTF-16 is left out;
 /// non-UTF-8 text without a byte order mark reads lossy, add a diagnostic for
@@ -426,7 +404,7 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
     )
     .map_err(|e| e.to_string())?;
     let cache = crate::rust_scip::disk::cache_dir();
-    let binary = cached_helper(cache.as_deref(), sdk, directory.path())?;
+    let (binary, _staging) = cached_helper(cache.as_deref(), sdk, directory.path())?;
     let mut run = Command::new(&sdk.executable);
     run.arg(&binary)
         .arg(&manifest)
@@ -443,15 +421,20 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
 /// The compiled helper: `<cache>/csharp-helper/<key>/scanner.dll`, built
 /// once per helper source, compile flags, runtime config and SDK, and
 /// published by renaming a complete directory, so a run never sees a
-/// half-written one. Without a cache directory, or when the cache cannot be
-/// used (an antivirus holding the new files, a cleaned-up directory), it is
-/// compiled into `scratch`.
+/// half-written one. Without a cache directory, it is compiled into `scratch`;
+/// when publishing into the cache fails (e.g. antivirus holding the new files),
+/// the returned `TempDir` keeps the already-compiled staging directory alive
+/// without compiling a second time.
 // ponytail: one directory per key, never pruned (about 10 MB each, the
 // Roslyn copies), and staging directories of crashed runs stay; prune both
 // when SDK updates pile them up.
 #[tracing::instrument(skip_all)]
-fn cached_helper(cache: Option<&Path>, sdk: &Sdk, scratch: &Path) -> Result<PathBuf, String> {
-    let fallback = || compile_helper(scratch, sdk).map(|()| scratch.join("scanner.dll"));
+fn cached_helper(
+    cache: Option<&Path>,
+    sdk: &Sdk,
+    scratch: &Path,
+) -> Result<(PathBuf, Option<tempfile::TempDir>), String> {
+    let fallback = || compile_helper(scratch, sdk).map(|()| (scratch.join("scanner.dll"), None));
     let Some(cache) = cache else {
         return fallback();
     };
@@ -471,23 +454,29 @@ fn cached_helper(cache: Option<&Path>, sdk: &Sdk, scratch: &Path) -> Result<Path
     let parent = cache.join("csharp-helper");
     let dir = parent.join(key);
     if complete(&dir) {
-        return Ok(dir.join("scanner.dll"));
+        return Ok((dir.join("scanner.dll"), None));
     }
-    let _ = fs::remove_dir_all(&dir);
     let Ok(staging) = fs::create_dir_all(&parent).and_then(|()| tempfile::tempdir_in(&parent))
     else {
         return fallback();
     };
     compile_helper(staging.path(), sdk)?;
-    // Another process may have published the same helper meanwhile.
+    // Publish atomically; if another process won the race, use its complete dir
+    // rather than removing it out from under a running dotnet process.
     if fs::rename(staging.path(), &dir).is_ok() {
         let _ = staging.keep();
+        return Ok((dir.join("scanner.dll"), None));
     }
     if complete(&dir) {
-        Ok(dir.join("scanner.dll"))
-    } else {
-        fallback()
+        return Ok((dir.join("scanner.dll"), None));
     }
+    // An incomplete leftover directory blocked the rename; replace it once.
+    if dir.exists() && fs::remove_dir_all(&dir).is_ok() && fs::rename(staging.path(), &dir).is_ok()
+    {
+        let _ = staging.keep();
+        return Ok((dir.join("scanner.dll"), None));
+    }
+    Ok((staging.path().join("scanner.dll"), Some(staging)))
 }
 
 /// Every file a compiled helper directory needs to run.
@@ -862,21 +851,27 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let (first_scratch, second_scratch) =
             (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let first = cached_helper(Some(cache.path()), &sdk, first_scratch.path()).unwrap();
+        let (first, _) = cached_helper(Some(cache.path()), &sdk, first_scratch.path()).unwrap();
         assert!(first.starts_with(cache.path()), "{}", first.display());
         let built = fs::metadata(&first).unwrap().modified().unwrap();
-        let second = cached_helper(Some(cache.path()), &sdk, second_scratch.path()).unwrap();
+        let (second, _) = cached_helper(Some(cache.path()), &sdk, second_scratch.path()).unwrap();
         assert_eq!(first, second);
         assert_eq!(
             fs::metadata(&second).unwrap().modified().unwrap(),
             built,
             "not compiled again"
         );
+        // An incomplete cached directory is replaced on the next build.
+        fs::remove_file(&first).unwrap();
+        let (rebuilt, _) = cached_helper(Some(cache.path()), &sdk, second_scratch.path()).unwrap();
+        assert_eq!(rebuilt, first);
+        assert!(rebuilt.is_file());
         // Without a cache directory the helper is compiled into the scratch one.
         let scratch = tempfile::tempdir().unwrap();
         assert!(
             cached_helper(None, &sdk, scratch.path())
                 .unwrap()
+                .0
                 .starts_with(scratch.path())
         );
     }

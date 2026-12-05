@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use tracing::Level;
 use tracing::span::Id;
-use tracing_subscriber::filter::Targets;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
 
@@ -39,7 +39,7 @@ where
 {
     Progress.with_filter(
         Targets::new()
-            .with_target("archguard_desktop", Level::ERROR)
+            .with_target("archguard_desktop", LevelFilter::OFF)
             .with_target("archguard", Level::INFO),
     )
 }
@@ -78,8 +78,10 @@ mod tests {
             let _phase =
                 tracing::info_span!(target: "archguard_semantic::csharp_calls", "run_helper")
                     .entered();
-            // Lookalikes: the desktop's own UI spans and other crates.
+            // Lookalikes: the desktop's own UI spans (even at ERROR) and other crates.
             let _ui = tracing::info_span!(target: "archguard_desktop::calls_ui", "push").entered();
+            let _ui_err =
+                tracing::error_span!(target: "archguard_desktop::calls_ui", "fail").entered();
             let _toolkit = tracing::info_span!(target: "winit::window", "request_redraw").entered();
             assert_eq!(current().as_deref(), Some("csharp calls › run helper"));
         });

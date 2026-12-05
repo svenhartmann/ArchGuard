@@ -3,17 +3,40 @@
 //! `project.assets.json` names. Assemblies enter by size and modification
 //! time ([`crate::binary_stamp`]), text files by their bytes.
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use sha2::Sha256;
-
-use crate::csharp_calls::{part, read_limited};
+use sha2::{Digest, Sha256};
 
 const CONTEXT_FILE_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_CONTEXT_FILES: usize = 4_096;
 const MAX_PACKAGE_REFS: usize = 8_192;
+
+pub(crate) fn part(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > limit {
+        return Err(format!("file exceeds {limit}-byte limit"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("file exceeds {limit}-byte limit"));
+    }
+    Ok(bytes)
+}
 
 /// Add every context file below `root` to `hash`.
 pub(crate) fn hash_context(hash: &mut Sha256, root: &Path) -> Result<(), String> {
@@ -55,8 +78,9 @@ fn hash_context_file(
 
 /// Directories the context walk leaves out: build output, tool state, and
 /// linked git worktrees (copies of a repository, e.g. `.claude/worktrees/*`,
-/// whose `.git` file points into `.git/worktrees/`). Submodules, whose `.git`
-/// file points into `.git/modules/`, and nested clones are walked.
+/// whose `.git` file points into `.git/worktrees/<name>`). Submodules — even
+/// inside a linked worktree, where `.git` points into
+/// `.git/worktrees/<name>/modules/<submod>` — and nested clones are walked.
 fn skipped_dir(path: &Path, name: &std::ffi::OsStr) -> bool {
     if matches!(
         name.to_str(),
@@ -66,9 +90,12 @@ fn skipped_dir(path: &Path, name: &std::ffi::OsStr) -> bool {
     }
     let git = path.join(".git");
     let linked = |text: Vec<u8>| {
-        String::from_utf8_lossy(&text)
-            .replace('\\', "/")
-            .contains("/worktrees/")
+        let text = String::from_utf8_lossy(&text).replace('\\', "/");
+        let Some(rest) = text.trim().strip_prefix("gitdir:") else {
+            return false;
+        };
+        let target = rest.trim().trim_end_matches('/');
+        target.contains("/worktrees/") && !target.contains("/modules/")
     };
     fs::symlink_metadata(&git).is_ok_and(|m| m.is_file())
         && read_limited(&git, 4096).is_ok_and(linked)
@@ -138,37 +165,47 @@ fn package_reference_paths(bytes: &[u8]) -> Vec<PathBuf> {
     paths.into_iter().collect()
 }
 
+fn is_context_file(path: &Path, name: &std::ffi::OsStr) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str());
+    matches!(
+        extension,
+        Some("csproj" | "props" | "targets" | "sln" | "dll")
+    ) || matches!(
+        name.to_str(),
+        Some("project.assets.json" | "global.json" | "packages.lock.json")
+    )
+}
+
 fn context_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while files.len() < MAX_CONTEXT_FILES
         && let Some(directory) = pending.pop()
     {
-        for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
+        let mut entries = fs::read_dir(directory)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        entries.sort_by_key(|e| e.file_name());
+        let mut subdirs = Vec::new();
+        for entry in entries {
             let kind = entry.file_type().map_err(|e| e.to_string())?;
             if kind.is_symlink() {
                 continue;
             }
             let path = entry.path();
             let name = entry.file_name();
-            if kind.is_dir() {
-                if !skipped_dir(&path, &name) {
-                    pending.push(path);
-                }
-            } else if kind.is_file() {
-                let extension = path.extension().and_then(|e| e.to_str());
-                if matches!(
-                    extension,
-                    Some("csproj" | "props" | "targets" | "sln" | "dll")
-                ) || matches!(
-                    name.to_str(),
-                    Some("project.assets.json" | "global.json" | "packages.lock.json")
-                ) {
-                    files.push(path);
+            if kind.is_dir() && !skipped_dir(&path, &name) {
+                subdirs.push(path);
+            } else if kind.is_file() && is_context_file(&path, &name) {
+                files.push(path);
+                if files.len() >= MAX_CONTEXT_FILES {
+                    break;
                 }
             }
         }
+        subdirs.reverse();
+        pending.extend(subdirs);
     }
     files.sort();
     Ok(files)
@@ -191,6 +228,11 @@ mod tests {
         };
         fs::write(dir("wt").join(".git"), "gitdir: /repo/.git/worktrees/wt").unwrap();
         fs::write(dir("libs").join(".git"), "gitdir: ../.git/modules/libs").unwrap();
+        fs::write(
+            dir("wt-sub").join(".git"),
+            "gitdir: ../../.git/worktrees/wt/modules/wt-sub",
+        )
+        .unwrap();
         fs::create_dir_all(dir("vendor").join(".git")).unwrap();
         let name = |p: &Path| p.file_name().unwrap().to_owned();
         assert!(skipped_dir(
@@ -200,6 +242,10 @@ mod tests {
         assert!(!skipped_dir(
             &root.path().join("libs"),
             &name(&root.path().join("libs"))
+        ));
+        assert!(!skipped_dir(
+            &root.path().join("wt-sub"),
+            &name(&root.path().join("wt-sub"))
         ));
         assert!(!skipped_dir(
             &root.path().join("vendor"),

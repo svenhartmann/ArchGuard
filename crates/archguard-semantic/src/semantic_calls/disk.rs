@@ -55,13 +55,34 @@ struct Reading {
     calls: CallAnalysis,
 }
 
-/// Notes of an analyzer that ended unavailable because of a limit or a
-/// crash: a later run may succeed.
-const TRANSIENT: &[&str] = &["exceed", "timed out", "timeout", "panick", "killed"];
+/// Notes of an analyzer that ended unavailable because of a limit, a crash,
+/// or a concurrent edit: a later run may succeed.
+const TRANSIENT: &[&str] = &[
+    "exceed",
+    "timed out",
+    "timeout",
+    "panick",
+    "killed",
+    "changed during analysis",
+    "could not start",
+    "failed:",
+];
+
+/// Whether any analyzer ended unavailable due to a transient failure: keep
+/// the result neither in memory nor on disk so a retry can succeed.
+pub(super) fn transient_failure(calls: &CallAnalysis) -> bool {
+    calls.analyzers.iter().any(|a| {
+        a.status == "unavailable"
+            && a.diagnostics.iter().any(|d| {
+                let d = d.to_lowercase();
+                TRANSIENT.iter().any(|t| d.contains(t))
+            })
+    })
+}
 
 /// Whether a later run would give the same result, so it may be kept across
 /// processes: not while a rust-analyzer index is still being built, not when
-/// an analyzer hit a time or size limit. A tool that is not installed is
+/// an analyzer hit a transient failure. A tool that is not installed is
 /// kept; installing it changes the key ([`tool_stamp`]).
 pub(super) fn keepable(calls: &CallAnalysis) -> bool {
     let pending = crate::rust_scip::background::PENDING;
@@ -71,14 +92,7 @@ pub(super) fn keepable(calls: &CallAnalysis) -> bool {
             .iter()
             .chain(calls.analyzers.iter().flat_map(|a| &a.diagnostics))
     };
-    let transient = calls.analyzers.iter().any(|a| {
-        a.status == "unavailable"
-            && a.diagnostics.iter().any(|d| {
-                let d = d.to_lowercase();
-                TRANSIENT.iter().any(|t| d.contains(t))
-            })
-    });
-    !transient && !notes().any(|d| d.contains(pending))
+    !transient_failure(calls) && !notes().any(|d| d.contains(pending))
 }
 
 /// The file key: the memo key, this build, the installed tools and the
@@ -95,28 +109,47 @@ pub(super) fn key(root: &Path, memo_key: &str) -> String {
         .as_slice())
 }
 
-/// This executable: path, size and modification time, so a rebuilt binary
-/// (analyzer or helper changes under the same version) has its own key.
+/// Crate version and source hash of `archguard-semantic` (`build.rs`), shared
+/// across CLI, MCP and Desktop binaries built from the same sources while
+/// invalidating whenever an analyzer or helper changes under the same version.
 fn build_stamp() -> String {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let meta = std::fs::metadata(&exe).ok();
     format!(
-        "archguard {} {} {:?} {:?}",
+        "archguard {} {}",
         env!("CARGO_PKG_VERSION"),
-        exe.display(),
-        meta.as_ref().map(std::fs::Metadata::len),
-        meta.and_then(|m| m.modified().ok())
+        env!("ARCHGUARD_SEMANTIC_BUILD")
     )
 }
 
-/// The cache directory; none for cargo's test binaries (`target/*/deps/`)
-/// unless `ARCHGUARD_CACHE_DIR` names one, so test runs do not fill the
-/// user's cache with temporary roots.
+/// Whether `exe` sits in Cargo's test binary layout: `target/*/deps/<bin>` or
+/// `target/*/build/<crate>/<hash>/out/<bin>` (Cargo 1.100+).
+fn is_test_binary(exe: &Path) -> bool {
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    if parent.ends_with("deps") {
+        return true;
+    }
+    let is_hex_hash = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    parent.ends_with("out")
+        && exe.ancestors().nth(2).is_some_and(is_hex_hash)
+        && exe
+            .ancestors()
+            .nth(4)
+            .is_some_and(|p| p.file_name().is_some_and(|n| n == "build"))
+}
+
+/// The cache directory; none for cargo's test binaries unless
+/// `ARCHGUARD_CACHE_DIR` names one, so test runs do not fill the user's cache
+/// with temporary roots.
 fn dir() -> Option<PathBuf> {
-    let test_binary = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.ends_with("deps")))
-        .unwrap_or(false);
+    let test_binary = cfg!(test)
+        || std::env::current_exe()
+            .ok()
+            .is_some_and(|e| is_test_binary(&e));
     if test_binary && std::env::var_os("ARCHGUARD_CACHE_DIR").is_none() {
         return None;
     }
@@ -168,6 +201,7 @@ fn prune(dir: &Path, written: &Path) {
     };
     let mut files: Vec<_> = entries
         .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .filter(|(_, path)| path != written)
         .collect();
@@ -304,14 +338,55 @@ mod tests {
             "C# analyze exceeded its 600 second or 64 MiB output limit"
         )));
         assert!(!keepable(&with_analyzer(
+            "unavailable",
+            "C# source or project context changed during analysis; refresh to retry."
+        )));
+        assert!(!keepable(&with_analyzer(
+            "unavailable",
+            "C# analyze failed: exit status 1"
+        )));
+        assert!(!keepable(&with_analyzer(
             "partial",
             crate::rust_scip::background::PENDING
         )));
     }
 
     #[test]
-    fn the_key_covers_this_build() {
-        assert!(build_stamp().contains("archguard"), "{}", build_stamp());
+    fn the_key_covers_this_build_without_executable_path() {
+        let stamp = build_stamp();
+        assert!(stamp.contains("archguard"), "{stamp}");
+        assert!(stamp.contains(env!("ARCHGUARD_SEMANTIC_BUILD")), "{stamp}");
+        let exe = std::env::current_exe().unwrap();
+        assert!(
+            !stamp.contains(&exe.display().to_string()),
+            "CLI, MCP and Desktop must share the same build stamp: {stamp}"
+        );
+    }
+
+    #[test]
+    fn test_binary_detection_covers_both_cargo_layouts() {
+        assert!(is_test_binary(Path::new("/repo/target/debug/deps/app-123")));
+        assert!(is_test_binary(Path::new(
+            "/repo/target/debug/build/archguard-semantic/871fdbac7199dcf8/out/archguard_semantic-871fdbac7199dcf8"
+        )));
+        assert!(!is_test_binary(Path::new("/usr/local/bin/archguard")));
+        assert!(!is_test_binary(Path::new("/opt/build/out/archguard")));
+    }
+
+    #[test]
+    fn prune_ignores_non_json_temp_files() {
+        let cache = tempfile::tempdir().unwrap();
+        let calls_dir = cache.path().join("calls");
+        std::fs::create_dir_all(&calls_dir).unwrap();
+        let temp = calls_dir.join(".tmp12345");
+        std::fs::write(&temp, b"in-flight").unwrap();
+        let roots: Vec<_> = (0..MAX_FILES + 2)
+            .map(|_| tempfile::tempdir().unwrap())
+            .collect();
+        for root in &roots {
+            store_in(cache.path(), root.path(), "k", &calls("partial")).unwrap();
+        }
+        assert!(temp.is_file(), "in-flight temp file must not be pruned");
     }
 
     #[test]
