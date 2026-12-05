@@ -147,16 +147,13 @@ fn unavailable(files: usize, message: String) -> CallAnalysis {
         ..CallAnalysis::default()
     }
 }
-fn part(hash: &mut Sha256, bytes: &[u8]) {
+pub(crate) fn part(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
 }
 const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
-const CONTEXT_FILE_LIMIT: u64 = 32 * 1024 * 1024;
-const MAX_CONTEXT_FILES: usize = 4_096;
-const MAX_PACKAGE_REFS: usize = 8_192;
 
-fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() {
@@ -246,31 +243,7 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
         }
     }
     if !sources.is_empty() {
-        let mut seen = std::collections::HashSet::new();
-        for path in context_files(&root)? {
-            part(
-                &mut hash,
-                path.strip_prefix(&root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .as_bytes(),
-            );
-            if path.extension().is_some_and(|e| e == "dll") {
-                let meta = fs::metadata(&path)
-                    .map_err(|e| format!("C# context {}: {e}", path.display()))?;
-                crate::binary_stamp::stamp(&mut hash, &meta);
-                continue;
-            }
-            let bytes = read_limited(&path, CONTEXT_FILE_LIMIT)
-                .map_err(|e| format!("C# context {}: {e}", path.display()))?;
-            part(&mut hash, &bytes);
-            if path.file_name().is_some_and(|n| n == "project.assets.json") {
-                for reference in package_reference_paths(&bytes) {
-                    part(&mut hash, reference.to_string_lossy().as_bytes());
-                    hash_package_reference(&mut hash, &reference, &mut seen);
-                }
-            }
-        }
+        crate::csharp_context::hash_context(&mut hash, &root)?;
     }
     Ok(Input {
         files: sources.len(),
@@ -282,117 +255,6 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
             "target_framework":config.semantic.csharp.target_framework}),
         fingerprint: hash.finalize().into(),
     })
-}
-
-/// The path comes from a repository file: only its metadata is read
-/// ([`crate::binary_stamp`]). Projects share most packages: an assembly
-/// already in `seen` adds a marker only (241 `project.assets.json` named 15k
-/// references to 292 files on one solution).
-fn hash_package_reference(
-    hash: &mut Sha256,
-    reference: &Path,
-    seen: &mut std::collections::HashSet<PathBuf>,
-) {
-    if !seen.insert(reference.to_path_buf()) {
-        part(hash, b"seen");
-        return;
-    }
-    match fs::metadata(reference) {
-        Ok(metadata) if metadata.is_file() => crate::binary_stamp::stamp(hash, &metadata),
-        Ok(_) => part(hash, b"not-a-file"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => part(hash, b"missing"),
-        Err(error) => part(hash, format!("unreadable:{error}").as_bytes()),
-    }
-}
-
-fn collect_target_refs(
-    value: &Value,
-    folders: &serde_json::Map<String, Value>,
-    target: &serde_json::Map<String, Value>,
-    paths: &mut std::collections::BTreeSet<PathBuf>,
-) {
-    for (name, entry) in target {
-        let library = &value["libraries"][name];
-        if library["type"] != "package" {
-            continue;
-        }
-        let Some(references) = entry["compile"].as_object() else {
-            continue;
-        };
-        let fallback = name.to_lowercase();
-        let directory = library["path"].as_str().unwrap_or(&fallback);
-        for reference in references.keys().filter(|p| !p.ends_with("/_._")) {
-            for folder in folders.keys() {
-                if paths.len() >= MAX_PACKAGE_REFS {
-                    return;
-                }
-                paths.insert(Path::new(folder).join(directory).join(reference));
-            }
-        }
-    }
-}
-
-fn package_reference_paths(bytes: &[u8]) -> Vec<PathBuf> {
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return Vec::new();
-    };
-    let Some(folders) = value["packageFolders"].as_object() else {
-        return Vec::new();
-    };
-    let Some(targets) = value["targets"].as_object() else {
-        return Vec::new();
-    };
-    let mut paths = std::collections::BTreeSet::new();
-    for target in targets.values().filter_map(Value::as_object) {
-        collect_target_refs(&value, folders, target, &mut paths);
-        if paths.len() >= MAX_PACKAGE_REFS {
-            break;
-        }
-    }
-    paths.into_iter().collect()
-}
-
-fn context_files(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    let mut pending = vec![root.to_path_buf()];
-    while files.len() < MAX_CONTEXT_FILES
-        && let Some(directory) = pending.pop()
-    {
-        for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let kind = entry.file_type().map_err(|e| e.to_string())?;
-            if kind.is_symlink() {
-                continue;
-            }
-            let path = entry.path();
-            let name = entry.file_name();
-            if kind.is_dir() {
-                // A directory with its own `.git` is another repository or a
-                // worktree (a copy of this one, e.g. `.claude/worktrees/*`).
-                if matches!(
-                    name.to_str(),
-                    Some(".git" | ".archguard" | "bin" | "node_modules" | "target")
-                ) || fs::symlink_metadata(path.join(".git")).is_ok()
-                {
-                    continue;
-                }
-                pending.push(path);
-            } else if kind.is_file() {
-                let extension = path.extension().and_then(|e| e.to_str());
-                if matches!(
-                    extension,
-                    Some("csproj" | "props" | "targets" | "sln" | "dll")
-                ) || matches!(
-                    name.to_str(),
-                    Some("project.assets.json" | "global.json" | "packages.lock.json")
-                ) {
-                    files.push(path);
-                }
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
 }
 
 fn version(name: &str) -> Option<(u32, u32, u32)> {
