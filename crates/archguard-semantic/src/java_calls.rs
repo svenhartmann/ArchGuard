@@ -460,8 +460,8 @@ fn prepare_sources(
             .join(entry)
             .canonical()
             .map_err(|e| format!("Java classpath {entry}: {e}"))?;
-        // Configured references are data, not executable compiler plugins. Hash
-        // every relevant file, including same-size/same-mtime replacements.
+        // Configured references are data, not executable compiler plugins. Stamp
+        // every relevant file by size and time (`binary_stamp`).
         hash_reference(&mut hash, &path, &path)?;
         classpath.push(path);
     }
@@ -952,7 +952,7 @@ mod tests {
         let context = String::from_utf8(first.context).unwrap();
         assert!(context.starts_with("auto\0"));
         assert!(context.contains(jar.to_str().unwrap()));
-        fs::write(&jar, b"version-two").unwrap();
+        fs::write(&jar, b"version-number-two").unwrap();
         let second = java_calls_fingerprint(root.path(), &config).unwrap();
         assert_ne!(
             first.fingerprint, second,

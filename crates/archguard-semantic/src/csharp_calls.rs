@@ -440,42 +440,84 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
     Ok(result)
 }
 
-/// The compiled helper: `<cache>/csharp-helper/<sha256(helper, SDK)>/scanner.dll`,
-/// built once and published by renaming a complete directory, so a run
-/// never sees a half-written one. Without a cache directory it is compiled
-/// into `scratch`.
-// ponytail: one directory per helper version and SDK, never pruned (about
-// 10 MB each, the Roslyn copies); prune when SDK updates pile them up.
+/// The compiled helper: `<cache>/csharp-helper/<key>/scanner.dll`, built
+/// once per helper source, compile flags, runtime config and SDK, and
+/// published by renaming a complete directory, so a run never sees a
+/// half-written one. Without a cache directory, or when the cache cannot be
+/// used (an antivirus holding the new files, a cleaned-up directory), it is
+/// compiled into `scratch`.
+// ponytail: one directory per key, never pruned (about 10 MB each, the
+// Roslyn copies), and staging directories of crashed runs stay; prune both
+// when SDK updates pile them up.
 #[tracing::instrument(skip_all)]
 fn cached_helper(cache: Option<&Path>, sdk: &Sdk, scratch: &Path) -> Result<PathBuf, String> {
+    let fallback = || compile_helper(scratch, sdk).map(|()| scratch.join("scanner.dll"));
     let Some(cache) = cache else {
-        compile_helper(scratch, sdk)?;
-        return Ok(scratch.join("scanner.dll"));
+        return fallback();
     };
     let mut hash = Sha256::new();
-    part(&mut hash, HELPER.as_bytes());
-    part(&mut hash, sdk.path.to_string_lossy().as_bytes());
-    part(&mut hash, sdk.references.to_string_lossy().as_bytes());
+    for input in [
+        HELPER.as_bytes(),
+        &runtime_config(sdk),
+        COMPILE_FLAGS.join(" ").as_bytes(),
+    ] {
+        part(&mut hash, input);
+    }
+    for input in [&sdk.path, &sdk.references] {
+        part(&mut hash, input.to_string_lossy().as_bytes());
+    }
     part(&mut hash, sdk.version.as_bytes());
     let key: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let parent = cache.join("csharp-helper");
     let dir = parent.join(key);
-    let binary = dir.join("scanner.dll");
-    if binary.is_file() {
-        return Ok(binary);
+    if complete(&dir) {
+        return Ok(dir.join("scanner.dll"));
     }
-    fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
-    let staging = tempfile::tempdir_in(&parent).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&dir);
+    let Ok(staging) = fs::create_dir_all(&parent).and_then(|()| tempfile::tempdir_in(&parent))
+    else {
+        return fallback();
+    };
     compile_helper(staging.path(), sdk)?;
     // Another process may have published the same helper meanwhile.
     if fs::rename(staging.path(), &dir).is_ok() {
         let _ = staging.keep();
     }
-    if binary.is_file() {
-        Ok(binary)
+    if complete(&dir) {
+        Ok(dir.join("scanner.dll"))
     } else {
-        Err(format!("C# helper cache {} is not usable", dir.display()))
+        fallback()
     }
+}
+
+/// Every file a compiled helper directory needs to run.
+fn complete(dir: &Path) -> bool {
+    [
+        "scanner.dll",
+        "scanner.runtimeconfig.json",
+        "Microsoft.CodeAnalysis.dll",
+        "Microsoft.CodeAnalysis.CSharp.dll",
+    ]
+    .iter()
+    .all(|name| dir.join(name).is_file())
+}
+
+const COMPILE_FLAGS: [&str; 5] = [
+    "/nologo",
+    "/noconfig",
+    "/nostdlib+",
+    "/target:exe",
+    "/nullable:enable",
+];
+
+/// The helper's `runtimeconfig.json`.
+fn runtime_config(sdk: &Sdk) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "runtimeOptions":{"tfm":format!("net{}.0",sdk.major),"framework":{"name":"Microsoft.NETCore.App","version":format!("{}.0.0",sdk.major)},
+            // The helper resolves symbols on all cores: the workstation GC
+            // throttled that (65 -> 51 s on 1,800 files, measured).
+            "configProperties":{"System.GC.Server":true}}}))
+    .unwrap()
 }
 
 /// Compile the helper into `directory`: `scanner.dll`, its runtime config
@@ -488,13 +530,7 @@ fn compile_helper(directory: &Path, sdk: &Sdk) -> Result<(), String> {
     let mut compile = Command::new(&sdk.executable);
     compile
         .arg(roslyn.join("csc.dll"))
-        .args([
-            "/nologo",
-            "/noconfig",
-            "/nostdlib+",
-            "/target:exe",
-            "/nullable:enable",
-        ])
+        .args(COMPILE_FLAGS)
         .arg(format!("/out:{}", binary.display()));
     let mut references = fs::read_dir(&sdk.references)
         .map_err(|e| e.to_string())?
@@ -521,11 +557,11 @@ fn compile_helper(directory: &Path, sdk: &Sdk) -> Result<(), String> {
         "compile-helper",
         Limits::for_source_bytes(0),
     )?;
-    fs::write(binary.with_extension("runtimeconfig.json"), serde_json::to_vec(&json!({
-        "runtimeOptions":{"tfm":format!("net{}.0",sdk.major),"framework":{"name":"Microsoft.NETCore.App","version":format!("{}.0.0",sdk.major)},
-            // The helper resolves symbols on all cores: the workstation GC
-            // throttled that (65 -> 51 s on 1,800 files, measured).
-            "configProperties":{"System.GC.Server":true}}})).unwrap()).map_err(|e| e.to_string())
+    fs::write(
+        binary.with_extension("runtimeconfig.json"),
+        runtime_config(sdk),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn decode_helper(bytes: &[u8], expanded_limit: usize) -> Result<CallAnalysis, String> {
@@ -766,11 +802,11 @@ mod tests {
             missing, present,
             "a restored reference must invalidate missing-reference analysis"
         );
-        fs::write(&dll, b"version2").unwrap();
+        fs::write(&dll, b"version-22").unwrap();
         assert_ne!(
             present,
             prepare(root.path(), &config).unwrap().fingerprint,
-            "changed assembly bytes must invalidate semantic evidence"
+            "a replaced assembly (new size and time) must invalidate semantic evidence"
         );
     }
 
@@ -796,11 +832,11 @@ mod tests {
         fs::write(&dll, b"version1").unwrap();
         let config = Config::default();
         let before = prepare(root.path(), &config).unwrap().fingerprint;
-        fs::write(&dll, b"version2").unwrap();
+        fs::write(&dll, b"version-22").unwrap();
         assert_ne!(
             before,
             prepare(root.path(), &config).unwrap().fingerprint,
-            "a shared assembly's bytes must still invalidate semantic evidence"
+            "a replaced shared assembly must still invalidate semantic evidence"
         );
     }
 

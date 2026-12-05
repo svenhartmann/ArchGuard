@@ -55,11 +55,37 @@ struct Reading {
     calls: CallAnalysis,
 }
 
+/// Notes of an analyzer that ended unavailable because of a limit or a
+/// crash: a later run may succeed.
+const TRANSIENT: &[&str] = &["exceed", "timed out", "timeout", "panick", "killed"];
+
+/// Whether a later run would give the same result, so it may be kept across
+/// processes: not while a rust-analyzer index is still being built, not when
+/// an analyzer hit a time or size limit. A tool that is not installed is
+/// kept; installing it changes the key ([`tool_stamp`]).
+pub(super) fn keepable(calls: &CallAnalysis) -> bool {
+    let pending = crate::rust_scip::background::PENDING;
+    let notes = || {
+        calls
+            .diagnostics
+            .iter()
+            .chain(calls.analyzers.iter().flat_map(|a| &a.diagnostics))
+    };
+    let transient = calls.analyzers.iter().any(|a| {
+        a.status == "unavailable"
+            && a.diagnostics.iter().any(|d| {
+                let d = d.to_lowercase();
+                TRANSIENT.iter().any(|t| d.contains(t))
+            })
+    });
+    !transient && !notes().any(|d| d.contains(pending))
+}
+
 /// The file key: the memo key, this build, the installed tools and the
 /// rust-analyzer index kept for `root`.
 pub(super) fn key(root: &Path, memo_key: &str) -> String {
     hex(Sha256::new()
-        .chain_update(env!("CARGO_PKG_VERSION"))
+        .chain_update(build_stamp())
         .chain_update([0])
         .chain_update(memo_key)
         .chain_update([0])
@@ -69,9 +95,37 @@ pub(super) fn key(root: &Path, memo_key: &str) -> String {
         .as_slice())
 }
 
+/// This executable: path, size and modification time, so a rebuilt binary
+/// (analyzer or helper changes under the same version) has its own key.
+fn build_stamp() -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let meta = std::fs::metadata(&exe).ok();
+    format!(
+        "archguard {} {} {:?} {:?}",
+        env!("CARGO_PKG_VERSION"),
+        exe.display(),
+        meta.as_ref().map(std::fs::Metadata::len),
+        meta.and_then(|m| m.modified().ok())
+    )
+}
+
+/// The cache directory; none for cargo's test binaries (`target/*/deps/`)
+/// unless `ARCHGUARD_CACHE_DIR` names one, so test runs do not fill the
+/// user's cache with temporary roots.
+fn dir() -> Option<PathBuf> {
+    let test_binary = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.ends_with("deps")))
+        .unwrap_or(false);
+    if test_binary && std::env::var_os("ARCHGUARD_CACHE_DIR").is_none() {
+        return None;
+    }
+    crate::rust_scip::disk::cache_dir()
+}
+
 /// The kept result for `root` when it was stored under `key`.
 pub(super) fn load(root: &Path, key: &str) -> Option<CallAnalysis> {
-    load_in(&crate::rust_scip::disk::cache_dir()?, root, key)
+    load_in(&dir()?, root, key)
 }
 
 fn load_in(dir: &Path, root: &Path, key: &str) -> Option<CallAnalysis> {
@@ -86,7 +140,7 @@ fn load_in(dir: &Path, root: &Path, key: &str) -> Option<CallAnalysis> {
 /// Keep `calls` for `root` under `key`, replacing the file atomically. A
 /// failed write only costs the next process an analysis run.
 pub(super) fn store(root: &Path, key: &str, calls: &CallAnalysis) {
-    if let Some(dir) = crate::rust_scip::disk::cache_dir() {
+    if let Some(dir) = dir() {
         let _ = store_in(&dir, root, key, calls);
     }
 }
@@ -102,22 +156,24 @@ fn store_in(dir: &Path, root: &Path, key: &str, calls: &CallAnalysis) -> std::io
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(&bytes)?;
     tmp.persist(&path).map_err(|e| e.error)?;
-    prune(parent);
+    prune(parent, &path);
     Ok(())
 }
 
-/// Remove all but the [`MAX_FILES`] most recently written files.
-fn prune(dir: &Path) {
+/// Remove all but the [`MAX_FILES`] most recently written files, never
+/// `written` (the time resolution may tie it with older files).
+fn prune(dir: &Path, written: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let mut files: Vec<_> = entries
         .flatten()
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(_, path)| path != written)
         .collect();
-    if files.len() > MAX_FILES {
+    if files.len() >= MAX_FILES {
         files.sort();
-        for (_, path) in &files[..files.len() - MAX_FILES] {
+        for (_, path) in &files[..=files.len() - MAX_FILES] {
             let _ = std::fs::remove_file(path);
         }
     }

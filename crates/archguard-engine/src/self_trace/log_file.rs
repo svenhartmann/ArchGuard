@@ -1,7 +1,7 @@
 //! Plain-text log for error and performance analysis:
-//! `<exe dir>/logs/<service>.log` (macOS: `~/Library/Logs/ArchGuard`, so the
-//! signed app bundle stays untouched; `ARCHGUARD_LOG_DIR` replaces the
-//! directory). Holds ArchGuard's INFO and above (other crates from WARN), every closed span with its duration
+//! `<exe dir>/logs/<service>.log`, else the user's log directory when that
+//! is not writable (macOS always `~/Library/Logs/ArchGuard`, so the signed
+//! app bundle stays untouched; `ARCHGUARD_LOG_DIR` replaces the directory). Holds ArchGuard's INFO and above (other crates from WARN), every closed span with its duration
 //! (`close time.busy=… time.idle=…`) and panics. Rotated at [`MAX_BYTES`];
 //! `<service>.1.log` … `.3.log` keep the previous files.
 use std::fs::{self, File, OpenOptions};
@@ -28,7 +28,10 @@ static LOG: OnceLock<Option<Mutex<Rotating>>> = OnceLock::new();
 /// Returns the file's path; `None` when the directory is not writable.
 pub fn open(service: &str) -> Option<PathBuf> {
     let log = LOG.get_or_init(|| {
-        let rotating = Rotating::open(default_dir()?.join(format!("{service}.log"))).ok()?;
+        let name = format!("{service}.log");
+        let rotating = dirs()
+            .into_iter()
+            .find_map(|d| Rotating::open(d.join(&name)).ok())?;
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let backtrace = std::backtrace::Backtrace::force_capture();
@@ -64,14 +67,28 @@ fn levels() -> Targets {
         .with_default(Level::WARN)
 }
 
-fn default_dir() -> Option<PathBuf> {
+/// Where the log may go, in order: `ARCHGUARD_LOG_DIR`; else next to the
+/// executable, then the user's own log directory when that is not writable
+/// (an install under Program Files or /usr).
+fn dirs() -> Vec<PathBuf> {
     if let Some(dir) = std::env::var_os(LOG_DIR_ENV) {
-        return Some(dir.into());
+        return vec![dir.into()];
     }
-    if cfg!(target_os = "macos") {
-        return Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Logs/ArchGuard"));
-    }
-    Some(std::env::current_exe().ok()?.parent()?.join("logs"))
+    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let home = env("HOME").or_else(|| env("USERPROFILE"));
+    let user = if cfg!(target_os = "macos") {
+        home.map(|h| h.join("Library/Logs/ArchGuard"))
+    } else if cfg!(windows) {
+        env("LOCALAPPDATA").map(|d| d.join("ArchGuard/logs"))
+    } else {
+        env("XDG_STATE_HOME")
+            .or_else(|| home.map(|h| h.join(".local/state")))
+            .map(|d| d.join("archguard/logs"))
+    };
+    let beside = (!cfg!(target_os = "macos"))
+        .then(|| Some(std::env::current_exe().ok()?.parent()?.join("logs")))
+        .flatten();
+    beside.into_iter().chain(user).collect()
 }
 
 /// Seconds since the epoch: the panic line's timestamp, without a clock crate.

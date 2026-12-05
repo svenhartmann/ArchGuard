@@ -24,7 +24,7 @@ impl CanonicalPath for Path {
 /// Drop `\\?\` from drive paths and `\\?\UNC\` from share paths.
 pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
-        return path;
+        return strip_verbatim_wide(path);
     };
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return PathBuf::from(format!(r"\\{rest}"));
@@ -33,6 +33,31 @@ pub fn strip_verbatim(path: PathBuf) -> PathBuf {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => path,
     }
+}
+
+/// [`strip_verbatim`] for a path that is not valid Unicode, on its UTF-16
+/// units, so it still lies below a stripped root.
+#[cfg(windows)]
+fn strip_verbatim_wide(path: PathBuf) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    if let Some(rest) = wide.strip_prefix(units(r"\\?\UNC\").as_slice()) {
+        return PathBuf::from(OsString::from_wide(&[units(r"\\"), rest.to_vec()].concat()));
+    }
+    match wide.strip_prefix(units(r"\\?\").as_slice()) {
+        Some(rest) if rest.get(1) == Some(&u16::from(b':')) => {
+            PathBuf::from(OsString::from_wide(rest))
+        }
+        _ => path,
+    }
+}
+
+/// Other platforms have no verbatim prefix.
+#[cfg(not(windows))]
+fn strip_verbatim_wide(path: PathBuf) -> PathBuf {
+    path
 }
 
 #[cfg(test)]

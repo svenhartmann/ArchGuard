@@ -32,10 +32,11 @@ pub struct Job(());
 
 /// Count a job as running until the returned value is dropped.
 pub fn start() -> Job {
-    if RUNNING.fetch_add(1, Ordering::SeqCst) == 0
-        && let Ok(mut since) = SINCE.lock()
-    {
-        *since = Some(Instant::now());
+    if RUNNING.fetch_add(1, Ordering::SeqCst) == 0 {
+        archguard_engine::self_trace::progress::clear();
+        if let Ok(mut since) = SINCE.lock() {
+            *since = Some(Instant::now());
+        }
     }
     refresh();
     Job(())

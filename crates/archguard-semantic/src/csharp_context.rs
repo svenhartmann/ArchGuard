@@ -54,13 +54,24 @@ fn hash_context_file(
 }
 
 /// Directories the context walk leaves out: build output, tool state, and
-/// any directory with its own `.git` (another repository or a worktree, a
-/// copy of this one, e.g. `.claude/worktrees/*`).
+/// linked git worktrees (copies of a repository, e.g. `.claude/worktrees/*`,
+/// whose `.git` file points into `.git/worktrees/`). Submodules, whose `.git`
+/// file points into `.git/modules/`, and nested clones are walked.
 fn skipped_dir(path: &Path, name: &std::ffi::OsStr) -> bool {
-    matches!(
+    if matches!(
         name.to_str(),
         Some(".git" | ".archguard" | "bin" | "node_modules" | "target")
-    ) || fs::symlink_metadata(path.join(".git")).is_ok()
+    ) {
+        return true;
+    }
+    let git = path.join(".git");
+    let linked = |text: Vec<u8>| {
+        String::from_utf8_lossy(&text)
+            .replace('\\', "/")
+            .contains("/worktrees/")
+    };
+    fs::symlink_metadata(&git).is_ok_and(|m| m.is_file())
+        && read_limited(&git, 4096).is_ok_and(linked)
 }
 
 /// The path comes from a repository file: only its metadata is read

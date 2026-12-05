@@ -83,7 +83,9 @@ pub(super) fn cached_for(
     }
     let calls = compute();
     if calls.status != "unavailable" {
-        super::disk::store(&root, &disk_key, &calls);
+        if super::disk::keepable(&calls) {
+            super::disk::store(&root, &disk_key, &calls);
+        }
         keep(memo, root, key, &calls);
     }
     calls

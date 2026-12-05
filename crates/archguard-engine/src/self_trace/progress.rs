@@ -20,6 +20,13 @@ pub fn current() -> Option<String> {
     Some(label(target, name))
 }
 
+/// Forget the last phase: a new run shows none until it enters one.
+pub fn clear() {
+    if let Ok(mut current) = CURRENT.lock() {
+        *current = None;
+    }
+}
+
 fn label(target: &str, name: &str) -> String {
     let module = target.rsplit("::").next().unwrap_or(target);
     format!("{} › {}", module.replace('_', " "), name.replace('_', " "))
