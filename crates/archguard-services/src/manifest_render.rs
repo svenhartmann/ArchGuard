@@ -9,6 +9,7 @@
 //! A kustomization that names a remote, missing or out-of-root location is not run,
 //! because kustomize would try to fetch it. The rendered YAML goes through the
 //! plain-manifest reader, which drops Secrets unread.
+use archguard_core::CanonicalPath;
 use archguard_core::ServiceTopology;
 use archguard_flow_common::support::{diagnostic, relative};
 use serde_yaml_ng::Value;
@@ -342,7 +343,7 @@ pub(crate) fn local(root: &Path, dir: &str, entry: &str) -> Option<String> {
     if entry.is_empty() || entry.contains("://") || entry.starts_with("git@") {
         return None;
     }
-    let path = std::fs::canonicalize(root.join(dir).join(entry)).ok()?;
+    let path = root.join(dir).join(entry).canonical().ok()?;
     path.starts_with(root).then(|| relative(root, &path))
 }
 
@@ -351,7 +352,7 @@ pub(crate) fn local(root: &Path, dir: &str, entry: &str) -> Option<String> {
 /// directories inside `root` are walked too, since helm follows them.
 fn escaping_symlink(root: &Path, dir: &Path) -> Option<String> {
     let mut stack = vec![dir.to_path_buf()];
-    let mut visited: BTreeSet<PathBuf> = std::fs::canonicalize(dir).into_iter().collect();
+    let mut visited: BTreeSet<PathBuf> = dir.canonical().into_iter().collect();
     let mut entries = 0;
     while let Some(next) = stack.pop() {
         let Ok(listing) = std::fs::read_dir(&next) else {
@@ -389,10 +390,7 @@ fn descend(
     if !kind.is_symlink() {
         return Ok(kind.is_dir().then_some(path));
     }
-    let Some(target) = std::fs::canonicalize(&path)
-        .ok()
-        .filter(|p| p.starts_with(root))
-    else {
+    let Some(target) = path.canonical().ok().filter(|p| p.starts_with(root)) else {
         return Err(relative(root, &path));
     };
     Ok((target.is_dir() && visited.insert(target)).then_some(path))

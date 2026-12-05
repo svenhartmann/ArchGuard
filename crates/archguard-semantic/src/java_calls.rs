@@ -3,6 +3,7 @@
 //! The helper parses/attributes an explicit source list with annotation
 //! processing disabled; it never generates or executes project classes.
 
+use archguard_core::CanonicalPath;
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -277,7 +278,7 @@ fn hash_part(hash: &mut Sha256, value: &[u8]) {
 /// projects declare the same class, which javac rejects as a duplicate
 /// class in one compilation (ADR 0010).
 fn prepare_scopes(root: &Path, config: &Config) -> Result<Vec<(String, Input)>, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.canonical().map_err(|e| e.to_string())?;
     let files = archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())?;
     let Some(groups) = conflict_free_groups(&files, config) else {
         return Ok(vec![(
@@ -352,7 +353,7 @@ fn conflict_free_groups(
 
 #[cfg(test)]
 fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.canonical().map_err(|e| e.to_string())?;
     let files = archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())?;
     prepare_sources(&root, config, &files)
 }
@@ -362,7 +363,7 @@ fn prepare_sources(
     config: &Config,
     files: &[archguard_extract::SourceFile],
 ) -> Result<Input, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.canonical().map_err(|e| e.to_string())?;
     if !root.is_dir() {
         return Err("project path is not a directory".into());
     }
@@ -457,7 +458,7 @@ fn prepare_sources(
     for entry in &entries {
         let path = root
             .join(entry)
-            .canonicalize()
+            .canonical()
             .map_err(|e| format!("Java classpath {entry}: {e}"))?;
         // Configured references are data, not executable compiler plugins. Hash
         // every relevant file, including same-size/same-mtime replacements.
@@ -489,7 +490,7 @@ fn prepare_sources(
             if !path.exists() {
                 continue;
             }
-            let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+            let canonical = path.canonical().map_err(|e| e.to_string())?;
             if !canonical.starts_with(&root) {
                 return Err("Java project descriptor escapes the analysis root".into());
             }
@@ -562,6 +563,7 @@ impl WorkingDirectory {
                 std::process::id(),
                 TEMP_ID.fetch_add(1, Ordering::Relaxed)
             ));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {

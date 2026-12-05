@@ -22,11 +22,12 @@
 //! Rejections happen before any file is read or created. The CLI keeps its
 //! own CWD-relative path selection (Kap. 9); this policy is MCP-only.
 
+use archguard_engine::core::CanonicalPath;
 use std::path::{Path, PathBuf};
 
 /// Canonicalise the configured server root; an unreadable root is an error.
 pub(crate) fn server_root(root: &Path) -> Result<PathBuf, String> {
-    root.canonicalize()
+    root.canonical()
         .map_err(|err| format!("server root {} not readable: {err}", root.display()))
 }
 
@@ -40,7 +41,7 @@ pub(crate) fn resolve(root: &Path, arg: &Path, existing: bool) -> Result<PathBuf
     } else {
         root.join(arg)
     };
-    match joined.canonicalize() {
+    match joined.canonical() {
         Ok(canonical) => {
             if !canonical.starts_with(root) {
                 Err(outside(arg, root))
@@ -64,7 +65,7 @@ pub(crate) fn resolve(root: &Path, arg: &Path, existing: bool) -> Result<PathBuf
                 .parent()
                 .ok_or_else(|| format!("path {} has no parent", joined.display()))?;
             let parent = parent
-                .canonicalize()
+                .canonical()
                 .map_err(|err| format!("parent {} not readable: {err}", parent.display()))?;
             if !parent.starts_with(root) {
                 return Err(outside(arg, root));
@@ -98,7 +99,7 @@ mod tests {
         fs::create_dir_all(&outside).expect("mkdir outside");
         fs::write(root.join("inside.txt"), "in").expect("write inside");
         fs::write(outside.join("secret.txt"), "out").expect("write secret");
-        (base, root.canonicalize().expect("canonical root"), outside)
+        (base, root.canonical().expect("canonical root"), outside)
     }
 
     #[test]

@@ -1,4 +1,5 @@
 //! `archguard sbom`: third-party dependencies from the lockfiles, offline (ADR 0016).
+use archguard_engine::core::CanonicalPath;
 use std::path::Path;
 
 use archguard_engine::{Sbom, load_config, sbom, to_cyclonedx};
@@ -20,7 +21,7 @@ pub(crate) fn run(cli: &Cli, root: &Path) -> i32 {
         match cli.format {
             Format::Cyclonedx => {
                 let project = root
-                    .canonicalize()
+                    .canonical()
                     .ok()
                     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                     .unwrap_or_else(|| "project".into());

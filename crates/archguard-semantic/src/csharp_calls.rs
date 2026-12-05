@@ -2,6 +2,7 @@
 //! Only our helper is compiled. No project build, restore, analyzer or generator
 //! is executed. Unsupported project context is represented as partial coverage.
 
+use archguard_core::CanonicalPath;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -204,7 +205,7 @@ fn read_or_skip(
 }
 
 fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.canonical().map_err(|e| e.to_string())?;
     if !root.is_dir() {
         return Err("C# project path is not a directory".into());
     }
@@ -227,7 +228,7 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
     if enabled {
         let walked = archguard_extract::walk_files(&root, config).map_err(|e| e.to_string())?;
         for file in walked.into_iter().filter(|f| f.lang == Lang::CSharp) {
-            let path = file.path.canonicalize().map_err(|e| e.to_string())?;
+            let path = file.path.canonical().map_err(|e| e.to_string())?;
             if !path.starts_with(&root) {
                 return Err("C# source resolves outside the analysis root".into());
             }

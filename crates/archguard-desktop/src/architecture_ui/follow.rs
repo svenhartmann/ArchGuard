@@ -114,13 +114,14 @@ pub(super) fn wire() {
 
 #[cfg(test)]
 mod tests {
+    use archguard_engine::core::CanonicalPath;
 
     use super::super::state::build_from;
     use super::*;
 
     fn state() -> ArchitectureState {
         let fixture = crate::config_editor::tests::fixture("py-layers");
-        let root = fixture.path().canonicalize().expect("fixture");
+        let root = fixture.path().canonical().expect("fixture");
         let loaded = archguard_engine::load_config(None, &root).expect("config");
         let run =
             archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)

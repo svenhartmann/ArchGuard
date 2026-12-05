@@ -116,6 +116,7 @@ pub fn card(lang: &Texts, nodes: &BTreeSet<String>, f: &QualityFinding, locate: 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use archguard_engine::core::CanonicalPath;
 
     pub fn finding(id: &str, level: &str, node: Option<&str>) -> QualityFinding {
         QualityFinding {
@@ -218,7 +219,7 @@ pub(crate) mod tests {
         let root = std::env::temp_dir().join(format!("ag-findings-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy(&fixture, &root);
-        let root = root.canonicalize().unwrap();
+        let root = root.canonical().unwrap();
         let result = |rule: &str, uri: &str, line: u32, level: &str| {
             serde_json::json!({"ruleId": rule, "level": level, "message": {"text": format!("{rule} found")},
                 "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": line}}}]})

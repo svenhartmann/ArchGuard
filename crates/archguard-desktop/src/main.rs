@@ -95,6 +95,7 @@ use ui::*;
 
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    start_log();
     // Snapshot runs render off-screen: no window, no Dock icon.
     #[cfg(feature = "snapshot")]
     headless::install()?;
@@ -119,6 +120,20 @@ fn main() -> Result<(), slint::PlatformError> {
     let _update = update_ui::wire(&ui); // kept until run() returns: starts a restart or installer
 
     ui.run()
+}
+
+/// The log file (`logs/archguard-desktop.log` next to the exe) from the
+/// start. With `ARCHGUARD_PROBE=1` the subscriber is installed with the
+/// probe at the first analysis instead (`tab_support/trace.rs`), which
+/// needs the project root; the log then starts there.
+fn start_log() {
+    use archguard_engine::self_trace;
+    if std::env::var_os(self_trace::PROBE_ENV).is_none_or(|v| v != "1") {
+        // Without the probe `start` installs only the log; nothing to keep.
+        let _ = self_trace::start(std::path::Path::new(""), "archguard-desktop");
+    } else {
+        self_trace::log_file::open("archguard-desktop");
+    }
 }
 
 /// macOS ignores window icons; without an app bundle the Dock shows the

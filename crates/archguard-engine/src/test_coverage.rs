@@ -1,5 +1,6 @@
 //! Explicit test-report imports. Test execution and producer revision are not inferred.
 use crate::pipeline::NamedGraph;
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, Config, Graph};
 use archguard_flow_common::project_files;
 use roxmltree::{Document, Node};
@@ -237,7 +238,7 @@ pub fn import_test_coverage(
         return Err(error("report exceeds 32 MiB"));
     }
     let (format, entries, bases, diagnostics) = parse_report(&xml)?;
-    let canonical_root = root.canonicalize()?;
+    let canonical_root = root.canonical()?;
     let mut root_names = vec![clean_path(&canonical_root.to_string_lossy())?];
     if root.is_absolute() {
         root_names.push(clean_path(&root.to_string_lossy())?);
@@ -250,7 +251,7 @@ pub fn import_test_coverage(
             } else {
                 root.join(p)
             }
-            .canonicalize()?;
+            .canonical()?;
             let value = location
                 .strip_prefix(&canonical_root)
                 .map_err(|_| error("source root must remain inside the project"))?;

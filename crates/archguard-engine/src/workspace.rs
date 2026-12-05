@@ -1,4 +1,5 @@
 //! Explicit local build-project dependencies. Never runs build tools or fetches packages.
+use archguard_core::CanonicalPath;
 use archguard_core::{
     ArchguardError, GraphBuilder, Ref, ServiceEvidence, ServiceProject, ServiceTopology,
     WorkspaceReport,
@@ -26,7 +27,7 @@ pub fn analyze_workspace_with_topology(
     root: &Path,
     topology: &ServiceTopology,
 ) -> Result<WorkspaceReport, ArchguardError> {
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let mut report = WorkspaceReport {
         schema_version:1, root:root.to_string_lossy().into_owned(), status:"ready".into(),
         projects:topology.projects.clone(), dependencies:vec![],cycles:vec![],unresolved:vec![],

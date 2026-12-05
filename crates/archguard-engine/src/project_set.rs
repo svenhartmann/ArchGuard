@@ -1,6 +1,7 @@
 //! Project set files (`.archguard-set.toml`), the one place that reads and writes them (ADR 0024).
 
 use archguard_core::ArchguardError;
+use archguard_core::CanonicalPath;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -61,7 +62,7 @@ pub fn resolve_project_dirs(base: &Path, entries: &[PathBuf]) -> Result<Vec<Path
         }
         let dir = base
             .join(entry)
-            .canonicalize()
+            .canonical()
             .map_err(|_| format!("project {n} does not exist"))?;
         if !dir.is_dir() {
             return Err(format!("project {n} is not a folder"));
@@ -76,7 +77,7 @@ pub fn resolve_project_dirs(base: &Path, entries: &[PathBuf]) -> Result<Vec<Path
 
 /// The file behind a link (an existing path is canonicalised) and the folder its entries resolve against.
 fn target_of(link: &Path) -> (PathBuf, PathBuf) {
-    let path = link.canonicalize().unwrap_or_else(|_| link.to_path_buf());
+    let path = link.canonical().unwrap_or_else(|_| link.to_path_buf());
     let base = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

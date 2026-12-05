@@ -10,6 +10,7 @@
 //! `cycles --fail-on-found`) · `2` usage error (clap's own code for
 //! parse failures) · `3` analysis, IO or config error.
 
+use archguard_engine::core::CanonicalPath;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -86,6 +87,9 @@ fn main() -> ExitCode {
             self_trace::entry_span(&format!("archguard {command}")).in_scope(|| run(&cli))
         }
     };
+    if code != 0 {
+        self_trace::tracing::warn!(code, "exit");
+    }
     ExitCode::from(code as u8)
 }
 
@@ -501,7 +505,7 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
 
 fn resolve_root(path: Option<&Path>) -> Result<PathBuf, std::io::Error> {
     let root = path.unwrap_or_else(|| Path::new("."));
-    root.canonicalize().map_err(|err| {
+    root.canonical().map_err(|err| {
         std::io::Error::other(format!("path {} not readable: {err}", root.display()))
     })
 }

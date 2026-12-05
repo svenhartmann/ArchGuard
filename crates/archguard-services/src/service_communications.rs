@@ -1,5 +1,6 @@
 //! Bounded, non-executing reader for literal Aspire/.NET communication patterns.
 //! These are static candidates, not traces. Dynamic expressions stay unknown.
+use archguard_core::CanonicalPath;
 use archguard_core::{
     Service, ServiceDependency, ServiceDependencyKind as Kind, ServiceEvidence, ServiceProject,
     ServiceTopology,
@@ -637,7 +638,7 @@ impl Aspire<'_> {
     fn projects_at(&self, file: &str, path: &str) -> Option<Vec<String>> {
         let base = self.root.join(file);
         let target = base.parent().unwrap().join(path.replace('\\', "/"));
-        let target = fs::canonicalize(target).ok()?;
+        let target = target.canonical().ok()?;
         if !target.starts_with(self.root) {
             return None;
         }

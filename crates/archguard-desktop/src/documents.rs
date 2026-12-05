@@ -40,6 +40,7 @@
 //! "Save changes to <project>?" (`shell.rs`). Save runs the hook of every
 //! dirty part through [`save`]; each part is marked clean on its success.
 
+use archguard_engine::core::CanonicalPath;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -339,7 +340,7 @@ pub fn build_units(topology: &ServiceTopology) -> Vec<SubProject> {
 /// Where a sub-project lives on disk.
 pub fn project_root(doc_root: &Path, project: &SubProject) -> PathBuf {
     let joined = doc_root.join(&project.path);
-    joined.canonicalize().unwrap_or(joined)
+    joined.canonical().unwrap_or(joined)
 }
 
 thread_local! {
@@ -811,7 +812,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/es-set")
             .join(name)
-            .canonicalize()
+            .canonical()
             .expect("fixture")
     }
 
@@ -881,7 +882,7 @@ mod tests {
     fn project_root_resolves_below_the_document_root() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .canonicalize()
+            .canonical()
             .expect("repository root");
         let p = SubProject {
             name: "orders".into(),
@@ -901,7 +902,7 @@ mod tests {
     fn compose_project_offers_its_build_contexts() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/compose-services")
-            .canonicalize()
+            .canonical()
             .expect("fixture");
         let t = archguard_engine::analyze_services(&root).expect("service topology");
         let subs = build_units(&t);

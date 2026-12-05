@@ -1,5 +1,6 @@
 //! The module instance an expression is evaluated in, and the `file()` trust boundary (ticket 30).
 use crate::context::Reader;
+use archguard_core::CanonicalPath;
 use archguard_terraform::module::{ModuleCtx, Resource};
 use std::path::Path;
 
@@ -30,8 +31,8 @@ impl<'a, 'c> Scope<'a, 'c> {
     /// Text of the file `rel`, relative to the root as `path.module` is; `None` when it resolves outside the root
     /// (`..`, symlink), is not a regular file or exceeds `MAX_FILE`.
     pub(super) fn file(&self, rel: &str) -> Option<String> {
-        let root = self.root.canonicalize().ok()?;
-        let path = self.root.join(rel).canonicalize().ok()?;
+        let root = self.root.canonical().ok()?;
+        let path = self.root.join(rel).canonical().ok()?;
         let inside = path.strip_prefix(&root).ok()?;
         let meta = std::fs::metadata(&path).ok()?;
         (meta.is_file() && meta.len() <= MAX_FILE).then_some(())?;

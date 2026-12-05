@@ -1,5 +1,6 @@
 //! Explicit SARIF imports; no analyzer execution or remote artifact fetching.
 use crate::pipeline::NamedGraph;
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, Config, Graph};
 use archguard_flow_common::project_files;
 use serde::{Deserialize, Serialize};
@@ -266,7 +267,7 @@ pub fn import_quality_findings(
     if runs.len() > 1000 {
         return Err(error("SARIF contains more than 1000 runs"));
     }
-    let canonical = root.canonicalize()?;
+    let canonical = root.canonical()?;
     let prefix = source_root
         .map(|path| {
             let path = if path.is_absolute() {
@@ -274,7 +275,7 @@ pub fn import_quality_findings(
             } else {
                 root.join(path)
             }
-            .canonicalize()?;
+            .canonical()?;
             if !path.is_dir() {
                 return Err(error("source root must be a directory"));
             }

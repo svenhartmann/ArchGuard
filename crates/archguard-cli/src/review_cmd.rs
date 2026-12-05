@@ -2,6 +2,7 @@
 use crate::args::{Cli, Format};
 use crate::output::{EXIT_OK, analysis_error, emit, usage};
 use archguard_engine::analysis::analyze_review;
+use archguard_engine::core::CanonicalPath;
 use archguard_engine::core::{ArchguardError, Cut, Graph, aggregate};
 use archguard_engine::{LoadedConfig, collect_review_sources};
 use std::path::Path;
@@ -78,7 +79,7 @@ pub(crate) fn pr_comment(cli: &Cli, root: &Path, base: Option<&str>, out: Option
         return usage("pr-comment needs --base <git-ref> to compare against");
     };
     let result = || -> Result<String, ArchguardError> {
-        let root = root.canonicalize()?;
+        let root = root.canonical()?;
         let loaded = archguard_engine::load_config(cli.config.as_deref(), &root)?;
         let run =
             archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)?;

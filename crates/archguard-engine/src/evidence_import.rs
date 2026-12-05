@@ -1,4 +1,5 @@
 //! Shared boundaries for explicit test, mutation and duplication evidence imports.
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, Config, Graph};
 use sha2::{Digest, Sha256};
 use std::{
@@ -122,13 +123,13 @@ impl<'a> Sources<'a> {
             })
             .collect();
         let prefix = if let Some(base) = source_root {
-            let project = root.canonicalize()?;
+            let project = root.canonical()?;
             let canonical = if base.is_absolute() {
                 base.to_owned()
             } else {
                 root.join(base)
             }
-            .canonicalize()?;
+            .canonical()?;
             let p = canonical
                 .strip_prefix(project)
                 .map_err(|_| error("source root must remain inside project"))?;

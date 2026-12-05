@@ -12,6 +12,7 @@
 //! `#[tracing::instrument(skip_all)]` at the pipeline's phases.
 
 mod layer;
+pub mod log_file;
 mod sink;
 
 use std::path::{Path, PathBuf};
@@ -59,10 +60,31 @@ pub fn untraced<R>(f: impl FnOnce() -> R) -> R {
     tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), f)
 }
 
-/// Install the probe when `ARCHGUARD_PROBE=1`. Keep the returned value
-/// until the process ends: dropping it writes the remaining spans.
-/// `None` when the probe is off or another subscriber is installed.
+/// Install the log file ([`log_file`]) and, with `ARCHGUARD_PROBE=1`, the
+/// probe. Keep the returned value until the process ends: dropping it
+/// writes the remaining spans. `None` when the probe is off or another
+/// subscriber is installed.
 pub fn start(project_root: &Path, service: &str) -> Option<Probe> {
+    log_file::open(service);
+    let (probe, otlp) = probe_sink(project_root)
+        .map(|sink| Probe::with_sink(sink, service))
+        .unzip();
+    let subscriber = tracing_subscriber::registry()
+        .with(log_file::layer())
+        .with(otlp);
+    tracing::subscriber::set_global_default(subscriber).ok()?;
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        "{service} started"
+    );
+    let mut probe = probe?;
+    probe.spawn_flusher();
+    Some(probe)
+}
+
+/// Where the probe writes, `None` without `ARCHGUARD_PROBE=1`.
+fn probe_sink(project_root: &Path) -> Option<Sink> {
     if std::env::var_os(PROBE_ENV).is_none_or(|v| v != "1") {
         return None;
     }
@@ -79,10 +101,7 @@ pub fn start(project_root: &Path, service: &str) -> Option<Probe> {
         }
         None => Sink::in_project(project_root, RUN_NAME, max_bytes),
     };
-    let (mut probe, subscriber) = Probe::with_sink(sink, service);
-    tracing::subscriber::set_global_default(subscriber).ok()?;
-    probe.spawn_flusher();
-    Some(probe)
+    Some(sink)
 }
 
 /// The installed probe; writes pending spans at least every
@@ -107,22 +126,22 @@ impl Probe {
         max_bytes: u64,
         service: &str,
     ) -> (Probe, impl tracing::Subscriber + Send + Sync) {
-        Probe::with_sink(Sink::new(dir, max_bytes), service)
+        let (probe, layer) = Probe::with_sink(Sink::new(dir, max_bytes), service);
+        (probe, tracing_subscriber::registry().with(layer))
     }
 
-    fn with_sink(sink: Sink, service: &str) -> (Probe, impl tracing::Subscriber + Send + Sync) {
+    fn with_sink(sink: Sink, service: &str) -> (Probe, OtlpLayer) {
         let pending = Pending::default();
         let writer = Arc::new(Writer {
             pending: pending.clone(),
             sink: Mutex::new(sink),
             resource: resource(service),
         });
-        let subscriber = tracing_subscriber::registry().with(OtlpLayer::new(pending));
         let probe = Probe {
             writer,
             flusher: None,
         };
-        (probe, subscriber)
+        (probe, OtlpLayer::new(pending))
     }
 
     fn spawn_flusher(&mut self) {

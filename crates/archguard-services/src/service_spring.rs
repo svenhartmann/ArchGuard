@@ -1,6 +1,7 @@
 //! Literal Spring configuration and client evidence. No application/profile is executed.
 use super::service_communications::{Token, arguments, is, lex, scopes};
 use super::service_datastores::{SPRING as DATASOURCE, SpringDatasource};
+use archguard_core::CanonicalPath;
 use archguard_core::{
     Service, ServiceDependency, ServiceDependencyKind as Kind, ServiceEvidence, ServiceProject,
     ServiceTopology,
@@ -22,7 +23,7 @@ fn inputs(root: &Path, dir: &Path, out: &mut Vec<Input>, depth: usize, budget: &
     if depth > 20 || out.len() >= 2000 || *budget > 32_000_000 {
         return;
     }
-    if fs::canonicalize(dir).map_or(true, |p| !p.starts_with(root))
+    if dir.canonical().map_or(true, |p| !p.starts_with(root))
         || fs::symlink_metadata(dir).map_or(true, |m| m.file_type().is_symlink())
     {
         return;

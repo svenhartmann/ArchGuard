@@ -168,6 +168,7 @@ fn steps(w: &CycleWitness) -> Vec<DepStep> {
 
 #[cfg(test)]
 mod tests {
+    use archguard_engine::core::CanonicalPath;
     use std::path::Path;
 
     use slint::Model;
@@ -197,7 +198,7 @@ mod tests {
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/py-layers"),
             dir.path(),
         );
-        let root = dir.path().canonicalize().unwrap();
+        let root = dir.path().canonical().unwrap();
         let loaded = archguard_engine::load_config(None, &root).expect("config");
         let run =
             archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)

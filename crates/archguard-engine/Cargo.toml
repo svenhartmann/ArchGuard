@@ -39,7 +39,7 @@ archguard-services = { path = "../archguard-services" }
 # Self-instrumentation (ADR 0004): spans at the pipeline phases, written as
 # OTLP JSON Lines only with ARCHGUARD_PROBE=1 (src/self_trace.rs).
 tracing.workspace = true
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }
 
 [target.'cfg(unix)'.dependencies]
 # F03: descriptor-relative, no-follow cache writes (mkdirat/openat/

@@ -1316,6 +1316,7 @@ mod services {
         attr, balanced, calls, guards, ident_start, line, literal, split_args, tag_end,
     };
     use super::{Component, Files, MAX_FILES, SOURCE, guard, project_of, read, report};
+    use archguard_core::CanonicalPath;
     use archguard_core::{Action, Call, DiagnosticSeverity, UiFlow, UiFlowDiagnostic};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Component as Step, Path, PathBuf};
@@ -1356,7 +1357,7 @@ mod services {
             flow: &mut UiFlow,
         ) -> Index {
             let mut index = Index::default();
-            let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            let base = root.canonical().unwrap_or_else(|_| root.to_path_buf());
             let mut queue: Vec<String> = components.iter().map(|c| c.project.clone()).collect();
             while let Some(project) = queue.pop() {
                 if let std::collections::btree_map::Entry::Vacant(slot) = index.refs.entry(project)

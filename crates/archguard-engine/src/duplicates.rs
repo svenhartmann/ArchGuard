@@ -1,6 +1,7 @@
 //! Explicit CPD observations or ArchGuard's own token scan; source hashes
 //! detect changes after import or scan, not producer freshness.
 use crate::evidence_import::{self as evidence, MAX_BYTES, MAX_RECORDS, Sources};
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, Config, Graph};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -105,7 +106,7 @@ fn source_path(root: &Path, sources: &Sources<'_>, raw: &str) -> Result<String, 
     }
     let path = Path::new(&normalized);
     if path.is_absolute() {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let canonical = path.canonical().unwrap_or_else(|_| path.to_owned());
         let relative=canonical.strip_prefix(root).map_err(|_|error("absolute CPD paths must remain inside the analyzed project; use project-relative paths for reports from another checkout"))?;
         evidence::relative(&relative.to_string_lossy())
     } else {
@@ -192,7 +193,7 @@ pub fn import_duplicates(
     path: &Path,
     source_root: Option<&Path>,
 ) -> Result<DuplicationReport, ArchguardError> {
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let bytes = evidence::read_input(&root, path)?;
     let xml = std::str::from_utf8(&bytes).map_err(error)?;
     let document = roxmltree::Document::parse_with_options(
@@ -543,7 +544,7 @@ pub fn scan_duplicates(
     graph: &Graph,
     options: &DuplicateScanOptions,
 ) -> Result<DuplicationReport, ArchguardError> {
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     guard_snapshot(&root, options.replace)?;
     let mut report = empty("ready");
     report.producer = SCANNER.into();

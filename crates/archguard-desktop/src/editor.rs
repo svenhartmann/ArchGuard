@@ -4,6 +4,7 @@
 //! keep a word with spaces together), then `{file}` (absolute, inside the
 //! project) and `{line}` are replaced inside each word.
 
+use archguard_engine::core::CanonicalPath;
 use std::path::{Path, PathBuf};
 
 /// The presets of the editor picker: label and command template.
@@ -52,8 +53,8 @@ pub fn command(template: &str, file: &Path, line: u32) -> Vec<String> {
 /// `rel` below `root` as an absolute path, if it exists and stays inside
 /// the project (no `..` or link out of it).
 pub fn inside(root: &Path, rel: &str) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
-    let path = root.join(rel).canonicalize().ok()?;
+    let root = root.canonical().ok()?;
+    let path = root.join(rel).canonical().ok()?;
     path.starts_with(&root).then_some(path)
 }
 

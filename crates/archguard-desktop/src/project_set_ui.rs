@@ -5,6 +5,7 @@
 //! the dialog itself only blocks what is not a folder check: name and count,
 //! and a repeated path as a hint.
 
+use archguard_engine::core::CanonicalPath;
 use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 
@@ -145,12 +146,12 @@ pub fn file_name(name: &str) -> String {
 /// Writes the dialog as a set file at `file`, folders relative where [`relative`] says so.
 /// The error is the engine's text: the file's path and the reason, no file contents.
 pub fn write(dialog: &Dialog, file: &Path) -> Result<(), String> {
-    let base = file.parent().and_then(|p| p.canonicalize().ok());
+    let base = file.parent().and_then(|p| p.canonical().ok());
     let projects = dialog
         .folders
         .iter()
         .map(|f| {
-            let f = f.canonicalize().unwrap_or_else(|_| f.clone());
+            let f = f.canonical().unwrap_or_else(|_| f.clone());
             base.as_deref()
                 .map_or_else(|| f.clone(), |b| relative(b, &f))
         })
@@ -348,7 +349,7 @@ pub fn snapshot_hook(ui: &AppWindow) {
     edit(ui, |m| {
         m.name = name;
         for dir in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            m.add(Path::new(dir).canonicalize().unwrap_or_else(|_| dir.into()));
+            m.add(Path::new(dir).canonical().unwrap_or_else(|_| dir.into()));
         }
     });
     eprintln!(
@@ -360,6 +361,7 @@ pub fn snapshot_hook(ui: &AppWindow) {
 
 #[cfg(test)]
 mod tests {
+    use archguard_engine::core::CanonicalPath;
     use std::path::{Path, PathBuf};
 
     use archguard_engine::{ProjectSet, read_project_set, write_project_set};
@@ -370,7 +372,7 @@ mod tests {
     fn dir(root: &Path, name: &str) -> PathBuf {
         let d = root.join(name);
         std::fs::create_dir_all(&d).expect("dir");
-        d.canonicalize().expect("canonical")
+        d.canonical().expect("canonical")
     }
 
     fn two() -> Dialog {
@@ -431,7 +433,7 @@ mod tests {
     #[test]
     fn the_engine_checks_the_folders() {
         let t = tempfile::tempdir().expect("temp");
-        let root = t.path().canonicalize().expect("root");
+        let root = t.path().canonical().expect("root");
         let mut d = Dialog::new();
         d.add(dir(&root, "a"));
         assert_eq!(d.folder_error(), None);
@@ -489,7 +491,7 @@ mod tests {
     #[test]
     fn saving_writes_what_write_project_set_writes_with_relative_paths() {
         let t = tempfile::tempdir().expect("temp");
-        let root = t.path().canonicalize().expect("root");
+        let root = t.path().canonical().expect("root");
         let (a, b) = (dir(&root, "a"), dir(&root, "b"));
         let sets = dir(&root, "sets");
         let mut d = Dialog::new();
@@ -514,7 +516,7 @@ mod tests {
     #[test]
     fn far_folders_are_written_absolute() {
         let t = tempfile::tempdir().expect("temp");
-        let root = t.path().canonicalize().expect("root");
+        let root = t.path().canonical().expect("root");
         let (a, b) = (dir(&root, "a"), dir(&root, "b"));
         let sets = dir(&root, "x/y/z/sets");
         let mut d = Dialog::new();
@@ -530,7 +532,7 @@ mod tests {
     #[test]
     fn a_saved_set_opens_as_a_document() {
         let t = tempfile::tempdir().expect("temp");
-        let root = t.path().canonicalize().expect("root");
+        let root = t.path().canonical().expect("root");
         let (a, b) = (dir(&root, "a"), dir(&root, "b"));
         let mut d = Dialog::new();
         d.name = "search".into();
@@ -547,7 +549,7 @@ mod tests {
     #[test]
     fn save_errors_name_the_problem_without_file_contents() {
         let t = tempfile::tempdir().expect("temp");
-        let root = t.path().canonicalize().expect("root");
+        let root = t.path().canonical().expect("root");
         let a = dir(&root, "a");
         let mut d = Dialog::new();
         d.name = "search".into();

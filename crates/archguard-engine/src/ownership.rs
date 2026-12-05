@@ -1,5 +1,6 @@
 //! CODEOWNERS ownership evidence and explicitly forbidden owner directions.
 
+use archguard_core::CanonicalPath;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -111,7 +112,7 @@ pub fn analyze_ownership(
         owned_files:0,unowned_files:0,cross_owner_dependencies:0,assignments,dependencies:vec![],findings:vec![],
         warnings:vec!["Ownership comes from local CODEOWNERS declarations; GitHub account existence, team membership and repository permissions are not verified.".into()],
     };
-    let canonical_root = fs::canonicalize(root)?;
+    let canonical_root = root.canonical()?;
     let repository = repository_root(root)?;
     let prefix = canonical_root
         .strip_prefix(&repository)
@@ -243,12 +244,12 @@ pub fn analyze_ownership(
 }
 
 pub(crate) fn repository_root(root: &Path) -> Result<PathBuf, ArchguardError> {
-    let canonical = root.canonicalize()?;
+    let canonical = root.canonical()?;
     Ok(
         crate::review_sources::git_query(root, &["rev-parse", "--show-toplevel"])
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .map(|text| PathBuf::from(text.strip_suffix('\n').unwrap_or(&text)))
-            .and_then(|path| path.canonicalize().ok())
+            .and_then(|path| path.canonical().ok())
             .filter(|path| canonical.starts_with(path))
             .unwrap_or(canonical),
     )

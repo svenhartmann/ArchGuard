@@ -1,4 +1,5 @@
 //! Changed-code gates evaluate supplied source evidence; they do not run tests.
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, CallAnalysis, Config, Graph};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -90,7 +91,7 @@ pub fn evaluate_quality_gate(
             "coverage must be finite and between 0 and 100; maximum complexity must be at least 1",
         ));
     }
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let (commit, changes) = changed_sources(&root, config, base)?;
     let names: BTreeMap<_, _> = graph
         .nodes

@@ -24,6 +24,7 @@
 //! Goldens are regenerated through the very same code path with
 //! `UPDATE_GOLDENS=1 cargo test -p archguard-cli`.
 
+use archguard_engine::core::CanonicalPath;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -112,7 +113,7 @@ fn run_fixture(name: &str, args: &[&str]) -> (Output, TempDir, Value) {
         .expect("run archguard");
 
     let mut needles = vec![run_dir.display().to_string()];
-    if let Ok(canonical) = run_dir.canonicalize() {
+    if let Ok(canonical) = run_dir.canonical() {
         needles.push(canonical.display().to_string());
     }
 
@@ -587,7 +588,7 @@ fn review_kpis_pr_comment_markdown() {
     for needle in [
         run_dir.display().to_string(),
         run_dir
-            .canonicalize()
+            .canonical()
             .expect("canonical run dir")
             .display()
             .to_string(),

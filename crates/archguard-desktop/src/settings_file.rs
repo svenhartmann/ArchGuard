@@ -5,6 +5,7 @@
 //! snapshots). In snapshot mode without it nothing is read or written,
 //! so a snapshot never touches the user's settings.
 
+use archguard_engine::core::CanonicalPath;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -125,7 +126,7 @@ thread_local! {
 /// Returns the notice of [`Loaded`].
 pub fn init(path: Option<PathBuf>) -> Option<String> {
     // A symlinked file stays a link: writes rename over its target.
-    let path = path.map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+    let path = path.map(|p| p.canonical().unwrap_or(p));
     let loaded = path.as_deref().map(load);
     CURRENT.with_borrow_mut(|c| {
         c.path = path;
@@ -159,6 +160,7 @@ pub fn write() {
     });
     let Some(error) = error else { return };
     eprintln!("archguard-desktop: cannot write {error}");
+    archguard_engine::self_trace::tracing::error!("cannot write {error}");
     // Outside the borrow: the window may read the settings.
     ON_ERROR.with_borrow(|f| f.as_ref().map(|f| f(error)));
 }

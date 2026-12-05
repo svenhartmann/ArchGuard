@@ -1,4 +1,5 @@
 //! Explicit OpenAPI imports. Configured callers do not prove operation usage.
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, ServiceDependencyKind, ServiceTopology};
 use archguard_flow_common::project_files;
 use archguard_services::yaml_guarded;
@@ -89,7 +90,7 @@ fn empty() -> ApiContractReport {
     ]}
 }
 fn input(root: &Path, path: &Path) -> Result<(String, Vec<u8>), ArchguardError> {
-    let canonical = std::fs::canonicalize(root)?;
+    let canonical = root.canonical()?;
     let relative = if path.is_absolute() {
         // Accept aliases of the chosen root (for example /var -> /private/var),
         // but retain every component below that root for the NOFOLLOW read.
@@ -100,7 +101,7 @@ fn input(root: &Path, path: &Path) -> Result<(String, Vec<u8>), ArchguardError> 
         } else {
             path.ancestors()
                 .skip(1)
-                .filter(|ancestor| std::fs::canonicalize(ancestor).is_ok_and(|p| p == canonical))
+                .filter(|ancestor| ancestor.canonical().is_ok_and(|p| p == canonical))
                 .last()
                 .ok_or_else(|| error("Contract input must be inside the project root"))?
         };

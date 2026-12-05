@@ -420,12 +420,13 @@ impl StartState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use archguard_engine::core::CanonicalPath;
     use state::Mode;
     use std::path::Path;
 
     /// The Start state of the project at `root`.
     fn fixture_state_at(root: &Path) -> StartState {
-        let root = root.canonicalize().expect("project");
+        let root = root.canonical().expect("project");
         let loaded = archguard_engine::load_config(None, &root).expect("config");
         let run =
             archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)
@@ -443,7 +444,7 @@ mod tests {
     /// as the analysis reports them.
     fn fixture_state(name: &str) -> (StartState, Vec<String>) {
         let fixture = crate::config_editor::tests::fixture(name);
-        let root = fixture.path().canonicalize().expect("fixture");
+        let root = fixture.path().canonical().expect("fixture");
         let loaded = archguard_engine::load_config(None, &root).expect("config");
         let run =
             archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)

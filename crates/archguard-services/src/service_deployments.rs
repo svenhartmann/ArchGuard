@@ -3,6 +3,7 @@
 use super::manifest_render::{self as render, Tools};
 use super::service_datastore_settings::{self as datastores, Settings};
 use super::service_datastore_unread as unread;
+use archguard_core::CanonicalPath;
 use archguard_core::yaml_limit::too_many_flow_bytes;
 use archguard_core::{
     Service, ServiceDependency, ServiceDependencyKind as Kind, ServiceEvidence, ServiceProject,
@@ -13,7 +14,6 @@ use serde::Deserialize;
 use serde_yaml_ng::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Component, Path},
 };
 
@@ -554,7 +554,7 @@ impl Deployments<'_> {
             .as_str()
             .and_then(|s| expand(s, vars))?;
         let context = self.report.services[index].build_context.as_ref()?;
-        let path = fs::canonicalize(self.root.join(context).join(&dockerfile)).ok()?;
+        let path = self.root.join(context).join(&dockerfile).canonical().ok()?;
         if !path.starts_with(self.root) || read(self.root, &path).is_none() {
             return None;
         }

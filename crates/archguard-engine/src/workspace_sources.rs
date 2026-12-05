@@ -1,5 +1,6 @@
 //! Project-qualified source and call evidence across declared workspace boundaries.
 use crate::test_evidence::{TestCaseEvidence, TestSourceMapping};
+use archguard_core::CanonicalPath;
 use archguard_core::{
     ArchguardError, CallAnalysis, CallClass, CallMethod, CallSupertypeSite, ClassInheritance,
     ClassState, Config, ConfigSource, Graph, GraphBuilder, MethodCall, Node, NodeId, NodeKind, Ref,
@@ -102,7 +103,7 @@ pub fn analyze_workspace_sources(
     root: &Path,
     workspace: &WorkspaceReport,
 ) -> Result<WorkspaceSourceReport, ArchguardError> {
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let (inputs, diagnostics) = gather(&root, workspace)?;
     let mut run = SourceRun {
         root: &root,
@@ -920,7 +921,7 @@ pub fn workspace_sources_fingerprint(
     root: &Path,
     workspace: &WorkspaceReport,
 ) -> Result<String, ArchguardError> {
-    let (inputs, diagnostics) = gather(&root.canonicalize()?, workspace)?;
+    let (inputs, diagnostics) = gather(&root.canonical()?, workspace)?;
     let mut hash = Sha256::new();
     hash.update(serde_json::to_vec(workspace).unwrap());
     hash.update(serde_json::to_vec(&diagnostics).unwrap());
@@ -1062,7 +1063,7 @@ fn gather(
             diagnostics.push(format!("{}: multiple manifests share this source root; ownership is ambiguous, project sources omitted.",project.id));
             continue;
         }
-        let path = root.join(&project.path).canonicalize()?;
+        let path = root.join(&project.path).canonical()?;
         if !path.starts_with(root) {
             diagnostics.push(format!(
                 "{}: project path escapes repository; sources omitted.",

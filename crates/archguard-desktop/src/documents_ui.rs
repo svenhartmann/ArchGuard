@@ -91,6 +91,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     let target = match target(&path) {
         Ok(t) => t,
         Err(e) => {
+            archguard_engine::self_trace::tracing::error!(path = %path.display(), "open failed: {e}");
             ui.set_notice_kind(OPEN_FAILED);
             ui.set_notice(e.into());
             return;
@@ -286,7 +287,10 @@ impl Run {
                     doc.projects = projects;
                     doc.status = Status::Ready;
                 }
-                Err(e) => doc.status = Status::Failed(e),
+                Err(e) => {
+                    archguard_engine::self_trace::tracing::error!("analysis failed: {e}");
+                    doc.status = Status::Failed(e);
+                }
             }
             s.active().is_some_and(|d| d.id == id)
         }))
@@ -605,6 +609,7 @@ fn show_tabs(ui: &AppWindow, key: (DocId, u64), data: &Loaded) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use archguard_engine::core::CanonicalPath;
 
     /// A panicking analysis still ends in a result, so the document leaves
     /// "Loading" and shows the panic as its error.
@@ -632,7 +637,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/es-set")
             .join(name)
-            .canonicalize()
+            .canonical()
             .expect("fixture")
     }
 

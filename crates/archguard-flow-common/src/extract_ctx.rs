@@ -1,6 +1,7 @@
 //! What every UI-flow and domain extractor (ADR 0021, 0022) gets and shares:
 //! the context of one run (root and configuration), file discovery, reading
 //! with a size limit, and the folder rules for owners and application names.
+use archguard_core::CanonicalPath;
 use std::path::Path;
 
 use std::collections::BTreeMap;
@@ -354,7 +355,7 @@ pub fn ancestors(rel: &str) -> impl Iterator<Item = &str> {
 pub fn dir_name(root: &Path, dir: &str) -> String {
     match dir.rsplit('/').next() {
         Some(last) if !last.is_empty() => last.to_string(),
-        _ => (root.canonicalize().ok())
+        _ => (root.canonical().ok())
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default(),
     }

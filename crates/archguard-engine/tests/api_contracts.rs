@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use archguard_core::CanonicalPath;
 use archguard_engine::{analyze_services, import_api_contract, read_api_contracts};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -411,7 +413,7 @@ fn invalid_path_item_fields_never_replace_a_valid_snapshot() {
 #[test]
 fn absolute_contract_and_usage_paths_accept_an_outer_root_alias() {
     let dir = root();
-    let canonical = fs::canonicalize(dir.path()).unwrap();
+    let canonical = dir.path().canonical().unwrap();
     let topology = analyze_services(&canonical).unwrap();
     let provider = service(&canonical, "orders");
     let consumer = service(&canonical, "shop");
@@ -456,7 +458,7 @@ fn absolute_contract_and_usage_paths_accept_an_outer_root_alias() {
 fn absolute_root_aliases_do_not_allow_inner_symlinks_or_outside_inputs() {
     use std::os::unix::fs::symlink;
     let dir = root();
-    let canonical = fs::canonicalize(dir.path()).unwrap();
+    let canonical = dir.path().canonical().unwrap();
     let topology = analyze_services(&canonical).unwrap();
     let provider = service(&canonical, "orders");
     fs::write(canonical.join("api.json"), doc().to_string()).unwrap();

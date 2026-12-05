@@ -2,6 +2,7 @@
 //! repo fixtures, built as the tab builds them (`build_from`), without a
 //! window.
 
+use archguard_engine::core::CanonicalPath;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -55,7 +56,7 @@ fn state(root: &Path) -> (ServicesState, archguard_engine::core::Graph) {
 #[test]
 fn pattern_candidates_list_evidence_and_mark_the_graph() {
     let dir = fixture("py-layers");
-    let root = dir.path().canonicalize().unwrap();
+    let root = dir.path().canonical().unwrap();
     let (mut s, graph) = state(&root);
     let m = s.patterns.model();
     assert_eq!(m.state, 1);
@@ -138,7 +139,7 @@ fn openapi(n: usize, token: bool) -> String {
 #[test]
 fn api_contracts_list_operations_consumers_and_changes() {
     let dir = fixture("compose-services");
-    let root = dir.path().canonicalize().unwrap();
+    let root = dir.path().canonical().unwrap();
     let (s, _) = state(&root);
     let m = s.contracts.model();
     assert_eq!(

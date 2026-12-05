@@ -1,6 +1,8 @@
 //! The Architecture tab's state ([`ArchitectureState`]) and the map of
 //! its open chapter.
 
+#[cfg(test)]
+use archguard_engine::core::CanonicalPath;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -345,7 +347,7 @@ pub(super) fn fixture_state(dir: Option<&Path>) -> ArchitectureState {
     // cache must not land in the source tree.
     static COPY: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     let copy = COPY.get_or_init(|| crate::config_editor::tests::fixture("py-layers"));
-    let root = copy.path().canonicalize().expect("fixture");
+    let root = copy.path().canonical().expect("fixture");
     let loaded = archguard_engine::load_config(None, &root).expect("config");
     let run = archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)
         .expect("analysis");

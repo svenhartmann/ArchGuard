@@ -1,3 +1,4 @@
+use archguard_core::CanonicalPath;
 use archguard_engine::core::{Config, Graph, GraphBuilder};
 use archguard_engine::{import_test_coverage, read_test_coverage, test_coverage_fingerprint};
 use std::{fs, path::Path};
@@ -487,7 +488,7 @@ fn lcov_records_map_to_lines_branches_and_hits() {
 #[test]
 fn lcov_absolute_paths_map_inside_the_project_and_outside_files_stay_unmatched() {
     let (root, config, graph) = project();
-    let absolute = root.path().canonicalize().unwrap().join("src/pkg/A.java");
+    let absolute = root.path().canonical().unwrap().join("src/pkg/A.java");
     let lcov = format!(
         "SF:{}\nDA:1,1\nDA:2,0\nend_of_record\nSF:/home/ci/.cargo/registry/src/serde-1.0.0/src/lib.rs\nDA:1,1\nend_of_record\n",
         absolute.display()

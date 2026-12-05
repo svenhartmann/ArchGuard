@@ -5,6 +5,7 @@
 //! and exit code 2. A file-level `#![cfg]` would let the wrong half run
 //! against the wrong binary.
 
+use archguard_engine::core::CanonicalPath;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -24,7 +25,7 @@ const NO_DB_MSG: &str =
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/rs-clean")
-        .canonicalize()
+        .canonical()
         .expect("rs-clean fixture")
 }
 

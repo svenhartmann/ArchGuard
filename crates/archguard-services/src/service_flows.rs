@@ -5,6 +5,7 @@
 //! imported client code sets up. Target services come from the configured
 //! endpoints (`PAYMENTS_API` → payments) or from URLs naming a service.
 
+use archguard_core::CanonicalPath;
 mod events;
 
 use archguard_core::{
@@ -121,8 +122,8 @@ fn files(root: &Path, dir: &Path) -> Vec<(PathBuf, bool)> {
             let Some(path) = file.parent().map(|d| d.join(&import)) else {
                 continue;
             };
-            let path = path.canonicalize().unwrap_or(path);
-            if path.starts_with(root.canonicalize().unwrap_or(root.to_path_buf()))
+            let path = path.canonical().unwrap_or(path);
+            if path.starts_with(root.canonical().unwrap_or(root.to_path_buf()))
                 && path.is_file()
                 && !out.iter().any(|(p, _)| p == &path)
             {

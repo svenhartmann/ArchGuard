@@ -5,6 +5,7 @@ use crate::args::{Cli, Command, Format};
 use crate::output::{EXIT_FOUND, EXIT_OK, analysis_error, emit, usage};
 use archguard_engine::LoadedConfig;
 use archguard_engine::arc42_file::{Arc42Files, Target};
+use archguard_engine::core::CanonicalPath;
 use archguard_engine::core::{Graph, Report};
 use archguard_engine::report::{markdown_to_asciidoc, markdown_to_docx};
 use std::path::{Path, PathBuf};
@@ -302,7 +303,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+        matches!((a.canonical(), b.canonical()), (Ok(x), Ok(y)) if x == y)
     }
 }
 

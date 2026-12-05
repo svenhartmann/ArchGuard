@@ -2,6 +2,7 @@
 use crate::comparison::{
     MAX_TREE_BYTES, bounded_git, comparison_findings, extract_snapshot, extract_tree, git, identity,
 };
+use archguard_core::CanonicalPath;
 use archguard_core::{
     ArchguardError, ArchitectureDiffDetails, ArchitectureEdgeChange, BranchArchitectureDiff, Graph,
     Ref, StagedArchitectureDiff,
@@ -106,10 +107,10 @@ fn edges(graph: &Graph) -> BTreeMap<(String, String), Vec<Ref>> {
         .collect()
 }
 fn repository(root: &Path) -> Result<(PathBuf, PathBuf), ArchguardError> {
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let repository =
         String::from_utf8(git(&root, &["rev-parse", "--show-toplevel"])?).map_err(invalid)?;
-    let repo = Path::new(repository.trim_end_matches('\n')).canonicalize()?;
+    let repo = Path::new(repository.trim_end_matches('\n')).canonical()?;
     Ok((root, repo))
 }
 fn resolve_commit(repo: &Path, reference: &str) -> Result<String, ArchguardError> {

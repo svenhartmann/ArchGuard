@@ -4,6 +4,7 @@
 //! system, their toolchain and the project, write only a scratch
 //! directory, start only toolchain programs and have no network.
 
+use archguard_core::CanonicalPath;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -216,7 +217,7 @@ fn resolve(program: &OsStr) -> PathBuf {
 
 /// The real path (`/var` is `/private/var` on macOS; profiles need it).
 fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    path.canonical().unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Directories the toolchain of `program` lives in: for rust-analyzer

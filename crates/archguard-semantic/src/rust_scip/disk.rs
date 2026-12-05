@@ -8,6 +8,7 @@
 //! content hash of every indexed source and the raw SCIP bytes. A different
 //! fingerprint means the file is stale; the hashes tell which of its
 //! documents still match the sources.
+use archguard_core::CanonicalPath;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Write;
@@ -46,7 +47,7 @@ pub(super) fn cache_dir() -> Option<PathBuf> {
 }
 
 fn file(dir: &Path, root: &Path) -> PathBuf {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root = root.canonical().unwrap_or_else(|_| root.to_path_buf());
     let name: String = Sha256::digest(root.to_string_lossy().as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))

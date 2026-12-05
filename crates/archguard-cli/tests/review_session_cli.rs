@@ -1,3 +1,4 @@
+use archguard_engine::core::CanonicalPath;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -112,7 +113,7 @@ fn review_retains_the_explicit_policy_path_for_reproducible_refresh_commands() {
     ));
     assert_eq!(
         report["config_path"],
-        config.canonicalize().unwrap().to_string_lossy().as_ref()
+        config.canonical().unwrap().to_string_lossy().as_ref()
     );
     assert_eq!(issue(&report)["change"], "not_compared");
 }

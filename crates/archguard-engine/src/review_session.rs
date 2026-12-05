@@ -6,6 +6,7 @@ use crate::effective::AnalysisRun;
 use crate::evidence_import as evidence;
 pub use crate::review_register::ReviewDecisionImport;
 use crate::review_register::{decisions_fingerprint, review_disposition as disposition};
+use archguard_core::CanonicalPath;
 use archguard_core::{
     ArchguardError, DecisionKind, Finding, Graph, NodeId, NodeKind, ReviewDecision, ReviewSources,
     ServiceTopology,
@@ -144,7 +145,7 @@ pub fn generate_review(
             "base must be a nonempty Git reference of at most 4096 bytes",
         ));
     }
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let declared = crate::config::load_config(config_path, &root)?;
     let services = archguard_services::analyze_services(&root)?;
     let request = ReviewRequest {
@@ -401,7 +402,7 @@ impl<'a> ReviewBuilder<'a> {
         let revision = hash(
             &json!({"inputs":input_fingerprint,"findings":review.findings,"owners":review.owners,"architecture":architecture}),
         )?;
-        let selected_config = request.config_path.map(std::fs::canonicalize).transpose()?;
+        let selected_config = request.config_path.map(|p| p.canonical()).transpose()?;
         Ok(ReviewReport {
             recording_guard: Some(ReviewGuard {
                 config_path: selected_config.clone(),
@@ -1065,7 +1066,7 @@ fn assert_current(root: &Path, report: &ReviewReport) -> Result<(), ArchguardErr
     let guard = report.recording_guard.as_ref().ok_or_else(|| {
         error("generate a current review before recording it or importing decisions")
     })?;
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let loaded = crate::config::load_config(guard.config_path.as_deref(), &root)?;
     if root.to_string_lossy() != report.project_root
         || inputs(&root, &loaded, report.base_ref.as_deref(), None)? != guard.declared_inputs
@@ -1117,7 +1118,7 @@ pub fn read_saved_review(root: &Path, loaded: &LoadedConfig, now: u64) -> SavedR
             Err(e) => return Err(e.into()),
         };
         let report = parse_saved_review(&bytes)?;
-        let root = root.canonicalize()?;
+        let root = root.canonical()?;
         let mut diagnostics = vec![];
         if root.to_string_lossy() != report.project_root {
             diagnostics.push("Review was recorded for another project root.".into());

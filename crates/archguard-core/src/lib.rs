@@ -15,6 +15,8 @@ pub const DEVELOPMENT_PATHS: &str = include_str!("development_paths.json");
 
 mod architecture;
 mod calls;
+mod canonical;
+pub use canonical::{CanonicalPath, strip_verbatim};
 mod config;
 mod diagrams;
 pub use diagrams::{

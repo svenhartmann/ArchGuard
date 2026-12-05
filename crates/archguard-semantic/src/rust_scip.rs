@@ -495,6 +495,7 @@ pub(crate) fn resolve(
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
+    use archguard_core::CanonicalPath;
 
     #[test]
     fn the_version_probe_runs_confined_in_the_scratch_directory() {
@@ -519,7 +520,7 @@ mod tests {
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let out = version(project.path(), fake.as_os_str(), scratch.path()).unwrap();
         assert!(!out.contains("secret"), "{out}");
-        let cwd = scratch.path().canonicalize().unwrap();
+        let cwd = scratch.path().canonical().unwrap();
         assert_eq!(out, cwd.to_string_lossy());
     }
 }

@@ -1,4 +1,5 @@
 use archguard_core::ArchguardError;
+use archguard_core::CanonicalPath;
 use archguard_engine::{ProjectSet, read_project_set, write_project_set};
 use std::{fs, path::Path};
 
@@ -32,7 +33,7 @@ fn relative_entries_resolve_against_the_file_folder() {
         "name = \"search\"\nprojects = [\"infra\", \"./adapter\"]\n",
     );
     let set = read_project_set(&f).unwrap();
-    let base = t.path().canonicalize().unwrap();
+    let base = t.path().canonical().unwrap();
     assert_eq!(set.name, "search");
     assert_eq!(set.projects, vec![base.join("infra"), base.join("adapter")]);
 }
@@ -42,7 +43,7 @@ fn absolute_entries_stay_absolute() {
     let t = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
     dirs(t.path(), &["a"]);
-    let abs = other.path().canonicalize().unwrap();
+    let abs = other.path().canonical().unwrap();
     let text = format!(
         "name = \"s\"\nprojects = [\"a\", {:?}]\n",
         abs.to_str().unwrap()
@@ -55,7 +56,7 @@ fn absolute_entries_stay_absolute() {
 fn write_then_read_round_trips_and_has_stable_format() {
     let t = tempfile::tempdir().unwrap();
     dirs(t.path(), &["a", "b"]);
-    let base = t.path().canonicalize().unwrap();
+    let base = t.path().canonical().unwrap();
     let set = ProjectSet {
         name: "my \"set\"".into(),
         projects: vec![base.join("a"), base.join("b")],
@@ -196,7 +197,7 @@ fn symlink_entry_resolves_to_its_target_and_duplicates_are_caught() {
     let ok = set_file(t.path(), "name = \"s\"\nprojects = [\"link\", \"b\"]\n");
     assert_eq!(
         read_project_set(&ok).unwrap().projects[0],
-        t.path().canonicalize().unwrap().join("a")
+        t.path().canonical().unwrap().join("a")
     );
     err(t.path(), "name = \"s\"\nprojects = [\"a\", \"link\"]\n");
 }
@@ -303,7 +304,7 @@ fn linked(t: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 fn link_in_another_folder_resolves_entries_against_the_target_folder() {
     let t = tempfile::tempdir().unwrap();
     let (_, link) = linked(t.path());
-    let base = t.path().canonicalize().unwrap().join("real");
+    let base = t.path().canonical().unwrap().join("real");
     assert_eq!(
         read_project_set(&link).unwrap().projects,
         vec![base.join("a"), base.join("b")]
@@ -315,7 +316,7 @@ fn link_in_another_folder_resolves_entries_against_the_target_folder() {
 fn writing_through_a_link_keeps_the_link_and_changes_the_target() {
     let t = tempfile::tempdir().unwrap();
     let (target, link) = linked(t.path());
-    let base = t.path().canonicalize().unwrap().join("real");
+    let base = t.path().canonical().unwrap().join("real");
     let set = ProjectSet {
         name: "new".into(),
         projects: vec![base.join("b"), base.join("a")],

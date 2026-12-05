@@ -1,3 +1,4 @@
+use archguard_engine::core::CanonicalPath;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 fn call(root: &Path, args: &[&str]) -> std::process::Output {
@@ -118,7 +119,7 @@ fn unsafe_or_invalid_cpd_never_replaces_the_previous_snapshot() {
 fn cpd_supports_local_absolute_paths_same_file_copies_and_partial_producer_runs() {
     let dir = fixture();
     let root = dir.path();
-    let absolute = root.join("src/a.ts").canonicalize().unwrap();
+    let absolute = root.join("src/a.ts").canonical().unwrap();
     let text = format!(
         "<pmd-cpd><duplication lines='1' tokens='6'><file path='{}' line='1'/><file path='{}' line='2'/><codefragment>source</codefragment></duplication><error filename='skipped.ts' msg='lexing failed'/></pmd-cpd>",
         absolute.display(),

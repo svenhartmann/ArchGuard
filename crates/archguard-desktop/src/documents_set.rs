@@ -1,6 +1,7 @@
 //! The project set as a document source: member list, what `open` accepts
 //! (ADR 0024).
 
+use archguard_engine::core::CanonicalPath;
 use std::path::{Path, PathBuf};
 
 use crate::documents::{DocId, SubProject, with_store};
@@ -48,7 +49,7 @@ pub enum Target {
 /// Tell a folder from a set file; a set file that cannot be read is the
 /// error text shown to the user.
 pub fn target(path: &Path) -> Result<Target, String> {
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = path.canonical().unwrap_or_else(|_| path.to_path_buf());
     if !is_set_file(&path) {
         return Ok(Target::Folder(path));
     }
@@ -77,6 +78,7 @@ pub fn active_set_of(id: DocId) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use archguard_engine::core::CanonicalPath;
     use std::path::{Path, PathBuf};
 
     use super::{is_set_file, members, openable};
@@ -86,7 +88,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/es-set")
             .join(name)
-            .canonicalize()
+            .canonical()
             .expect("fixture")
     }
 

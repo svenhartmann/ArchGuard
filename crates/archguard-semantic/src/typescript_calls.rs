@@ -2,6 +2,7 @@
 //! The helper loads no project sources, plugins or package scripts. The compiler
 //! itself is JavaScript found through the analyzed repository, so it only runs
 //! after the operator opts in via `ARCHGUARD_TRUST_PROJECT_COMPILER`; scanning alone executes nothing.
+use archguard_core::CanonicalPath;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -178,7 +179,7 @@ fn current_hash(path: &Path) -> Result<Option<String>, String> {
     }
 }
 fn approved_hash(path: &Path, input: &Input) -> Result<Option<String>, String> {
-    if let Ok(canonical) = path.canonicalize() {
+    if let Ok(canonical) = path.canonical() {
         let compiler_root = input
             .compiler
             .as_ref()
@@ -208,7 +209,7 @@ fn compiler_candidate(root: &Path, config: &Config) -> Option<PathBuf> {
 }
 fn validated_compiler(selected: &Path) -> Result<PathBuf, String> {
     let selected = selected
-        .canonicalize()
+        .canonical()
         .map_err(|e| format!("TypeScript compiler: {e}"))?;
     if selected
         .file_name()
@@ -236,7 +237,7 @@ fn validated_compiler(selected: &Path) -> Result<PathBuf, String> {
     Ok(selected)
 }
 fn prepare(root: &Path, config: &Config, trusted: bool) -> Result<Input, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.canonical().map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     part(&mut hash, HELPER.as_bytes());
     part(&mut hash, root.to_string_lossy().as_bytes());
@@ -251,7 +252,7 @@ fn prepare(root: &Path, config: &Config, trusted: bool) -> Result<Input, String>
         if !matches!(file.lang, Lang::Ts | Lang::Js) {
             continue;
         }
-        let absolute = file.path.canonicalize().map_err(|e| e.to_string())?;
+        let absolute = file.path.canonical().map_err(|e| e.to_string())?;
         if !absolute.starts_with(&root) {
             return Err("TypeScript source leaves the analysis root".into());
         }
@@ -307,7 +308,7 @@ fn prepare(root: &Path, config: &Config, trusted: bool) -> Result<Input, String>
                 if !file.exists() {
                     continue;
                 }
-                let canonical = file.canonicalize().map_err(|e| e.to_string())?;
+                let canonical = file.canonical().map_err(|e| e.to_string())?;
                 if !canonical.starts_with(&root) {
                     return Err("TypeScript context leaves the analysis root".into());
                 }
@@ -318,7 +319,7 @@ fn prepare(root: &Path, config: &Config, trusted: bool) -> Result<Input, String>
         if let Some(project) = &config.semantic.typescript.project {
             let project = root
                 .join(project)
-                .canonicalize()
+                .canonical()
                 .map_err(|e| format!("TypeScript project: {e}"))?;
             if !project.starts_with(&root) || !project.is_file() {
                 return Err(

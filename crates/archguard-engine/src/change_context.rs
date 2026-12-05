@@ -1,4 +1,5 @@
 //! Evidence-backed, versioned context for a proposed source change.
+use archguard_core::CanonicalPath;
 use archguard_core::{ArchguardError, Config, Graph, NodeId, NodeKind};
 use archguard_extract::strip_root;
 use serde::Serialize;
@@ -45,7 +46,7 @@ pub fn build_change_context(
     options: &ChangeContextOptions,
 ) -> Result<ChangeContext, ArchguardError> {
     validate(options)?;
-    let root = root.canonicalize()?;
+    let root = root.canonical()?;
     let declared = crate::config::load_config(None, &root)?;
     let before = input_revision(&root, &declared)?;
     let diff = options
@@ -268,8 +269,7 @@ fn normal_path(value: &str) -> bool {
 pub(crate) fn changed_files(root: &Path, base: &str) -> Result<DiffSelection, ArchguardError> {
     let repository = git(root, &["rev-parse", "--show-toplevel"])?;
     let repository = std::str::from_utf8(&repository).map_err(invalid)?;
-    let repository =
-        Path::new(repository.strip_suffix('\n').unwrap_or(repository)).canonicalize()?;
+    let repository = Path::new(repository.strip_suffix('\n').unwrap_or(repository)).canonical()?;
     let relative = root.strip_prefix(&repository).map_err(invalid)?;
     let commit = git(
         root,
@@ -655,7 +655,7 @@ mod tests {
         for index in 0..5_200 {
             fs::write(dir.join(format!("{stem}{index}.txt")), "").unwrap();
         }
-        let root = repo.path().canonicalize().unwrap();
+        let root = repo.path().canonical().unwrap();
         let selection = changed_files(&root, "HEAD").unwrap();
         assert_eq!(selection.files.len(), 5_200);
     }

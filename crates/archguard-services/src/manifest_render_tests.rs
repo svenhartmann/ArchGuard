@@ -1,4 +1,5 @@
 use crate::services::manifest_render::*;
+use archguard_core::CanonicalPath;
 use archguard_core::{ServiceDependencyKind as Kind, ServiceTopology};
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,7 +12,7 @@ fn put(root: &Path, path: &str, body: &str) {
 }
 fn root() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = fs::canonicalize(dir.path()).unwrap();
+    let path = dir.path().canonical().unwrap();
     (dir, path)
 }
 fn no_tools(enabled: bool) -> Tools {

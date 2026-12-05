@@ -7,6 +7,7 @@
 //! `CMakeLists.txt` files above C/C++ sources. They are pooled for the
 //! whole repository: a spec found in two of them stays unresolved.
 
+use archguard_core::CanonicalPath;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
@@ -109,7 +110,7 @@ fn include_dirs<'a>(
     rel_paths: impl Iterator<Item = &'a str>,
     warnings: &mut Vec<String>,
 ) -> BTreeSet<String> {
-    let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let base = root.canonical().unwrap_or_else(|_| root.to_path_buf());
     let mut found = BTreeSet::new();
     for dir in ["", "build"] {
         let path = Path::new(dir).join("compile_commands.json");
@@ -171,7 +172,7 @@ fn read_compile_commands(base: &Path, path: &Path, warnings: &mut Vec<String>) -
 
 /// `dir` as a root-relative `/`-joined path, `None` outside the root.
 fn relative(base: &Path, dir: &Path) -> Option<String> {
-    let dir = dir.canonicalize().ok()?;
+    let dir = dir.canonical().ok()?;
     let rest = dir.strip_prefix(base).ok()?;
     let parts: Vec<String> = rest
         .components()
@@ -352,7 +353,7 @@ mod tests {
     #[test]
     fn build_files_behind_symlinks_or_fifos_are_not_read() {
         let (root, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let root_dir = root.path().canonicalize().unwrap();
+        let root_dir = root.path().canonical().unwrap();
         fs::create_dir_all(root_dir.join("inc")).unwrap();
         fs::create_dir_all(root_dir.join("src")).unwrap();
         let commands = format!(
@@ -403,7 +404,7 @@ mod tests {
     #[test]
     fn a_compile_commands_symlink_into_the_repository_is_read() {
         let root = tempfile::tempdir().unwrap();
-        let root_dir = root.path().canonicalize().unwrap();
+        let root_dir = root.path().canonical().unwrap();
         fs::create_dir_all(root_dir.join("inc")).unwrap();
         fs::create_dir_all(root_dir.join("cmake-build-debug")).unwrap();
         let commands = format!(

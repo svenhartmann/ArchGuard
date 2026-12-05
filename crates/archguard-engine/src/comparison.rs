@@ -1,5 +1,6 @@
 //! Read-only comparison against a Git commit, under the current analysis policy.
 use crate::config::LoadedConfig;
+use archguard_core::CanonicalPath;
 use archguard_core::{
     ArchguardError, Cut, Finding, FindingKind, Graph, Report, Summary, aggregate,
 };
@@ -45,8 +46,8 @@ pub fn compare_to_ref(
     crate::config::validate_config(&loaded.config)?;
     let repository =
         String::from_utf8(git(root, &["rev-parse", "--show-toplevel"])?).map_err(invalid)?;
-    let repo = Path::new(repository.strip_suffix('\n').unwrap_or(&repository)).canonicalize()?;
-    let root = root.canonicalize()?;
+    let repo = Path::new(repository.strip_suffix('\n').unwrap_or(&repository)).canonical()?;
+    let root = root.canonical()?;
     let relative = root.strip_prefix(&repo).map_err(invalid)?;
     let commit = String::from_utf8(git(
         &repo,

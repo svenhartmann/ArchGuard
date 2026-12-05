@@ -27,9 +27,10 @@ pub fn run_main() -> ! {
 
 #[cfg(windows)]
 mod windows {
+    use archguard_core::CanonicalPath;
     use std::ffi::{OsStr, OsString, c_void};
     use std::os::windows::ffi::OsStrExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::ptr::{null, null_mut};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -182,7 +183,8 @@ mod windows {
     /// container's: only programs from a `--run` directory or Windows' own
     /// directories start, so none from the project does.
     fn startable(plan: &Plan) -> Result<PathBuf, String> {
-        let program = std::fs::canonicalize(&plan.program[0])
+        let program = Path::new(&plan.program[0])
+            .canonical()
             .map_err(|e| format!("{}: {e}", plan.program[0].to_string_lossy()))?;
         let run = plan
             .grants
@@ -191,7 +193,7 @@ mod windows {
             .map(|(dir, _)| dir.clone());
         let allowed = run
             .chain(std::env::var_os("SystemRoot"))
-            .filter_map(|dir| std::fs::canonicalize(dir).ok())
+            .filter_map(|dir| Path::new(&dir).canonical().ok())
             .any(|dir| program.starts_with(dir));
         if allowed {
             Ok(program)
@@ -364,7 +366,7 @@ mod windows {
 
     fn launch(
         sid: PSID,
-        exe: &PathBuf,
+        exe: &Path,
         program: &[OsString],
         env_block: &[u16],
     ) -> Result<i32, String> {
@@ -422,7 +424,7 @@ mod windows {
 
     fn start(
         list: LPPROC_THREAD_ATTRIBUTE_LIST,
-        exe: &PathBuf,
+        exe: &Path,
         program: &[OsString],
         env_block: &[u16],
         stds: [HANDLE; 3],

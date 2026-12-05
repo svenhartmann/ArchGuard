@@ -1456,6 +1456,7 @@ pub fn run_stdio_server(root: PathBuf) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use archguard_engine::core::CanonicalPath;
     use archguard_engine::load_config;
     use rmcp::model::ErrorCode;
     use tempfile::tempdir;
@@ -2138,6 +2139,7 @@ links = ["docs/adr/1.md"]
     #[tokio::test]
     async fn all_new_review_tools_reject_root_escapes_before_analysis() {
         let (root, outside, _base) = root_and_sibling();
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut escaped_paths = vec!["../outside".to_string(), outside.display().to_string()];
         #[cfg(unix)]
         {
@@ -2368,7 +2370,7 @@ links = ["docs/adr/1.md"]
             std::fs::write(dir.path().join("archguard.toml"), config).unwrap();
             for level in [Level::Module, Level::File] {
                 let (graph, report) = handler.analyze(None, level).unwrap();
-                let root = dir.path().canonicalize().unwrap();
+                let root = dir.path().canonical().unwrap();
                 let loaded = load_config(None, &root).unwrap();
                 let shared = archguard_engine::analyze_run(&root, &loaded, level).unwrap();
                 assert_eq!(graph, shared.graph);

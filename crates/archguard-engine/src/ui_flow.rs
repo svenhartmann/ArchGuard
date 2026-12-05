@@ -1,5 +1,6 @@
 //! Import of `.archguard/ui-flow.json` (ADR 0021): the way in for frameworks
 //! without an extractor.
+use archguard_core::CanonicalPath;
 use std::path::Path;
 
 use archguard_flow_common::extract_ctx::{
@@ -232,7 +233,7 @@ enum Refusal {
 /// The canonical form of the root joined with a backend path, written
 /// lexically (an absolute `name` replaces the root).
 fn absolute(root: &Path, name: &str) -> String {
-    let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let base = root.canonical().unwrap_or_else(|_| root.to_path_buf());
     normalise(&base.join(name).to_string_lossy())
 }
 
@@ -651,7 +652,7 @@ public class OrdersController : ControllerBase
         let front = dir.path().join("front");
         let config: archguard_core::Config =
             toml::from_str("[views]\nbackends = [\"../back\", \"/\", \"../nope\"]\n").unwrap();
-        let allowed = front.canonicalize().unwrap();
+        let allowed = front.canonical().unwrap();
         let ctx = ExtractContext::new(&front, &config).confined_to(&allowed);
         let flow = analyze_with(&ctx).unwrap();
         assert!(flow.endpoints.is_empty(), "{:#?}", flow.endpoints);
@@ -662,7 +663,7 @@ public class OrdersController : ControllerBase
             .count();
         assert_eq!(outside, 3, "{:#?}", flow.diagnostics);
         // Inside the allowed root a backend is read.
-        let allowed = dir.path().canonicalize().unwrap();
+        let allowed = dir.path().canonical().unwrap();
         let config: archguard_core::Config =
             toml::from_str("[views]\nbackends = [\"../back\"]\n").unwrap();
         let flow =
@@ -682,7 +683,7 @@ public class OrdersController : ControllerBase
             "[views]\nbackends = [\"valid_link\", \"dangling_link\", \"valid_link/Api\"]\n",
         )
         .unwrap();
-        let allowed = front.canonicalize().unwrap();
+        let allowed = front.canonical().unwrap();
         let flow =
             analyze_with(&ExtractContext::new(&front, &config).confined_to(&allowed)).unwrap();
         assert!(flow.endpoints.is_empty(), "{:#?}", flow.endpoints);
@@ -707,8 +708,8 @@ public class OrdersController : ControllerBase
         let dir = two_repos("", &[BACK_ENDPOINT]);
         let front = dir.path().join("front");
         write(&front, &[BACK_ENDPOINT]);
-        let back = dir.path().join("back").canonicalize().unwrap();
-        let own = front.canonicalize().unwrap();
+        let back = dir.path().join("back").canonical().unwrap();
+        let own = front.canonical().unwrap();
         let toml = format!(
             "[views]\nbackends = [\".\", \"\", \"./\", {:?}, \"../back\", {:?}]\n",
             own.to_string_lossy(),

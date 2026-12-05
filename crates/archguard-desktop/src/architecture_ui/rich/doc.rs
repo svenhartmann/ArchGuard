@@ -625,6 +625,7 @@ fn each(blocks: &[Block]) -> Vec<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use archguard_engine::core::CanonicalPath;
 
     use super::super::inline::{Mark, Span};
     use super::*;
@@ -689,7 +690,7 @@ Ende.
     fn exported_chapters_write_back_unchanged() {
         for project in ["py-layers", "../examples/service-shop"] {
             let copy = crate::config_editor::tests::fixture(project);
-            let dir = copy.path().canonicalize().expect("project");
+            let dir = copy.path().canonical().expect("project");
             let loaded = archguard_engine::load_config(None, &dir).expect("config");
             let run =
                 archguard_engine::analyze_run_quiet(&dir, &loaded, archguard_engine::Level::Module)

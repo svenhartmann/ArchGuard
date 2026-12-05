@@ -37,6 +37,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use archguard_engine::core::strip_verbatim;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::panes::Layout;
@@ -348,7 +349,7 @@ fn paths(item: Option<&Item>) -> Vec<PathBuf> {
     array
         .iter()
         .filter_map(|v| v.as_str())
-        .map(PathBuf::from)
+        .map(|p| strip_verbatim(p.into()))
         .collect()
 }
 
@@ -376,7 +377,9 @@ fn read_projects(item: Option<&Item>) -> BTreeMap<String, ProjectView> {
                 explorer_tab: int(t, "explorer_tab"),
                 layout: crate::pane_store::read(t),
             };
-            Some((path.to_string(), view))
+            // Written as `\\?\C:\…` before 0.3.15.
+            let path = strip_verbatim(path.into()).to_string_lossy().into_owned();
+            Some((path, view))
         })
         .collect()
 }
@@ -753,6 +756,23 @@ mod tests {
     #[test]
     fn a_syntax_error_is_reported() {
         assert!(parse("theme = \n[[").is_err());
+    }
+
+    #[test]
+    fn verbatim_windows_paths_load_without_prefix() {
+        let text = r#"recent = ['\\?\C:\w\shop', '/w/api']
+[session]
+documents = ['\\?\C:\w\shop']
+[projects.'\\?\C:\w\shop']
+tab = "start"
+"#;
+        let (_, s) = parse(text).unwrap();
+        assert_eq!(
+            s.recent,
+            [PathBuf::from(r"C:\w\shop"), PathBuf::from("/w/api")]
+        );
+        assert_eq!(s.session.unwrap().documents, [PathBuf::from(r"C:\w\shop")]);
+        assert!(s.projects.contains_key(r"C:\w\shop"));
     }
 
     #[test]

@@ -325,6 +325,7 @@ fn snapshot_overrides(_: &mut StaticState) {}
 
 #[cfg(test)]
 mod tests {
+    use archguard_engine::core::CanonicalPath;
     use std::path::Path;
 
     use slint::Model;
@@ -352,7 +353,7 @@ mod tests {
             std::fs::copy(src.join(rel), to).unwrap();
         }
         std::fs::write(dir.path().join("src/app/plot.py"), "import pandas\n").unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dir.path().canonical().unwrap();
         let mut loaded = archguard_engine::load_config(None, &root).expect("config");
         loaded.config.review.entry_points = vec!["**/api/*.py".into()];
         let run =

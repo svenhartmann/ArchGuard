@@ -120,6 +120,7 @@ pub(crate) fn usage(msg: impl std::fmt::Display) -> i32 {
 
 pub(crate) fn analysis_error(err: impl std::fmt::Display) -> i32 {
     eprintln!("archguard: {}", terminal_safe(&err.to_string()));
+    archguard_engine::self_trace::tracing::error!("{err}");
     EXIT_ERROR
 }
 

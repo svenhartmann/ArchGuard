@@ -3,6 +3,7 @@ use archguard_core::Config;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg_attr(not(unix), allow(unused_imports))]
 use std::time::{Duration, Instant};
 
 #[test]

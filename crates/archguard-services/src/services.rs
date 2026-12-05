@@ -1,4 +1,5 @@
 //! Static service topology; no Docker/build execution, process environment or secret resolution.
+use archguard_core::CanonicalPath;
 use archguard_flow_common::support::{Discovery, diagnostic, relative};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -79,7 +80,7 @@ pub(crate) fn analyze_services_with(
     tools: &manifest_render::Tools,
 ) -> Result<ServiceTopology, ArchguardError> {
     let _session = archguard_flow_common::walk_session::enter();
-    let root = fs::canonicalize(root)?;
+    let root = root.canonical()?;
     if !root.is_dir() {
         return Err(ArchguardError::Config(
             "service analysis root must be a directory".into(),
