@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 mod cpp_calls;
+mod disk;
 mod kotlin_calls;
 mod memo;
 mod painless_calls;

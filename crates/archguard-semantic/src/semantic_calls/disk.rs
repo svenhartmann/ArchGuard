@@ -1,0 +1,228 @@
+//! The last call analysis per project root on disk, so a new process (CLI
+//! run, app start) does not run the compiler tools again while sources,
+//! build contexts, settings and installed tools are unchanged. Covers every
+//! language at once. One file per root in the user's cache directory, not in
+//! the project: `<cache>/calls/<sha256(root)>.json`, holding the hash of the
+//! memo key and the result.
+use archguard_core::{CallAnalysis, CanonicalPath};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Larger files are neither written nor read.
+const MAX_BYTES: u64 = 1024 * 1024 * 1024;
+/// Roots kept; the least recently written go first (test runs analyse
+/// many temporary roots).
+const MAX_FILES: usize = 64;
+
+/// Executables whose installation or upgrade changes what the analyzers find.
+const TOOLS: &[&str] = &[
+    "dotnet",
+    "java",
+    "javac",
+    "node",
+    "tsc",
+    "python",
+    "python3",
+    "go",
+    "php",
+    "swift",
+    "rust-analyzer",
+];
+/// Variables that select tools or what they read. Not `PATH` itself: it
+/// differs between a terminal and the desktop app; the tools it resolves to
+/// are part of the stamp.
+const TOOL_VARS: &[&str] = &[
+    "JAVA_HOME",
+    "DOTNET_ROOT",
+    "GOROOT",
+    "ARCHGUARD_GO",
+    "ARCHGUARD_PYTHON",
+    "ARCHGUARD_RUST_ANALYZER",
+    "ARCHGUARD_TRUST_PROJECT_COMPILER",
+];
+
+#[derive(Serialize)]
+struct Writing<'a> {
+    key: &'a str,
+    calls: &'a CallAnalysis,
+}
+
+#[derive(Deserialize)]
+struct Reading {
+    key: String,
+    calls: CallAnalysis,
+}
+
+/// The file key: the memo key, this build, the installed tools and the
+/// rust-analyzer index kept for `root`.
+pub(super) fn key(root: &Path, memo_key: &str) -> String {
+    hex(Sha256::new()
+        .chain_update(env!("CARGO_PKG_VERSION"))
+        .chain_update([0])
+        .chain_update(memo_key)
+        .chain_update([0])
+        .chain_update(tool_stamp())
+        .chain_update(crate::rust_scip::disk::index_stamp(root))
+        .finalize()
+        .as_slice())
+}
+
+/// The kept result for `root` when it was stored under `key`.
+pub(super) fn load(root: &Path, key: &str) -> Option<CallAnalysis> {
+    load_in(&crate::rust_scip::disk::cache_dir()?, root, key)
+}
+
+fn load_in(dir: &Path, root: &Path, key: &str) -> Option<CallAnalysis> {
+    let path = file(dir, root);
+    if std::fs::metadata(&path).ok()?.len() > MAX_BYTES {
+        return None;
+    }
+    let kept: Reading = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (kept.key == key).then_some(kept.calls)
+}
+
+/// Keep `calls` for `root` under `key`, replacing the file atomically. A
+/// failed write only costs the next process an analysis run.
+pub(super) fn store(root: &Path, key: &str, calls: &CallAnalysis) {
+    if let Some(dir) = crate::rust_scip::disk::cache_dir() {
+        let _ = store_in(&dir, root, key, calls);
+    }
+}
+
+fn store_in(dir: &Path, root: &Path, key: &str, calls: &CallAnalysis) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(&Writing { key, calls })?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Ok(());
+    }
+    let path = file(dir, root);
+    let parent = path.parent().unwrap_or(dir);
+    std::fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(&bytes)?;
+    tmp.persist(&path).map_err(|e| e.error)?;
+    prune(parent);
+    Ok(())
+}
+
+/// Remove all but the [`MAX_FILES`] most recently written files.
+fn prune(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if files.len() > MAX_FILES {
+        files.sort();
+        for (_, path) in &files[..files.len() - MAX_FILES] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn file(dir: &Path, root: &Path) -> PathBuf {
+    let root = root.canonical().unwrap_or_else(|_| root.to_path_buf());
+    let name = hex(&Sha256::digest(root.to_string_lossy().as_bytes()));
+    dir.join("calls").join(format!("{name}.json"))
+}
+
+/// The tool variables and, per tool found on `PATH`, its path, size and
+/// modification time: installing, removing or upgrading a tool changes it.
+/// Reads directory entries only, starts no process.
+fn tool_stamp() -> String {
+    let mut out = String::new();
+    for var in TOOL_VARS {
+        let value = std::env::var_os(var).unwrap_or_default();
+        out.push_str(&format!("{var}={}\n", value.to_string_lossy()));
+    }
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let suffixes: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    for tool in TOOLS {
+        let found = dirs.iter().find_map(|dir| {
+            suffixes.iter().find_map(|suffix| {
+                let path = dir.join(format!("{tool}{suffix}"));
+                let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+                Some(format!(
+                    "{} {} {:?}",
+                    path.display(),
+                    meta.len(),
+                    meta.modified().ok()
+                ))
+            })
+        });
+        out.push_str(&format!("{tool}: {}\n", found.unwrap_or_default()));
+    }
+    out
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn calls(status: &str) -> CallAnalysis {
+        CallAnalysis {
+            status: status.into(),
+            files: 3,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_kept_result_is_read_back_only_under_its_key() {
+        let cache = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        store_in(cache.path(), root.path(), "k1", &calls("partial")).unwrap();
+        assert_eq!(
+            load_in(cache.path(), root.path(), "k1"),
+            Some(calls("partial"))
+        );
+        assert_eq!(
+            load_in(cache.path(), root.path(), "k2"),
+            None,
+            "another key"
+        );
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load_in(cache.path(), other.path(), "k1"),
+            None,
+            "another root"
+        );
+    }
+
+    #[test]
+    fn only_the_most_recent_roots_are_kept() {
+        let cache = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = (0..MAX_FILES + 2)
+            .map(|_| tempfile::tempdir().unwrap())
+            .collect();
+        for root in &roots {
+            store_in(cache.path(), root.path(), "k", &calls("partial")).unwrap();
+        }
+        let kept = std::fs::read_dir(cache.path().join("calls"))
+            .unwrap()
+            .count();
+        assert_eq!(kept, MAX_FILES);
+    }
+
+    #[test]
+    fn the_key_covers_memo_key_and_tools() {
+        let root = Path::new("/r");
+        assert_eq!(key(root, "a"), key(root, "a"));
+        assert_ne!(key(root, "a"), key(root, "b"));
+        assert!(tool_stamp().contains("JAVA_HOME="));
+        assert!(tool_stamp().contains("dotnet: "));
+    }
+}

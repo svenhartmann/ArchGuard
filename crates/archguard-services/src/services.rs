@@ -201,6 +201,7 @@ fn set_monorepo(report: &mut ServiceTopology) {
         contexts.len()
     );
 }
+#[tracing::instrument(skip_all)]
 fn discover(
     root: &Path,
     discovery: &Discovery,

@@ -2,6 +2,7 @@
 //! indexing, compiler confinement (ADR 0007), code metrics, class cohesion,
 //! structural performance analysis, and source fingerprinting (ADR 0026).
 
+mod binary_stamp;
 mod call_skips;
 pub mod class_cohesion;
 pub mod code_metrics;

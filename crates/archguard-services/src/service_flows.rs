@@ -35,6 +35,7 @@ const PARALLEL: [&str; 7] = [
 ];
 const MAX_BYTES: u64 = 1 << 20;
 
+#[tracing::instrument(skip_all)]
 pub(crate) fn augment(root: &Path, report: &mut ServiceTopology) {
     let mut routes = Vec::new();
     let mut resilience: Vec<ServiceResilience> = Vec::new();

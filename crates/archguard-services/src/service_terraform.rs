@@ -55,6 +55,7 @@ const REFERENCE: &str = "Resource reference resolved statically within the same 
 const STORE: &str = "Managed datastore resource; only its engine setting is read.";
 
 /// Workloads and managed datastores declared in Terraform, as deployments.
+#[tracing::instrument(skip_all)]
 pub(super) fn deployments(
     root: &Path,
     discovery: &Discovery,

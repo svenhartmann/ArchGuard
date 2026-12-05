@@ -42,8 +42,6 @@ impl Limits {
 // 1 GiB in hex for every runtime thread: dotnet/roslyn's long `or` patterns
 // overflow the default stack while binding. Only the used depth is committed.
 const HELPER_STACK: &str = "40000000";
-/// Larger package assemblies are identified by their size alone.
-const REFERENCE_LIMIT: u64 = 256 * 1024 * 1024;
 type CacheEntry = Option<([u8; 32], CallAnalysis)>;
 static CACHE: OnceLock<Mutex<CacheEntry>> = OnceLock::new();
 
@@ -257,13 +255,19 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
                     .to_string_lossy()
                     .as_bytes(),
             );
+            if path.extension().is_some_and(|e| e == "dll") {
+                let meta = fs::metadata(&path)
+                    .map_err(|e| format!("C# context {}: {e}", path.display()))?;
+                crate::binary_stamp::stamp(&mut hash, &meta);
+                continue;
+            }
             let bytes = read_limited(&path, CONTEXT_FILE_LIMIT)
                 .map_err(|e| format!("C# context {}: {e}", path.display()))?;
             part(&mut hash, &bytes);
             if path.file_name().is_some_and(|n| n == "project.assets.json") {
                 for reference in package_reference_paths(&bytes) {
                     part(&mut hash, reference.to_string_lossy().as_bytes());
-                    hash_package_reference(&mut hash, &reference, &mut seen)?;
+                    hash_package_reference(&mut hash, &reference, &mut seen);
                 }
             }
         }
@@ -280,61 +284,25 @@ fn prepare(root: &Path, config: &Config) -> Result<Input, String> {
     })
 }
 
-/// The path comes from a repository file: only bounded regular files are read,
-/// so a device, FIFO or sparse file cannot stall the analysis. Projects share
-/// most packages: an assembly already in `seen` is not read again (241
-/// `project.assets.json` named 15k references to 292 files on one solution).
+/// The path comes from a repository file: only its metadata is read
+/// ([`crate::binary_stamp`]). Projects share most packages: an assembly
+/// already in `seen` adds a marker only (241 `project.assets.json` named 15k
+/// references to 292 files on one solution).
 fn hash_package_reference(
     hash: &mut Sha256,
     reference: &Path,
     seen: &mut std::collections::HashSet<PathBuf>,
-) -> Result<(), String> {
+) {
     if !seen.insert(reference.to_path_buf()) {
         part(hash, b"seen");
-        return Ok(());
+        return;
     }
-    let metadata = match fs::metadata(reference) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            part(hash, b"missing");
-            return Ok(());
-        }
-        Err(error) => {
-            part(hash, format!("unreadable:{error}").as_bytes());
-            return Ok(());
-        }
-    };
-    if !metadata.is_file() {
-        part(hash, b"not-a-file");
-        return Ok(());
-    }
-    hash.update(metadata.len().to_le_bytes());
-    if metadata.len() > REFERENCE_LIMIT {
-        part(hash, b"oversized");
-        return Ok(());
-    }
-    match File::open(reference) {
-        Ok(file) => {
-            part(hash, b"present");
-            let mut limited = file.take(REFERENCE_LIMIT + 1);
-            let mut total = 0u64;
-            let mut buffer = [0; 64 * 1024];
-            loop {
-                let read = limited.read(&mut buffer).map_err(|e| e.to_string())?;
-                if read == 0 {
-                    break;
-                }
-                total += read as u64;
-                if total > REFERENCE_LIMIT {
-                    part(hash, b"oversized");
-                    break;
-                }
-                hash.update(&buffer[..read]);
-            }
-        }
+    match fs::metadata(reference) {
+        Ok(metadata) if metadata.is_file() => crate::binary_stamp::stamp(hash, &metadata),
+        Ok(_) => part(hash, b"not-a-file"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => part(hash, b"missing"),
         Err(error) => part(hash, format!("unreadable:{error}").as_bytes()),
     }
-    Ok(())
 }
 
 fn collect_target_refs(
@@ -399,10 +367,13 @@ fn context_files(root: &Path) -> Result<Vec<PathBuf>, String> {
             let path = entry.path();
             let name = entry.file_name();
             if kind.is_dir() {
+                // A directory with its own `.git` is another repository or a
+                // worktree (a copy of this one, e.g. `.claude/worktrees/*`).
                 if matches!(
                     name.to_str(),
                     Some(".git" | ".archguard" | "bin" | "node_modules" | "target")
-                ) {
+                ) || fs::symlink_metadata(path.join(".git")).is_ok()
+                {
                     continue;
                 }
                 pending.push(path);

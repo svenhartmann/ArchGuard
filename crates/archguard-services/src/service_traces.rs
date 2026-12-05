@@ -726,6 +726,7 @@ impl<'a> Correlation<'a> {
         }
     }
 }
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(root: &Path, report: &mut ServiceTopology) {
     let document = match read_document(root) {
         Ok(Some(document)) => document,

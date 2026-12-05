@@ -850,6 +850,7 @@ impl Deployments<'_> {
 }
 /// The deployments, including the given Terraform ones, and for evidence files of
 /// rendered documents how they were rendered.
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(
     root: &Path,
     discovery: &archguard_flow_common::support::Discovery,

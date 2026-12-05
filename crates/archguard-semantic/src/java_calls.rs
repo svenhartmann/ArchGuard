@@ -540,16 +540,7 @@ fn hash_reference(hash: &mut Sha256, base: &Path, path: &Path) -> Result<(), Str
                 .extension()
                 .is_some_and(|extension| extension == "class" || extension == "jar"))
     {
-        let mut file = File::open(path).map_err(|e| e.to_string())?;
-        hash.update(metadata.len().to_le_bytes());
-        let mut buffer = [0; 65536];
-        loop {
-            let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
-            if read == 0 {
-                break;
-            }
-            hash.update(&buffer[..read]);
-        }
+        crate::binary_stamp::stamp(hash, &metadata);
     }
     Ok(())
 }

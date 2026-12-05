@@ -2,7 +2,7 @@
 //! the source set are unchanged. The desktop app, the MCP server and `serve`
 //! ask for it several times per project (pipeline, Start, arc42, patterns,
 //! performance); each run re-parses every source and may start compiler
-//! tools. Kept in memory only; an unavailable result is never kept, as a
+//! tools. Kept in memory and on disk (`disk.rs`); an unavailable result is never kept, as a
 //! missing tool or a timeout may be transient.
 use archguard_core::{CallAnalysis, Config};
 use archguard_extract::SourceFile;
@@ -76,19 +76,29 @@ pub(super) fn cached_for(
             return calls.clone();
         }
     }
+    let disk_key = super::disk::key(&root, &key);
+    if let Some(calls) = super::disk::load(&root, &disk_key) {
+        keep(memo, root, key, &calls);
+        return calls;
+    }
     let calls = compute();
     if calls.status != "unavailable" {
-        let mut guard = memo.lock().unwrap_or_else(|e| e.into_inner());
-        let (order, entries) = &mut *guard;
-        order.retain(|r| *r != root);
-        order.push(root.clone());
-        if order.len() > MAX_ROOTS {
-            let oldest = order.remove(0);
-            entries.remove(&oldest);
-        }
-        entries.insert(root, (key, calls.clone()));
+        super::disk::store(&root, &disk_key, &calls);
+        keep(memo, root, key, &calls);
     }
     calls
+}
+
+fn keep(memo: &Mutex<Kept>, root: PathBuf, key: String, calls: &CallAnalysis) {
+    let mut guard = memo.lock().unwrap_or_else(|e| e.into_inner());
+    let (order, entries) = &mut *guard;
+    order.retain(|r| *r != root);
+    order.push(root.clone());
+    if order.len() > MAX_ROOTS {
+        let oldest = order.remove(0);
+        entries.remove(&oldest);
+    }
+    entries.insert(root, (key, calls.clone()));
 }
 
 #[cfg(test)]

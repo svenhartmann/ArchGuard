@@ -505,6 +505,7 @@ fn request_is_sent(ts: &[Token], call: usize) -> bool {
     false
 }
 type Package = Vec<(String, Vec<Function>)>;
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(root: &Path, report: &mut ServiceTopology, deployments: &[Deployment]) {
     for d in deployments {
         let Some(path) = go_project(report, d) else {

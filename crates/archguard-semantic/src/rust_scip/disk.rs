@@ -29,7 +29,7 @@ pub(super) struct Kept {
 }
 
 /// `ARCHGUARD_CACHE_DIR`, else the platform's per-user cache directory.
-pub(super) fn cache_dir() -> Option<PathBuf> {
+pub(crate) fn cache_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("ARCHGUARD_CACHE_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
@@ -44,6 +44,13 @@ pub(super) fn cache_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| home.map(|h| h.join(".cache")))
         .map(|d| d.join("archguard"))
+}
+
+/// Size and modification time of `root`'s kept index, empty without one.
+pub(crate) fn index_stamp(root: &Path) -> String {
+    let meta = cache_dir().and_then(|dir| std::fs::metadata(file(&dir, root)).ok());
+    meta.map(|m| format!("scip {} {:?}", m.len(), m.modified().ok()))
+        .unwrap_or_default()
 }
 
 fn file(dir: &Path, root: &Path) -> PathBuf {

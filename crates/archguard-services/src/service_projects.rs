@@ -49,6 +49,7 @@ fn relative_name(path: &Path) -> Option<String> {
         .collect::<Option<Vec<_>>>()
         .map(|parts| parts.join("/"))
 }
+#[tracing::instrument(skip_all)]
 pub(crate) fn augment(
     root: &Path,
     discovery: &archguard_flow_common::support::Discovery,

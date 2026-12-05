@@ -301,6 +301,7 @@ impl Collector<'_> {
 }
 
 /// Adds datastore nodes, service usages and shared datastores to the topology.
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(
     report: &mut ServiceTopology,
     deployments: &[Deployment],

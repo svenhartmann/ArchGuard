@@ -433,6 +433,7 @@ pub fn save_graphql_baseline(
     Ok(count)
 }
 /// Adds `HttpCall` edges for operation documents linked to exactly one provider.
+#[tracing::instrument(skip_all)]
 pub(crate) fn augment(root: &Path, discovery: &Discovery, topology: &mut ServiceTopology) {
     let scan = scan(root, discovery, topology);
     let schemas = contracts(&scan);

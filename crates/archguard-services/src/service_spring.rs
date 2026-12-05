@@ -491,6 +491,7 @@ const DATASOURCE_KEYS: [&str; 6] = [
 ];
 
 /// Adds Spring edges and returns the datastore URLs found in Spring configuration.
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(root: &Path, report: &mut ServiceTopology) -> Vec<SpringDatasource> {
     let projects: Vec<_> = report
         .projects

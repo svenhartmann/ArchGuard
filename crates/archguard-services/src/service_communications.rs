@@ -938,6 +938,7 @@ impl Flows<'_> {
         }
     }
 }
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(root: &Path, report: &mut ServiceTopology) {
     if !report.projects.iter().any(|p| p.ecosystem == "dotnet") {
         return;

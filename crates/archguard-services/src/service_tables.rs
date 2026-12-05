@@ -123,6 +123,7 @@ struct Scan {
     accesses: access::Accesses,
 }
 
+#[tracing::instrument(skip_all)]
 pub(super) fn augment(root: &Path, discovery: &Discovery, report: &mut ServiceTopology) {
     let (scans, skipped) = dispatch::on_big_stack(|| walk(root, discovery, report));
     let mut tables: BTreeMap<(String, String), Vec<ServiceEvidence>> = BTreeMap::new();
