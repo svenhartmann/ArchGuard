@@ -162,3 +162,37 @@ fn context_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     files.sort();
     Ok(files)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A linked worktree is a copy of a repository and left out; a submodule
+    /// (also a `.git` file) and a nested clone (a `.git` directory) are part
+    /// of the build and walked.
+    #[test]
+    fn worktrees_are_skipped_but_submodules_are_walked() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = |name: &str| {
+            let path = root.path().join(name);
+            fs::create_dir_all(&path).unwrap();
+            path
+        };
+        fs::write(dir("wt").join(".git"), "gitdir: /repo/.git/worktrees/wt").unwrap();
+        fs::write(dir("libs").join(".git"), "gitdir: ../.git/modules/libs").unwrap();
+        fs::create_dir_all(dir("vendor").join(".git")).unwrap();
+        let name = |p: &Path| p.file_name().unwrap().to_owned();
+        assert!(skipped_dir(
+            &root.path().join("wt"),
+            &name(&root.path().join("wt"))
+        ));
+        assert!(!skipped_dir(
+            &root.path().join("libs"),
+            &name(&root.path().join("libs"))
+        ));
+        assert!(!skipped_dir(
+            &root.path().join("vendor"),
+            &name(&root.path().join("vendor"))
+        ));
+    }
+}

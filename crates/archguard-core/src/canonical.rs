@@ -49,6 +49,18 @@ mod tests {
         assert_eq!(s("/work/shop"), PathBuf::from("/work/shop"));
     }
 
+    /// A path that is not valid Unicode loses its prefix too, so it still
+    /// lies below a stripped root.
+    #[cfg(windows)]
+    #[test]
+    fn a_non_unicode_path_loses_the_prefix_too() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let mut wide: Vec<u16> = std::ffi::OsStr::new(r"\\?\C:\w\").encode_wide().collect();
+        wide.push(0xD800); // a lone surrogate: not valid UTF-16
+        let stripped = strip_verbatim(PathBuf::from(std::ffi::OsString::from_wide(&wide)));
+        assert!(stripped.starts_with(r"C:\w"), "{}", stripped.display());
+    }
+
     #[test]
     fn canonical_has_no_verbatim_prefix() {
         let dir = std::env::temp_dir().canonical().unwrap();

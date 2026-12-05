@@ -217,6 +217,47 @@ mod tests {
         assert_eq!(kept, MAX_FILES);
     }
 
+    fn with_analyzer(status: &str, diagnostic: &str) -> CallAnalysis {
+        CallAnalysis {
+            status: "partial".into(),
+            analyzers: vec![archguard_core::CallAnalyzer {
+                language: "csharp".into(),
+                backend: "roslyn".into(),
+                status: status.into(),
+                files: 1,
+                version: None,
+                project: None,
+                diagnostics: vec![diagnostic.into()],
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// A result that a later run could complete is not kept across
+    /// processes: a time or size limit hit, or a pending rust-analyzer index.
+    /// A tool that is not installed is kept (its installation changes the key).
+    #[test]
+    fn only_results_a_later_run_would_repeat_are_kept() {
+        assert!(keepable(&with_analyzer("partial", "Calls: 3 sites")));
+        assert!(keepable(&with_analyzer(
+            "unavailable",
+            "No installed TypeScript compiler found."
+        )));
+        assert!(!keepable(&with_analyzer(
+            "unavailable",
+            "C# analyze exceeded its 600 second or 64 MiB output limit"
+        )));
+        assert!(!keepable(&with_analyzer(
+            "partial",
+            crate::rust_scip::background::PENDING
+        )));
+    }
+
+    #[test]
+    fn the_key_covers_this_build() {
+        assert!(build_stamp().contains("archguard"), "{}", build_stamp());
+    }
+
     #[test]
     fn the_key_covers_memo_key_and_tools() {
         let root = Path::new("/r");
