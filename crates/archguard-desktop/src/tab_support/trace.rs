@@ -25,7 +25,10 @@ where
     static PROBE: OnceLock<Option<self_trace::Probe>> = OnceLock::new();
     PROBE.get_or_init(|| self_trace::start(root, "archguard-desktop"));
     let span = self_trace::entry_span(name);
-    move || span.in_scope(work)
+    move || {
+        let _job = crate::busy::start();
+        span.in_scope(work)
+    }
 }
 
 /// Run `f` now as one request `name` (UI thread: navigation, tab actions).

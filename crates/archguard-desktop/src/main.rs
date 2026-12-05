@@ -11,6 +11,7 @@ mod app_check;
 mod architecture_ui;
 #[cfg(feature = "snapshot")]
 mod bench;
+mod busy;
 mod calls_ui;
 mod compare;
 mod compare_ui;
@@ -108,6 +109,7 @@ fn main() -> Result<(), slint::PlatformError> {
         set_dock_icon();
     }
     platform::apply(&ui);
+    busy::wire(&ui);
     format::wire(&ui);
     fullscreen::wire(&ui);
     documents_ui::wire(&ui);

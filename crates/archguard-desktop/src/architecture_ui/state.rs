@@ -304,7 +304,9 @@ fn write_later(
 ) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
+        let job = crate::busy::start();
         let result = write();
+        drop(job);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if deliver(doc, number, result) && documents::active_id() == Some(doc) {

@@ -1,7 +1,7 @@
 //! Plain-text log for error and performance analysis:
 //! `<exe dir>/logs/<service>.log` (macOS: `~/Library/Logs/ArchGuard`, so the
 //! signed app bundle stays untouched; `ARCHGUARD_LOG_DIR` replaces the
-//! directory). Holds INFO and above, every closed span with its duration
+//! directory). Holds ArchGuard's INFO and above (other crates from WARN), every closed span with its duration
 //! (`close time.busy=… time.idle=…`) and panics. Rotated at [`MAX_BYTES`];
 //! `<service>.1.log` … `.3.log` keep the previous files.
 use std::fs::{self, File, OpenOptions};
@@ -9,6 +9,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use tracing::Level;
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::{self, MakeWriter, format::FmtSpan};
 
 /// Directory instead of the default.
@@ -48,8 +51,17 @@ where
             .with_ansi(false)
             .with_thread_names(true)
             .with_span_events(FmtSpan::CLOSE)
-            .with_writer(Shared),
+            .with_writer(Shared)
+            .with_filter(levels()),
     )
+}
+
+/// ArchGuard's own spans and events from INFO, other crates only from WARN:
+/// the UI toolkit traces every frame at DEBUG.
+fn levels() -> Targets {
+    Targets::new()
+        .with_target("archguard", Level::INFO)
+        .with_default(Level::WARN)
 }
 
 fn default_dir() -> Option<PathBuf> {
@@ -138,6 +150,15 @@ fn numbered(path: &Path, n: u32) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archguard_logs_from_info_other_crates_from_warn() {
+        let levels = levels();
+        assert!(levels.would_enable("archguard_engine::cache", &Level::INFO));
+        assert!(levels.would_enable("winit::window", &Level::WARN));
+        assert!(!levels.would_enable("winit::window", &Level::DEBUG));
+        assert!(!levels.would_enable("archguard_engine::cache", &Level::DEBUG));
+    }
 
     #[test]
     fn rotation_keeps_three_previous_files() {

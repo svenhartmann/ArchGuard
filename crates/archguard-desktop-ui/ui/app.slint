@@ -1,4 +1,4 @@
-import { ListView, ScrollView, AboutSlint, Palette } from "std-widgets.slint";
+import { ListView, ScrollView, AboutSlint, Palette, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, Icons, Button, Tab, Divider, SearchField, KpiItem, TipLayer, TipArea, Tips } from "widgets.slint";
 import { TreeRow, TreeLink } from "tree_view.slint";
@@ -141,6 +141,9 @@ export component AppWindow inherits Window {
     in property <string> project;
     in property <string> root-path;
     in property <bool> loading: false;
+    // A background analysis or tab build runs (`busy.rs`): the moving bar
+    // under the header.
+    in property <bool> analysis-busy: false;
     in property <string> status;
     in property <string> error;
 
@@ -560,6 +563,21 @@ export component AppWindow inherits Window {
             property <int> level: self.width >= self.full ? 0 : self.width >= self.icons ? 1 : 2;
             out property <length> tab-pad: self.level == 2 ? 12px : 24px;
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            // Indeterminate progress over the whole width: shows that an
+            // analysis runs whichever view is open, without taking room.
+            if root.analysis-busy: Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                clip: true;
+                accessible-role: progress-indicator;
+                accessible-label: @tr("Analysis running");
+                Rectangle {
+                    property <float> t: Math.mod(animation-tick() / 1400ms, 1);
+                    width: parent.width * 30%;
+                    x: (parent.width + self.width) * self.t - self.width;
+                    background: Theme.accent;
+                }
+            }
             // Off-screen copies that measure the full-width controls.
             Rectangle {
                 visible: false;
@@ -747,6 +765,10 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 alignment: center;
                 spacing: 10px;
+                if root.error == "": HorizontalLayout {
+                    alignment: center;
+                    Spinner { indeterminate: true; width: 32px; height: 32px; }
+                }
                 Text {
                     text: root.error != "" ? @tr("Analysis failed") : @tr("Analyzing architecture …");
                     color: root.error != "" ? Theme.danger : Theme.text;

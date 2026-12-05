@@ -4,6 +4,9 @@ msgstr "Alle ({})"
 msgid "Analysis failed"
 msgstr "Analyse fehlgeschlagen"
 
+msgid "Analysis running"
+msgstr "Analyse läuft"
+
 msgid "Analyzing architecture …"
 msgstr "Architektur wird analysiert …"
 
