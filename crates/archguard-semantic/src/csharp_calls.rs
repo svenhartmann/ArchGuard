@@ -557,15 +557,71 @@ fn bounded(
 #[tracing::instrument(skip_all)]
 fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
     let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let helper = directory.path().join("ArchguardCallScanner.cs");
-    let binary = directory.path().join("scanner.dll");
     let manifest = directory.path().join("sources.json");
-    fs::write(&helper, HELPER).map_err(|e| e.to_string())?;
     fs::write(
         &manifest,
         serde_json::to_vec(&input.manifest).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    let cache = crate::rust_scip::disk::cache_dir();
+    let binary = cached_helper(cache.as_deref(), sdk, directory.path())?;
+    let mut run = Command::new(&sdk.executable);
+    run.arg(&binary)
+        .arg(&manifest)
+        .env("DOTNET_DefaultStackSize", HELPER_STACK);
+    let limits = Limits::for_source_bytes(input.source_bytes);
+    let bytes = bounded(&mut run, directory.path(), "analyze", limits)?;
+    let result = decode_helper(&bytes, limits.expanded)?;
+    if result.files > input.files || !matches!(result.status.as_str(), "ready" | "partial") {
+        return Err("Inconsistent C# source coverage".into());
+    }
+    Ok(result)
+}
+
+/// The compiled helper: `<cache>/csharp-helper/<sha256(helper, SDK)>/scanner.dll`,
+/// built once and published by renaming a complete directory, so a run
+/// never sees a half-written one. Without a cache directory it is compiled
+/// into `scratch`.
+// ponytail: one directory per helper version and SDK, never pruned (about
+// 10 MB each, the Roslyn copies); prune when SDK updates pile them up.
+#[tracing::instrument(skip_all)]
+fn cached_helper(cache: Option<&Path>, sdk: &Sdk, scratch: &Path) -> Result<PathBuf, String> {
+    let Some(cache) = cache else {
+        compile_helper(scratch, sdk)?;
+        return Ok(scratch.join("scanner.dll"));
+    };
+    let mut hash = Sha256::new();
+    part(&mut hash, HELPER.as_bytes());
+    part(&mut hash, sdk.path.to_string_lossy().as_bytes());
+    part(&mut hash, sdk.references.to_string_lossy().as_bytes());
+    part(&mut hash, sdk.version.as_bytes());
+    let key: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let parent = cache.join("csharp-helper");
+    let dir = parent.join(key);
+    let binary = dir.join("scanner.dll");
+    if binary.is_file() {
+        return Ok(binary);
+    }
+    fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+    let staging = tempfile::tempdir_in(&parent).map_err(|e| e.to_string())?;
+    compile_helper(staging.path(), sdk)?;
+    // Another process may have published the same helper meanwhile.
+    if fs::rename(staging.path(), &dir).is_ok() {
+        let _ = staging.keep();
+    }
+    if binary.is_file() {
+        Ok(binary)
+    } else {
+        Err(format!("C# helper cache {} is not usable", dir.display()))
+    }
+}
+
+/// Compile the helper into `directory`: `scanner.dll`, its runtime config
+/// and the Roslyn assemblies it loads.
+fn compile_helper(directory: &Path, sdk: &Sdk) -> Result<(), String> {
+    let helper = directory.join("ArchguardCallScanner.cs");
+    let binary = directory.join("scanner.dll");
+    fs::write(&helper, HELPER).map_err(|e| e.to_string())?;
     let roslyn = sdk.path.join("Roslyn/bincore");
     let mut compile = Command::new(&sdk.executable);
     compile
@@ -590,7 +646,7 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
     ] {
         let assembly = roslyn.join(name);
         references.push(assembly.clone());
-        fs::copy(&assembly, directory.path().join(name)).map_err(|e| e.to_string())?;
+        fs::copy(&assembly, directory.join(name)).map_err(|e| e.to_string())?;
     }
     references.sort();
     for reference in references {
@@ -599,7 +655,7 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
     compile.arg(&helper);
     bounded(
         &mut compile,
-        directory.path(),
+        directory,
         "compile-helper",
         Limits::for_source_bytes(0),
     )?;
@@ -607,18 +663,7 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
         "runtimeOptions":{"tfm":format!("net{}.0",sdk.major),"framework":{"name":"Microsoft.NETCore.App","version":format!("{}.0.0",sdk.major)},
             // The helper resolves symbols on all cores: the workstation GC
             // throttled that (65 -> 51 s on 1,800 files, measured).
-            "configProperties":{"System.GC.Server":true}}})).unwrap()).map_err(|e| e.to_string())?;
-    let mut run = Command::new(&sdk.executable);
-    run.arg(&binary)
-        .arg(&manifest)
-        .env("DOTNET_DefaultStackSize", HELPER_STACK);
-    let limits = Limits::for_source_bytes(input.source_bytes);
-    let bytes = bounded(&mut run, directory.path(), "analyze", limits)?;
-    let result = decode_helper(&bytes, limits.expanded)?;
-    if result.files > input.files || !matches!(result.status.as_str(), "ready" | "partial") {
-        return Err("Inconsistent C# source coverage".into());
-    }
-    Ok(result)
+            "configProperties":{"System.GC.Server":true}}})).unwrap()).map_err(|e| e.to_string())
 }
 
 fn decode_helper(bytes: &[u8], expanded_limit: usize) -> Result<CallAnalysis, String> {
