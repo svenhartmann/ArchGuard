@@ -144,6 +144,9 @@ export component AppWindow inherits Window {
     // A background analysis or tab build runs (`busy.rs`): the moving bar
     // under the header.
     in property <bool> analysis-busy: false;
+    // The current phase and elapsed time of that work ("csharp calls ›
+    // run helper · 12 s"), shown in the note at the bottom right.
+    in property <string> analysis-activity;
     in property <string> status;
     in property <string> error;
 
@@ -960,6 +963,35 @@ export component AppWindow inherits Window {
     if CompareData.dialog: CompareDialog { }
     if ProjectSetData.dialog: ProjectSetDialog { }
     if HelpData.open: HelpDialog { }
+
+    // What the running analysis does; floats over the content, so the
+    // layout never moves.
+    if root.analysis-busy: Rectangle {
+        x: root.width - self.width - 16px;
+        y: root.height - self.height - 16px;
+        width: activity.preferred-width;
+        height: activity.preferred-height;
+        background: Theme.panel;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: Theme.shadow;
+        activity := HorizontalLayout {
+            padding: 8px;
+            padding-right: 12px;
+            spacing: 8px;
+            Spinner { indeterminate: true; width: 16px; height: 16px; }
+            Text {
+                max-width: 480px;
+                text: root.analysis-activity == "" ? @tr("Analysis running") : @tr("Analysis running: {}", root.analysis-activity);
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
 
     // Tooltips above everything else, menus and the save prompt included.
     TipLayer { }

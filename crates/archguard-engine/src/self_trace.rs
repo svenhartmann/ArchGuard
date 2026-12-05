@@ -13,6 +13,7 @@
 
 mod layer;
 pub mod log_file;
+pub mod progress;
 mod sink;
 
 use std::path::{Path, PathBuf};
@@ -71,6 +72,7 @@ pub fn start(project_root: &Path, service: &str) -> Option<Probe> {
         .unzip();
     let subscriber = tracing_subscriber::registry()
         .with(log_file::layer())
+        .with(progress::layer())
         .with(otlp);
     tracing::subscriber::set_global_default(subscriber).ok()?;
     tracing::info!(

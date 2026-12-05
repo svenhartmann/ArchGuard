@@ -378,6 +378,24 @@ fn check_empty_start(ui: &AppWindow, config: &Path, missing: &Path, recent_label
     assert!(ui.get_has_doc(), "clicking a recent project opens it");
 }
 
+/// While a job runs, the header bar and the note with the phase show;
+/// without one, neither does.
+fn check_progress(ui: &AppWindow) {
+    let shown = |label: &str| {
+        ElementHandle::find_by_accessible_label(ui, label).any(|e| e.size().width > 0.0)
+    };
+    let note = "Analysis running: csharp calls › run helper · 3 s";
+    ui.set_analysis_busy(true);
+    ui.set_analysis_activity("csharp calls › run helper · 3 s".into());
+    assert!(shown("Analysis running"), "header progress bar");
+    assert!(shown(note), "note names the phase");
+    ui.set_analysis_busy(false);
+    assert!(
+        !shown("Analysis running") && !shown(note),
+        "idle shows neither"
+    );
+}
+
 #[test]
 fn every_view_opens_from_the_view_bar_after_a_project_loads() {
     // Mock time: the simulated clicks advance Slint's clock themselves.
@@ -411,6 +429,7 @@ fn every_view_opens_from_the_view_bar_after_a_project_loads() {
         &dir.path().join("missing.archguard-set.toml"),
         "service-shop",
     );
+    check_progress(&ui);
     // A shown window has the keyboard, as on screen: focused inputs keep it.
     ui.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
