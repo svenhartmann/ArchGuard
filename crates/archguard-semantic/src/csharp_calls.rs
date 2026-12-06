@@ -259,7 +259,7 @@ fn sdk() -> Result<Sdk, String> {
         .find(|p| p.is_file())
         .ok_or("C# semantic analysis requires .NET SDK 8+ available as dotnet on PATH")?;
     let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut command = Command::new(&executable);
+    let mut command = archguard_core::command(&executable);
     command.arg("--list-sdks");
     let output = bounded(
         &mut command,
@@ -405,7 +405,7 @@ fn run_helper(input: &Input, sdk: &Sdk) -> Result<CallAnalysis, String> {
     .map_err(|e| e.to_string())?;
     let cache = crate::rust_scip::disk::cache_dir();
     let (binary, _staging) = cached_helper(cache.as_deref(), sdk, directory.path())?;
-    let mut run = Command::new(&sdk.executable);
+    let mut run = archguard_core::command(&sdk.executable);
     run.arg(&binary)
         .arg(&manifest)
         .env("DOTNET_DefaultStackSize", HELPER_STACK);
@@ -516,7 +516,7 @@ fn compile_helper(directory: &Path, sdk: &Sdk) -> Result<(), String> {
     let binary = directory.join("scanner.dll");
     fs::write(&helper, HELPER).map_err(|e| e.to_string())?;
     let roslyn = sdk.path.join("Roslyn/bincore");
-    let mut compile = Command::new(&sdk.executable);
+    let mut compile = archguard_core::command(&sdk.executable);
     compile
         .arg(roslyn.join("csc.dll"))
         .args(COMPILE_FLAGS)

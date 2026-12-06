@@ -44,6 +44,9 @@ pub enum How {
     },
     /// Windows: where the `.msi` is saved before `msiexec` runs it.
     Msi { temp_dir: PathBuf },
+    /// Windows: a portable executable outside the MSI's folder (`install.ps1`),
+    /// replaced in place from the portable ZIP.
+    Portable { exe: PathBuf },
     /// No way to update this installation in place.
     Unsupported,
 }
@@ -58,6 +61,9 @@ impl How {
             });
         }
         if cfg!(windows) {
+            if let Some(exe) = std::env::current_exe().ok().filter(|e| !is_msi_install(e)) {
+                return How::Portable { exe };
+            }
             let temp_dir = std::env::var_os("LOCALAPPDATA")
                 .map(|dir| {
                     let p = PathBuf::from(dir).join("ArchGuard").join("updates");
@@ -73,6 +79,32 @@ impl How {
         }
         How::Unsupported
     }
+
+    /// The target whose package installs this way: `<target>-portable` for
+    /// [`How::Portable`], else `target`.
+    pub fn package_target(&self, target: &str) -> String {
+        match self {
+            How::Portable { .. } => format!("{target}-portable"),
+            _ => target.to_string(),
+        }
+    }
+}
+
+/// Whether `exe` is the one the MSI installs (`%ProgramFiles%\ArchGuard`, see
+/// `scripts/release/package_desktop.py`).
+fn is_msi_install(exe: &std::path::Path) -> bool {
+    let Some(folder) = std::env::var_os("ProgramFiles") else {
+        return false;
+    };
+    let msi = PathBuf::from(folder)
+        .join("ArchGuard")
+        .join("archguard-desktop.exe");
+    exe.as_os_str().eq_ignore_ascii_case(msi.as_os_str())
+}
+
+/// Removes what an earlier in-place update of `exe` moved aside; call at start-up.
+pub fn remove_replaced(exe: &std::path::Path) {
+    crate::portable::remove_replaced(exe);
 }
 
 /// The result of [`install`].
@@ -97,6 +129,7 @@ pub fn package_name(version: &str, target: &str) -> Option<String> {
     let suffix = match target {
         "aarch64-apple-darwin" | "x86_64-apple-darwin" => ".dmg",
         "x86_64-pc-windows-msvc" => ".msi",
+        "x86_64-pc-windows-msvc-portable" => ".zip",
         "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" => ".AppImage",
         _ => return None,
     };
@@ -142,6 +175,13 @@ pub fn install(downloaded: &[u8], update: &Update, how: &How) -> Result<Installe
                 .map_err(|e| format!("cannot save {}: {e}", update.package))?;
             let (program, args) = msi::command(&path);
             Ok(Installed::RunBeforeQuit { program, args })
+        }
+        How::Portable { exe } => {
+            if crate::portable::install(exe, &update.package, downloaded)? {
+                Ok(Installed::Replaced { path: exe.clone() })
+            } else {
+                Ok(manual())
+            }
         }
         How::AppImage(None) | How::Unsupported => Ok(manual()),
     }

@@ -7,7 +7,6 @@
 //! `source-maintainability/v1`), mapped to Python in the helper's docstring.
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::Command;
 
 use archguard_core::{
     CallAnalysis, CallAnalyzer, CallClass, CallMethod, Config, MethodCall, SemanticDetails,
@@ -138,7 +137,7 @@ fn run(python: &OsStr, files: &[serde_json::Value]) -> Result<HelperOutput, Stri
         serde_json::to_vec(&serde_json::json!({"files": files})).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let mut command = Command::new(python);
+    let mut command = archguard_core::command(python);
     command.args(["-I", "-S"]).arg(&script);
     let bytes = crate::go_calls::execute(
         &mut command,

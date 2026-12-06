@@ -437,7 +437,7 @@ pub(crate) fn trivy_command(
     options: &SecurityScanOptions,
     version: bool,
 ) -> Result<std::process::Command, ArchguardError> {
-    let mut command = std::process::Command::new(executable);
+    let mut command = archguard_core::command(executable);
     if version {
         command.args(["version", "--format", "json", "--config", "", "--quiet"]);
     } else {

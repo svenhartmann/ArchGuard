@@ -93,7 +93,11 @@ fn verified_binary(release: &Release, target: &str) -> Result<Vec<u8>, String> {
 
 /// Reads exactly the `wanted` regular files, in order, from memory with per-entry
 /// decompression caps; nothing from the archive is extracted onto the filesystem.
-fn unpack(archive: &[u8], zip: bool, wanted: &[(String, u64)]) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn unpack(
+    archive: &[u8],
+    zip: bool,
+    wanted: &[(String, u64)],
+) -> Result<Vec<Vec<u8>>, String> {
     let found = if zip {
         unpack_zip(archive, wanted)?
     } else {

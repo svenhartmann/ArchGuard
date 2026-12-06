@@ -17,3 +17,4 @@ pub mod version;
 mod appimage;
 mod macos_bundle;
 mod msi;
+mod portable;

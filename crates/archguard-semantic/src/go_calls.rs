@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::Path,
-    process::Command,
     sync::{Mutex, OnceLock},
 };
 
@@ -142,7 +141,7 @@ fn run(files: &[serde_json::Value]) -> Result<CallAnalysis, String> {
         .ok_or("Go cache initialization failed")?
         .path();
     let executable = std::env::var_os("ARCHGUARD_GO").unwrap_or_else(|| "go".into());
-    let mut compile = Command::new(&executable);
+    let mut compile = archguard_core::command(&executable);
     compile
         .args(["build", "-o"])
         .arg(&binary)
@@ -172,7 +171,7 @@ fn run(files: &[serde_json::Value]) -> Result<CallAnalysis, String> {
         serde_json::to_vec(&json!({"files":files})).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let mut scanner = Command::new(&binary);
+    let mut scanner = archguard_core::command(&binary);
     scanner
         .env("GOTOOLCHAIN", "local")
         .env("GOPROXY", "off")

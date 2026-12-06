@@ -12,7 +12,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use archguard_core::{CallAnalysis, CallClass, CallMethod, MethodCall};
@@ -204,7 +203,7 @@ fn toolchain_env(scratch: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| scratch.to_path_buf());
     let rustup = |args: &[&str]| {
-        let mut cmd = Command::new("rustup");
+        let mut cmd = archguard_core::command("rustup");
         cmd.args(args);
         let out = crate::go_calls::execute(&mut cmd, &home, None, "rustup", HINT).ok()?;
         let text = String::from_utf8(out).ok()?;

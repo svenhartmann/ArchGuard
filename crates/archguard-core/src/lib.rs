@@ -26,12 +26,14 @@ pub use diagrams::{
 mod evaluation;
 mod excludes;
 mod licenses;
+mod process;
 pub use evaluation::{
     Assessment, AssessmentMeta, ExpectedKind, ExpectedProblem, JudgedFinding, Verdict,
     finding_kind_name,
 };
 pub use excludes::Excludes;
 pub use licenses::{LicenseState, LicensesConfig, UnknownLicense, is_spdx_expression};
+pub use process::{command, hide_child_windows};
 mod model;
 mod quality_goal;
 mod semantic_details;

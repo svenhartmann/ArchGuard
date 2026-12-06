@@ -14,7 +14,8 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// The latest release's desktop package if newer than [`CURRENT`];
 /// `api` as [`release::api_base`].
 pub fn check(api: &str) -> Result<Option<Update>, String> {
-    desktop::available(api, CURRENT, release::TARGET)
+    let target = How::detect().package_target(release::TARGET);
+    desktop::available(api, CURRENT, &target)
 }
 
 /// Download `update` and install it as `how` says. On any error the
@@ -74,8 +75,9 @@ mod tests {
 
     /// A stub API whose latest release is `tag` with this target's package.
     fn release(tag: &str, digest: &str) -> String {
-        let name = desktop::package_name(tag.trim_start_matches('v'), release::TARGET)
-            .expect("a desktop target");
+        let target = How::detect().package_target(release::TARGET);
+        let name =
+            desktop::package_name(tag.trim_start_matches('v'), &target).expect("a desktop target");
         let digest = digest.to_string();
         stub::serve(move |base| {
             HashMap::from([

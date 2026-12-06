@@ -138,7 +138,7 @@ impl Session {
 
 /// `git config user.name` in `root`; empty without Git or a name.
 pub fn git_author(root: &Path) -> String {
-    std::process::Command::new("git")
+    archguard_engine::core::command("git")
         .arg("-C")
         .arg(root)
         .args(["config", "user.name"])

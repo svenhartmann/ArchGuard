@@ -87,7 +87,7 @@ pub fn open(root: &Path, rel: &str, line: u32) -> Result<(), String> {
     let file = inside(root, rel).ok_or_else(|| format!("{rel}: not a file of this project"))?;
     let args = command(&template(), &file, line);
     let (program, rest) = args.split_first().ok_or("the editor command is empty")?;
-    std::process::Command::new(program)
+    archguard_engine::core::command(program)
         .args(rest)
         .spawn()
         .map(drop)

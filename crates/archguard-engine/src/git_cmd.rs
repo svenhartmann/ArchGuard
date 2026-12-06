@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub(crate) fn git(root: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = archguard_core::command("git");
     command
         .current_dir(root)
         .args(["--no-pager", "--no-optional-locks"])

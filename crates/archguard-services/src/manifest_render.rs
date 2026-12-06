@@ -397,7 +397,7 @@ fn descend(
 }
 /// A command with an empty environment and temporary home, cache and config dirs.
 fn isolated(executable: &Path, home: &Path) -> Command {
-    let mut command = Command::new(executable);
+    let mut command = archguard_core::command(executable);
     command
         .env_clear()
         .env("HOME", home)

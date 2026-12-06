@@ -5,6 +5,9 @@
 //! pipeline as the CLI. Without arguments the last session reopens (see
 //! `settings.rs`), on the first start the current directory.
 
+// Release builds start without a console window on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod access_ui;
 #[cfg(test)]
 mod app_check;
@@ -97,6 +100,10 @@ use ui::*;
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     start_log();
+    archguard_engine::core::hide_child_windows();
+    if let Ok(exe) = std::env::current_exe() {
+        archguard_update::desktop::remove_replaced(&exe);
+    }
     // Snapshot runs render off-screen: no window, no Dock icon.
     #[cfg(feature = "snapshot")]
     headless::install()?;

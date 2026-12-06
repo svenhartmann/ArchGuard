@@ -15,7 +15,7 @@ pub(crate) fn replace(installed: &Path, image: &[u8]) -> io::Result<()> {
     result
 }
 
-fn staged_path(installed: &Path) -> PathBuf {
+pub(crate) fn staged_path(installed: &Path) -> PathBuf {
     let name = installed.file_name().unwrap_or_default().to_string_lossy();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -23,7 +23,7 @@ fn staged_path(installed: &Path) -> PathBuf {
     installed.with_file_name(format!(".{name}.new.{}.{:x}", std::process::id(), nanos))
 }
 
-fn write_executable(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_executable(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]

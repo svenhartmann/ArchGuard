@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -626,7 +626,7 @@ fn run_helper(input: &Input, executable: &Path) -> Result<CallAnalysis, String> 
         .create_new(true)
         .open(&errors)
         .map_err(|e| e.to_string())?;
-    let mut command = Command::new(executable);
+    let mut command = archguard_core::command(executable);
     command
         .arg(format!("-Xmx{}m", heap_mib(input.files)))
         .arg("--add-exports")
@@ -694,6 +694,7 @@ fn run_helper(input: &Input, executable: &Path) -> Result<CallAnalysis, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     /// Real-javac tests run only where a JDK is installed.
     fn project_with(files: &[(&str, &[u8])]) -> Option<tempfile::TempDir> {

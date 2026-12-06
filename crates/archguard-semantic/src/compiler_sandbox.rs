@@ -75,7 +75,7 @@ fn reading_with_env(
     extra_env: &[(&str, OsString)],
 ) -> Command {
     if !available() {
-        let mut command = Command::new(program);
+        let mut command = archguard_core::command(program);
         for (name, value) in extra_env {
             command.env(name, value);
         }
@@ -151,7 +151,7 @@ fn confined(
     #[cfg(windows)]
     {
         let launcher = launcher().unwrap_or_default();
-        let mut command = Command::new(launcher);
+        let mut command = archguard_core::command(launcher);
         // Windows' own directories already admit AppContainers (ALL
         // APPLICATION PACKAGES) and refuse new permission entries.
         let system = std::env::var_os("SystemRoot").map(|s| real(Path::new(&s)));
@@ -186,7 +186,7 @@ fn confined(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let mut command = Command::new(SANDBOX_EXEC);
+        let mut command = archguard_core::command(SANDBOX_EXEC);
         command
             .arg("-p")
             .arg(profile(program, project, scratch, read))

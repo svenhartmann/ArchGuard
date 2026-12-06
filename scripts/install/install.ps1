@@ -37,6 +37,16 @@ $ProgressPreference = 'SilentlyContinue'
         if ((Get-FileHash $file -Algorithm SHA256).Hash -ne ($line -split '\s+')[0]) { throw "archguard install: checksum mismatch for $name" }
     }
 
+    # A running exe cannot be overwritten but can be renamed: the old one moves
+    # to .old (the desktop app removes it at its next start).
+    function Install-Exe($source, $name) {
+        $dest = Join-Path $installDir $name
+        Remove-Item "$dest.old" -Force -ErrorAction SilentlyContinue
+        if (Test-Path $dest) { Move-Item $dest "$dest.old" -Force }
+        Copy-Item $source $dest -Force
+        Write-Host "Installed $dest"
+    }
+
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("archguard-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
@@ -51,8 +61,7 @@ $ProgressPreference = 'SilentlyContinue'
         if (-not (Test-Path $binary)) { throw "archguard install: archive does not contain $stem\archguard.exe" }
 
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-        Copy-Item $binary (Join-Path $installDir 'archguard.exe') -Force
-        Write-Host "Installed $installDir\archguard.exe"
+        Install-Exe $binary 'archguard.exe'
 
         # Desktop app: portable ZIP from the same release, checked against SHA256SUMS-desktop.
         if ($env:ARCHGUARD_DESKTOP -ne '0') {
@@ -67,8 +76,7 @@ $ProgressPreference = 'SilentlyContinue'
                 Expand-Archive (Join-Path $tmp $package) -DestinationPath (Join-Path $tmp 'd')
                 $desktop = Join-Path $tmp ("d\" + $package.Substring(0, $package.Length - 4) + "\archguard-desktop.exe")
                 if (-not (Test-Path $desktop)) { throw "archguard install: $package does not contain archguard-desktop.exe" }
-                Copy-Item $desktop (Join-Path $installDir 'archguard-desktop.exe') -Force
-                Write-Host "Installed $installDir\archguard-desktop.exe"
+                Install-Exe $desktop 'archguard-desktop.exe'
             }
         }
     } finally {
