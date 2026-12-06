@@ -97,7 +97,7 @@ pub(super) fn keepable(calls: &CallAnalysis) -> bool {
 
 /// The file key: the memo key, this build, the installed tools and the
 /// rust-analyzer index kept for `root`.
-pub(super) fn key(root: &Path, memo_key: &str) -> String {
+pub(crate) fn key(root: &Path, memo_key: &str) -> String {
     hex(Sha256::new()
         .chain_update(build_stamp())
         .chain_update([0])
@@ -162,8 +162,24 @@ pub(super) fn load(root: &Path, key: &str) -> Option<CallAnalysis> {
 }
 
 fn load_in(dir: &Path, root: &Path, key: &str) -> Option<CallAnalysis> {
-    let path = file(dir, root);
-    if std::fs::metadata(&path).ok()?.len() > MAX_BYTES {
+    read(&file(dir, "", root), key)
+}
+
+/// [`load`] of one analyzer's own result (`part`, e.g. `csharp`) for a
+/// caller that asks for it alone; kept in a file of its own.
+pub(crate) fn load_part(part: &str, root: &Path, key: &str) -> Option<CallAnalysis> {
+    read(&file(&dir()?, part, root), key)
+}
+
+/// [`store`] of one analyzer's own result, see [`load_part`].
+pub(crate) fn store_part(part: &str, root: &Path, key: &str, calls: &CallAnalysis) {
+    if let Some(dir) = dir() {
+        let _ = write(&file(&dir, part, root), key, calls);
+    }
+}
+
+fn read(path: &Path, key: &str) -> Option<CallAnalysis> {
+    if std::fs::metadata(path).ok()?.len() > MAX_BYTES {
         return None;
     }
     let kept: Reading = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
@@ -179,17 +195,20 @@ pub(super) fn store(root: &Path, key: &str, calls: &CallAnalysis) {
 }
 
 fn store_in(dir: &Path, root: &Path, key: &str, calls: &CallAnalysis) -> std::io::Result<()> {
+    write(&file(dir, "", root), key, calls)
+}
+
+fn write(path: &Path, key: &str, calls: &CallAnalysis) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(&Writing { key, calls })?;
     if bytes.len() as u64 > MAX_BYTES {
         return Ok(());
     }
-    let path = file(dir, root);
-    let parent = path.parent().unwrap_or(dir);
+    let parent = path.parent().expect("a file in the calls directory");
     std::fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(&bytes)?;
-    tmp.persist(&path).map_err(|e| e.error)?;
-    prune(parent, &path);
+    tmp.persist(path).map_err(|e| e.error)?;
+    prune(parent, path);
     Ok(())
 }
 
@@ -213,9 +232,13 @@ fn prune(dir: &Path, written: &Path) {
     }
 }
 
-fn file(dir: &Path, root: &Path) -> PathBuf {
+/// `<dir>/calls/<sha256(part + root)>.json`; the whole result has `part` "".
+fn file(dir: &Path, part: &str, root: &Path) -> PathBuf {
     let root = root.canonical().unwrap_or_else(|_| root.to_path_buf());
-    let name = hex(&Sha256::digest(root.to_string_lossy().as_bytes()));
+    let name = hex(&Sha256::new()
+        .chain_update(part)
+        .chain_update(root.to_string_lossy().as_bytes())
+        .finalize());
     dir.join("calls").join(format!("{name}.json"))
 }
 
@@ -254,7 +277,7 @@ fn tool_stamp() -> String {
     out
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

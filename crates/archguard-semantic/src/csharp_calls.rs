@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::semantic_calls::disk;
 use archguard_core::{CallAnalysis, CallAnalyzer, Config};
 use archguard_extract::{CsExtractor, Extractor, Lang, strip_root};
 use archguard_flow_common::text_decode::{Decoded, decode_text};
@@ -87,11 +88,9 @@ pub fn analyze_csharp_calls(root: &Path, config: &Config) -> CallAnalysis {
     input.manifest["sdk_version"] = json!(sdk.version);
     let fingerprint = with_sdk(input.fingerprint, &sdk);
     let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((previous, analysis)) = &*guard
-        && *previous == fingerprint
-    {
-        return analysis.clone();
+    let disk_key = disk_key(root, &fingerprint);
+    if let Some(kept) = kept(cache, root, fingerprint, &disk_key) {
+        return kept;
     }
     let analysis = run_helper(&input, &sdk)
         .map(|analysis| with_skipped(analysis, &input.skipped))
@@ -108,8 +107,38 @@ pub fn analyze_csharp_calls(root: &Path, config: &Config) -> CallAnalysis {
         && let Ok(mut guard) = cache.lock()
     {
         *guard = Some((fingerprint, analysis.clone()));
+        disk::store_part(DISK_PART, root, &disk_key, &analysis);
     }
     analysis
+}
+
+/// The C# result's own file in the call cache: the UI flow asks for it
+/// alone, and a new process would otherwise run the helper again even when
+/// the whole call analysis came from disk.
+const DISK_PART: &str = "csharp";
+
+/// The result for `fingerprint` from this process, else from disk.
+fn kept(
+    cache: &Mutex<CacheEntry>,
+    root: &Path,
+    fingerprint: [u8; 32],
+    disk_key: &str,
+) -> Option<CallAnalysis> {
+    if let Ok(guard) = cache.lock()
+        && let Some((previous, analysis)) = &*guard
+        && *previous == fingerprint
+    {
+        return Some(analysis.clone());
+    }
+    let kept = disk::load_part(DISK_PART, root, disk_key)?;
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((fingerprint, kept.clone()));
+    }
+    Some(kept)
+}
+
+fn disk_key(root: &Path, fingerprint: &[u8; 32]) -> String {
+    disk::key(root, &format!("csharp {}", disk::hex(fingerprint)))
 }
 
 /// Live-view inputs include method bodies and project metadata even when the

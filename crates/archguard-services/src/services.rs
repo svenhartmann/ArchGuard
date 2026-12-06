@@ -116,7 +116,9 @@ pub(crate) fn analyze_services_with(
     service_datastores::augment(&mut report, &deployments, &spring_datasources, &root);
     service_tables::augment(&root, &discovery, &mut report);
     // After the tables: no step above reads `report.elasticsearch` (checked with rg).
-    archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report);
+    tracing::info_span!("search_analyze").in_scope(|| {
+        archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report)
+    });
     service_traces::augment(&root, &mut report);
     crate::service_flows::augment(&root, &mut report);
     crate::graphql_contracts::augment(&root, &discovery, &mut report);
