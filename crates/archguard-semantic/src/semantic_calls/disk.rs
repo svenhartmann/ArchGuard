@@ -292,6 +292,27 @@ mod tests {
         );
     }
 
+    /// One analyzer's own result (the C# analysis the UI flow asks for
+    /// alone) has its own file; the whole result keeps its file name, so
+    /// existing caches stay valid.
+    #[test]
+    fn a_part_is_kept_beside_the_whole_result_of_its_root() {
+        let cache = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        store_in(cache.path(), root.path(), "k", &calls("partial")).unwrap();
+        let part = file(cache.path(), "csharp", root.path());
+        write(&part, "k", &calls("complete")).unwrap();
+        assert_eq!(
+            load_in(cache.path(), root.path(), "k"),
+            Some(calls("partial"))
+        );
+        assert_eq!(read(&part, "k"), Some(calls("complete")));
+        let canonical = root.path().canonical().unwrap();
+        let name = hex(&Sha256::digest(canonical.to_string_lossy().as_bytes()));
+        assert!(file(cache.path(), "", root.path()).ends_with(format!("{name}.json")));
+        assert_ne!(part, file(cache.path(), "", root.path()));
+    }
+
     #[test]
     fn only_the_most_recent_roots_are_kept() {
         let cache = tempfile::tempdir().unwrap();
