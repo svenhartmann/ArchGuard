@@ -85,6 +85,9 @@ pub const SEARCH_RULES: &[SearchRule] = &[
     kpi("cross_project_access", "coupling"),
     kpi("readable_share", "coupling"),
     kpi("painless_complexity", "coupling"),
+    finding("serverless_unsupported_setting", Warning, R, "serverless"),
+    finding("serverless_unsupported_artifact", Warning, R, "serverless"),
+    finding("serverless_timestamp_alias", Warning, R, "serverless"),
 ];
 
 /// The rule with this id.
@@ -188,7 +191,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const IDS: [&str; 27] = [
+    const IDS: [&str; 30] = [
         "total_fields_limit",
         "depth_limit",
         "nested_fields_limit",
@@ -216,6 +219,9 @@ mod tests {
         "cross_project_access",
         "readable_share",
         "painless_complexity",
+        "serverless_unsupported_setting",
+        "serverless_unsupported_artifact",
+        "serverless_timestamp_alias",
     ];
 
     #[test]

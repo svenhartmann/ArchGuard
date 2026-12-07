@@ -35,6 +35,9 @@ pub struct ReviewKpiParams {
     /// helpers (javac, .NET), so it is slow. Zones stay unmeasured when no
     /// boundary has compiler-backed abstractness (Java/C# only).
     pub measure_zones: bool,
+    /// Also measure Elasticsearch/OpenSearch/Serverless setup KPIs by running the
+    /// static services scan (`group = "search"`).
+    pub measure_search: bool,
 }
 
 /// Reject out-of-range pages and oversized queries before any analysis runs.
@@ -236,10 +239,38 @@ fn zones_hint(kpis: Option<&ReviewKpis>, params: &ReviewKpiParams) -> Option<&'s
 
 /// Build the paginated `review_kpis` answer for one payload; `None` is an
 /// explicit not-measured state, never a zeroed report.
+#[cfg(test)]
 pub fn kpi_value(kpis: Option<&ReviewKpis>, params: &ReviewKpiParams) -> Result<Value, ErrorData> {
+    kpi_value_with_search(kpis, None, params)
+}
+
+fn append_search_kpis(
+    search_kpis: Option<&[archguard_engine::core::SearchKpi]>,
+    measured: &mut Value,
+    records: &mut Vec<Record>,
+) {
+    let Some(sk) = search_kpis else { return };
+    if let Some(obj) = measured.as_object_mut() {
+        obj.insert("search".into(), true.into());
+    }
+    for k in sk {
+        let id = match &k.subject {
+            Some(s) => format!("{}:{s}", k.id),
+            None => k.id.clone(),
+        };
+        let desc = format!("search kpi {} {}", k.id, k.subject.as_deref().unwrap_or(""));
+        records.push(record("search", id, desc, serialize(k)));
+    }
+}
+
+fn kpi_value_with_search(
+    kpis: Option<&ReviewKpis>,
+    search_kpis: Option<&[archguard_engine::core::SearchKpi]>,
+    params: &ReviewKpiParams,
+) -> Result<Value, ErrorData> {
     validate(params)?;
     let query = params.query.as_deref().unwrap_or("").trim().to_lowercase();
-    let (status, measured, records) = match kpis {
+    let (status, mut measured, mut records) = match kpis {
         None => ("not_measured", Value::Null, Vec::new()),
         Some(kpis) => {
             let mut measured = BTreeMap::<&'static str, bool>::new();
@@ -262,6 +293,7 @@ pub fn kpi_value(kpis: Option<&ReviewKpis>, params: &ReviewKpiParams) -> Result<
             )
         }
     };
+    append_search_kpis(search_kpis, &mut measured, &mut records);
     let counts = counts(&records);
     let rows: Vec<&Record> = records
         .iter()
@@ -350,7 +382,19 @@ impl ArchguardTools {
             )
             .map_err(crate::server::insight_error)?;
         }
-        kpi_value(kpis.as_ref(), &params).map(|value| value.to_string())
+        let search = if params.measure_search {
+            Some(
+                archguard_engine::search_quality::measure_search_kpis(
+                    &run.root,
+                    &run.loaded.config,
+                )
+                .map_err(crate::server::insight_error)?,
+            )
+        } else {
+            None
+        };
+        kpi_value_with_search(kpis.as_ref(), search.as_deref(), &params)
+            .map(|value| value.to_string())
     }
 }
 
@@ -466,6 +510,7 @@ mod tests {
             offset,
             limit,
             measure_zones: false,
+            measure_search: false,
         }
     }
 

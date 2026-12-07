@@ -340,3 +340,48 @@ fn vector_fields_list_their_parameters_and_semantic_text_names_the_default_endpo
     assert_eq!(at("summary"), [s("inference_id", "")]);
     assert!(at("title").is_empty());
 }
+
+#[test]
+fn index_details_include_quality_findings_and_serverless_product_label() {
+    let elasticsearch = serde_json::from_value(serde_json::json!({
+        "artifacts": [{
+            "kind": "index",
+            "name": "sl-idx",
+            "flavor": "serverless",
+            "address": "sl.idx",
+            "scope": "terraform:cloud",
+            "patterns": [],
+            "references": [],
+            "evidence": [],
+            "detail": {
+                "settings": {"number_of_replicas": "1"},
+                "fields": [{"path": "@timestamp", "kind": "alias", "params": {"path": "ts"}}]
+            }
+        }],
+        "usages": [],
+        "findings": []
+    }))
+    .unwrap();
+    let t = ServiceTopology {
+        elasticsearch,
+        ..Default::default()
+    };
+    let g = search_graph(&t);
+    let key = Key::Node(node(&g, "index", "sl-idx"));
+    match details(&t, &g, &key) {
+        Details::Index(d) => {
+            assert!(
+                d.page.overview.scope.starts_with("Serverless \u{b7} "),
+                "scope={}",
+                d.page.overview.scope
+            );
+            let rules: Vec<&str> = d.quality.iter().map(|q| q.rule.as_str()).collect();
+            assert!(
+                rules.contains(&"serverless_unsupported_setting"),
+                "{rules:?}"
+            );
+            assert!(rules.contains(&"serverless_timestamp_alias"), "{rules:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

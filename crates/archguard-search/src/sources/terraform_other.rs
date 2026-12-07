@@ -82,6 +82,14 @@ const ROWS: &[Row] = &[
         true,
     ),
     (
+        "opensearch_search_pipeline",
+        OPENSEARCH,
+        "search_pipeline",
+        "name",
+        "opensearch",
+        true,
+    ),
+    (
         "opensearch_ism_policy",
         OPENSEARCH,
         "ism_policy",

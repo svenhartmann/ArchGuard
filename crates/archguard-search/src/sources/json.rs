@@ -75,6 +75,7 @@ const ES_ONLY_TYPES: &[&str] = &[
     "sparse_vector",
     "semantic_text",
     "rank_vectors",
+    "knn_vector",
     "completion",
     "date_nanos",
     "binary",
@@ -118,8 +119,10 @@ const PROCESSORS: &[&str] = &[
     "set",
     "set_security_user",
     "sort",
+    "sparse_encoding",
     "split",
     "terminate",
+    "text_embedding",
     "trim",
     "uppercase",
     "uri_parts",
@@ -156,6 +159,7 @@ fn classify(o: &Map<String, Value>) -> Option<(Kind, &'static str)> {
         .or_else(|| pipeline(o))
         .or_else(|| fragment(o))
         .or_else(|| endpoint(o))
+        .or_else(|| super::json_extra::classify_extra(o))
 }
 
 /// Create-inference body: `service` string and `service_settings` object.
@@ -262,6 +266,14 @@ fn build(o: &Map<String, Value>, kind: Kind, key: &'static str) -> Definition {
     match kind {
         "inference_endpoint" => def.detail = Some(endpoint_detail(o)),
         "ingest_pipeline" => def.references = processor_references(o),
+        "synonyms_set" | "search_pipeline" | "query_rules" | "ml_connector" | "ml_model" => {
+            let (d, refs, fl) = super::json_extra::build_extra(o, kind);
+            def.detail = d;
+            def.references = refs;
+            if !fl.is_empty() {
+                def.flavor = fl;
+            }
+        }
         _ => {}
     }
     if !matches!(kind, "index" | "index_template" | "component_template") {
@@ -280,7 +292,8 @@ fn build(o: &Map<String, Value>, kind: Kind, key: &'static str) -> Definition {
     } else {
         body.get("settings")
     };
-    let detail = detail_from_json(mappings, settings);
+    let mut detail = detail_from_json(mappings, settings);
+    super::json_extra::extract_declared(o, body, mappings, &mut detail);
     def.references = references(o, body, &detail);
     def.detail = (detail != SearchIndexDetail::default()).then_some(detail);
     def
@@ -298,14 +311,15 @@ fn endpoint_detail(o: &Map<String, Value>) -> SearchIndexDetail {
     d
 }
 
-// shortcut: only top-level processors are read, not `foreach` or `on_failure` chains.
 fn processor_references(o: &Map<String, Value>) -> Vec<SearchReference> {
-    let items = o.get("processors").and_then(Value::as_array);
-    let models = items.into_iter().flatten().filter_map(|p| {
-        let m = object(p.as_object()?, "inference")?.get("model_id")?;
-        m.as_str()
-    });
-    models.map(|m| reference("inference_endpoint", m)).collect()
+    let mut out = Vec::new();
+    if let Some(items) = o.get("processors").and_then(Value::as_array) {
+        super::json_extra::collect_processor_refs(items, &mut out);
+    }
+    if let Some(fail) = o.get("on_failure").and_then(Value::as_array) {
+        super::json_extra::collect_processor_refs(fail, &mut out);
+    }
+    out
 }
 
 /// Fields from `mappings.properties`, flattened settings and analysis; the same rules as the
@@ -355,6 +369,7 @@ fn references(
     for (setting, kind) in [
         ("default_pipeline", "ingest_pipeline"),
         ("final_pipeline", "ingest_pipeline"),
+        ("search.default_pipeline", "search_pipeline"),
         ("lifecycle.name", "ilm_policy"),
     ] {
         out.extend(detail.settings.get(setting).map(|n| reference(kind, n)));

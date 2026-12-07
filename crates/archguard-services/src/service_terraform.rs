@@ -170,7 +170,7 @@ const ENGINE_PREFIXES: [(&str, &str); 10] = [
     ("memcached", "memcached"),
 ];
 /// Datastore resources whose engine comes from their type.
-const FIXED_ENGINES: [(&str, &str); 13] = [
+const FIXED_ENGINES: [(&str, &str); 20] = [
     ("aws_dynamodb_table", "dynamodb"),
     ("google_redis_instance", "redis"),
     ("azurerm_redis_cache", "redis"),
@@ -185,6 +185,13 @@ const FIXED_ENGINES: [(&str, &str); 13] = [
     ("azurerm_oracle_cloud_vm_cluster", "oracle"),
     // `engine` is optional here and defaults to Redis.
     ("aws_elasticache_replication_group", "redis"),
+    ("ec_deployment", "elasticsearch"),
+    ("ec_elasticsearch_project", "elasticsearch"),
+    ("ec_observability_project", "elasticsearch"),
+    ("ec_security_project", "elasticsearch"),
+    ("aws_elasticsearch_domain", "elasticsearch"),
+    ("aws_opensearch_domain", "opensearch"),
+    ("aws_opensearchserverless_collection", "opensearch"),
 ];
 /// Datastore resources and the setting naming their engine.
 const ENGINE_SETTINGS: [(&str, &str); 6] = [

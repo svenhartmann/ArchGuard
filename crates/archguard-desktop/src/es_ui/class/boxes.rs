@@ -117,12 +117,17 @@ fn text_line(text: String) -> Line {
     }
 }
 
-/// The product name of an OpenSearch artifact (raw, not translated); `None` for Elasticsearch.
+/// The product name of an OpenSearch or Elastic Cloud Serverless artifact (raw, not translated);
+/// `None` for standard Elasticsearch.
 pub fn product(t: &ServiceTopology, node: &SearchNode) -> Option<&'static str> {
     let a = node
         .artifact
         .and_then(|i| t.elasticsearch.artifacts.get(i))?;
-    (a.flavor == "opensearch").then_some("OpenSearch")
+    match a.flavor.as_str() {
+        "opensearch" => Some("OpenSearch"),
+        "serverless" => Some("Serverless"),
+        _ => None,
+    }
 }
 
 /// The content of the box `key` selects; an unknown key gives an empty box.
@@ -219,6 +224,22 @@ fn node_box(b: &mut BoxContent, t: &ServiceTopology, g: &SearchGraph, i: usize, 
             let settings = a.detail.iter().flat_map(|d| &d.settings);
             let lines = settings.map(|(k, v)| text_line(format!("{k} = {v}")));
             b.compartments.push(comp(Title::Inference, lines.collect()));
+        }
+        (
+            "synonyms_set" | "search_pipeline" | "ml_model" | "ml_connector" | "query_rules"
+            | "search_query" | "cloud_project" | "cloud_deployment",
+            Some(a),
+        ) => {
+            let lines: Vec<Line> = a
+                .detail
+                .iter()
+                .flat_map(|d| &d.settings)
+                .take(MAX_SETTINGS)
+                .map(|(k, v)| text_line(format!("{k} = {v}")))
+                .collect();
+            if !lines.is_empty() {
+                b.compartments.push(comp(Title::Settings, lines));
+            }
         }
         ("service", _) => {
             // A write or unknown edge leaves the service, a read edge points at it.

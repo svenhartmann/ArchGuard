@@ -46,7 +46,7 @@ fn glob(pattern: &str, value: &str) -> bool {
 
 /// Pattern against name is a glob; pattern against pattern: either one matches the other with
 /// its `*` removed.
-fn covers(a: &str, b: &str) -> bool {
+pub(crate) fn covers(a: &str, b: &str) -> bool {
     if !b.contains('*') {
         return glob(a, b);
     }

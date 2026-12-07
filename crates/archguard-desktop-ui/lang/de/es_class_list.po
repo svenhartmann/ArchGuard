@@ -21,3 +21,6 @@ msgstr "Alle Arten"
 
 msgid "Indices"
 msgstr "Indizes"
+
+msgid "{0} warnings · {1} notes"
+msgstr "{0} Warnungen · {1} Hinweise"

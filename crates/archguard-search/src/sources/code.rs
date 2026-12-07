@@ -14,13 +14,15 @@ use std::path::Path;
 
 const MAX_BYTES: u64 = 1 << 20;
 const MAX_FILES: usize = 5_000;
-const SOURCES: [&str; 5] = ["java", "cs", "py", "ts", "tsx"];
-const IMPORTS: [&str; 5] = [
+const SOURCES: [&str; 6] = ["java", "kt", "cs", "py", "ts", "tsx"];
+const IMPORTS: [&str; 7] = [
     "co.elastic.clients",
     "org.elasticsearch",
+    "org.opensearch.client",
     "using Nest;",
     "using Nest.",
     "Elastic.Clients.Elasticsearch",
+    "OpenSearch.Client",
 ];
 const LITERAL: &str = "Elasticsearch index named literally in source.";
 const WRITE: [&str; 14] = [
@@ -142,6 +144,7 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
         let found_here = match ext {
             "py" => script_mentions(&text, true),
             "ts" | "tsx" => script_mentions(&text, false),
+            "kt" => mentions(&text, "java"),
             _ => mentions(&text, ext),
         };
         for m in found_here {
@@ -441,8 +444,13 @@ pub(crate) fn imports_client(text: &str, ext: &str) -> bool {
     let mut lines = text.lines().map(str::trim_start);
     match ext {
         // elasticsearch_dsl and similar siblings count: they wrap the same client.
-        "py" => lines
-            .any(|l| l.starts_with("from elasticsearch") || l.starts_with("import elasticsearch")),
+        "py" => lines.any(|l| {
+            l.starts_with("from elasticsearch")
+                || l.starts_with("import elasticsearch")
+                || l.starts_with("from opensearchpy")
+                || l.starts_with("import opensearchpy")
+                || l.starts_with("from opensearch_dsl")
+        }),
         "ts" | "tsx" => lines.any(|l| {
             (l.starts_with("import ") || l.contains("require("))
                 && (l.contains("@elastic/elasticsearch")

@@ -4,8 +4,8 @@
 //! (U+2442) and 👁 (U+1F441) do not. The multi-field mark is therefore "›" (`es_class_canvas.slint`); the
 //! counters of the list use `boxes::WRITE_GLYPH` and `READ_GLYPH`.
 
-use archguard_engine::SearchGraph;
-use archguard_engine::core::ServiceTopology;
+use archguard_engine::core::{SearchQualityConfig, ServiceTopology, Severity, search_rule};
+use archguard_engine::{SearchGraph, search_quality};
 use slint::SharedString;
 
 use super::boxes::{
@@ -113,6 +113,7 @@ pub fn build(s: &mut EsState) -> EsClassModel {
         boxes,
         rows: box_rows,
     } = canvas(t, s, &key, &rows);
+    let (quality_warnings, quality_notes) = quality_counts(t);
     let out = EsClassModel {
         state: 1,
         switches: model([
@@ -132,6 +133,8 @@ pub fn build(s: &mut EsState) -> EsClassModel {
         query: SharedString::from(s.query.as_str()),
         kind: s.group as i32,
         count: rows.len() as i32,
+        quality_warnings,
+        quality_notes,
         write_glyph: boxes::WRITE_GLYPH.into(),
         read_glyph: boxes::READ_GLYPH.into(),
         boxes: model(boxes),
@@ -152,6 +155,21 @@ pub fn build(s: &mut EsState) -> EsClassModel {
     s.box_keys = d.boxes.into_iter().map(|b| b.key).collect();
     s.canvas = (scene.width, scene.height);
     out
+}
+
+fn quality_counts(t: &ServiceTopology) -> (i32, i32) {
+    if t.elasticsearch.artifacts.is_empty() {
+        return (0, 0);
+    }
+    let q = search_quality(t, &SearchQualityConfig::default());
+    let (mut warnings, mut notes) = (0i32, 0i32);
+    for f in &q.findings {
+        match search_rule(&f.rule).and_then(|r| r.severity) {
+            Some(Severity::Error | Severity::Warning) => warnings += 1,
+            _ => notes += 1,
+        }
+    }
+    (warnings, notes)
 }
 
 /// The selection's name in the scope line.

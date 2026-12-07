@@ -50,6 +50,8 @@ export component EsClassList inherits Rectangle {
     in property <int> kind;
     // Rows in all groups (the owner sets it), where the arrow keys stop.
     in property <int> count;
+    in property <int> quality-warnings: 0;
+    in property <int> quality-notes: 0;
     out property <length> scroll-y: sv.content-y;
     // 12 sets the glyphs of the two counters.
     in property <string> write-glyph: "✎";
@@ -102,6 +104,11 @@ export component EsClassList inherits Rectangle {
                 current-index: root.kind;
                 selected(v) => { root.choose-kind(self.current-index); }
             }
+        }
+        if root.quality-warnings + root.quality-notes > 0: Text {
+            text: @tr("{0} warnings · {1} notes", root.quality-warnings, root.quality-notes);
+            color: root.quality-warnings > 0 ? Theme.warning : Theme.muted;
+            font-size: Theme.font-small;
         }
         if root.groups.length == 0: Text {
             text: @tr("No Elasticsearch artifacts in this project.");

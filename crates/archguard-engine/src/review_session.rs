@@ -213,6 +213,7 @@ struct Evidence {
     duplicates: crate::duplicates::DuplicationReport,
     services: ServiceTopology,
     contracts: crate::api_contracts::ApiContractReport,
+    search_quality: archguard_core::SearchQualityConfig,
 }
 impl Evidence {
     fn read(
@@ -237,6 +238,7 @@ impl Evidence {
             duplicates,
             services,
             contracts,
+            search_quality: config.search_quality.clone(),
         })
     }
     /// Reported findings of every source, in a fixed source order.
@@ -247,7 +249,46 @@ impl Evidence {
         findings.extend(self.contract_findings()?);
         findings.extend(self.test_findings()?);
         findings.extend(self.mutation_findings()?);
+        findings.extend(self.search_findings());
         Ok(findings)
+    }
+    fn search_findings(&self) -> Vec<ReviewFinding> {
+        if self.services.elasticsearch.artifacts.is_empty() {
+            return Vec::new();
+        }
+        let cfg = &self.search_quality;
+        archguard_search::search_quality(&self.services, cfg)
+            .findings
+            .iter()
+            .map(|f| {
+                let id = crate::search_quality::finding_id(f);
+                let sev = crate::search_quality::severity_str(crate::search_quality::severity_of(
+                    &f.rule, cfg,
+                ));
+                ReviewFinding {
+                    id: id.clone(),
+                    fingerprint: id,
+                    category: "architecture".into(),
+                    severity: sev.into(),
+                    title: crate::search_quality::format_message(f),
+                    nodes: Vec::new(),
+                    change: "not_compared".into(),
+                    source_status: "ready".into(),
+                    evidence: json!({
+                        "finding_kind": "search_quality",
+                        "rule": f.rule,
+                        "scope": f.scope,
+                        "subject": f.subject,
+                        "services": f.services,
+                        "diff": f.diff,
+                        "evidence": f.evidence,
+                    }),
+                    suggested_owners: Vec::new(),
+                    disposition: "open".into(),
+                    decision: None,
+                }
+            })
+            .collect()
     }
     fn duplication_findings(&self) -> Result<Vec<ReviewFinding>, ArchguardError> {
         let duplicates = &self.duplicates;

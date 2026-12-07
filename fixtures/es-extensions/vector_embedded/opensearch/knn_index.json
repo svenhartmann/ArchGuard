@@ -1,0 +1,27 @@
+{
+  "mappings": {
+    "dynamic_templates": [
+      { "strings": { "match_mapping_type": "string", "mapping": { "type": "keyword" } } }
+    ],
+    "properties": {
+      "vec": {
+        "type": "knn_vector",
+        "dimension": 768,
+        "method": {
+          "name": "hnsw",
+          "engine": "faiss",
+          "space_type": "cosinesimil"
+        }
+      },
+      "title": { "type": "text", "copy_to": "fulltext" },
+      "headline": { "type": "alias", "path": "title" },
+      "rel": { "type": "join", "relations": { "question": "answer" } }
+    },
+    "runtime": {
+      "day_of_week": {
+        "type": "keyword",
+        "script": "emit(doc['ts'].value.dayOfWeekEnum.toString())"
+      }
+    }
+  }
+}

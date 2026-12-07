@@ -451,3 +451,44 @@ fn inference_endpoint_has_edges_to_its_index_and_pipeline() {
         assert!(linked, "no edge between my-e5 and {name}");
     }
 }
+
+#[test]
+fn semantic_text_field_focus_lights_up_its_inference_endpoint() {
+    let ep = json!([{"kind": "inference_endpoint", "name": "my-e5"}]);
+    let detail = json!({
+        "fields": [
+            {"path": "body", "kind": "semantic_text", "params": {"inference_id": "my-e5"}},
+            {"path": "title", "kind": "text"}
+        ]
+    });
+    let elasticsearch = serde_json::from_value(json!({
+        "artifacts": [
+            art("inference_endpoint", "my-e5", json!([]), Value::Null),
+            art("index", "docs", ep, detail),
+        ],
+        "usages": [], "findings": []
+    }))
+    .unwrap();
+    let t = ServiceTopology {
+        elasticsearch,
+        ..Default::default()
+    };
+    let g = search_graph(&t);
+    let sel = node(&g, "index", "docs");
+    let ep_key = node(&g, "inference_endpoint", "my-e5");
+    let d = diagram_field(&t, &g, &sel, None, &Switches::default(), Some("body"));
+    let ep_box = d.boxes.iter().find(|b| b.key == ep_key).expect("ep box");
+    assert!(
+        !ep_box.dim,
+        "inference_endpoint must stay lit when semantic_text field is focused"
+    );
+    let edge = d
+        .edges
+        .iter()
+        .find(|e| e.from == sel && e.to == ep_key)
+        .expect("edge docs -> my-e5");
+    assert!(
+        !edge.dim,
+        "reference edge to inference_endpoint must stay lit"
+    );
+}

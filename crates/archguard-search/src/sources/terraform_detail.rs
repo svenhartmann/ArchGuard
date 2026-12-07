@@ -34,6 +34,7 @@ const SETTINGS: &[&str] = &[
     "indexing_slowlog_threshold_index_warn",
     "load_fixed_bitset_filters_eagerly",
     "mapping_coerce",
+    "mapping_total_fields_limit",
     "max_docvalue_fields_search",
     "max_inner_result_window",
     "max_ngram_diff",
@@ -85,12 +86,14 @@ fn setting(e: &Expression, ctx: Option<&Scope>) -> Option<String> {
 }
 
 /// Vector field types, from the Elasticsearch reference "Field data types"
-/// (https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/field-data-types).
+/// (https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/field-data-types)
+/// plus OpenSearch `knn_vector`.
 const VECTOR_TYPES: &[&str] = &[
     "dense_vector",
     "sparse_vector",
     "semantic_text",
     "rank_vectors",
+    "knn_vector",
 ];
 const NOT_PARAMS: &[&str] = &[
     "type",
@@ -105,16 +108,23 @@ fn vector_params(kind: &str, def: &Json) -> BTreeMap<String, String> {
     let Json::Obj(o) = def else {
         return Default::default();
     };
-    if !VECTOR_TYPES.contains(&kind) {
-        return Default::default();
+    let is_vec = VECTOR_TYPES.contains(&kind);
+    let mut out = BTreeMap::new();
+    for (k, v) in o {
+        let keep = if is_vec {
+            !NOT_PARAMS.contains(&k.as_str())
+        } else {
+            matches!(k.as_str(), "copy_to" | "relations") || (kind == "alias" && k == "path")
+        };
+        if keep {
+            let val = match v {
+                Json::Str(s) => s.clone(),
+                other => other.clone().sorted().compact(),
+            };
+            out.insert(k.clone(), val);
+        }
     }
-    o.iter()
-        .filter(|(k, _)| !NOT_PARAMS.contains(&k.as_str()))
-        .map(|(k, v)| match v {
-            Json::Str(s) => (k.clone(), s.clone()),
-            other => (k.clone(), other.clone().sorted().compact()),
-        })
-        .collect()
+    out
 }
 
 pub(super) fn fields(props: &Json, prefix: &str, out: &mut Vec<SearchField>) {
@@ -155,7 +165,79 @@ fn mapping(
     m.get("properties")
         .iter()
         .for_each(|p| fields(p, "", &mut detail.fields));
+    mapping_declared(&m, detail);
     true
+}
+
+fn mapping_declared(m: &Json, detail: &mut SearchIndexDetail) {
+    if let Some(dyn_val) = m.get("dynamic") {
+        let text = match dyn_val {
+            Json::Bool(b) => b.to_string(),
+            Json::Str(s) => s.clone(),
+            _ => String::new(),
+        };
+        if !text.is_empty() {
+            detail.declared.insert("dynamic".into(), text);
+        }
+    }
+    if let Some(Json::Bool(b)) = m.get("_source").and_then(|s| s.get("enabled")) {
+        detail
+            .declared
+            .insert("_source.enabled".into(), b.to_string());
+    }
+    if let Some(Json::Arr(dts)) = m.get("dynamic_templates")
+        && !dts.is_empty()
+    {
+        detail
+            .declared
+            .insert("dynamic_templates".into(), dts.len().to_string());
+    }
+    if let Some(Json::Obj(rt)) = m.get("runtime") {
+        runtime_fields(rt, detail);
+    }
+}
+
+fn runtime_fields(rt: &[(String, Json)], detail: &mut SearchIndexDetail) {
+    for (name, def) in rt {
+        let kind = def.str("type").unwrap_or_else(|| "runtime".into());
+        let mut params = BTreeMap::new();
+        params.insert("runtime".into(), "true".into());
+        if let Some(sc) = def.get("script") {
+            let s = sc
+                .str("source")
+                .or_else(|| match sc {
+                    Json::Str(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| sc.compact());
+            params.insert("script".into(), s);
+        }
+        detail.fields.push(SearchField {
+            path: name.clone(),
+            kind,
+            params,
+            ..Default::default()
+        });
+    }
+}
+
+/// Template-level declaration attributes (`priority`, `data_stream`, `lifecycle`).
+pub(super) fn template_declared(outer: &Body, detail: &mut Option<SearchIndexDetail>) {
+    let mut extra = BTreeMap::new();
+    if let Some(val) = attr(outer, "priority").and_then(|e| setting(e, None)) {
+        extra.insert("priority".into(), val);
+    }
+    if outer.get_blocks("data_stream").next().is_some() {
+        extra.insert("data_stream".into(), "true".into());
+    }
+    if let Some(t) = archguard_terraform::hcl::block(outer, "template")
+        && t.get_blocks("lifecycle").next().is_some()
+    {
+        extra.insert("lifecycle".into(), "true".into());
+    }
+    if !extra.is_empty() {
+        detail.get_or_insert_default().declared.extend(extra);
+    }
 }
 
 /// Settings object of a template flattened to dotted keys without `index.`; `analysis` becomes
@@ -237,6 +319,12 @@ pub(super) fn read(body: &Body, ctx: &Scope) -> (Option<SearchIndexDetail>, Vec<
             }
             None => missed.push(key),
         }
+    }
+    if let Some(e) = attr(body, "deletion_protection")
+        && let Some(v) = setting(e, Some(ctx))
+    {
+        any = true;
+        detail.declared.insert("deletion_protection".into(), v);
     }
     (any.then_some(detail), missed)
 }

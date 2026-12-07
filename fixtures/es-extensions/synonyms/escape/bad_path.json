@@ -1,0 +1,17 @@
+{
+  "mappings": {
+    "properties": {
+      "title": { "type": "text" }
+    }
+  },
+  "settings": {
+    "analysis": {
+      "filter": {
+        "bad_syn": {
+          "type": "synonym_graph",
+          "synonyms_path": "../../../etc/passwd"
+        }
+      }
+    }
+  }
+}

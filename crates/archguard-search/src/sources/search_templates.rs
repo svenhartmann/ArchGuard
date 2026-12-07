@@ -55,6 +55,11 @@ fn search_templates(ctx: &SearchContext, report: &mut ServiceTopology) {
             .file_stem()
             .and_then(|s| s.to_str())
             .map(str::to_owned);
+        let detail = super::query_parse::template_modes(&text).map(|modes| {
+            let mut d = archguard_core::SearchIndexDetail::default();
+            d.settings.insert("modes".into(), modes);
+            d
+        });
         report.elasticsearch.artifacts.push(SearchArtifact {
             flavor: String::new(),
             kind: "search_template".into(),
@@ -72,7 +77,7 @@ fn search_templates(ctx: &SearchContext, report: &mut ServiceTopology) {
                 ),
             }],
             origins: vec![],
-            detail: None,
+            detail,
         });
     }
 }

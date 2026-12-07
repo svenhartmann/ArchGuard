@@ -1,0 +1,2 @@
+PUT https://abc123.es.eu-central-1.aws.elastic.cloud/_data_stream/metrics-app
+{}

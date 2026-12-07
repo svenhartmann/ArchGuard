@@ -132,6 +132,38 @@ impl<'t> Scan<'t> {
         let ident = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
         ident.then(|| name.to_owned())
     }
+
+    /// Simple type name of the property annotated at `i` (`List<Author>` -> `Author`, `Author?` -> `Author`).
+    pub(super) fn property_type(&self, i: usize) -> Option<String> {
+        let mut last = &self.anns[i];
+        for a in &self.anns[i + 1..] {
+            if !self.m[last.end..a.start].trim().is_empty() {
+                break;
+            }
+            last = a;
+        }
+        let stop: &[char] = if self.kotlin {
+            &[';', '=', ',', ')', '{', '@']
+        } else {
+            &[';', '=', '(', '{', '@']
+        };
+        let head = self.m[last.end..].split(stop).next()?;
+        let raw = if self.kotlin {
+            head.split_once(':')?.1.trim()
+        } else {
+            let toks: Vec<&str> = head.split_whitespace().collect();
+            *toks.get(toks.len().checked_sub(2)?)?
+        };
+        let inner = raw
+            .split_once('<')
+            .and_then(|(_, rest)| rest.rsplit_once('>').map(|(t, _)| t))
+            .unwrap_or(raw)
+            .trim()
+            .trim_end_matches(['?', '[', ']']);
+        let simple = inner.rsplit('.').next().unwrap_or(inner).trim();
+        let ok = !simple.is_empty() && simple.chars().all(|c| c.is_alphanumeric() || c == '_');
+        ok.then(|| simple.to_owned())
+    }
 }
 
 pub(super) fn find<'x, 'a>(args: &'x [Arg<'a>], key: &str) -> Option<&'x Arg<'a>> {

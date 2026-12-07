@@ -189,6 +189,9 @@ pub fn check_gate_findings_in(
         config,
         allowed_root,
     ));
+    if config.search_quality.check {
+        findings.extend(crate::search_quality::search_quality_findings(root, config));
+    }
     findings
 }
 

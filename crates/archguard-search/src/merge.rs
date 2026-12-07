@@ -19,8 +19,36 @@ pub(crate) fn apply(report: &mut ServiceTopology, outputs: Vec<SourceOutput>) {
     let artifacts = &mut report.elasticsearch.artifacts;
     artifacts.sort_by(|a, b| (&a.scope, &a.address).cmp(&(&b.scope, &b.address)));
     fold_body_files(artifacts);
+    propagate_serverless(artifacts);
     merge_aliases(artifacts);
     findings::augment(report);
+}
+
+/// When a Terraform scope declares an Elastic Cloud Serverless project (`cloud_project` with
+/// `flavor = "serverless"`) and no `cloud_deployment`, plain artifacts in that scope inherit
+/// `flavor = "serverless"`.
+fn propagate_serverless(artifacts: &mut [SearchArtifact]) {
+    let serverless_scopes: HashSet<String> = artifacts
+        .iter()
+        .filter(|a| a.kind == "cloud_project" && a.flavor == "serverless")
+        .map(|a| a.scope.clone())
+        .collect();
+    if serverless_scopes.is_empty() {
+        return;
+    }
+    let hosted_scopes: HashSet<String> = artifacts
+        .iter()
+        .filter(|a| a.kind == "cloud_deployment")
+        .map(|a| a.scope.clone())
+        .collect();
+    for a in artifacts.iter_mut() {
+        if a.flavor.is_empty()
+            && serverless_scopes.contains(&a.scope)
+            && !hosted_scopes.contains(&a.scope)
+        {
+            a.flavor = "serverless".into();
+        }
+    }
 }
 
 /// A file that an http request reads as its body (`-d @file`, second evidence entry) is declared
@@ -52,6 +80,16 @@ fn merge_aliases(artifacts: &mut Vec<SearchArtifact>) {
                 let t = &mut out[i];
                 t.references.extend(a.references);
                 t.evidence.extend(a.evidence);
+                if a.detail
+                    .as_ref()
+                    .and_then(|d| d.declared.get("is_write_index"))
+                    .is_some_and(|v| v == "true")
+                {
+                    t.detail
+                        .get_or_insert_default()
+                        .declared
+                        .insert("is_write_index".into(), "true".into());
+                }
             }
             None => {
                 first.extend(key.map(|k| (k, out.len())));
@@ -151,8 +189,10 @@ fn merge_project(base: &mut ServiceTopology, seen: &mut Seen, name: &str, other:
             .clone()
             .map(|n| (a.kind.clone(), a.flavor.clone(), n));
         match key.as_ref().and_then(|k| seen.get(k)) {
-            Some(&i) => merge_artifact(&mut base.elasticsearch.artifacts[i], a, name),
-            None => {
+            Some(&i) if !details_differ(&base.elasticsearch.artifacts[i], &a) => {
+                merge_artifact(&mut base.elasticsearch.artifacts[i], a, name)
+            }
+            _ => {
                 a.origins = vec![name.to_owned()];
                 if let Some(k) = key {
                     fresh.entry(k).or_insert(base.elasticsearch.artifacts.len());
@@ -194,6 +234,10 @@ fn extend_unique_by<T: PartialEq, K: Eq + std::hash::Hash>(
             into.push(item);
         }
     }
+}
+
+fn details_differ(a: &SearchArtifact, b: &SearchArtifact) -> bool {
+    matches!((&a.detail, &b.detail), (Some(da), Some(db)) if da != db)
 }
 
 fn merge_artifact(into: &mut SearchArtifact, from: SearchArtifact, name: &str) {

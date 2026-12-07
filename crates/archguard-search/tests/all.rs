@@ -6,13 +6,18 @@ mod fos;
 mod http;
 mod inference;
 mod json;
+mod neural_queries;
 mod pydsl;
+mod quality;
+mod serverless;
 mod spring;
 mod string_bodies;
+mod synonyms;
 mod terraform_names;
 mod terraform_other;
 mod ts_bodies;
 mod unread_forms;
+mod vector_embedded;
 mod vector_fields;
 mod yaml_limit;
 

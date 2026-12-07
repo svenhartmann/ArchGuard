@@ -5,11 +5,12 @@ use crate::services::{AccessMode, ServiceDatastores};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Engines without tables; their usages never carry a table.
-pub const ENGINES_WITHOUT_TABLES: [&str; 9] = [
+pub const ENGINES_WITHOUT_TABLES: [&str; 10] = [
     "mongodb",
     "redis",
     "cassandra",
     "elasticsearch",
+    "opensearch",
     "neo4j",
     "couchdb",
     "memcached",

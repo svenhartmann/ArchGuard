@@ -240,6 +240,18 @@ impl Read<'_, '_> {
             let suffix = name
                 .as_ref()
                 .map_or(".alias".into(), |n| format!(".alias.{n}"));
+            if let Some(w) = attr(&b.body, "is_write_index")
+                .and_then(|e| super::terraform_eval::value(e, None))
+                .and_then(|v| match v {
+                    super::terraform_detail::Json::Bool(flag) => Some(flag.to_string()),
+                    _ => None,
+                })
+            {
+                self.detail
+                    .get_or_insert_default()
+                    .declared
+                    .insert("is_write_index".into(), w);
+            }
             self.push(
                 "alias",
                 name,
@@ -387,6 +399,7 @@ impl Read<'_, '_> {
             let read = super::terraform_detail::read_template(template);
             refs.extend(self.detail(read.0, &read.1));
         }
+        super::terraform_detail::template_declared(body, &mut self.detail);
         if let (Some(template), Some(n)) = (block(body, "template"), name) {
             self.aliases(
                 template,

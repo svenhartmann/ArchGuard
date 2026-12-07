@@ -21,6 +21,7 @@
 // resources are found only under `src/main/resources`; lift when a corpus needs it.
 use super::constants::{Constants, lang, literal};
 use super::json::detail_from_json;
+use super::spring_embedded::{EmbeddedMap, collect_embedded, expand_embedded, field_params};
 use super::spring_syntax::{Arg, Class, Scan, find};
 use crate::context::{SearchContext, SourceOutput};
 use crate::findings::{EsGap, es_gap};
@@ -58,11 +59,13 @@ pub(crate) fn extract_with(ctx: &SearchContext) -> SourceOutput {
             annotated.push((rel, text));
         }
     }
+    let embedded = collect_embedded(&annotated, module_of);
     for (rel, text) in &annotated {
         let mut file = FileScan {
             ctx,
             rel,
             constants: &constants,
+            embedded: &embedded,
             out: &mut out,
         };
         file.run(text);
@@ -114,6 +117,7 @@ struct FileScan<'a, 'c> {
     ctx: &'a SearchContext<'c>,
     rel: &'a str,
     constants: &'a Constants,
+    embedded: &'a EmbeddedMap,
     out: &'a mut ServiceTopology,
 }
 
@@ -277,6 +281,7 @@ impl FileScan<'_, '_> {
 
     fn annotated_fields(&mut self, s: &Scan, class: &Class) -> Vec<SearchField> {
         let mut out = vec![];
+        let module = module_of(self.rel).0;
         for (i, a) in s.anns.iter().enumerate() {
             let inside = a.start > class.name_end && a.end <= class.close;
             if !inside || !s.provides(&a.name) {
@@ -284,7 +289,23 @@ impl FileScan<'_, '_> {
             }
             let args = s.args_of(a);
             match a.name.as_str() {
-                "Field" => out.extend(self.main_field(&args, s.property(i))),
+                "Field" => {
+                    let Some(f) = self.main_field(&args, s.property(i)) else {
+                        continue;
+                    };
+                    let parent_path = f.path.clone();
+                    let nested = matches!(f.kind.as_str(), "nested" | "object");
+                    out.push(f);
+                    if let Some(ty) = s.property_type(i).filter(|_| nested) {
+                        let mut seen = std::collections::HashSet::from([class.name.clone()]);
+                        expand_embedded(
+                            self.embedded,
+                            (&module, &ty, &parent_path),
+                            &mut seen,
+                            &mut out,
+                        );
+                    }
+                }
                 "MultiField" => self.multi(s, &args, s.property(i), &mut out),
                 _ => {}
             }
@@ -328,7 +349,7 @@ impl FileScan<'_, '_> {
             analyzer: self.text(args, "analyzer"),
             search_analyzer: self.text(args, "searchAnalyzer"),
             normalizer: self.text(args, "normalizer"),
-            ..Default::default()
+            params: field_params(args),
         };
         let named = field.analyzer.is_some()
             || field.search_analyzer.is_some()

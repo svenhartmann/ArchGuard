@@ -69,8 +69,11 @@ impl ElasticsearchModel {
 
 /// A declared Elasticsearch object. `kind` is one of `index`, `alias`,
 /// `index_template`, `component_template`, `ilm_policy`, `ingest_pipeline`,
-/// `transform`, `watch`, `enrich_policy`, `snapshot_lifecycle`,
-/// `stored_script`, `search_template`, `data_view`, `alerting_rule`, `ism_policy`.
+/// `inference_endpoint`, `synonyms_set`, `data_stream`, `cloud_project`,
+/// `cloud_deployment`, `search_pipeline`, `ml_model`, `ml_connector`,
+/// `query_rules`, `search_query`, `transform`, `watch`, `enrich_policy`,
+/// `snapshot_lifecycle`, `stored_script`, `search_template`, `data_view`,
+/// `alerting_rule`, `ism_policy`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchArtifact {
     pub kind: String,
@@ -86,7 +89,8 @@ pub struct SearchArtifact {
     /// Mapping, settings and analysis of an index or template; each attribute is read only when literal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<SearchIndexDetail>,
-    /// Empty = Elasticsearch, `opensearch` = OpenSearch; per artifact because a set can mix both.
+    /// Empty = Elasticsearch, `opensearch` = OpenSearch, `serverless` = Elastic Cloud Serverless;
+    /// per artifact because a set can mix them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub flavor: String,
 }
@@ -104,6 +108,10 @@ pub struct SearchIndexDetail {
     pub settings: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub analysis: Vec<SearchAnalysis>,
+    /// Declaration attributes outside `settings` (`dynamic`, `_source.enabled`,
+    /// `deletion_protection`, `is_write_index`, `priority`, `data_stream`, `lifecycle`, ...).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub declared: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,8 +124,9 @@ pub struct SearchField {
     pub search_analyzer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalizer: Option<String>,
-    /// Vector fields only (`dense_vector`, `sparse_vector`, `semantic_text`, `rank_vectors`): every
-    /// other key of the definition, as written; objects and lists as compact JSON.
+    /// Vector fields (`dense_vector`, `sparse_vector`, `semantic_text`, `rank_vectors`,
+    /// `knn_vector`) and special mapping parameters (`copy_to`, `path`, `relations`, `script`):
+    /// values as written, objects and lists as compact JSON.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, String>,
 }
@@ -280,10 +289,12 @@ mod elasticsearch_tests {
             }],
             settings: [("number_of_shards".to_string(), "1".to_string())].into(),
             analysis: vec![],
+            ..Default::default()
         });
         let json = serde_json::to_string(&a).unwrap();
         assert!(json.contains("\"detail\""));
         assert!(!json.contains("analysis"));
+        assert!(!json.contains("declared"));
         assert!(!json.contains("analyzer"));
         assert_eq!(serde_json::from_str::<SearchArtifact>(&json).unwrap(), a);
     }

@@ -18,14 +18,23 @@ use crate::ui::{
 pub const PAGE: usize = 20;
 
 /// The kinds in the documentation order of `SearchArtifact`; unknown kinds follow.
-pub(crate) const KINDS: [&str; 15] = [
+pub(crate) const KINDS: [&str; 24] = [
     "index",
     "alias",
     "index_template",
     "component_template",
+    "data_stream",
     "ilm_policy",
     "ingest_pipeline",
     "inference_endpoint",
+    "synonyms_set",
+    "search_pipeline",
+    "ml_model",
+    "ml_connector",
+    "query_rules",
+    "search_query",
+    "cloud_project",
+    "cloud_deployment",
     "transform",
     "watch",
     "enrich_policy",

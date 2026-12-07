@@ -1,0 +1,76 @@
+POST _plugins/_ml/connectors/_create
+{
+  "name": "bedrock-embed",
+  "protocol": "aws_sigv4",
+  "version": "1",
+  "parameters": { "model": "amazon.titan-embed-text-v2:0" },
+  "actions": [{ "action_type": "predict", "method": "POST", "url": "https://example.invalid" }]
+}
+
+POST _plugins/_ml/models/_register
+{
+  "name": "titan-embed",
+  "function_name": "remote",
+  "connector_id": "bedrock-embed"
+}
+
+PUT _search/pipeline/hybrid-norm
+{
+  "request_processors": [
+    { "neural_query_enricher": { "default_model_id": "titan-embed" } }
+  ],
+  "phase_results_processors": [
+    {
+      "normalization-processor": {
+        "normalization": { "technique": "min_max" },
+        "combination": { "technique": "arithmetic_mean" }
+      }
+    }
+  ]
+}
+
+PUT _query_rules/promo-rules
+{
+  "rules": [
+    {
+      "rule_id": "pin-sale",
+      "type": "pinned",
+      "criteria": [{ "type": "exact", "metadata": "q", "values": ["sale"] }],
+      "actions": { "ids": ["1"] }
+    }
+  ]
+}
+
+POST catalog/_search?search_pipeline=hybrid-norm
+{
+  "query": {
+    "hybrid": {
+      "queries": [
+        { "match": { "title": "shoes" } },
+        { "neural": { "embedding": { "query_text": "shoes", "model_id": "titan-embed", "k": 10 } } }
+      ]
+    }
+  }
+}
+
+POST docs/_search
+{
+  "retriever": {
+    "text_similarity_reranker": {
+      "inference_id": "cohere-rerank",
+      "retriever": {
+        "rrf": {
+          "retrievers": [
+            { "rule": { "ruleset_ids": ["promo-rules"], "retriever": { "standard": { "query": { "semantic": { "field": "content", "query": "hello" } } } } } },
+            { "knn": { "field": "vec", "k": 5 } }
+          ]
+        }
+      }
+    }
+  }
+}
+
+GET docs/_search
+{
+  "query": { "match": { "title": "plain keyword query" } }
+}

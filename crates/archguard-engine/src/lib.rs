@@ -71,6 +71,7 @@ mod review_session;
 mod review_sources;
 mod risk_gap;
 mod runtime_traces;
+pub mod search_quality;
 mod security;
 mod security_config;
 pub mod self_trace;
@@ -120,10 +121,11 @@ pub use archguard_extract::strip_root;
 pub use archguard_flow_common::project_files::write_project_file;
 pub use archguard_search::{
     ChainRef, SearchAnalysisPart, SearchAnalysisUse, SearchAnalysisUser, SearchAnalyzerDifference,
-    SearchEdge, SearchFieldRole, SearchGraph, SearchNode, is_detail_gap, is_elasticsearch_gap,
-    search_analysis_parts, search_analysis_users, search_analyzer_difference,
-    search_artifact_covers, search_builtin, search_field_analyzers, search_field_depth,
-    search_field_role, search_graph, short_scope,
+    SearchEdge, SearchFieldRole, SearchGraph, SearchNode, SynonymFilterInfo, SynonymRule,
+    is_detail_gap, is_elasticsearch_gap, parse_synonym_rules, search_analysis_parts,
+    search_analysis_users, search_analyzer_difference, search_artifact_covers, search_builtin,
+    search_field_analyzers, search_field_depth, search_field_role, search_graph, search_quality,
+    short_scope, synonym_filters,
 };
 pub use archguard_semantic::analyze_csharp_calls;
 pub use archguard_semantic::analyze_java_calls;

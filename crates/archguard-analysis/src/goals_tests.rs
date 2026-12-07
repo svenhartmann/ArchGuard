@@ -154,7 +154,8 @@ fn every_structural_finding_kind_links_to_maintainability_with_severity_counts()
         out[0].evidence_sources,
         vec![
             present(EvidenceSource::StaticAnalysis, true),
-            present(EvidenceSource::ReviewKpis, false)
+            present(EvidenceSource::ReviewKpis, false),
+            present(EvidenceSource::SearchDefinitions, false),
         ]
     );
 }
@@ -211,6 +212,7 @@ fn present_sources_without_matches_report_no_findings_never_goal_met() {
             present(EvidenceSource::Coverage, true),
             present(EvidenceSource::Mutation, false),
             present(EvidenceSource::MeasurementRuns, false),
+            present(EvidenceSource::SearchDefinitions, false),
         ]
     );
     assert_eq!(out[1].kpis[0].name, "coverage.files");
@@ -241,7 +243,10 @@ fn reliability_and_performance_without_imports_have_no_evidence() {
     assert_eq!(out[1].status, GoalStatus::NoEvidence);
     assert_eq!(
         out[1].evidence_sources,
-        vec![present(EvidenceSource::MeasurementRuns, false)]
+        vec![
+            present(EvidenceSource::MeasurementRuns, false),
+            present(EvidenceSource::SearchDefinitions, false),
+        ]
     );
 }
 

@@ -22,6 +22,8 @@ export struct EsClassModel {
     kind: int,
     // Rows in all groups.
     count: int,
+    quality-warnings: int,
+    quality-notes: int,
     write-glyph: string,
     read-glyph: string,
     boxes: [EsClassBox],
@@ -113,6 +115,8 @@ export component EsClassView inherits Rectangle {
                 query: m.query;
                 kind: m.kind;
                 count: m.count;
+                quality-warnings: m.quality-warnings;
+                quality-notes: m.quality-notes;
                 write-glyph: m.write-glyph;
                 read-glyph: m.read-glyph;
                 select(i) => { EsClassData.select-row(i); }

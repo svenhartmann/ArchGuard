@@ -12,8 +12,8 @@ use super::types::Key;
 use crate::es_ui::index_page::UsageRow;
 use crate::tab_support::model;
 use crate::ui::{
-    EsDetailField, EsDetailFocus, EsDetailHead, EsDetailHint, EsDetailPair, EsDetailRow,
-    EsDetailUse, EsDetails,
+    EsDetailField, EsDetailFocus, EsDetailHead, EsDetailHint, EsDetailPair, EsDetailQuality,
+    EsDetailRow, EsDetailUse, EsDetails,
 };
 
 fn at(file: &str, line: Option<u32>) -> String {
@@ -176,6 +176,12 @@ fn index_mode(g: &SearchGraph, key: &Key, d: &IndexDetails, selected: Option<&st
             value: l.name.as_str().into(),
         })),
         usages: model(p.usages.iter().map(usage)),
+        quality: model(d.quality.iter().map(|q| EsDetailQuality {
+            severity: q.severity.into(),
+            rule: q.rule.as_str().into(),
+            message: q.message.as_str().into(),
+            diff: q.diff.join("\n").into(),
+        })),
         ..Default::default()
     }
 }

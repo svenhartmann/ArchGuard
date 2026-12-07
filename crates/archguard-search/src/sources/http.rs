@@ -124,12 +124,14 @@ fn index_route<'a>(method: &str, segs: &[&'a str]) -> Option<(&'static str, &'a 
 }
 
 fn route<'a>(method: &str, segs: &[&'a str]) -> Option<(&'static str, &'a str)> {
-    match segs {
-        ["_inference", .., n] if segs.len() <= 3 && method == "PUT" => {
-            Some(("inference_endpoint", n))
-        }
-        _ => index_route(method, segs),
+    if let ["_inference", .., n] = segs
+        && segs.len() <= 3
+        && method == "PUT"
+        && !n.starts_with('_')
+    {
+        return Some(("inference_endpoint", n));
     }
+    super::query_parse::extra_route(method, segs).or_else(|| index_route(method, segs))
 }
 
 fn literal(name: &str) -> bool {
@@ -198,6 +200,12 @@ impl<'a, 'b> Scan<'a, 'b> {
         if req.method == "POST" && segs == ["_aliases"] {
             return self.aliases(req);
         }
+        if super::query_parse::is_search_request(&req.method, &segs) {
+            return self.search_query(req, &segs);
+        }
+        if super::query_parse::is_ml_create(&req.method, &segs) {
+            return self.ml_create(req, &segs);
+        }
         let Some((kind, name)) = route(&req.method, &segs) else {
             // A write whose path is empty or starts with a variable may name anything.
             let hidden = segs.first().is_none_or(|s| s.contains(['$', '{']));
@@ -216,9 +224,14 @@ impl<'a, 'b> Scan<'a, 'b> {
             return self.gap(EsGap::DefinitionUnread, &[&req.line.to_string()]);
         };
         let mut a = self.artifact(req, kind, name);
-        (a.flavor, a.patterns) = (def.flavor.into(), def.patterns);
+        (a.flavor, a.patterns) = (
+            super::query_parse::effective_flavor(def.flavor, &req.url),
+            def.patterns,
+        );
         (a.references, a.detail) = (def.references, def.detail);
-        if let (Some(d), [_, task, _]) = (a.detail.as_mut(), segs.as_slice()) {
+        if kind == "inference_endpoint"
+            && let (Some(d), [_, task, _]) = (a.detail.as_mut(), segs.as_slice())
+        {
             d.settings.insert("task".into(), (*task).into());
         }
         a.evidence.extend(file.map(|f| ServiceEvidence {
@@ -227,6 +240,53 @@ impl<'a, 'b> Scan<'a, 'b> {
             line: None,
             description: "Body read from this file; no cluster access.".into(),
         }));
+        self.out.elasticsearch.artifacts.push(a);
+    }
+
+    fn search_query(&mut self, req: &Request, segs: &[&str]) {
+        let Some((value, _)) = self.body(&req.body) else {
+            return;
+        };
+        let sp = super::query_parse::query_param(&req.url, "search_pipeline");
+        let Some(mut summary) = super::query_parse::analyze_search_body(&value, sp) else {
+            return;
+        };
+        let target =
+            (segs.len() == 2 && !segs[0].starts_with('_') && literal(segs[0])).then_some(segs[0]);
+        if let Some(idx) = target {
+            summary.references.push(SearchReference {
+                kind: "index".into(),
+                name: idx.into(),
+            });
+        }
+        let name = format!("{}#{}", target.unwrap_or("_search"), req.line);
+        let mut a = self.artifact(req, "search_query", &name);
+        a.flavor = super::query_parse::effective_flavor(summary.flavor, &req.url);
+        a.detail = Some(summary.detail);
+        a.references = summary.references;
+        self.out.elasticsearch.artifacts.push(a);
+    }
+
+    fn ml_create(&mut self, req: &Request, segs: &[&str]) {
+        let Some((value, _)) = self.body(&req.body) else {
+            return self.gap(EsGap::DefinitionUnread, &[&req.line.to_string()]);
+        };
+        let kind = if segs[2] == "models" {
+            "ml_model"
+        } else {
+            "ml_connector"
+        };
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(kind);
+        let Some(def) = search_definition(&value, Some(kind)) else {
+            return;
+        };
+        let mut a = self.artifact(req, kind, name);
+        a.flavor = "opensearch".into();
+        (a.references, a.detail) = (def.references, def.detail);
         self.out.elasticsearch.artifacts.push(a);
     }
 
@@ -292,6 +352,15 @@ impl<'a, 'b> Scan<'a, 'b> {
             };
             for alias in aliases {
                 let mut a = self.artifact(req, "alias", &alias);
+                if let Some(w) = add.get("is_write_index").and_then(Value::as_bool) {
+                    a.detail
+                        .get_or_insert_default()
+                        .declared
+                        .insert("is_write_index".into(), w.to_string());
+                }
+                if super::query_parse::is_serverless_url(&req.url) {
+                    a.flavor = "serverless".into();
+                }
                 a.references = indices
                     .iter()
                     .map(|i| SearchReference {

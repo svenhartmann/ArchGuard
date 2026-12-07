@@ -1,0 +1,47 @@
+PUT _synonyms/shop-synonyms
+{
+  "synonyms_set": [
+    { "id": "laptop", "synonyms": "laptop, notebook, portable computer" },
+    { "id": "tv", "synonyms": "tv, telly => television" }
+  ]
+}
+
+PUT products
+{
+  "settings": {
+    "analysis": {
+      "filter": {
+        "api_syn": {
+          "type": "synonym_graph",
+          "synonyms_set": "shop-synonyms",
+          "updateable": true
+        },
+        "file_syn": {
+          "type": "synonym",
+          "synonyms_path": "analysis/synonyms.txt"
+        },
+        "inline_syn": {
+          "type": "synonym",
+          "synonyms": [
+            "sofa, couch",
+            "ny, new york"
+          ]
+        }
+      },
+      "analyzer": {
+        "product_search": {
+          "tokenizer": "standard",
+          "filter": ["lowercase", "api_syn", "file_syn", "inline_syn"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "properties": {
+      "title": {
+        "type": "text",
+        "search_analyzer": "product_search"
+      }
+    }
+  }
+}

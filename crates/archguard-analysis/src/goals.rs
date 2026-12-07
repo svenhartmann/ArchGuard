@@ -39,10 +39,16 @@ pub fn finding_attribute(kind: FindingKind) -> QualityAttribute {
 pub fn goal_evidence_sources(attribute: QualityAttribute) -> &'static [EvidenceSource] {
     use EvidenceSource::*;
     match attribute {
-        QualityAttribute::Maintainability => &[StaticAnalysis, ReviewKpis],
+        QualityAttribute::Maintainability => &[StaticAnalysis, ReviewKpis, SearchDefinitions],
         QualityAttribute::Security => &[DependencyAdvisories],
-        QualityAttribute::PerformanceEfficiency => &[MeasurementRuns],
-        QualityAttribute::Reliability => &[TestResults, Coverage, Mutation, MeasurementRuns],
+        QualityAttribute::PerformanceEfficiency => &[MeasurementRuns, SearchDefinitions],
+        QualityAttribute::Reliability => &[
+            TestResults,
+            Coverage,
+            Mutation,
+            MeasurementRuns,
+            SearchDefinitions,
+        ],
         QualityAttribute::FunctionalSuitability
         | QualityAttribute::Compatibility
         | QualityAttribute::Usability
@@ -173,7 +179,34 @@ impl Evidence<'_> {
                 "Review KPIs are project-wide; the goal's scope is not applied to them.".into(),
             );
         }
+        self.apply_search_advisories(out, QualityAttribute::Maintainability);
         true
+    }
+
+    fn apply_search_advisories(&self, out: &mut GoalAssessment, attr: QualityAttribute) {
+        let Some(snap) = self.snapshot(EvidenceSource::SearchDefinitions) else {
+            return;
+        };
+        if !out.scope.is_empty() {
+            out.gaps.push(
+                "Search definitions are project-wide; the goal's scope is not applied to them."
+                    .into(),
+            );
+            return;
+        }
+        for adv in &snap.advisories {
+            let rule = adv
+                .id
+                .strip_prefix("es-")
+                .and_then(|rest| rest.split(':').next())
+                .unwrap_or("");
+            if archguard_core::search_rule(rule).and_then(|r| r.attribute) == Some(attr) {
+                out.findings.push(adv.id.clone());
+                *out.finding_count_by_severity
+                    .entry(adv.severity.clone())
+                    .or_default() += 1;
+            }
+        }
     }
 
     fn security(&self, out: &mut GoalAssessment) -> bool {
@@ -211,6 +244,11 @@ impl Evidence<'_> {
                 name: format!("{}.{}", source.source.as_str(), kpi.name),
                 value: kpi.value,
             }));
+            if source.source == EvidenceSource::SearchDefinitions
+                && let Some(attr) = out.attribute
+            {
+                self.apply_search_advisories(out, attr);
+            }
         }
         if usable {
             out.gaps.push("Imported evidence is reported as counts only; ArchGuard derives no findings from it.".into());

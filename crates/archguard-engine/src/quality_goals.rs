@@ -46,6 +46,9 @@ fn read(
         EvidenceSource::TestResults => test_results(root, config, graph),
         EvidenceSource::Coverage => coverage(root, config, graph),
         EvidenceSource::Mutation => mutation(root, config, graph),
+        EvidenceSource::SearchDefinitions => {
+            crate::search_quality::quality_goal_evidence(root, config)
+        }
     };
     matches!(status.as_str(), "ready" | "partial" | "stale").then_some(ImportedEvidence {
         source,

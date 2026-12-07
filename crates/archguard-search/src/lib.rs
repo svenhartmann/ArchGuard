@@ -7,7 +7,9 @@ mod context;
 mod findings;
 mod graph;
 mod merge;
+mod quality;
 mod sources;
+mod synonyms;
 
 pub use analysis::{ChainRef, SearchAnalysisPart, search_analysis_parts, search_builtin};
 pub use analysis_use::{
@@ -20,6 +22,8 @@ use context::SearchContext;
 pub use findings::{is_detail_gap, is_elasticsearch_gap, search_artifact_covers};
 pub use graph::{SearchEdge, SearchGraph, SearchNode, search_graph, short_scope};
 pub use merge::merge_set;
+pub use quality::search_quality;
+pub use synonyms::{SynonymFilterInfo, SynonymRule, parse_synonym_rules, synonym_filters};
 
 use archguard_core::ServiceTopology;
 use archguard_flow_common::support::Discovery;
@@ -34,6 +38,8 @@ pub fn analyze(root: &Path, discovery: &Discovery, read: &Reader, report: &mut S
         topology: report,
         read,
     };
-    let outputs = sources::SOURCES.iter().map(|source| source(&ctx)).collect();
+    let mut outputs: Vec<_> = sources::SOURCES.iter().map(|source| source(&ctx)).collect();
+    let syn_gaps = synonyms::enrich_outputs(&ctx, &mut outputs);
+    outputs.push(syn_gaps);
     merge::apply(report, outputs);
 }

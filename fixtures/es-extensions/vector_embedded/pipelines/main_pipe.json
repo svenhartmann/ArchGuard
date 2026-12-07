@@ -1,0 +1,19 @@
+{
+  "processors": [
+    {
+      "foreach": {
+        "field": "chunks",
+        "processor": {
+          "inference": {
+            "model_id": "my-e5"
+          }
+        }
+      }
+    },
+    { "pipeline": { "name": "sub-pipe" } },
+    { "enrich": { "policy_name": "cat-enrich" } }
+  ],
+  "on_failure": [
+    { "pipeline": { "name": "dead-letter" } }
+  ]
+}

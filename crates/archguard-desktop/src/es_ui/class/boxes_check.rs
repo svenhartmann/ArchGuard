@@ -371,3 +371,17 @@ fn opensearch_artifact_names_the_product_in_the_root_line() {
     let b = content(&t, &g, &Key::Node(i), &Switches::default());
     assert_eq!(b.root, "OpenSearch \u{b7} infra/main");
 }
+
+#[test]
+fn serverless_and_synonyms_set_boxes_show_product_and_settings() {
+    let syn = art(
+        "synonyms_set",
+        "shop-syns",
+        json!({"flavor": "serverless", "detail": {"settings": {"rule_count": "4"}}}),
+    );
+    let (t, g) = small(vec![syn], json!([]));
+    let b = box_of(&t, &g, "synonyms_set");
+    assert!(b.root.starts_with("Serverless \u{b7} "), "root={}", b.root);
+    let texts: Vec<String> = rows(&b, Title::Settings).into_iter().map(|r| r.2).collect();
+    assert_eq!(texts, ["rule_count = 4"]);
+}

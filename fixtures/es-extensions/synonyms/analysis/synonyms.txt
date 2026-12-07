@@ -1,0 +1,3 @@
+# Comment line
+phone, mobile phone => smartphone
+color, colour

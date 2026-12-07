@@ -56,6 +56,7 @@ const FIELDS: &[&str] = &[
     "IpRange",
     "Join",
     "Keyword",
+    "KnnVector",
     "Long",
     "LongRange",
     "MatchOnlyText",
@@ -465,6 +466,7 @@ fn annotation_type(name: &str) -> Option<&'static str> {
 fn field_type(class: &str) -> Option<String> {
     let base = match class {
         "NumpyDenseVector" => "DenseVector",
+        "KNNVector" => "KnnVector",
         "TimeField" => "Keyword",
         "FileField" => "Text",
         c => c.strip_suffix("Field").unwrap_or(c),

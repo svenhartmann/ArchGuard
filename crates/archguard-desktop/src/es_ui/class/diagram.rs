@@ -287,6 +287,21 @@ impl<'a> Cx<'a> {
             keys.insert(part_key(owner, kind, &name));
             keys.extend(used(p).into_iter().map(|(k, n)| part_key(owner, k, n)));
         }
+        for key in ["inference_id", "search_inference_id"] {
+            let Some(ep_name) = f.params.get(key).filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            for (idx, n) in self.g.nodes.iter().enumerate() {
+                let matches = n.kind == "inference_endpoint"
+                    && (n.short_label == *ep_name
+                        || n.title == *ep_name
+                        || self.artifact(n).and_then(|a| a.name.as_deref())
+                            == Some(ep_name.as_str()));
+                if matches {
+                    keys.insert(Key::Node(idx));
+                }
+            }
+        }
         Some(
             keys.into_iter()
                 .map(|k| canon.get(&k).cloned().unwrap_or(k))
@@ -320,7 +335,10 @@ impl<'a> Cx<'a> {
         let edges = edges
             .into_iter()
             .map(|(from, to, style, label)| DEdge {
-                dim: dim(&[&from, &to], style == EdgeStyle::Uses),
+                dim: dim(
+                    &[&from, &to],
+                    style == EdgeStyle::Uses || style == EdgeStyle::Reference,
+                ),
                 from,
                 to,
                 style,

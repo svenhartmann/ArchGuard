@@ -1,11 +1,14 @@
 //! Detail model (index, building block, other), ticket 07. Reuses `index_page` for the overview,
 //! links, usage and the "not read" note; the analysis parts come from the engine.
 
-use archguard_engine::core::{SearchArtifact, SearchField, SearchIndexDetail, ServiceTopology};
+use archguard_engine::core::{
+    SearchArtifact, SearchField, SearchIndexDetail, SearchQualityConfig, ServiceTopology, Severity,
+    search_rule,
+};
 use archguard_engine::{
     ChainRef, SearchAnalysisPart, SearchFieldRole, SearchGraph, SearchNode, search_analysis_parts,
     search_analysis_users, search_analyzer_difference, search_field_analyzers, search_field_depth,
-    search_field_role,
+    search_field_role, search_quality,
 };
 use serde_json::Value;
 
@@ -27,6 +30,14 @@ pub enum Details {
     Other(SvcSearchDetail),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct QualityRow {
+    pub severity: &'static str,
+    pub rule: String,
+    pub message: String,
+    pub diff: Vec<String>,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct IndexDetails {
     pub page: IndexPage,
@@ -37,6 +48,7 @@ pub struct IndexDetails {
     pub hints: Vec<Hint>,
     pub writes: Vec<String>,
     pub reads: Vec<String>,
+    pub quality: Vec<QualityRow>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -236,6 +248,7 @@ fn index_details(t: &ServiceTopology, n: &SearchNode) -> IndexDetails {
         hints: Vec::new(),
         writes,
         reads,
+        quality: quality_rows(t, n),
     };
     if let Some(d) = detail {
         out.fields = field_rows(d);
@@ -376,6 +389,18 @@ fn part_details(
                 .collect()
         })
         .unwrap_or_default();
+    let mut params = p.params.clone();
+    if kind == "filter" {
+        for (key, label) in [
+            (format!("synonyms_file.{name}"), "synonyms_file"),
+            (format!("synonyms_file_rules.{name}"), "synonyms_file_rules"),
+            (format!("synonyms_file_sample.{name}"), "synonyms_rules"),
+        ] {
+            if let Some(val) = d.declared.get(&key) {
+                params.push((label.into(), val.clone()));
+            }
+        }
+    }
     Some(PartDetails {
         kind: p.kind.clone(),
         kind_type: p.kind_type.clone(),
@@ -383,10 +408,40 @@ fn part_details(
         owner: node.title.clone(),
         declaration: a.evidence.first().map(|e| (e.file.clone(), e.line)),
         stages: stage_rows(p, &parts),
-        params: p.params.clone(),
+        params,
         used_by,
         definition: definition(&p.definition),
     })
+}
+
+fn quality_rows(t: &ServiceTopology, n: &SearchNode) -> Vec<QualityRow> {
+    let artifact = n.artifact.and_then(|i| t.elasticsearch.artifacts.get(i));
+    let subject = artifact
+        .and_then(|a| a.name.as_deref())
+        .or_else(|| artifact.map(|a| a.address.as_str()))
+        .unwrap_or(&n.short_label);
+    let scope = artifact.map(|a| a.scope.as_str()).unwrap_or("");
+    let q = search_quality(t, &SearchQualityConfig::default());
+    q.findings
+        .into_iter()
+        .filter(|f| {
+            (f.subject == subject || f.subject.starts_with(&format!("{subject}:")))
+                && (f.scope.is_empty() || f.scope == scope || f.scope.contains(scope))
+        })
+        .map(|f| {
+            let sev = match search_rule(&f.rule).and_then(|r| r.severity) {
+                Some(Severity::Error) => "error",
+                Some(Severity::Warning) => "warning",
+                _ => "info",
+            };
+            QualityRow {
+                severity: sev,
+                rule: f.rule,
+                message: f.message,
+                diff: f.diff,
+            }
+        })
+        .collect()
 }
 
 fn text(v: &Value) -> String {

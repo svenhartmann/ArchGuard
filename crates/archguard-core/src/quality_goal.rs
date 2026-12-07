@@ -78,6 +78,8 @@ pub enum EvidenceSource {
     Coverage,
     /// `.archguard/mutation.json`
     Mutation,
+    /// Static Elasticsearch/OpenSearch definitions (`archguard-search`).
+    SearchDefinitions,
 }
 
 impl EvidenceSource {
@@ -90,6 +92,7 @@ impl EvidenceSource {
             Self::TestResults => "test_results",
             Self::Coverage => "coverage",
             Self::Mutation => "mutation",
+            Self::SearchDefinitions => "search_definitions",
         }
     }
 }

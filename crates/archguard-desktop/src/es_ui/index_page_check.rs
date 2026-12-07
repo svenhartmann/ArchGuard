@@ -88,6 +88,7 @@ fn topology() -> ServiceTopology {
             name: "german".into(),
             definition: "{\"type\":\"custom\"}".into(),
         }],
+        ..Default::default()
     });
     let mut t = ServiceTopology::default();
     let es = &mut t.elasticsearch;

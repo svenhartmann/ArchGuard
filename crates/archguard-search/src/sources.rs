@@ -9,18 +9,22 @@ pub(crate) mod fos;
 pub(crate) mod http;
 pub(crate) mod http_parse;
 pub(crate) mod json;
+pub(crate) mod json_extra;
 pub(crate) mod json_files;
 pub(crate) mod pydsl;
 pub(crate) mod pydsl_eval;
 pub(crate) mod pydsl_module;
 pub(crate) mod pydsl_project;
+pub(crate) mod query_parse;
 pub(crate) mod search_templates;
 pub(crate) mod spring;
+pub(crate) mod spring_embedded;
 pub(crate) mod spring_syntax;
 pub(crate) mod string_bodies;
 pub(crate) mod string_bodies_calls;
 pub(crate) mod string_bodies_lex;
 pub(crate) mod terraform;
+pub(crate) mod terraform_cloud;
 pub(crate) mod terraform_detail;
 pub(crate) mod terraform_eval;
 pub(crate) mod terraform_links;
@@ -33,6 +37,7 @@ pub(crate) mod yaml_safe;
 /// Order matters only for equal sort keys of the merged artifacts: terraform before templates.
 pub(crate) const SOURCES: &[fn(&SearchContext) -> SourceOutput] = &[
     terraform::extract_with,
+    terraform_cloud::extract_with,
     terraform_other::extract_with,
     search_templates::extract_with,
     json_files::extract_with,
