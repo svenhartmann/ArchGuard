@@ -30,7 +30,16 @@ fn load(cli: &Cli, root: &Path) -> Result<ServiceTopology, ArchguardError> {
         Command::Services { paths, .. } if paths.len() > 1 => {
             archguard_engine::analyze_service_set(paths)
         }
-        _ => archguard_engine::analyze_services(root),
+        _ => {
+            let config = if cli.config.is_some() {
+                archguard_engine::load_config(cli.config.as_deref(), root)?.config
+            } else {
+                archguard_engine::load_config(None, root)
+                    .map(|l| l.config)
+                    .unwrap_or_default()
+            };
+            archguard_engine::analyze_services_with_trust(root, &config)
+        }
     }
 }
 
@@ -157,6 +166,9 @@ fn print_datastores_and_search(topology: &archguard_engine::core::ServiceTopolog
         line!("{line}");
     }
     for line in semantic_model_lines(&topology.semantic_models) {
+        line!("{line}");
+    }
+    for line in trust_boundary_lines(&topology.trust_boundaries) {
         line!("{line}");
     }
 }
@@ -539,6 +551,51 @@ fn elasticsearch_lines(model: &archguard_engine::core::ElasticsearchModel) -> Ve
         .collect()
 }
 
+fn trust_boundary_lines(model: &archguard_engine::core::TrustBoundaryModel) -> Vec<String> {
+    if model.is_empty() {
+        return Vec::new();
+    }
+    let s = &model.summary;
+    let zone_parts: Vec<String> = s
+        .zone_counts
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    let mut lines = vec![format!(
+        "Trust boundaries: zones={} ({}) · public_datastores={} · classifications: declared={}, heuristic_candidate={} · lineage_paths={} · findings: declared={}, heuristic_candidate={}",
+        model.zones.len(),
+        zone_parts.join(", "),
+        s.public_datastores,
+        s.declared_classifications,
+        s.heuristic_classifications,
+        s.lineage_paths,
+        s.declared_findings,
+        s.heuristic_findings
+    )];
+    for z in &model.zones {
+        let exp = z
+            .datastore_exposure
+            .map(|e| format!(" [exposure: {}]", e.as_str()))
+            .unwrap_or_default();
+        lines.push(format!(
+            "trust zone [{}]{exp}: {}",
+            z.zone.as_str(),
+            one_line(&z.service)
+        ));
+    }
+    for f in &model.findings {
+        lines.push(format!(
+            "trust boundary finding [{} / {}] {}: {} — {}",
+            f.severity,
+            f.evidence_level.as_str(),
+            one_line(&f.rule),
+            one_line(&f.subject),
+            one_line(&f.message)
+        ));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,6 +675,42 @@ mod tests {
                 "index use of api: logs-a (write)",
                 "elasticsearch finding undeclared_index: logs-a [api, web]",
             ]
+        );
+    }
+
+    #[test]
+    fn trust_boundary_lines_empty_when_absent_and_sanitized_when_present() {
+        use archguard_engine::core::{
+            BoundaryFinding, ClassificationEvidenceLevel, DatastoreExposure, ServiceTrustZone,
+            TrustBoundaryModel, TrustZone,
+        };
+        assert!(trust_boundary_lines(&TrustBoundaryModel::default()).is_empty());
+        let mut model = TrustBoundaryModel {
+            zones: vec![ServiceTrustZone {
+                service: "db\nprod".into(),
+                zone: TrustZone::Datastore,
+                datastore_exposure: Some(DatastoreExposure::Public),
+                ..Default::default()
+            }],
+            findings: vec![BoundaryFinding {
+                id: "trust-boundary:public_datastore_exposure:db".into(),
+                rule: "public_datastore_exposure".into(),
+                severity: "critical".into(),
+                evidence_level: ClassificationEvidenceLevel::Declared,
+                subject: "db".into(),
+                message: "exposed".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        model.recompute_summary();
+        let lines = trust_boundary_lines(&model);
+        assert!(lines[0].starts_with("Trust boundaries:"));
+        assert!(lines.iter().all(|l| !l.contains('\n')));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("public_datastore_exposure"))
         );
     }
 }

@@ -126,3 +126,28 @@ async fn empty_duplicate_and_file_entries_are_invalid() {
         assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{paths}");
     }
 }
+
+#[tokio::test]
+async fn service_topology_surfaces_trust_boundaries_and_respects_budget() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/trust-boundaries/05");
+    let tools = ArchguardTools::new(root);
+    let value = topology(&tools, json!({"path": "exposed_stack"}))
+        .await
+        .unwrap();
+    assert!(value.to_string().len() <= MAX_RESPONSE_BYTES);
+    assert!(value["totals"]["trust_zones"].as_u64().unwrap_or(0) >= 3);
+    assert!(value["totals"]["boundary_findings"].as_u64().unwrap_or(0) >= 2);
+    assert!(value["trust_zone_counts"].is_object());
+    assert!(
+        value["data_classification_counts"]["declared"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+    assert!(
+        value["data_classification_counts"]["heuristic_candidate"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+}

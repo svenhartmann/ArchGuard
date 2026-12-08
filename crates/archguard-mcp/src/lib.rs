@@ -62,6 +62,7 @@ mod run_cache;
 mod runtime_tools;
 mod sbom_tools;
 mod security_tools;
+mod security_tools_boundaries;
 mod security_tools_config;
 mod semantic_tools;
 #[cfg(test)]
@@ -467,7 +468,11 @@ impl ArchguardTools {
         let topology = match params.paths {
             None => {
                 let root = tools::resolve_root(&self.root, params.path.as_deref())?;
-                run_cache::cached_services(&root)
+                let config = tools::load_config_at(&root)
+                    .map(|l| l.config)
+                    .unwrap_or_default();
+                archguard_engine::analyze_services_with_trust(&root, &config)
+                    .map(std::sync::Arc::new)
             }
             Some(paths) => {
                 if params.path.is_some() || !(2..=16).contains(&paths.len()) {
@@ -1183,6 +1188,11 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
         ("data_contract_findings", "/data_contracts/findings"),
         ("semantic_models", "/semantic_models/models"),
         ("semantic_model_findings", "/semantic_models/findings"),
+        ("trust_zones", "/trust_boundaries/zones"),
+        ("trust_endpoints", "/trust_boundaries/endpoints"),
+        ("data_classifications", "/trust_boundaries/classifications"),
+        ("pii_lineage_paths", "/trust_boundaries/lineage"),
+        ("boundary_findings", "/trust_boundaries/findings"),
     ];
     value["totals"] = Value::Object(
         lists
@@ -1220,26 +1230,8 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
         "configured_reference": topology.cycles.iter().filter(|cycle| cycle.kind == ServiceDependencyKind::ConfiguredReference).count()
     });
     value["truncated"] = json!(false);
-    while value.to_string().len() > tools::MAX_RESPONSE_BYTES {
-        value["truncated"] = json!(true);
-        value["sample_notice"] = json!(
-            "Lists are partial samples; use totals for counts and the CLI services --format json for the full topology."
-        );
-        let largest = lists
-            .iter()
-            .filter_map(|(_, pointer)| {
-                let items = value.pointer(pointer)?.as_array()?;
-                (!items.is_empty())
-                    .then(|| (*pointer, Value::from(items.clone()).to_string().len()))
-            })
-            .max_by_key(|(_, size)| *size);
-        let Some((pointer, _)) = largest else { break };
-        let items = value
-            .pointer_mut(pointer)
-            .and_then(Value::as_array_mut)
-            .expect("topology lists");
-        items.truncate(items.len() / 2);
-    }
+    security_tools_boundaries::enrich_topology(&mut value, topology);
+    security_tools_boundaries::shrink_topology(&mut value, &lists);
     tools::guarded(&value)
 }
 

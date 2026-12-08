@@ -483,12 +483,16 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
             offline,
             cache_dir,
             fail_on_found,
+            include_boundaries,
             ..
         } => security_cmd::run(
             cli,
             root,
-            *cached,
-            *fail_on_found,
+            security_cmd::SecurityFlags {
+                cached: *cached,
+                fail_on_found: *fail_on_found,
+                include_boundaries: *include_boundaries,
+            },
             &archguard_engine::SecurityScanOptions {
                 offline: *offline,
                 cache_dir: cache_dir.clone(),
