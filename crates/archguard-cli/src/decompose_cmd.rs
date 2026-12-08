@@ -7,8 +7,9 @@ use std::path::Path;
 
 use archguard_engine::analysis::{
     ClusterProposal, ClusteringConfig, ClusteringReport, ConwayAlignment, SharedTableSeverity,
-    SignalAvailability, SignalKind, SimOp,
+    SignalAvailability, SignalKind, SimOp, apply_ops,
 };
+use archguard_engine::core::Graph;
 use archguard_engine::{
     DecomposeOptions, LoadedConfig, analyze_bounded_contexts, analyze_run, load_config,
 };
@@ -44,7 +45,7 @@ pub(crate) fn run_project(cli: &Cli, root: &Path) -> i32 {
         Err(msg) => return usage(msg),
     };
     if let Some(ops_path) = emit_ops.as_deref() {
-        let ops = select_ops(&report, selected, ops_mode);
+        let ops = select_ops(&run.graph, &report, selected, ops_mode);
         if let Err(err) = write_ops(ops_path, &ops) {
             return analysis_error(err);
         }
@@ -138,6 +139,7 @@ fn resolve_cluster_filter<'a>(
 }
 
 fn select_ops(
+    graph: &Graph,
     report: &ClusteringReport,
     selected: Option<&ClusterProposal>,
     mode: DecomposeOpsMode,
@@ -146,12 +148,22 @@ fn select_ops(
         (Some(cluster), DecomposeOpsMode::BoundaryCuts) => cluster.extraction_sim.ops.clone(),
         (Some(cluster), DecomposeOpsMode::Rehome) => cluster.rehome_sim.ops.clone(),
         (None, DecomposeOpsMode::BoundaryCuts) => report.decomposition_sim.ops.clone(),
-        (None, DecomposeOpsMode::Rehome) => report
-            .clusters
-            .iter()
-            .flat_map(|c| c.rehome_sim.ops.iter().cloned())
-            .collect(),
+        (None, DecomposeOpsMode::Rehome) => combine_rehome_ops(graph, report),
     }
+}
+
+fn combine_rehome_ops(graph: &Graph, report: &ClusteringReport) -> Vec<SimOp> {
+    let mut work = graph.clone();
+    let mut valid = Vec::new();
+    for cluster in &report.clusters {
+        for op in &cluster.rehome_sim.ops {
+            if let Ok(next) = apply_ops(&work, std::slice::from_ref(op)) {
+                work = next;
+                valid.push(op.clone());
+            }
+        }
+    }
+    valid
 }
 
 fn write_ops(path: &Path, ops: &[SimOp]) -> Result<(), std::io::Error> {

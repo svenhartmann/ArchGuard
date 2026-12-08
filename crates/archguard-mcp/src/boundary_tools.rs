@@ -3,7 +3,8 @@
 //! drill-down under the strict 4-KiB byte budget.
 
 use archguard_engine::analysis::{
-    ClusterProposal, ClusteringConfig, ClusteringReport, MAX_RESOLUTION, MIN_RESOLUTION, cycle_hash,
+    ClusterOwnershipAlignment, ClusterProposal, ClusterSimulationPreview, ClusteringConfig,
+    ClusteringReport, MAX_RESOLUTION, MIN_RESOLUTION, cycle_hash,
 };
 use archguard_engine::{DecomposeOptions, Level, analyze_bounded_contexts};
 use rmcp::handler::server::wrapper::Parameters;
@@ -19,6 +20,8 @@ const DEFAULT_BOUNDARY_LIMIT: usize = 10;
 const MAX_BOUNDARY_LIMIT: usize = 50;
 const DEFAULT_OWNERSHIP_OPT_IN_WEIGHT: f64 = 0.15;
 const SAMPLE_MEMBERS: usize = 5;
+const MAX_DRILL_OWNERS: usize = 5;
+const MAX_DRILL_SHARED_TABLES: usize = 10;
 
 /// Input parameters for the read-only `suggest_boundaries` MCP tool.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -267,10 +270,15 @@ fn drill_down_payload(
     } else {
         &cluster.extraction_sim.ops
     };
-    let shared_warnings: Vec<&archguard_engine::analysis::CrossClusterSharedTable> = report
+    let matching_shared: Vec<&archguard_engine::analysis::CrossClusterSharedTable> = report
         .shared_tables
         .iter()
         .filter(|st| st.clusters.iter().any(|cid| cid == cluster_id))
+        .collect();
+    let shared_table_count = matching_shared.len();
+    let shared_warnings: Vec<_> = matching_shared
+        .into_iter()
+        .take(MAX_DRILL_SHARED_TABLES)
         .collect();
     let owned_sample: Vec<&archguard_engine::analysis::TableRef> =
         cluster.owned_tables.iter().take(10).collect();
@@ -294,14 +302,75 @@ fn drill_down_payload(
         "cut_edges": top_cuts,
         "owned_table_count": cluster.owned_tables.len(),
         "owned_tables": owned_sample,
+        "shared_table_count": shared_table_count,
         "shared_tables": shared_warnings,
-        "ownership": cluster.ownership,
-        "extraction_sim": cluster.extraction_sim.delta,
+        "ownership": compact_ownership(&cluster.ownership),
+        "extraction_sim": compact_extraction_sim(&cluster.extraction_sim),
         "ops_mode": ops_mode,
+        "sim_op_count": sim_ops.len(),
         "sim_ops": sim_ops,
     });
     enforce_paginated_budget(&mut doc, "members", offset, cluster.members.len());
+    trim_nested_owners_if_needed(&mut doc);
     Ok(doc)
+}
+
+fn compact_ownership(own: &ClusterOwnershipAlignment) -> Value {
+    let shown: Vec<Value> = own
+        .owners
+        .iter()
+        .take(MAX_DRILL_OWNERS)
+        .map(|o| {
+            json!({
+                "owner": o.owner,
+                "files": o.files,
+                "share": round4(o.share),
+            })
+        })
+        .collect();
+    json!({
+        "alignment": own.alignment,
+        "team_count": own.team_count,
+        "owned_files": own.owned_files,
+        "unowned_files": own.unowned_files,
+        "owners_total": own.owners.len(),
+        "owners_truncated": own.owners.len() > shown.len(),
+        "owners": shown,
+    })
+}
+
+fn compact_extraction_sim(sim: &ClusterSimulationPreview) -> Value {
+    let d = &sim.delta;
+    json!({
+        "op_count": sim.ops.len(),
+        "acd_before": round4(d.acd_before),
+        "acd_after": round4(d.acd_after),
+        "scc_count_before": d.scc_count_before,
+        "scc_count_after": d.scc_count_after,
+        "resolved_finding_count": d.resolved_findings.len(),
+        "introduced_finding_count": d.introduced_findings.len(),
+    })
+}
+
+fn trim_nested_owners_if_needed(doc: &mut Value) {
+    while serde_json::to_string(doc).expect("JSON serializes").len() > MAX_RESPONSE_BYTES {
+        let popped = doc
+            .get_mut("ownership")
+            .and_then(|o| o.get_mut("owners"))
+            .and_then(Value::as_array_mut)
+            .and_then(Vec::pop)
+            .is_some();
+        if !popped {
+            break;
+        }
+        if let Some(own) = doc.get_mut("ownership").and_then(Value::as_object_mut) {
+            own.insert("owners_truncated".to_string(), json!(true));
+        }
+        if let Some(obj) = doc.as_object_mut() {
+            obj.insert("truncated".to_string(), json!(true));
+        }
+        budget::enforce(doc, MAX_RESPONSE_BYTES);
+    }
 }
 
 fn enforce_paginated_budget(doc: &mut Value, page_key: &str, offset: usize, total: usize) {
