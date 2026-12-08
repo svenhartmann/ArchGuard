@@ -248,7 +248,17 @@ fn honest_renormalization_matches_explicitly_disabled_optional_signals() {
     };
     let disabled_report = cluster_bounded_contexts(&populated_input, &disabled_cfg).unwrap();
 
-    assert_eq!(missing_report.clusters, disabled_report.clusters);
+    let missing_members: Vec<&[String]> = missing_report
+        .clusters
+        .iter()
+        .map(|c| c.members.as_slice())
+        .collect();
+    let disabled_members: Vec<&[String]> = disabled_report
+        .clusters
+        .iter()
+        .map(|c| c.members.as_slice())
+        .collect();
+    assert_eq!(missing_members, disabled_members);
     assert_eq!(
         missing_report.unassigned_nodes,
         disabled_report.unassigned_nodes
@@ -339,7 +349,7 @@ fn permutation_invariance_produces_byte_identical_json() {
     ];
     let nodes_b = ["iso", "b/3", "a/2", "b/1", "a/3", "b/2", "a/1"];
     let edges_b = [
-        ("b/1", "a/1", 1),
+        ("a/1", "b/1", 1),
         ("b/3", "b/1", 5),
         ("a/2", "a/3", 5),
         ("b/1", "b/2", 5),

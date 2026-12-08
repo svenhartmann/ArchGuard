@@ -208,17 +208,12 @@ impl<'a> ClusteringInput<'a> {
 /// Normalized, canonically indexed multi-signal graph ready for Louvain & explainability.
 pub(crate) struct SignalMatrix {
     pub node_names: Vec<String>,
-    #[allow(dead_code)]
     pub name_to_idx: BTreeMap<String, usize>,
     pub signals: Vec<SignalStatus>,
     pub combined_adj: Vec<Vec<(usize, f64)>>,
-    #[allow(dead_code)]
     pub static_pairs: BTreeMap<(usize, usize), f64>,
-    #[allow(dead_code)]
     pub co_change_pairs: BTreeMap<(usize, usize), f64>,
-    #[allow(dead_code)]
     pub table_pairs: BTreeMap<(usize, usize), f64>,
-    #[allow(dead_code)]
     pub ownership_pairs: BTreeMap<(usize, usize), f64>,
 }
 
