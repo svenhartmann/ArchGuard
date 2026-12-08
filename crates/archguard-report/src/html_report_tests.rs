@@ -1,0 +1,534 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use archguard_core::{
+    DocLang, Edge, Finding, FindingKind, Graph, ModuleMetrics, Node, NodeId, NodeKind, Ref, Report,
+    Severity, Status, SuggestedCut, Summary,
+};
+use sha2::{Digest, Sha256};
+
+use crate::html_report::{
+    ALL_ASSETS, base64_encode, escape_html_text, escape_json_for_script, render_html_report,
+    render_html_report_with_budget,
+};
+use crate::html_report_payload::{
+    HTML_REPORT_SCHEMA_VERSION, HtmlBudget, HtmlContractsInput, HtmlDataContract, HtmlEvidenceGap,
+    HtmlReportInput, HtmlReportPayload, HtmlScans, build_payload,
+};
+
+fn sample_view() -> Graph {
+    Graph {
+        schema_version: 1,
+        root: "/local/secret/demo".into(),
+        nodes: vec![
+            Node {
+                id: NodeId(0),
+                name: "app/web".into(),
+                kind: NodeKind::Module,
+                parent: None,
+                lang: None,
+            },
+            Node {
+                id: NodeId(1),
+                name: "domain/core".into(),
+                kind: NodeKind::Module,
+                parent: None,
+                lang: None,
+            },
+            Node {
+                id: NodeId(2),
+                name: "infra/db".into(),
+                kind: NodeKind::Module,
+                parent: None,
+                lang: None,
+            },
+        ],
+        edges: vec![
+            Edge {
+                from: NodeId(0),
+                to: NodeId(1),
+                refs: vec![Ref {
+                    file: "src/app/web/index.ts".into(),
+                    line: 12,
+                    raw: "import { Order } from '../../domain/core';".into(),
+                }],
+                count: Some(42),
+            },
+            Edge {
+                from: NodeId(1),
+                to: NodeId(0),
+                refs: vec![Ref {
+                    file: "src/domain/core/order.ts".into(),
+                    line: 3,
+                    raw: "import { HttpCtx } from '../../app/web';".into(),
+                }],
+                count: Some(1),
+            },
+            Edge {
+                from: NodeId(1),
+                to: NodeId(2),
+                refs: vec![Ref {
+                    file: "src/domain/core/repo.ts".into(),
+                    line: 8,
+                    raw: "import { Sql } from '../../infra/db';".into(),
+                }],
+                count: Some(3),
+            },
+        ],
+        semantic: None,
+        review_kpis: None,
+    }
+}
+
+fn sample_findings() -> Vec<Finding> {
+    vec![
+        Finding {
+            kind: FindingKind::Cycle,
+            id: "scc-1".into(),
+            severity: Severity::Error,
+            message: None,
+            evidence: Vec::new(),
+            nodes: vec!["app/web".into(), "domain/core".into()],
+            edge_count: 2,
+            cycles_sampled: 1,
+            sampling: None,
+            suggested_cuts: vec![SuggestedCut {
+                from: "domain/core".into(),
+                to: "app/web".into(),
+                score: 0.95,
+                reason: "1 import site".into(),
+            }],
+        },
+        Finding {
+            kind: FindingKind::LayerViolation,
+            id: "layer-1".into(),
+            severity: Severity::Error,
+            message: Some("domain/core must not depend on infra/db".into()),
+            evidence: vec![Ref {
+                file: "src/domain/core/repo.ts".into(),
+                line: 8,
+                raw: "import { Sql } from '../../infra/db';".into(),
+            }],
+            nodes: vec!["domain/core".into(), "infra/db".into()],
+            edge_count: 1,
+            cycles_sampled: 0,
+            sampling: None,
+            suggested_cuts: Vec::new(),
+        },
+    ]
+}
+
+fn sample_report() -> Report {
+    let mut metrics = BTreeMap::new();
+    metrics.insert(
+        "app/web".into(),
+        ModuleMetrics {
+            fan_in: 1,
+            fan_out: 1,
+            instability: 0.5,
+            in_cycle: true,
+        },
+    );
+    metrics.insert(
+        "domain/core".into(),
+        ModuleMetrics {
+            fan_in: 1,
+            fan_out: 2,
+            instability: 0.67,
+            in_cycle: true,
+        },
+    );
+    Report {
+        schema_version: 1,
+        summary: Summary {
+            nodes: 3,
+            edges: 3,
+            sccs: 1,
+            largest_scc: 2,
+            layer_violations: 1,
+            status: Status::Fail,
+            ccd: 7,
+            acd: 2.33,
+            nccd: 1.4,
+        },
+        config: BTreeMap::new(),
+        findings: sample_findings(),
+        metrics,
+        semantic: None,
+        review_kpis: None,
+    }
+}
+
+fn extract_data_json(html: &str) -> &str {
+    let marker = "<script type=\"application/json\" id=\"archguard-data\">";
+    let start = html.find(marker).expect("data island start") + marker.len();
+    let end = html[start..].find("</script>").expect("data island end") + start;
+    &html[start..end]
+}
+
+fn extract_exec_script(html: &str) -> &str {
+    let marker = "<script>";
+    let start = html.find(marker).expect("exec script start") + marker.len();
+    let end = html[start..].find("</script>").expect("exec script end") + start;
+    &html[start..end]
+}
+
+fn extract_csp(html: &str) -> &str {
+    let marker = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
+    let start = html.find(marker).expect("csp meta") + marker.len();
+    let end = html[start..].find("\">").expect("csp end") + start;
+    &html[start..end]
+}
+
+#[test]
+fn payload_schema_and_exact_edge_weight_round_trip() {
+    let view = sample_view();
+    let report = sample_report();
+    let order = [NodeId(2), NodeId(1), NodeId(0)];
+    let cyclic: BTreeSet<(NodeId, NodeId)> =
+        [(NodeId(0), NodeId(1)), (NodeId(1), NodeId(0))].into();
+    let sccs = vec![("scc-1".to_string(), vec![NodeId(0), NodeId(1)])];
+    let input = HtmlReportInput {
+        project: "demo",
+        revision: Some("abc1234"),
+        commit_date: Some("2026-12-08T08:00:00Z"),
+        scope: "source roots src, modules at depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &order,
+        cyclic_edges: &cyclic,
+        sccs: &sccs,
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+    };
+    let html = render_html_report(&input);
+    let parsed: HtmlReportPayload =
+        serde_json::from_str(extract_data_json(&html)).expect("valid JSON island");
+    assert_eq!(parsed.schema_version, HTML_REPORT_SCHEMA_VERSION);
+    assert_eq!(parsed.meta.project, "demo");
+    assert_eq!(parsed.cycles.len(), 1);
+    assert_eq!(parsed.findings.len(), 1);
+    let heavy = parsed
+        .graph
+        .edges
+        .iter()
+        .find(|e| e.from_name == "app/web" && e.to_name == "domain/core")
+        .expect("heavy edge");
+    assert_eq!(heavy.weight, 42);
+    assert!(heavy.refs_truncated);
+    assert!(heavy.cyclic);
+    assert!(!extract_data_json(&html).contains("\"data_contracts\""));
+}
+
+#[test]
+fn data_contracts_slot_serializes_only_when_non_empty() {
+    let view = sample_view();
+    let report = sample_report();
+    let contracts = HtmlContractsInput {
+        openapi: Vec::new(),
+        graphql: None,
+        data_contracts: vec![HtmlDataContract {
+            id: "orders-v1".into(),
+            name: "Orders".into(),
+            version: Some("1.0.0".into()),
+            status: Some("active".into()),
+            source_path: "contracts/orders.odcs.yaml".into(),
+            tables: vec!["orders".into()],
+        }],
+    };
+    let input = HtmlReportInput {
+        project: "demo",
+        revision: None,
+        commit_date: None,
+        scope: "modules at depth 2",
+        initial_lang: DocLang::De,
+        view: &view,
+        report: &report,
+        dsm_order: &[],
+        cyclic_edges: &BTreeSet::new(),
+        sccs: &[],
+        review: None,
+        services: None,
+        contracts: Some(&contracts),
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+    };
+    let payload = build_payload(&input, &HtmlBudget::default());
+    assert!(payload.services.present);
+    let json = serde_json::to_string(&payload).expect("serialize");
+    assert!(json.contains("\"data_contracts\""));
+    assert!(json.contains("orders-v1"));
+}
+
+#[test]
+fn xss_escaping_and_json_roundtrip_neutralize_breakouts() {
+    let evil = "</script><script>alert(1)</script><!-- --> <img src=x onerror=1>\u{2028}\u{2029}&";
+    let raw = serde_json::to_string(&evil).expect("serialize");
+    let escaped = escape_json_for_script(&raw);
+    for forbidden in [
+        "</script", "<script", "<!--", "-->", "<img", "\u{2028}", "\u{2029}", "&",
+    ] {
+        assert!(
+            !escaped.contains(forbidden),
+            "leaked {forbidden}: {escaped}"
+        );
+    }
+    let roundtrip: String = serde_json::from_str(&escaped).expect("lossless JSON parse");
+    assert_eq!(roundtrip, evil);
+
+    let html_escaped = escape_html_text(evil);
+    assert!(!html_escaped.contains('<'));
+    assert!(!html_escaped.contains('>'));
+    assert!(html_escaped.contains("&lt;/script&gt;"));
+}
+
+#[test]
+fn csp_sha256_hash_matches_embedded_script_bytes_exactly() {
+    let view = sample_view();
+    let report = sample_report();
+    let input = HtmlReportInput {
+        project: "demo</script><img src=x onerror=1>",
+        revision: Some("deadbeef"),
+        commit_date: Some("2026-12-08T08:00:00Z"),
+        scope: "depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &[NodeId(0), NodeId(1), NodeId(2)],
+        cyclic_edges: &BTreeSet::new(),
+        sccs: &[],
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+    };
+    let html = render_html_report(&input);
+    let script = extract_exec_script(&html);
+    let expected_b64 = base64_encode(&Sha256::digest(script.as_bytes()));
+    let csp = extract_csp(&html);
+    let expected_csp = format!(
+        "default-src 'none'; script-src 'sha256-{expected_b64}'; style-src 'unsafe-inline'; \
+         img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+    );
+    assert_eq!(csp, expected_csp);
+    assert!(!csp.contains("script-src 'unsafe-inline'"));
+    assert!(!html.contains("<img src=x onerror=1>"));
+}
+
+#[test]
+fn embedded_assets_contain_no_forbidden_sinks_or_network_calls() {
+    let forbidden_all = [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "fetch(",
+        "XMLHttpRequest",
+        "WebSocket",
+        "Math.random",
+        "javascript:",
+        "onclick=",
+        "onload=",
+        "onerror=",
+        "onchange=",
+        "oninput=",
+        "onsubmit=",
+        "onkeydown=",
+    ];
+    for (name, content) in ALL_ASSETS {
+        for pattern in forbidden_all {
+            assert!(
+                !content.contains(pattern),
+                "forbidden pattern `{pattern}` found in asset `{name}`"
+            );
+        }
+        let without_svg_ns = content.replace("http://www.w3.org/2000/svg", "");
+        assert!(
+            !without_svg_ns.contains("http://") && !without_svg_ns.contains("https://"),
+            "external URL scheme found in asset `{name}`"
+        );
+        if name.ends_with(".js") {
+            assert!(
+                !content.contains("</script"),
+                "closing script tag found in JS asset `{name}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn output_is_byte_identical_across_repeated_renders() {
+    let view = sample_view();
+    let report = sample_report();
+    let order = [NodeId(2), NodeId(1), NodeId(0)];
+    let cyclic: BTreeSet<(NodeId, NodeId)> =
+        [(NodeId(0), NodeId(1)), (NodeId(1), NodeId(0))].into();
+    let sccs = vec![("scc-1".to_string(), vec![NodeId(0), NodeId(1)])];
+    let gaps = vec![HtmlEvidenceGap {
+        code: "no_git_history".into(),
+        severity: "info".into(),
+        category: "coverage".into(),
+        message: "Git history unavailable".into(),
+    }];
+    let make = || HtmlReportInput {
+        project: "demo",
+        revision: Some("abc1234"),
+        commit_date: Some("2026-12-08T08:00:00Z"),
+        scope: "source roots src, modules at depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &order,
+        cyclic_edges: &cyclic,
+        sccs: &sccs,
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &gaps,
+    };
+    let html1 = render_html_report(&make());
+    let html2 = render_html_report(&make());
+    assert_eq!(html1, html2);
+}
+
+#[test]
+fn large_repository_scale_stays_under_two_mib_with_truncations() {
+    // 300 modules (simulating a 3,000-file repository cut at module depth) and 4,000 edges.
+    let module_count = 300u32;
+    let nodes: Vec<Node> = (0..module_count)
+        .map(|i| Node {
+            id: NodeId(i),
+            name: format!("pkg/mod_{i:03}"),
+            kind: NodeKind::Module,
+            parent: None,
+            lang: None,
+        })
+        .collect();
+    let mut edges = Vec::with_capacity(4_000);
+    let mut cyclic = BTreeSet::new();
+    // Create a 3-node cycle among modules 0, 1, 2 to verify cycle prioritization.
+    for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+        cyclic.insert((NodeId(a), NodeId(b)));
+        edges.push(Edge {
+            from: NodeId(a),
+            to: NodeId(b),
+            refs: vec![Ref {
+                file: format!("src/pkg/mod_{a:03}/file_0.rs"),
+                line: 10,
+                raw: format!("use crate::pkg::mod_{b:03};"),
+            }],
+            count: Some(15),
+        });
+    }
+    let mut created = edges.len();
+    for from in 0..module_count {
+        for step in 1..=14u32 {
+            if created >= 4_000 {
+                break;
+            }
+            let to = (from + step) % module_count;
+            if (from < 3 && to < 3) || from == to {
+                continue;
+            }
+            let refs = (0..4)
+                .map(|r| Ref {
+                    file: format!("src/pkg/mod_{from:03}/file_{r}.rs"),
+                    line: r + 1,
+                    raw: format!("use crate::pkg::mod_{to:03}::Item;"),
+                })
+                .collect();
+            edges.push(Edge {
+                from: NodeId(from),
+                to: NodeId(to),
+                refs,
+                count: Some(12),
+            });
+            created += 1;
+        }
+    }
+    let view = Graph {
+        schema_version: 1,
+        root: "/large/repo".into(),
+        nodes,
+        edges,
+        semantic: None,
+        review_kpis: None,
+    };
+    let report = Report {
+        schema_version: 1,
+        summary: Summary {
+            nodes: module_count,
+            edges: created as u32,
+            sccs: 1,
+            largest_scc: 3,
+            layer_violations: 0,
+            status: Status::Fail,
+            ccd: 900,
+            acd: 3.0,
+            nccd: 1.2,
+        },
+        config: BTreeMap::new(),
+        findings: Vec::new(),
+        metrics: BTreeMap::new(),
+        semantic: None,
+        review_kpis: None,
+    };
+    let order: Vec<NodeId> = (0..module_count).map(NodeId).collect();
+    let sccs = vec![("scc-1".into(), vec![NodeId(0), NodeId(1), NodeId(2)])];
+    let input = HtmlReportInput {
+        project: "large-repo",
+        revision: Some("1234567"),
+        commit_date: Some("2026-12-08T08:00:00Z"),
+        scope: "source roots src (3000 files), modules at depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &order,
+        cyclic_edges: &cyclic,
+        sccs: &sccs,
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+    };
+    let html = render_html_report_with_budget(&input, &HtmlBudget::default());
+    assert!(
+        html.len() < 2 * 1024 * 1024,
+        "HTML exceeded 2 MiB budget: {} bytes",
+        html.len()
+    );
+    let parsed: HtmlReportPayload =
+        serde_json::from_str(extract_data_json(&html)).expect("valid payload");
+    assert_eq!(parsed.truncations["graph_nodes"].shown, 250);
+    assert_eq!(parsed.truncations["graph_nodes"].total, 300);
+    assert_eq!(parsed.truncations["graph_edges"].shown, 1500);
+    assert!(parsed.truncations["graph_edges"].total > 1500);
+    assert_eq!(parsed.truncations["dsm_nodes"].shown, 120);
+    assert_eq!(parsed.truncations["dsm_nodes"].total, 300);
+    assert!(parsed.truncations.contains_key("evidence_refs"));
+    assert!(
+        parsed
+            .evidence_gaps
+            .iter()
+            .any(|g| g.code == "truncation_graph_nodes")
+    );
+    // All 3 cyclic SCC nodes survived truncation.
+    for cyc in ["pkg/mod_000", "pkg/mod_001", "pkg/mod_002"] {
+        assert!(parsed.graph.nodes.iter().any(|n| n.name == cyc));
+    }
+    assert!(
+        parsed
+            .graph
+            .nodes
+            .iter()
+            .any(|n| n.synthetic && n.folded_count == 50)
+    );
+}

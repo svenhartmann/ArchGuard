@@ -26,6 +26,10 @@ mod dot;
 mod dsm;
 mod gexf;
 mod graphml;
+mod html_report;
+mod html_report_payload;
+#[cfg(test)]
+mod html_report_tests;
 mod json;
 mod mermaid;
 pub mod package_map;
@@ -51,6 +55,19 @@ pub use dot::to_dot;
 pub use dsm::{to_dsm_json, to_dsm_text};
 pub use gexf::to_gexf;
 pub use graphml::to_graphml;
+pub use html_report::{
+    escape_html_text, escape_json_for_script, render_html_report, render_html_report_with_budget,
+    render_payload,
+};
+pub use html_report_payload::{
+    HTML_REPORT_SCHEMA_VERSION, HtmlBudget, HtmlContractChange, HtmlContractsInput, HtmlCycle,
+    HtmlDataContract, HtmlDatastore, HtmlDatastoreUsage, HtmlDsm, HtmlDsmCell, HtmlEvidenceGap,
+    HtmlFinding, HtmlGraph, HtmlGraphEdge, HtmlGraphNode, HtmlGraphqlLink, HtmlGraphqlSummary,
+    HtmlMeta, HtmlOpenApiSummary, HtmlQualityFinding, HtmlQualityScan, HtmlReportInput,
+    HtmlReportPayload, HtmlReview, HtmlReviewPriority, HtmlScans, HtmlSecurityConfigFinding,
+    HtmlSecurityScan, HtmlSecurityVuln, HtmlServiceDep, HtmlServiceItem, HtmlServiceProject,
+    HtmlServiceTable, HtmlServices, HtmlTruncation, build_payload,
+};
 pub use json::to_json;
 pub use mermaid::to_mermaid;
 pub use pr_comment::render_pr_comment;
