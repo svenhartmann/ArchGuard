@@ -34,6 +34,18 @@ inputs:
     description: Token for the PR comment and the release lookup; needs pull-requests write for the comment.
     required: false
     default: ${{ github.token }}
+  html-report:
+    description: Generate a self-contained interactive offline HTML architecture report (true or false).
+    required: false
+    default: 'false'
+  html-report-file:
+    description: Where to write the interactive HTML report. Default is archguard-report.html in the runner's temp directory.
+    required: false
+    default: ''
+  html-report-artifact:
+    description: Artifact name for actions/upload-artifact@v4. Set to an empty string to skip artifact upload while keeping the file.
+    required: false
+    default: 'archguard-report'
 
 outputs:
   sarif-file:
@@ -45,6 +57,9 @@ outputs:
   comment-file:
     description: Path of the rendered PR comment Markdown (pull_request only).
     value: ${{ steps.review.outputs.comment-file }}
+  html-report-file:
+    description: Path of the generated interactive HTML report (when html-report is true).
+    value: ${{ steps.html-report.outputs.html-report-file }}
 
 runs:
   using: composite
@@ -54,6 +69,7 @@ runs:
       env:
         RUNNER_OS_NAME: ${{ runner.os }}
         COMMENT: ${{ inputs.comment }}
+        HTML_REPORT: ${{ inputs.html-report }}
       run: |
         if [ "$RUNNER_OS_NAME" = Windows ]; then
           echo "::error title=ArchGuard::this action supports Linux and macOS runners only"
@@ -62,6 +78,10 @@ runs:
         case "$COMMENT" in
           true | false) ;;
           *) echo "::error title=ArchGuard::comment must be true or false, got '$COMMENT'"; exit 2 ;;
+        esac
+        case "$HTML_REPORT" in
+          true | false) ;;
+          *) echo "::error title=ArchGuard::html-report must be true or false, got '$HTML_REPORT'"; exit 2 ;;
         esac
 
     - name: Install ArchGuard
@@ -120,6 +140,24 @@ runs:
           exit 0
         fi
         python3 "$GITHUB_ACTION_PATH/scripts/action/pr_comment.py" --repo "$REPO" --pr "$PR" --body "$BODY"
+
+    - name: Generate HTML report
+      id: html-report
+      if: inputs.html-report == 'true'
+      shell: bash
+      env:
+        ARCHGUARD_BIN: ${{ steps.install.outputs.bin }}
+        ARCHGUARD_PATH: ${{ inputs.path }}
+        ARCHGUARD_HTML_REPORT_FILE: ${{ inputs.html-report-file || format('{0}/archguard-report.html', runner.temp) }}
+      run: sh "$GITHUB_ACTION_PATH/scripts/action/report_html.sh"
+
+    - name: Upload HTML report artifact
+      if: inputs.html-report == 'true' && inputs.html-report-artifact != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.html-report-artifact }}
+        path: ${{ steps.html-report.outputs.html-report-file }}
+        if-no-files-found: error
 
     - name: Gate on archguard check
       shell: bash
