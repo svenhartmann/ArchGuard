@@ -100,11 +100,11 @@ pub(crate) fn pr_comment(cli: &Cli, root: &Path, base: Option<&str>, out: Option
             &run.report,
             base,
         )?;
-        let base_report = comparison.base_review.ok_or_else(|| {
+        let base_report = comparison.base_review.as_ref().ok_or_else(|| {
             ArchguardError::Analysis("comparison returned no base review report".to_string())
         })?;
         let register = archguard_engine::load_register(&root)?;
-        render_pr_markdown(&root, &run, &base_report, &current, &comparison, &register)
+        render_pr_markdown(&root, &run, base_report, &current, &comparison, &register)
     };
     match result() {
         Ok(markdown) => match out {
