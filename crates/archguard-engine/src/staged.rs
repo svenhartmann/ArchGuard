@@ -93,7 +93,7 @@ fn index_tree(records: &[u8]) -> Result<Vec<u8>, ArchguardError> {
     }
     Ok(tree)
 }
-fn edges(graph: &Graph) -> BTreeMap<(String, String), Vec<Ref>> {
+pub(crate) fn graph_edges(graph: &Graph) -> EdgeMap {
     let names: BTreeMap<_, _> = graph.nodes.iter().map(|n| (n.id, &n.name)).collect();
     graph
         .edges
@@ -216,9 +216,9 @@ fn limitations(policy: &str) -> Vec<String> {
         "Renames are represented by graph path identity, as removed and added nodes. Changed edges include changes to their source evidence.".into(),
         "Git symlinks, submodules and analysis caches are excluded. Missing historical compiler dependencies can reduce semantic coverage; compare the coverage on both sides.".into()]
 }
-type EdgeMap = BTreeMap<(String, String), Vec<Ref>>;
+pub(crate) type EdgeMap = BTreeMap<(String, String), Vec<Ref>>;
 /// Added, removed and changed edges between two edge maps.
-fn edge_changes(
+pub(crate) fn edge_changes(
     before: &EdgeMap,
     after: &EdgeMap,
 ) -> (
@@ -293,8 +293,8 @@ fn compare_snapshots(
     let new_findings = comparison_findings(&run.graph, &run.report, &run.config)?;
     let old_ids: BTreeSet<_> = old_findings.iter().map(identity).collect();
     let new_ids: BTreeSet<_> = new_findings.iter().map(identity).collect();
-    let before = edges(&base_graph);
-    let after = edges(&run.graph);
+    let before = graph_edges(&base_graph);
+    let after = graph_edges(&run.graph);
     let (added_edges, removed_edges, changed_edges) = edge_changes(&before, &after);
     let old_nodes: BTreeSet<_> = base_graph.nodes.iter().map(|n| n.name.clone()).collect();
     let new_nodes: BTreeSet<_> = run.graph.nodes.iter().map(|n| n.name.clone()).collect();

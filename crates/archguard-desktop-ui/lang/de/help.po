@@ -597,3 +597,18 @@ msgstr "Domänen-Entitäten, Zustandsautomaten, Use Cases und Events."
 
 msgid "Access chain per endpoint: screens, endpoint check, service and data checks."
 msgstr "Zugriffskette je Endpunkt: Screens, Endpunkt-Prüfung, Service- und Daten-Prüfungen."
+
+msgid "Sample Git history retroactively for cycles, coupling, layer rules and health without mutating the working tree."
+msgstr "Git-Historie rückwirkend auf Zyklen, Kopplung, Schichtenregeln und Gesundheit prüfen, ohne den Working Tree zu verändern."
+
+msgid "Bisect Git history to locate the commit that introduced a dependency cycle or cyclic edge."
+msgstr "Git-Historie per Bisect durchsuchen, um den Commit zu finden, der einen Abhängigkeitszyklus oder eine zyklische Kante eingeführt hat."
+
+msgid "Bisect Git history to locate the commit that introduced a cycle, layer violation or shared database table."
+msgstr "Git-Historie per Bisect durchsuchen, um den Commit zu finden, der einen Zyklus, einen Schichtenverstoß oder eine geteilte Datenbanktabelle eingeführt hat."
+
+msgid "Sample retroactive Git architecture history read-only without mutating the working tree or writing cache files."
+msgstr "Rückwirkende Git-Architekturhistorie rein lesend erfassen, ohne Working Tree oder Cache-Dateien zu verändern."
+
+msgid "Bisect Git history read-only to find which commit introduced a cycle, layer violation or shared table."
+msgstr "Git-Historie rein lesend per Bisect durchsuchen, um den einführenden Commit für einen Zyklus, Schichtenverstoß oder eine geteilte Tabelle zu finden."

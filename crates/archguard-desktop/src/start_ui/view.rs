@@ -12,13 +12,14 @@ use super::overlay::{center, place_pins};
 use super::pins;
 use super::scene::{self, Paint, Tone, View};
 use super::services_view;
-use super::stage::{Look, fill_camera, fill_scene};
+use super::stage::{Look, face_row, fill_camera, fill_scene};
 use super::state::{Lens, Mode, StartState};
+use super::timelapse::{ReplayWorld, active_world_replay};
 use crate::format::Locale;
 use crate::kpi;
 use crate::model_sync::sync_rows;
 use crate::tab_support::Texts;
-use crate::ui::{AppWindow, StartCrumb, StartData, StartModel, StartPin};
+use crate::ui::{AppWindow, StartCrumb, StartData, StartModel, StartPin, StartPlate};
 
 /// `worldComplexityColor`: hsl(175 → 15, 48 %, 55 %) on a log scale.
 pub fn complexity_color(value: f64) -> Tone {
@@ -134,6 +135,11 @@ pub fn push(ui: &AppWindow, s: &StartState) {
         d.set_model(m);
         return;
     }
+    if let Some(replay) = active_world_replay() {
+        push_replay(ui, &mut m, &old, s, &replay);
+        d.set_model(m);
+        return;
+    }
     fill_texts(&mut m, &old, s, &Texts::of(ui), &ui.get_project());
     if let Some(v) = s.view() {
         let look = Look {
@@ -159,6 +165,132 @@ pub fn push(ui: &AppWindow, s: &StartState) {
         Texts::of(ui).locale(),
     );
     d.set_model(m);
+}
+
+/// Render a read-only historical replay frame into `m` without mutating live `StartState`.
+fn push_replay(
+    ui: &AppWindow,
+    m: &mut StartModel,
+    old: &StartModel,
+    s: &StartState,
+    replay: &ReplayWorld,
+) {
+    let texts = Texts::of(ui);
+    m.can_back = false;
+    m.cycle_groups = kpi::AREA_CYCLE_GROUPS.item(&texts, replay.scope.cycle_groups);
+    m.count = replay.scope.areas.len() as i32;
+    m.tiles = replay.layout.cells.len() as i32;
+    m.crumbs = sync_rows(
+        &old.crumbs,
+        [StartCrumb {
+            label: ui.get_project(),
+            last: true,
+            services: false,
+        }],
+    );
+    if let Some(frame) = scene::Frame::of(&replay.layout) {
+        let v = View {
+            frame,
+            w: s.canvas.0,
+            h: s.canvas.1,
+            cam: s.cam,
+        };
+        fill_replay_scene(m, old, s, replay, &v);
+        fill_camera(m, s, &v);
+        fill_replay_overlay(m, old, replay, &v, texts.locale());
+    } else {
+        m.empty = true;
+    }
+    kpis::fill(m, old, &s.glance, &ui.get_project(), texts.locale());
+}
+
+fn fill_replay_scene(
+    m: &mut StartModel,
+    old: &StartModel,
+    s: &StartState,
+    replay: &ReplayWorld,
+    v: &View,
+) {
+    m.scene_key = format!("{}|{:.5}", replay.frame_key, s.cam.rotation).into();
+    if old.scene_key == m.scene_key {
+        m.faces = old.faces.clone();
+        m.plates = old.plates.clone();
+        m.lattice = old.lattice.clone();
+        return;
+    }
+    let rot = s.cam.rotation;
+    let faces = scene::faces(&replay.layout, &v.frame, rot, |c| Paint {
+        tone: if replay.scope.areas[c.area].cyclic {
+            Tone::High
+        } else {
+            Tone::Accent
+        },
+        side_alpha: 0.85,
+        dimmed: false,
+    });
+    m.faces = sync_rows(&old.faces, faces.into_iter().map(face_row));
+    let plates: Vec<StartPlate> = replay
+        .layout
+        .plates
+        .iter()
+        .map(|p| StartPlate {
+            path: scene::plate(&v.frame, p, rot).into(),
+            flagged: replay.scope.areas[p.area].cyclic,
+        })
+        .collect();
+    m.plates = sync_rows(&old.plates, plates);
+    m.lattice = scene::lattice(&v.frame, rot).into();
+}
+
+fn fill_replay_overlay(
+    m: &mut StartModel,
+    old: &StartModel,
+    replay: &ReplayWorld,
+    v: &View,
+    l: Locale,
+) {
+    let max = vec![None; replay.scope.areas.len()];
+    let order = pinned(&replay.scope, Lens::Problems, &max);
+    let rows: Vec<StartPin> = order
+        .iter()
+        .map(|&a| {
+            let area = &replay.scope.areas[a];
+            let name = area.name.rsplit('/').next().unwrap_or(&area.name);
+            let sub = if area.cyclic {
+                "Package cycle".to_string()
+            } else {
+                format!("{} elements", l.count(area.entities.len()))
+            };
+            StartPin {
+                area: a as i32,
+                name: name.into(),
+                module: area.module,
+                entries: area.entities.len() as i32,
+                cyclic: area.cyclic,
+                w: pins::width(name, &sub, area.module) as f32,
+                ..Default::default()
+            }
+        })
+        .collect();
+    let anchors: Vec<(f64, f64)> = order
+        .iter()
+        .map(|&a| center(&replay.layout, v, a, 0.0))
+        .collect();
+    let plan = (&replay.layout, replay.scope.areas.len(), PROBLEM_PINS);
+    place_pins(m, old, plan, v, rows, anchors);
+    let (mut curves, mut heads) = (String::new(), String::new());
+    for c in replay
+        .scope
+        .connections
+        .iter()
+        .filter(|c| c.cyclic)
+        .take(60)
+    {
+        let p = center(&replay.layout, v, c.from, 0.2);
+        let q = center(&replay.layout, v, c.to, 0.2);
+        super::arrows::arrow(p, q, &mut curves, &mut heads);
+    }
+    (m.arrows, m.heads) = (curves.into(), heads.into());
 }
 
 /// The roof outline of the selected entity or area.

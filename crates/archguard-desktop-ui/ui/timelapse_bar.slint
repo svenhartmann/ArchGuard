@@ -1,0 +1,151 @@
+// Shared time-lapse replay control bar for World View and Graph (ADR 0029).
+import { Theme } from "theme.slint";
+import { Button, Icons } from "widgets.slint";
+
+export struct TimelapseModel {
+    visible: bool,
+    playing: bool,
+    frame-index: int,
+    max-index: int,
+    live: bool,
+    badge: string,
+    banner: string,
+}
+
+export global TimelapseData {
+    in-out property <TimelapseModel> model;
+    callback set-frame(int);
+    callback step(int);
+    callback toggle-play();
+    callback return-live();
+}
+
+export component TimelapseBar inherits VerticalLayout {
+    property <TimelapseModel> m: TimelapseData.model;
+    visible: m.visible;
+    height: m.visible ? self.preferred-height : 0px;
+
+    if m.visible: Rectangle {
+        height: 40px;
+        background: Theme.panel-2;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            alignment: stretch;
+
+            Button {
+                compact: true;
+                y: (parent.height - self.height) / 2;
+                text: m.playing ? @tr("Pause") : @tr("Play");
+                pressed-state: m.playing;
+                clicked => { TimelapseData.toggle-play(); }
+            }
+            Button {
+                compact: true;
+                width: 28px;
+                y: (parent.height - self.height) / 2;
+                icon: Icons.chevron-left;
+                enabled: m.frame-index > 0;
+                clicked => { TimelapseData.step(-1); }
+            }
+            Button {
+                compact: true;
+                width: 28px;
+                y: (parent.height - self.height) / 2;
+                icon: Icons.chevron-right;
+                enabled: m.frame-index < m.max-index;
+                clicked => { TimelapseData.step(1); }
+            }
+
+            // Interactive timeline slider: 0 = oldest frame, max-index = Live (HEAD).
+            slider := Rectangle {
+                horizontal-stretch: 1;
+                min-width: 100px;
+                height: 24px;
+                y: (parent.height - self.height) / 2;
+                property <float> ratio: m.max-index > 0 ? clamp(m.frame-index / m.max-index, 0.0, 1.0) : 1.0;
+
+                // Track background.
+                Rectangle {
+                    x: 6px;
+                    y: (parent.height - 4px) / 2;
+                    width: max(1px, parent.width - 12px);
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.border;
+                }
+                // Filled progress track.
+                Rectangle {
+                    x: 6px;
+                    y: (parent.height - 4px) / 2;
+                    width: max(0px, (parent.width - 12px) * slider.ratio);
+                    height: 4px;
+                    border-radius: 2px;
+                    background: m.live ? Theme.accent : Theme.priority;
+                }
+                // Thumb handle.
+                Rectangle {
+                    x: 6px + (parent.width - 12px) * slider.ratio - 6px;
+                    y: (parent.height - 12px) / 2;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: m.live ? Theme.accent : Theme.priority;
+                    border-width: 1.5px;
+                    border-color: Theme.panel;
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    function pick(px: length) {
+                        if (m.max-index <= 0 || slider.width <= 12px) { return; }
+                        let frac = clamp((px - 6px) / (slider.width - 12px), 0.0, 1.0);
+                        TimelapseData.set-frame(round(frac * m.max-index));
+                    }
+                    clicked => { self.pick(self.mouse-x); }
+                    moved => {
+                        if (self.pressed) { self.pick(self.mouse-x); }
+                    }
+                }
+            }
+
+            Text {
+                text: m.badge;
+                color: Theme.text;
+                font-family: Theme.mono-family;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Button {
+                compact: true;
+                y: (parent.height - self.height) / 2;
+                text: @tr("Return to Live");
+                primary: !m.live;
+                enabled: !m.live;
+                clicked => { TimelapseData.return-live(); }
+            }
+        }
+    }
+
+    if m.visible && !m.live && m.banner != "": Rectangle {
+        height: 26px;
+        background: Theme.priority.with-alpha(0.14);
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.priority.with-alpha(0.35); }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            Text {
+                text: m.banner;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-strong;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}

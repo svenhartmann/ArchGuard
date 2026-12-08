@@ -268,6 +268,50 @@ export component StartDetails inherits Rectangle {
                     color: Theme.muted;
                     font-size: Theme.font-small;
                 }
+                if !services && StartData.model.detail-cyclic: VerticalLayout {
+                    spacing: 4px;
+                    padding-top: 2px;
+                    padding-bottom: 4px;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Button {
+                            text: StartData.model.blame-running ? @tr("Searching introducing commit…") : @tr("Find introducing commit");
+                            compact: true;
+                            enabled: !StartData.model.blame-running;
+                            clicked => { StartData.blame-cycle(); }
+                        }
+                    }
+                    if StartData.model.blame-summary != "": Rectangle {
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.panel-2;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 3px;
+                            Text {
+                                text: StartData.model.blame-summary;
+                                color: Theme.text;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
+                            }
+                            if StartData.model.blame-edge != "": Text {
+                                text: StartData.model.blame-edge;
+                                color: Theme.text;
+                                font-size: Theme.font-mono;
+                                font-family: Theme.mono-family;
+                                wrap: word-wrap;
+                            }
+                            if StartData.model.blame-notes != "": Text {
+                                text: StartData.model.blame-notes;
+                                color: Theme.muted;
+                                font-size: Theme.font-caption;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
                 for l in StartData.model.detail-lines: DetailLine {
                     line: l;
                     metric: root.metric;

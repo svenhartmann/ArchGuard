@@ -39,6 +39,9 @@ mod budget;
 mod change_context_tools;
 mod engineering_tools;
 mod finding_tools;
+#[cfg(test)]
+mod history_tool_tests;
+mod history_tools;
 mod impact_tools;
 #[cfg(test)]
 mod impact_tools_tests;
@@ -79,6 +82,7 @@ pub use change_context_tools::ChangeContextParams;
 pub use domain_model_tools::DomainModelParams;
 pub use engineering_tools::{EngineeringParams, TestImpactParams};
 pub use finding_tools::{ArchitectureFindingParams, ArchitectureFindingsParams};
+pub use history_tools::{ArchitectureHistoryParams, BlameFindingParams};
 pub use impact_tools::ImpactAnalysisParams;
 pub use pr_comment_tools::PrCommentParams;
 pub use quality_tools::QualityFindingsParams;
@@ -1064,6 +1068,7 @@ impl ArchguardTools {
         router.merge(Self::ui_flow_router());
         router.merge(Self::access_layers_router());
         router.merge(Self::domain_model_router());
+        router.merge(Self::history_router());
         router.merge(Self::impact_router());
         #[cfg(feature = "db")]
         router.merge(Self::db_router());
@@ -3283,7 +3288,7 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 54 } else { 53 };
+        let expected = if cfg!(feature = "db") { 56 } else { 55 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
         assert!(
             names.contains(&"impact_analysis"),

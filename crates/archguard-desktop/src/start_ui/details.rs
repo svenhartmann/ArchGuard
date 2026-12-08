@@ -53,6 +53,14 @@ pub fn fill(m: &mut StartModel, s: &StartState, l: Locale) {
     m.detail_class = sel
         .entity
         .is_some_and(|e| s.ev.entity(e).class_id.is_some());
+    m.detail_cyclic = area.cyclic;
+    let same_area = s.blame.area == area.name;
+    m.blame_running = s.blame.running && same_area;
+    if same_area {
+        m.blame_summary = s.blame.summary.as_str().into();
+        m.blame_edge = s.blame.edge.as_str().into();
+        m.blame_notes = s.blame.notes.as_str().into();
+    }
     m.detail_copy = s.copy_value().into();
     m.detail_ai = s.ai_context().into();
 }

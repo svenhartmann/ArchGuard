@@ -4,8 +4,19 @@
 //! Synchronous by design: async lives only in `archguard-mcp`.
 
 mod atlas;
+mod blame;
+mod blame_eval;
+#[cfg(test)]
+mod blame_tests;
 mod world;
 pub use atlas::{ArchitectureAtlas, AtlasArea, AtlasConnection, architecture_atlas};
+pub use blame::{
+    BlameCommitInfo, BlameConfidence, BlameEdgeEvidence, BlameMode, BlameMonotonicity,
+    BlameOptions, BlameReport, BlameStatus, BlameTarget, BlameTransition, CycleMatchMode,
+    DEFAULT_BLAME_MAX_PROBES, HARD_BLAME_MAX_PROBES, IntroductionKind, MAX_BISECT_COMMITS,
+    MCP_BLAME_MAX_PROBES, PredecessorCycle, TransitionKind, blame_cycle, blame_finding,
+    blame_finding_cancellable,
+};
 pub use world::{ArchitectureWorld, WorldCoverage, WorldEntity, architecture_world};
 mod api_contracts;
 mod arc42;
@@ -32,6 +43,15 @@ mod cohesion;
 pub use archguard_semantic::class_cohesion;
 mod comparison;
 mod git_cmd;
+mod history;
+mod history_cache;
+#[cfg(test)]
+mod history_cache_tests;
+mod history_git;
+#[cfg(test)]
+mod history_git_tests;
+#[cfg(test)]
+mod history_tests;
 mod staged;
 pub use staged::{
     CANCELLED, GitBranch, GitBranches, compare_branches, compare_branches_cancellable,
@@ -172,6 +192,21 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
+pub use history::{
+    ArchitectureHistoryReport, HistoryOptions, HistoryPoint, HistoryPointStatus, HistoryProgress,
+    sample_architecture_history, sample_architecture_history_cancellable,
+};
+pub use history_cache::{
+    FRAMES_DIR, HISTORY_FRAME_SCHEMA_VERSION, HISTORY_ORIGIN_GIT, HISTORY_ORIGIN_MANUAL,
+    HistoryFrame, HistoryFrameEdge, HistoryFrameNode, MAX_FRAME_BYTES, SEMANTIC_STATUS_UNMEASURED,
+    history_config_hash, history_frame_filename, history_snapshot_filename,
+    load_history_snapshot_index, read_history_frame, read_history_frames,
+    read_snapshots_for_config, write_history_frame, write_history_snapshot,
+};
+pub use history_git::{
+    CommitSamplingResult, DEFAULT_HISTORY_MAX_POINTS, GitHistoryEvidence, HARD_HISTORY_MAX_POINTS,
+    HistoryStep, MAX_HISTORY_SCAN_COMMITS, SampledCommit, sample_git_commits,
+};
 pub use impact::{
     ImpactOptions, analyze_impact, analyze_impact_set, analyze_impact_set_file,
     build_change_context_with_impact,
@@ -231,8 +266,8 @@ pub use security::{
 pub use share_report::share_report;
 pub use share_report_html::share_report_html;
 pub use snapshot::{
-    Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend, snapshot_record,
-    write_snapshot,
+    HistoryServicesSummary, Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend,
+    snapshot_record, write_snapshot,
 };
 pub use snapshot::{snapshot_scope, write_snapshot_with_scope};
 pub use structurizr::{c4_service, structurizr_workspace};

@@ -1,6 +1,7 @@
 // "Key figures" below the World (`renderStartKpis` in
 // viewer_development.js, `renderDashKpis`, `renderDashHealth`). Values
 // and geometry come from src/start_ui/kpis.rs; texts are templates here.
+import { ComboBox } from "combo.slint";
 import { Theme } from "theme.slint";
 import { Button, Disclosure, EmptyState, HelpTip, TipArea } from "widgets.slint";
 import { StartData, StartKpiCard, StartGlance } from "start_data.slint";
@@ -224,6 +225,33 @@ component ScoreHistory inherits VerticalLayout {
             Rectangle { horizontal-stretch: 1; }
             Text { text: g.spark-to; color: Theme.muted; font-size: Theme.font-caption; }
         }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        preset := ComboBox {
+            width: 175px;
+            enabled: !g.history-running;
+            model: [@tr("12 months · Monthly"), @tr("6 months · Weekly")];
+            current-index: g.history-preset;
+        }
+        Button {
+            text: @tr("Build history from Git");
+            compact: true;
+            enabled: !g.history-running;
+            clicked => { StartData.build-history(preset.current-index); }
+        }
+        if g.history-running: Button {
+            text: @tr("Cancel");
+            compact: true;
+            clicked => { StartData.cancel-history(); }
+        }
+    }
+    if g.history-status != "": Text {
+        text: g.history-status;
+        color: Theme.muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
     }
 }
 

@@ -15,6 +15,7 @@ pub(crate) mod coverage_detail;
 mod details;
 mod evidence;
 mod follow_place;
+mod history_job;
 mod hover;
 mod keys;
 mod kpis;
@@ -36,6 +37,8 @@ mod services_wire;
 mod source_deps;
 mod stage;
 mod state;
+pub(crate) mod timelapse;
+pub(crate) mod timelapse_ui;
 mod view;
 
 use std::path::PathBuf;
@@ -108,7 +111,7 @@ impl Inputs {
         let coverage = archguard_engine::read_test_coverage(&root, &config, &graph);
         let world = archguard_engine::architecture_world(&graph, &calls, &coverage);
         let review = archguard_engine::test_coverage_review(&graph, &coverage);
-        let snapshots = archguard_engine::read_snapshots(&root);
+        let snapshots = kpis::snapshots_for_config(&root, &config);
         let mut glance = kpis::Glance::new(graph.review_kpis.clone(), &findings, &snapshots);
         glance.abstractions = kpis_zones::apply(glance.kpis.as_mut(), zones.measure(&calls));
         let roots = &config.project.source_roots;
@@ -118,7 +121,9 @@ impl Inputs {
         state.glance = glance;
         state.files = coverage_detail::Files::new(&coverage, &review);
         state.root = root.display().to_string();
-        state.source_roots = config.project.source_roots.clone();
+        state.config_hash = archguard_engine::history_config_hash(&config, false);
+        state.config = config;
+        state.source_roots = state.config.project.source_roots.clone();
         state.restore(&memo);
         snapshot_overrides(&mut state);
         state
@@ -194,6 +199,14 @@ pub fn wire(ui: &AppWindow) {
     wire_selection(ui, &d);
     services_wire::wire(ui, &d);
     follow_place::wire();
+    d.on_build_history(tab_support::with_ui(ui, |ui, preset: i32| {
+        history_job::start_history(ui, index(preset).unwrap_or(0));
+    }));
+    let cancel_h = tab_support::with_ui(ui, |ui, ()| history_job::cancel_history(ui));
+    d.on_cancel_history(move || cancel_h(()));
+    let blame_c = tab_support::with_ui(ui, |ui, ()| history_job::start_blame(ui));
+    d.on_blame_cycle(move || blame_c(()));
+    timelapse_ui::wire(ui);
 }
 
 fn wire_selection(ui: &AppWindow, d: &StartData<'_>) {
@@ -342,6 +355,8 @@ impl TabState for StartState {
 /// Show the active document's tab. Its world is built once per document,
 /// on a worker thread.
 pub fn show(ui: &AppWindow, data: &Loaded) {
+    history_job::on_document_switch(crate::documents::active_id());
+    timelapse_ui::sync_for_active(ui);
     tab_support::show_async(ui, || {
         let inputs = Inputs::of(data);
         move || inputs.build()

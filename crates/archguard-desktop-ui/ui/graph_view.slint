@@ -17,6 +17,7 @@ import { QualityCard, FindingsSection } from "quality_cards.slint";
 import { QualityData } from "quality_view.slint";
 import { ImpactData } from "impact_view.slint";
 import { GraphPanels, PanelHandle } from "graph_panels.slint";
+import { TimelapseBar } from "timelapse_bar.slint";
 
 export struct Crumb {
     node: int,
@@ -590,6 +591,7 @@ export component GraphView inherits HorizontalLayout {
                 overflow: elide;
             }
         }
+        TimelapseBar { }
         Rectangle {
             vertical-stretch: 1;
             background: Theme.bg;
