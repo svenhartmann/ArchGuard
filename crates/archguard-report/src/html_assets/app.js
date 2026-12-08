@@ -19,7 +19,8 @@
       selectedEdgeId: null,
       themeListeners: [],
       overviewFilter: { query: "", severity: "", kind: "" },
-      graphFilter: { query: "", scc: "all", violationsOnly: false, focusNode: null }
+      graphFilter: { query: "", scc: "all", violationsOnly: false, focusNode: null },
+      graphZoom: { tx: 0, ty: 0, scale: 1 }
     };
   }
 

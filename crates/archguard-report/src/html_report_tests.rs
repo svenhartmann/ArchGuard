@@ -601,3 +601,22 @@ fn js_bundle_passes_optional_node_syntax_check() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn graph_explorer_bundle_includes_deterministic_layout_filters_and_cuts() {
+    let bundle = script_bundle();
+    for symbol in [
+        "AG_VIEWS.graph",
+        "condensationRanks",
+        "barycenterPass",
+        "applyFocusFilter",
+        "renderCyclesPanel",
+        "suggested_cuts",
+        "refs_truncated",
+    ] {
+        assert!(
+            bundle.contains(symbol),
+            "missing graph explorer symbol `{symbol}`"
+        );
+    }
+}

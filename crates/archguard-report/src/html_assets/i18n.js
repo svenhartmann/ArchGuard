@@ -78,7 +78,24 @@
       cyclicLabel: "Cyclic",
       layerViolationLabel: "Layer violation",
       truncationNotice: "Budget cap active: {items}.",
-      viewUnavailable: "Interactive view pending."
+      viewUnavailable: "Interactive view pending.",
+      graphHeading: "Dependency & Cycle Explorer",
+      graphSearchPlaceholder: "Filter modules…",
+      filterAll: "All modules",
+      filterCyclesOnly: "Cycles only",
+      filterLayerViolations: "Layer violations only",
+      resetFocus: "Reset 1-hop focus",
+      zoomReset: "Reset",
+      graphHint: "Click node for 1-hop focus · Click edge for evidence · Drag/wheel to pan & zoom",
+      graphEmpty: "No modules or edges match the active filter.",
+      cyclesHeading: "Cycles & Suggested Cuts",
+      noCycles: "No dependency cycles detected in this view.",
+      samplingCaveat: "Sampled only",
+      suggestedCuts: "Suggested cuts",
+      edgesListHeading: "Visible Dependencies",
+      inspectEdge: "Inspect",
+      colDependency: "Dependency",
+      colStatus: "Flags"
     },
     de: {
       appTitle: "ArchGuard-Architekturbericht",
@@ -157,7 +174,24 @@
       cyclicLabel: "Zyklisch",
       layerViolationLabel: "Schichtverletzung",
       truncationNotice: "Größenbudget aktiv: {items}.",
-      viewUnavailable: "Interaktive Ansicht folgt."
+      viewUnavailable: "Interaktive Ansicht folgt.",
+      graphHeading: "Abhängigkeits- & Zyklen-Explorer",
+      graphSearchPlaceholder: "Module filtern…",
+      filterAll: "Alle Module",
+      filterCyclesOnly: "Nur Zyklen",
+      filterLayerViolations: "Nur Schichtverletzungen",
+      resetFocus: "1-Hop-Fokus zurücksetzen",
+      zoomReset: "Zurücksetzen",
+      graphHint: "Knoten für 1-Hop-Fokus · Kante für Belege · Ziehen/Mausrad zum Zoomen",
+      graphEmpty: "Keine Module oder Kanten für den aktiven Filter.",
+      cyclesHeading: "Zyklen & Schnittvorschläge",
+      noCycles: "Keine Abhängigkeitszyklen in dieser Ansicht gefunden.",
+      samplingCaveat: "Stichprobe unvollständig",
+      suggestedCuts: "Schnittvorschläge",
+      edgesListHeading: "Sichtbare Abhängigkeiten",
+      inspectEdge: "Belege",
+      colDependency: "Abhängigkeit",
+      colStatus: "Markierungen"
     }
   };
   window.AG_I18N = I18N;

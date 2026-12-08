@@ -312,6 +312,61 @@ table.ag-table th {
   font-style: italic;
   margin: 0.25rem 0;
 }
+.graph-stage {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+.graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+.graph-svg {
+  display: block;
+  width: 100%;
+  min-height: 360px;
+  max-height: 620px;
+  cursor: grab;
+}
+.graph-edge {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.6;
+  opacity: 0.72;
+  cursor: pointer;
+}
+.graph-edge:hover { stroke-width: 3; opacity: 1; }
+.graph-edge.is-cyclic { stroke: var(--cycle); stroke-width: 2.2; opacity: 0.9; }
+.graph-edge.is-violation { stroke: var(--violation); stroke-width: 2.2; stroke-dasharray: 5 3; }
+.graph-edge.is-selected { stroke: var(--accent); stroke-width: 3.2; opacity: 1; }
+.graph-node { cursor: pointer; }
+.graph-node rect {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+.graph-node.is-cyclic rect { stroke: var(--cycle); stroke-width: 2.2; }
+.graph-node.is-violation rect { stroke: var(--violation); stroke-width: 2.2; }
+.graph-node.is-focused rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.4; }
+.graph-node.is-synthetic rect { stroke-dasharray: 4 3; }
+.graph-node text {
+  fill: var(--text);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  pointer-events: none;
+}
+.cut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
 
 @media print {
   :root, [data-theme="dark"], [data-theme="light"] {
