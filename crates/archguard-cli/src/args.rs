@@ -719,6 +719,11 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "full")]
         profile: McpProfileArg,
     },
+    /// Coding-agent integrations: fast post-edit hook runner and setup.
+    Agent {
+        #[command(subcommand)]
+        action: AgentAction,
+    },
 }
 
 /// The decision kinds of `review-decision record`.
@@ -821,6 +826,45 @@ pub(crate) enum BaselineAction {
     },
 }
 
+/// Subcommands of `agent`; the handler lives in [`agent_cmd`].
+#[derive(Subcommand)]
+pub(crate) enum AgentAction {
+    /// Native post-edit hook runner for Claude Code, Cursor or generic workflows.
+    Hook {
+        /// Project root (default: current directory), plus optional changed file
+        /// paths for `--target generic`.
+        #[arg(value_name = "PFAD")]
+        paths: Vec<PathBuf>,
+        /// Hook payload and output protocol.
+        #[arg(long, value_enum)]
+        target: AgentHookTargetArg,
+        /// Block on newly introduced violations (exit 2 for claude/cursor, exit 1 for generic).
+        #[arg(long)]
+        block: bool,
+        /// Latency budget in milliseconds before returning a non-blocking skip hint.
+        #[arg(long, value_name = "MS", default_value_t = 300)]
+        budget_ms: u64,
+        /// Explicit changed file path(s) (repeatable, primarily for `--target generic`).
+        #[arg(long = "file", value_name = "DATEI")]
+        files: Vec<PathBuf>,
+    },
+}
+
+impl AgentAction {
+    pub(crate) fn path(&self) -> Option<&Path> {
+        match self {
+            AgentAction::Hook { paths, target, .. } => match target {
+                AgentHookTargetArg::Generic => {
+                    paths.first().filter(|p| p.is_dir()).map(PathBuf::as_path)
+                }
+                AgentHookTargetArg::Claude | AgentHookTargetArg::Cursor => {
+                    paths.first().map(PathBuf::as_path)
+                }
+            },
+        }
+    }
+}
+
 impl LevelArg {
     pub(crate) fn to_engine(self) -> Level {
         match self {
@@ -870,7 +914,8 @@ impl Command {
             | Command::Snapshot { path, .. }
             | Command::Trend { path, .. }
             | Command::Init { path, .. }
-            | Command::Config { path, .. } => path.as_deref(),
+            | Command::Config { path }
+            | Command::AccessLayers { path, .. } => path.as_deref(),
             Command::Baseline { action } => match action {
                 BaselineAction::Write { path, .. } | BaselineAction::Diff { path, .. } => {
                     path.as_deref()
@@ -878,21 +923,20 @@ impl Command {
             },
             Command::Db { action } => match action {
                 DbAction::Sync { path, .. } => path.as_deref(),
-                // `query` only opens the database file — no project root.
                 DbAction::Query { .. } => None,
             },
-            Command::AccessLayers { path, .. } => path.as_deref(),
+            Command::Agent { action } => action.path(),
             Command::Services { paths, .. } => paths.first().map(PathBuf::as_path),
             Command::UiFlow { path, action, .. } => action
                 .as_ref()
                 .map_or(path.as_deref(), |action| action.path()),
-            Command::Mcp { .. } => None,
-            // `diagram building-blocks`: one argument that is no folder is the id.
             Command::Diagram { path, id, .. } => {
                 path.as_deref().filter(|p| id.is_some() || p.is_dir())
             }
-            Command::Doctor | Command::Update { .. } => None,
-            Command::ReviewDecision { .. } => None,
+            Command::Mcp { .. }
+            | Command::Doctor
+            | Command::Update { .. }
+            | Command::ReviewDecision { .. } => None,
         }
     }
 
@@ -971,6 +1015,14 @@ pub(crate) enum AccessFrom {
 pub(crate) enum McpProfileArg {
     Full,
     Compact,
+}
+
+/// `agent hook --target`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum AgentHookTargetArg {
+    Claude,
+    Cursor,
+    Generic,
 }
 
 /// `access-layers --only`.

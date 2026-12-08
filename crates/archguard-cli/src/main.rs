@@ -37,6 +37,7 @@ use cycle_view::{cycle_findings, cyclic_edges};
 use export_cmd::doc;
 use output::{EXIT_FOUND, EXIT_OK, EXIT_USAGE, analysis_error, emit, to_pretty_json, usage};
 mod access_layers_cmd;
+mod agent_cmd;
 mod architecture_cmd;
 mod assessment_cmd;
 mod brief_cmd;
@@ -199,13 +200,10 @@ fn run(cli: &Cli) -> i32 {
             Err(error) => analysis_error(error),
         };
     }
-    if let Some(code) = standalone(cli, &root) {
-        return code;
-    }
-    if let Some(code) = review_command(cli, &root) {
-        return code;
-    }
-    if let Some(code) = pre_analysis(cli, &root) {
+    if let Some(code) = standalone(cli, &root)
+        .or_else(|| review_command(cli, &root))
+        .or_else(|| pre_analysis(cli, &root))
+    {
         return code;
     }
     let loaded = match load_config(cli.config.as_deref(), &root) {
@@ -375,6 +373,7 @@ fn run(cli: &Cli) -> i32 {
         | Command::Update { .. }
         | Command::Evaluate { .. }
         | Command::VerifyBrief { .. }
+        | Command::Agent { .. }
         | Command::ReviewDecision { .. } => unreachable!("handled before the analysis"),
     }
 }
@@ -387,6 +386,7 @@ fn pre_analysis(cli: &Cli, root: &Path) -> Option<i32> {
         Command::Db { action } => db::dispatch(action, cli, root),
         Command::Init { defaults, .. } => init(cli, root, *defaults),
         Command::Trend { last, format, .. } => trend_cmd::trend(cli, root, *last, *format),
+        Command::Agent { action } => agent_cmd::run(cli, root, action),
         Command::Check {
             baseline,
             changed,

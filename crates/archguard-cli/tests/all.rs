@@ -2,6 +2,7 @@
 // Guard: a file not listed here (and not its own [[test]]) is never compiled.
 
 mod access_layers_cli;
+mod agent_hook_cli;
 mod arc42_file_cli;
 mod branch_diff_cli;
 mod brief_cli;
