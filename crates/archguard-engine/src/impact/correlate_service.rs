@@ -104,8 +104,14 @@ impl ServiceContractCorrelator<'_> {
                 EdgeProvenance::ServiceConfig
             };
             if dep.evidence.is_empty() {
+                let fallback = Some(ImpactEvidence {
+                    file: topo.compose_files.first().cloned().unwrap_or_default(),
+                    line: None,
+                    detail: format!("{} -> {}", dep.from, dep.to),
+                    project: None,
+                });
                 self.out
-                    .add_edge(from, to, ImpactEdgeRelation::CallsService, prov, None);
+                    .add_edge(from, to, ImpactEdgeRelation::CallsService, prov, fallback);
             } else {
                 for ev in &dep.evidence {
                     self.out.add_edge(
@@ -220,6 +226,25 @@ impl ServiceContractCorrelator<'_> {
                 EdgeProvenance::ServiceRoute,
                 step_ev.clone(),
             );
+            self.out.add_edge(
+                svc_idx,
+                target_ep,
+                ImpactEdgeRelation::CallsService,
+                EdgeProvenance::ServiceRoute,
+                step_ev.clone(),
+            );
+            if let Some(fidx) = (!route.file.is_empty())
+                .then(|| self.out.node_index(&file_id(&route.file)))
+                .flatten()
+            {
+                self.out.add_edge(
+                    fidx,
+                    target_ep,
+                    ImpactEdgeRelation::CallsService,
+                    EdgeProvenance::ServiceRoute,
+                    step_ev.clone(),
+                );
+            }
             let target_svc = self.out.ensure_node(
                 &format!("service:{}", step.to),
                 ImpactNodeKind::Service,

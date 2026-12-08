@@ -86,6 +86,36 @@ pub(crate) enum LevelArg {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Cross-layer impact analysis across data, code, domain, service, contract, UI and tests.
+    Impact {
+        /// Targets (`table:`, `column:`, `file:`, `symbol:`, `service:`, `endpoint:`, `event:`, `screen:`, `contract:`, or unprefixed) and optional trailing project directory.
+        #[arg(value_name = "TARGET")]
+        args: Vec<String>,
+        /// Project root (default: trailing directory argument or current directory).
+        #[arg(long, value_name = "PFAD")]
+        path: Option<PathBuf>,
+        /// Project set roots (2..=16 directories).
+        #[arg(long, value_name = "PFAD", num_args = 2..=16)]
+        paths: Vec<PathBuf>,
+        /// Project set file (`.archguard-set.toml`, ADR 0024).
+        #[arg(long, value_name = "DATEI")]
+        set: Option<PathBuf>,
+        /// Seed targets from Git-changed files against this ref.
+        #[arg(long, value_name = "GIT_REF")]
+        base: Option<String>,
+        /// Traversal direction: downstream (default), upstream, or both.
+        #[arg(long, default_value = "downstream")]
+        direction: String,
+        /// Maximum traversal depth (0..=8, default 4).
+        #[arg(long, default_value_t = 4)]
+        depth: usize,
+        /// Comma-separated layer filter (data,code,domain,service,contract,ui,test).
+        #[arg(long, value_name = "LAYERS")]
+        layers: Option<String>,
+        /// Maximum number of nodes in the result (1..=2000, default 500).
+        #[arg(long, default_value_t = 500)]
+        max_nodes: usize,
+    },
     /// Assemble architecture findings, change impact, evidence gaps and review decisions.
     Review {
         #[arg(value_name = "PFAD")]
@@ -827,7 +857,8 @@ impl Command {
             | Command::Snapshot { path, .. }
             | Command::Trend { path, .. }
             | Command::Init { path, .. }
-            | Command::Config { path, .. } => path.as_deref(),
+            | Command::Config { path, .. }
+            | Command::Impact { path, .. } => path.as_deref(),
             Command::Baseline { action } => match action {
                 BaselineAction::Write { path, .. } | BaselineAction::Diff { path, .. } => {
                     path.as_deref()

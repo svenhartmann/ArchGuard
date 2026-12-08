@@ -1,0 +1,2 @@
+name = "impact-demo-set"
+projects = ["./orders-repo", "./analytics-repo"]

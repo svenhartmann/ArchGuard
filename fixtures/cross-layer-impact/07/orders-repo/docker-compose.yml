@@ -1,0 +1,7 @@
+services:
+  orders:
+    build: ./orders
+    environment:
+      DATABASE_URL: postgres://db:5432/shop
+  db:
+    image: postgres:16

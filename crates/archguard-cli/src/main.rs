@@ -50,6 +50,7 @@ mod dsm_cmd;
 mod engineering_cmd;
 mod evaluate_cmd;
 mod export_cmd;
+mod impact_cmd;
 mod insights_cmd;
 mod project_files;
 mod quality_cmd;
@@ -111,11 +112,36 @@ fn analyze_with_zones(
     Ok(run)
 }
 
-/// `doctor` and `update` need no project.
+/// `mcp`, `doctor`, `update` and `impact` manage their own project root(s).
 fn tool_command(cli: &Cli) -> Option<i32> {
     match &cli.command {
+        Command::Mcp { root } => Some(mcp(root)),
         Command::Doctor => Some(doctor_cmd::run(cli)),
         Command::Update { check } => Some(update_cmd::run(cli, *check)),
+        Command::Impact {
+            args,
+            path,
+            paths,
+            set,
+            base,
+            direction,
+            depth,
+            layers,
+            max_nodes,
+        } => Some(impact_cmd::run(
+            cli,
+            &impact_cmd::ImpactCliArgs {
+                args,
+                path: path.as_deref(),
+                paths,
+                set: set.as_deref(),
+                base: base.as_deref(),
+                direction,
+                depth: *depth,
+                layers: layers.as_deref(),
+                max_nodes: *max_nodes,
+            },
+        )),
         _ => None,
     }
 }
@@ -123,9 +149,6 @@ fn tool_command(cli: &Cli) -> Option<i32> {
 /// Parse-free core: everything after argument parsing, mapped to a Kap. 9
 /// exit code.
 fn run(cli: &Cli) -> i32 {
-    if let Command::Mcp { root } = &cli.command {
-        return mcp(root);
-    }
     if let Some(code) = tool_command(cli) {
         return code;
     }
@@ -395,6 +418,7 @@ fn run(cli: &Cli) -> i32 {
         | Command::Diff { .. }
         | Command::Doctor
         | Command::Update { .. }
+        | Command::Impact { .. }
         | Command::Evaluate { .. }
         | Command::ReviewDecision { .. } => unreachable!("handled before the analysis"),
     }
