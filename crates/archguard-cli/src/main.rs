@@ -46,6 +46,7 @@ mod check_cmd;
 mod coverage_cmd;
 mod cycle_view;
 mod db;
+mod decompose_cmd;
 mod diagram_cmd;
 mod doctor_cmd;
 mod domain_cmd;
@@ -435,6 +436,8 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
         } => evaluate_cmd::run(cli, root, assessment.as_deref(), *init),
         // The register needs no analysis; run before the analysis path.
         Command::ReviewDecision { action } => review_session_cmd::run(cli, root, action),
+        Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
+        Command::Decompose { .. } => decompose_cmd::run_project(cli, root),
         _ => return None,
     })
 }

@@ -13,6 +13,7 @@ import { Fmt } from "format.slint";
 import { SimData, SimToggle, SimDetails, SimStrip, CutItem, CycleCuts } from "simulation.slint";
 import { CyclePlans, CyclePlansView } from "cycle_plans.slint";
 import { ReviewData, ReviewList, ReviewDetails } from "review.slint";
+import { ClustersData, ClustersPanel } from "clusters.slint";
 import { QualityCard, FindingsSection } from "quality_cards.slint";
 import { QualityData } from "quality_view.slint";
 import { ImpactData } from "impact_view.slint";
@@ -74,7 +75,7 @@ export struct GraphData {
     sort-by-deps: bool,
     // 0 tree, 1 network, 2 dependencies.
     display: int,
-    // 0 modules, 1 cycles, 2 review.
+    // 0 modules, 1 cycles, 2 review, 3 clusters.
     explorer-tab: int,
     cycles: [CycleItem],
     node-total: int,
@@ -87,6 +88,8 @@ export struct GraphData {
     plans: CyclePlans,
     // Explorer → Review and the selected row's review.
     review: ReviewData,
+    // Explorer → Clusters: multi-signal bounded-context hypotheses (ADR 0034).
+    clusters: ClustersData,
     // Imported quality findings of the selected node and its subtree:
     // the first ones as cards, and how many there are.
     findings: [QualityCard],
@@ -296,9 +299,10 @@ export component GraphView inherits HorizontalLayout {
             HorizontalLayout {
                 spacing: 2px;
                 alignment: start;
-                Tab { text: @tr("Modules"); active: root.data.explorer-tab == 0; clicked => { root.set-explorer-tab(0); } }
-                Tab { text: @tr("Cycles"); active: root.data.explorer-tab == 1; clicked => { root.set-explorer-tab(1); } }
-                Tab { text: @tr("Review"); active: root.data.explorer-tab == 2; clicked => { root.set-explorer-tab(2); } }
+                Tab { text: @tr("Modules"); pad: GraphPanels.explorer-w < 240px ? 6px : 10px; active: root.data.explorer-tab == 0; clicked => { root.set-explorer-tab(0); } }
+                Tab { text: @tr("Cycles"); pad: GraphPanels.explorer-w < 240px ? 6px : 10px; active: root.data.explorer-tab == 1; clicked => { root.set-explorer-tab(1); } }
+                Tab { text: @tr("Review"); pad: GraphPanels.explorer-w < 240px ? 6px : 10px; active: root.data.explorer-tab == 2; clicked => { root.set-explorer-tab(2); } }
+                Tab { text: @tr("Clusters"); pad: GraphPanels.explorer-w < 240px ? 6px : 10px; active: root.data.explorer-tab == 3; clicked => { root.set-explorer-tab(3); } }
             }
             if root.data.explorer-tab == 0: HorizontalLayout {
                 spacing: 8px;
@@ -431,6 +435,11 @@ export component GraphView inherits HorizontalLayout {
                 selected-row: root.data.selected-row;
                 simulated: root.data.sim.ops.length > 0;
                 select-row(r) => { root.select-row(r); }
+                action(a, b) => { root.action(a, b); }
+            }
+            if root.data.explorer-tab == 3: ClustersPanel {
+                vertical-stretch: 1;
+                data: root.data.clusters;
                 action(a, b) => { root.action(a, b); }
             }
         }

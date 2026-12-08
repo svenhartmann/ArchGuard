@@ -27,7 +27,17 @@ pub struct ArchitectureAtlasParams {
     pub expected_revision: Option<String>,
 }
 fn routes() -> Vec<Value> {
-    serde_json::from_str(DEVELOPMENT_PATHS).expect("development routes")
+    let mut list: Vec<Value> = serde_json::from_str(DEVELOPMENT_PATHS).expect("development routes");
+    if let Some(dsm) = list.iter_mut().find(|r| r["view"] == "dsm")
+        && let Some(tools) = dsm.get_mut("tools").and_then(Value::as_array_mut)
+    {
+        let pos = tools
+            .iter()
+            .position(|t| t["name"] == "simulate")
+            .unwrap_or(tools.len());
+        tools.insert(pos, json!({"name": "suggest_boundaries", "arguments": {}}));
+    }
+    list
 }
 pub fn validate_guide(p: &DevelopmentGuideParams) -> Result<(), ErrorData> {
     crate::engineering_tools::validate(&p.page)?;

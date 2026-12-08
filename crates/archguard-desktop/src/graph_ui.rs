@@ -2,6 +2,10 @@
 //! several Graphs; each tab has its own [`Graph`] (`instances`), all
 //! share the document's package tree.
 
+pub mod clusters;
+#[cfg(test)]
+#[path = "graph_ui/clusters_tests.rs"]
+mod clusters_tests;
 mod data;
 mod deps;
 mod insights;
@@ -113,6 +117,9 @@ thread_local! {
 
 impl Instance for Graph {
     fn show(&mut self, ui: &AppWindow, pane: usize, id: u32) {
+        if self.g.explorer_tab == 3 {
+            clusters::ensure_loaded(ui);
+        }
         let old = PANES.with(|m| m.row_data(pane)).unwrap_or_default();
         let replay = crate::start_ui::timelapse::with_active_graph_replay(
             self.g.display,
@@ -454,12 +461,14 @@ fn state_action(action: &str, arg: &str) -> Option<StateAction> {
     }
 }
 
-/// Explorer → Review → "Change coupling & ownership": open or close it,
-/// or show a file it names in Graph `id`.
+/// Explorer → Review → "Change coupling & ownership" and Explorer → Clusters.
 fn insights_action(ui: &AppWindow, id: u32, action: &str, name: &str) -> bool {
+    if clusters::handle_action(ui, action, name) {
+        return true;
+    }
     match action {
         "review-insights" => insights::toggle(ui),
-        "review-reveal" => {
+        "review-reveal" | "clusters-reveal" => {
             let tree = documents::with_active_state(|t: &mut Rc<Tree>| t.clone());
             if let Some(n) = tree.and_then(|t| instances::node_named(&t, name)) {
                 act(ui, id as i32, |g| g.reveal(n));

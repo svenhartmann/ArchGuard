@@ -45,6 +45,9 @@ mod profile_tests;
 pub use profile::McpProfile;
 mod arc42_tools;
 mod architecture_tools;
+#[cfg(test)]
+mod boundary_tool_tests;
+mod boundary_tools;
 mod budget;
 mod change_context_tools;
 mod engineering_tools;
@@ -88,6 +91,7 @@ mod traced;
 mod ui_flow_tools;
 mod workspace_tools;
 pub use access_layers_tools::AccessLayersParams;
+pub use boundary_tools::SuggestBoundariesParams;
 pub use change_context_tools::ChangeContextParams;
 pub use domain_model_tools::DomainModelParams;
 pub use engineering_tools::{EngineeringParams, TestImpactParams};
@@ -3154,7 +3158,7 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 58 } else { 57 };
+        let expected = if cfg!(feature = "db") { 59 } else { 58 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
         assert!(
             names.contains(&"impact_analysis"),
@@ -3166,6 +3170,10 @@ links = ["docs/adr/1.md"]
             "verify_brief tool is missing"
         );
         assert_eq!(names.contains(&"graph_query"), cfg!(feature = "db"));
+        assert!(
+            names.contains(&"suggest_boundaries"),
+            "suggest_boundaries tool is missing"
+        );
         for name in [
             "evaluation",
             "development_guide",

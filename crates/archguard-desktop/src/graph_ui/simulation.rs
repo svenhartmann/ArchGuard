@@ -122,6 +122,13 @@ fn single(g: &GraphState, action: &str, arg: &str) -> Option<SimOp> {
     }
 }
 
+/// Load a proposed op sequence into the simulation's pending buffer and turn
+/// simulation mode on (used by Cycle Plans and Explorer → Clusters).
+pub fn load_proposal(s: &mut Simulation, ops: Vec<SimOp>) {
+    s.on = true;
+    s.pending = ops;
+}
+
 /// Do `action` with `arg` (simulation.slint) on the active document's
 /// simulation; `proposed` is the Graph's [`proposal`] for it. `true` when
 /// the confirmed changes changed and the tree must be built again.
@@ -164,8 +171,7 @@ pub fn act(ui: &AppWindow, action: &str, arg: &str, proposed: Vec<SimOp>) -> boo
             }
             // The planner's "Preview" turns proposing on, as the web viewer's.
             "plan" => {
-                s.on = true;
-                s.pending = proposed;
+                load_proposal(s, proposed);
                 false
             }
             "confirm" => s.confirm(full),
