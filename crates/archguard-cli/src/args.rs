@@ -676,6 +676,9 @@ pub(crate) enum Command {
         /// Project root the tools analyse by default.
         #[arg(long, value_name = "PFAD", default_value = ".")]
         root: PathBuf,
+        /// Exposed MCP tool surface: `full` (default) or `compact`.
+        #[arg(long, value_enum, default_value = "full")]
+        profile: McpProfileArg,
     },
 }
 
@@ -921,6 +924,13 @@ fn format_label_documents(format: Format) -> &'static str {
 pub(crate) enum AccessFrom {
     Endpoint,
     Screen,
+}
+
+/// `mcp --profile`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum McpProfileArg {
+    Full,
+    Compact,
 }
 
 /// `access-layers --only`.

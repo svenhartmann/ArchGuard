@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 mod output;
 mod args;
 mod suggest_cmd;
-use args::{BaselineAction, Cli, Command, Format, format_label};
+use args::{BaselineAction, Cli, Command, Format, McpProfileArg, format_label};
 use cycle_view::{cycle_findings, cyclic_edges};
 use export_cmd::doc;
 use output::{EXIT_FOUND, EXIT_OK, EXIT_USAGE, analysis_error, emit, to_pretty_json, usage};
@@ -76,7 +76,7 @@ fn main() -> ExitCode {
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
     let probe_root = match &cli.command {
-        Command::Mcp { root } => resolve_root(Some(root)),
+        Command::Mcp { root, .. } => resolve_root(Some(root)),
         command => resolve_root(command.path()),
     };
     let _probe = self_trace::start(&probe_root.unwrap_or_default(), "archguard");
@@ -123,8 +123,8 @@ fn tool_command(cli: &Cli) -> Option<i32> {
 /// Parse-free core: everything after argument parsing, mapped to a Kap. 9
 /// exit code.
 fn run(cli: &Cli) -> i32 {
-    if let Command::Mcp { root } = &cli.command {
-        return mcp(root);
+    if let Command::Mcp { root, profile } = &cli.command {
+        return mcp(root, *profile);
     }
     if let Some(code) = tool_command(cli) {
         return code;
@@ -512,12 +512,16 @@ fn resolve_root(path: Option<&Path>) -> Result<PathBuf, std::io::Error> {
 
 /// The `mcp` subcommand: canonicalise `--root` (an unreadable path is a
 /// Kap. 9 error 3) and hand over to the stdio MCP server (Kap. 10).
-fn mcp(root: &Path) -> i32 {
+fn mcp(root: &Path, profile: McpProfileArg) -> i32 {
     let root = match resolve_root(Some(root)) {
         Ok(root) => root,
         Err(err) => return analysis_error(err),
     };
-    match archguard_mcp::run_stdio_server(root) {
+    let profile = match profile {
+        McpProfileArg::Full => archguard_mcp::McpProfile::Full,
+        McpProfileArg::Compact => archguard_mcp::McpProfile::Compact,
+    };
+    match archguard_mcp::run_stdio_server_with_profile(root, profile) {
         Ok(()) => EXIT_OK,
         Err(err) => analysis_error(err),
     }
