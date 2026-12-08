@@ -427,6 +427,7 @@ pub(crate) fn conventions(input: &Arc42Inputs<'_>, md: &mut String, q: &mut Vec<
         ));
         layer_lines(l, md, &derived);
     }
+    crate::arc42_security::chapter8_security(input, md, q);
     crate::arc42_errors::add(l, md, q, services, cell);
 }
 

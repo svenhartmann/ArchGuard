@@ -18,6 +18,9 @@ mod arc42_errors;
 pub mod arc42_file;
 mod arc42_goals;
 mod arc42_quality;
+mod arc42_security;
+#[cfg(test)]
+mod arc42_security_tests;
 mod arc42_text;
 mod architecture_doc;
 pub mod ascii;
