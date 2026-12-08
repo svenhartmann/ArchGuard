@@ -147,10 +147,13 @@ fn kind_label(kind: ServiceDependencyKind) -> &'static str {
     }
 }
 
-/// Datastores, then Elasticsearch lines; informational, never a gate.
+/// Datastores, then Elasticsearch and ODCS data-contract lines; informational, never a gate.
 fn print_datastores_and_search(topology: &archguard_engine::core::ServiceTopology) {
     print_datastores(&topology.datastores);
     for line in elasticsearch_lines(&topology.elasticsearch) {
+        line!("{line}");
+    }
+    for line in data_contract_lines(&topology.data_contracts) {
         line!("{line}");
     }
 }
@@ -413,6 +416,49 @@ fn print_projects(topology: &archguard_engine::core::ServiceTopology) {
 }
 
 /// Elasticsearch artifacts, index usages and findings; nothing for an empty model.
+fn data_contract_lines(report: &archguard_engine::core::DataContractReport) -> Vec<String> {
+    if report.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![format!(
+        "Data contracts (ODCS): {} · findings: {}",
+        report.contracts.len(),
+        report.findings.len()
+    )];
+    for c in &report.contracts {
+        let status = if c.status.is_empty() {
+            "active"
+        } else {
+            &c.status
+        };
+        let owner = c
+            .team
+            .as_ref()
+            .and_then(|t| t.name.as_deref())
+            .or(c.service.as_deref())
+            .unwrap_or("unowned");
+        out.push(format!(
+            "data_contract [{}] {} ({}) · owner: {} · objects: {} ({}:{})",
+            one_line(status),
+            one_line(&c.name),
+            one_line(&c.api_version),
+            one_line(owner),
+            c.objects.len(),
+            one_line(&c.file),
+            c.line
+        ));
+    }
+    for f in &report.findings {
+        out.push(format!(
+            "data_contract finding {}: {} — {}",
+            one_line(&f.kind),
+            one_line(&f.subject),
+            one_line(&f.message)
+        ));
+    }
+    out
+}
+
 fn elasticsearch_lines(model: &archguard_engine::core::ElasticsearchModel) -> Vec<String> {
     let header =
         (!model.projects.is_empty()).then(|| format!("project set: {}", joined(&model.projects)));

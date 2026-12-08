@@ -14,6 +14,7 @@ pub mod arc42_file;
 mod architecture;
 mod cache;
 mod change_context;
+mod change_context_data;
 mod change_context_graph;
 mod check_gate;
 mod knowledge_metrics;
@@ -133,12 +134,12 @@ pub use archguard_semantic::analyze_typescript_calls;
 pub use archguard_semantic::index_rust_in_background;
 pub use archguard_semantic::{analyze_calls, semantic_fingerprints};
 pub use archguard_semantic::{analyze_performance, review_zones};
-pub use archguard_services::save_graphql_baseline;
 pub use archguard_services::{
     GraphqlArgument, GraphqlChange, GraphqlContract, GraphqlField, GraphqlLink, GraphqlReport,
     GraphqlType, GraphqlUnresolved,
 };
 pub use archguard_services::{analyze_service_set, analyze_services};
+pub use archguard_services::{compare_odcs_baseline, save_graphql_baseline, save_odcs_baseline};
 pub use architecture::architecture_context;
 pub use cache::{
     fingerprint, load_graph_if_fresh, save_graph, source_content_fingerprint, source_fingerprint,

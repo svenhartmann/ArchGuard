@@ -351,6 +351,9 @@ pub(crate) enum Command {
         /// Save the current GraphQL schemas as the baseline that later changes are compared against.
         #[arg(long, conflicts_with = "report")]
         graphql_baseline: bool,
+        /// Save the current ODCS data contracts as the baseline that later changes are compared against.
+        #[arg(long, conflicts_with = "report")]
+        odcs_baseline: bool,
     },
     /// Import test coverage, or read its saved snapshot and change-impact ranking.
     Coverage {

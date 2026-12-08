@@ -519,6 +519,8 @@ enum ContractRow<'a> {
     ),
     /// A GraphQL schema, link, unresolved operation or change: record and search text.
     Graphql(Value, String),
+    /// An ODCS data contract, finding or baseline change: record and search text.
+    DataContract(Value, String),
 }
 fn row_matches(q: &str, row: &ContractRow<'_>) -> bool {
     match row {
@@ -536,6 +538,7 @@ fn row_matches(q: &str, row: &ContractRow<'_>) -> bool {
         ContractRow::Change(c, m) => matches(q, [&c.provider, &m.operation, &m.kind, &m.message]),
         ContractRow::Consumer(c, m, t) => matches(q, [c.provider.as_str(), &m.operation, t]),
         ContractRow::Graphql(_, text) => matches(q, [text]),
+        ContractRow::DataContract(_, text) => matches(q, [text]),
     }
 }
 /// GraphQL records (ADR 0014); schema type maps stay out to keep pages small.
@@ -567,6 +570,57 @@ fn graphql_rows(r: &ApiContractReport) -> Vec<ContractRow<'static>> {
         .chain(changes)
         .collect()
 }
+/// ODCS data contract records (ADR 0027) for paginated MCP responses.
+fn odcs_rows(r: &ApiContractReport) -> Vec<ContractRow<'static>> {
+    let Some(dc) = &r.data_contracts else {
+        return vec![];
+    };
+    let mut rows = Vec::new();
+    for c in &dc.contracts {
+        let owner = c
+            .team
+            .as_ref()
+            .and_then(|t| t.name.as_deref())
+            .or(c.service.as_deref());
+        let text = format!("{} {} {} {}", c.id, c.name, c.file, owner.unwrap_or(""));
+        let row = json!({"kind":"odcs_contract","id":c.id,"name":c.name,"version":c.version,"api_version":c.api_version,"status":c.status,"domain":c.domain,"owner":owner,"file":c.file,"line":c.line,"objects":c.objects.len(),"sla":c.sla.len(),"quality":c.quality.len()});
+        rows.push(ContractRow::DataContract(row, text));
+    }
+    for f in &dc.findings {
+        let text = format!("{} {} {} {}", f.kind, f.contract_id, f.subject, f.message);
+        rows.push(ContractRow::DataContract(
+            json!({"kind":"odcs_finding","finding":f}),
+            text,
+        ));
+    }
+    for ch in &dc.changes {
+        let text = format!(
+            "{} {} {} {}",
+            ch.contract_id,
+            ch.object,
+            ch.kind,
+            ch.consumers.join(" ")
+        );
+        rows.push(ContractRow::DataContract(
+            json!({"kind":"odcs_change","change":ch}),
+            text,
+        ));
+    }
+    rows
+}
+
+fn odcs_metadata(r: &ApiContractReport) -> Option<Value> {
+    r.data_contracts.as_ref().map(|dc| {
+        json!({
+            "contracts": dc.contracts.len(),
+            "findings": dc.findings.len(),
+            "changes": dc.changes.len(),
+            "comparison_status": dc.comparison_status,
+            "comparison_base": "saved ODCS baseline",
+        })
+    })
+}
+
 pub fn contracts_value(r: &ApiContractReport, p: &EngineeringParams) -> Result<Value, ErrorData> {
     let mut rows = Vec::new();
     for c in &r.contracts {
@@ -589,10 +643,11 @@ pub fn contracts_value(r: &ApiContractReport, p: &EngineeringParams) -> Result<V
     }
     let q = query(p);
     rows.extend(graphql_rows(r));
+    rows.extend(odcs_rows(r));
     let filtered = rows.iter().filter(|row| row_matches(&q, row));
     page(
         &r.status,
-        json!({"contracts_total":r.contracts.len(),"operations_total":r.contracts.iter().map(|c|c.operations.len()).sum::<usize>(),"changes_total":r.contracts.iter().map(|c|c.changes.len()).sum::<usize>(),"diagnostics":r.diagnostics.iter().take(2).collect::<Vec<_>>(),"diagnostics_total":r.diagnostics.len(),"limitations":r.limitations.iter().take(3).collect::<Vec<_>>(),"limitations_total":r.limitations.len(),"usage_evidence":"Declared operation usages remain distinct from configured HTTP callers; neither proves observed runtime calls.","comparison_base":"previous explicit import","graphql":r.graphql.as_ref().map(|g|json!({"status":g.status,"schemas":g.schemas.len(),"links":g.links.len(),"unresolved":g.unresolved.len(),"changes":g.changes.len(),"comparison_status":g.comparison_status,"comparison_base":"saved GraphQL baseline"}))}),
+        json!({"contracts_total":r.contracts.len(),"operations_total":r.contracts.iter().map(|c|c.operations.len()).sum::<usize>(),"changes_total":r.contracts.iter().map(|c|c.changes.len()).sum::<usize>(),"diagnostics":r.diagnostics.iter().take(2).collect::<Vec<_>>(),"diagnostics_total":r.diagnostics.len(),"limitations":r.limitations.iter().take(3).collect::<Vec<_>>(),"limitations_total":r.limitations.len(),"usage_evidence":"Declared operation usages remain distinct from configured HTTP callers; neither proves observed runtime calls.","comparison_base":"previous explicit import","graphql":r.graphql.as_ref().map(|g|json!({"status":g.status,"schemas":g.schemas.len(),"links":g.links.len(),"unresolved":g.unresolved.len(),"changes":g.changes.len(),"comparison_status":g.comparison_status,"comparison_base":"saved GraphQL baseline"})),"data_contracts":odcs_metadata(r)}),
         filtered,
         p,
         |row| match row {
@@ -614,7 +669,7 @@ pub fn contracts_value(r: &ApiContractReport, p: &EngineeringParams) -> Result<V
             ContractRow::Consumer(c, m, t) => {
                 json!({"kind":"affected_consumer","provider":c.provider,"operation":m.operation,"change":m.kind,"consumer":t,"evidence":"explicit declared usage"})
             }
-            ContractRow::Graphql(v, _) => v.clone(),
+            ContractRow::Graphql(v, _) | ContractRow::DataContract(v, _) => v.clone(),
         },
     )
 }

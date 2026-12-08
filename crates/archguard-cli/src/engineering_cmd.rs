@@ -53,18 +53,8 @@ pub(crate) fn contracts(
         Ok(v) => v,
         Err(e) => return analysis_error(e),
     };
-    if matches!(
-        cli.command,
-        Command::Contracts {
-            graphql_baseline: true,
-            ..
-        }
-    ) {
-        let saved = archguard_engine::save_graphql_baseline(root, &topology)
-            .and_then(|_| ignore(root).map_err(Into::into));
-        if let Err(e) = saved {
-            return analysis_error(e);
-        }
+    if let Err(code) = save_baselines(cli, root, &topology) {
+        return code;
     }
     let report = if let Some(path) = report {
         match archguard_engine::import_api_contract(
@@ -86,6 +76,36 @@ pub(crate) fn contracts(
         archguard_engine::read_api_contracts(root, &topology)
     };
     output(cli, "API contracts", json!(report))
+}
+
+fn save_baselines(
+    cli: &Cli,
+    root: &Path,
+    topology: &archguard_engine::core::ServiceTopology,
+) -> Result<(), i32> {
+    if matches!(
+        cli.command,
+        Command::Contracts {
+            graphql_baseline: true,
+            ..
+        }
+    ) {
+        archguard_engine::save_graphql_baseline(root, topology)
+            .and_then(|_| ignore(root).map_err(Into::into))
+            .map_err(analysis_error)?;
+    }
+    if matches!(
+        cli.command,
+        Command::Contracts {
+            odcs_baseline: true,
+            ..
+        }
+    ) {
+        archguard_engine::save_odcs_baseline(root, topology)
+            .and_then(|_| ignore(root).map_err(Into::into))
+            .map_err(analysis_error)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) -> i32 {

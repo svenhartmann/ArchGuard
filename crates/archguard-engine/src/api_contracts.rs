@@ -28,6 +28,10 @@ pub struct ApiContractReport {
     /// never stored in the OpenAPI snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graphql: Option<archguard_services::GraphqlReport>,
+    /// Bitol ODCS v3.x data contracts discovered from the repo (ADR 0027);
+    /// never stored in the OpenAPI snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_contracts: Option<archguard_core::DataContractComparisonReport>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiContract {
@@ -83,7 +87,7 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn empty() -> ApiContractReport {
-    ApiContractReport {schema_version:1,status:"not_imported".into(),contracts:vec![],diagnostics:vec![],graphql:None,limitations:vec![
+    ApiContractReport {schema_version:1,status:"not_imported".into(),contracts:vec![],diagnostics:vec![],graphql:None,data_contracts:None,limitations:vec![
         "OpenAPI 3.x HTTP operation/parameter/request/response projection, not a complete compatibility proof. Schema changes need review; authentication, callbacks, webhooks and runtime behavior are not compared.".into(),
         "Consumer usage is explicitly declared. Configured HTTP callers do not prove use of an operation. Comparison uses the previous explicit import, not a Git merge base.".into(),
         "Document hashes detect changes since import; producer/source revision is unverified. Local references only; no network access.".into(),
@@ -214,6 +218,14 @@ fn with_graphql(
     topology: &ServiceTopology,
 ) -> ApiContractReport {
     report.graphql = archguard_services::graphql_contracts::read(root, topology);
+    let odcs = archguard_services::compare_odcs_baseline(root, topology);
+    if !odcs.contracts.is_empty()
+        || !odcs.findings.is_empty()
+        || !odcs.changes.is_empty()
+        || odcs.comparison_status != "no_baseline"
+    {
+        report.data_contracts = Some(odcs);
+    }
     report
 }
 fn read_snapshot(root: &Path, topology: &ServiceTopology) -> ApiContractReport {

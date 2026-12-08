@@ -97,10 +97,8 @@ pub fn build_change_context(
         options.depth,
     )?;
     let unresolved_count = unresolved.len();
-    let mut items = selected.items;
-    // Missing/deleted seeds are visible before transitive context: the current
-    // graph cannot recover their former callers without a historical graph.
-    items.splice(0..0, unresolved);
+    let items =
+        crate::change_context_data::merge_items(&root, &targets, selected.items, unresolved);
     let after_config = crate::config::load_config(None, &root)?;
     if before != input_revision(&root, &after_config)?
         || diff
