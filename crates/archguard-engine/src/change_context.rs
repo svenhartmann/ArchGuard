@@ -20,6 +20,8 @@ pub struct ChangeContextOptions {
     pub symbols: Vec<String>,
     pub base: Option<String>,
     pub depth: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_impact: bool,
 }
 impl Default for ChangeContextOptions {
     fn default() -> Self {
@@ -28,6 +30,7 @@ impl Default for ChangeContextOptions {
             symbols: vec![],
             base: None,
             depth: 1,
+            include_impact: false,
         }
     }
 }

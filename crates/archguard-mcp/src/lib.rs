@@ -39,6 +39,9 @@ mod budget;
 mod change_context_tools;
 mod engineering_tools;
 mod finding_tools;
+mod impact_tools;
+#[cfg(test)]
+mod impact_tools_tests;
 mod paths;
 mod server;
 pub use server::ArchguardTools;
@@ -76,6 +79,7 @@ pub use change_context_tools::ChangeContextParams;
 pub use domain_model_tools::DomainModelParams;
 pub use engineering_tools::{EngineeringParams, TestImpactParams};
 pub use finding_tools::{ArchitectureFindingParams, ArchitectureFindingsParams};
+pub use impact_tools::ImpactAnalysisParams;
 pub use pr_comment_tools::PrCommentParams;
 pub use quality_tools::QualityFindingsParams;
 pub use review_decision_tools::ReviewDecisionParams;
@@ -758,13 +762,14 @@ impl ArchguardTools {
     ) -> Result<String, ErrorData> {
         change_context_tools::validate(&params)?;
         let root = tools::resolve_root(&self.root, params.path.as_deref())?;
-        let context = archguard_engine::build_change_context(
+        let context = archguard_engine::build_change_context_with_impact(
             &root,
             &archguard_engine::ChangeContextOptions {
                 targets: params.targets.clone().unwrap_or_default(),
                 symbols: params.symbols.clone().unwrap_or_default(),
                 base: params.base.clone(),
                 depth: params.depth.unwrap_or(1),
+                include_impact: params.include_impact.unwrap_or(false),
             },
         )
         .map_err(insight_error)?;
@@ -1059,6 +1064,7 @@ impl ArchguardTools {
         router.merge(Self::ui_flow_router());
         router.merge(Self::access_layers_router());
         router.merge(Self::domain_model_router());
+        router.merge(Self::impact_router());
         #[cfg(feature = "db")]
         router.merge(Self::db_router());
         router
@@ -3277,8 +3283,12 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 53 } else { 52 };
+        let expected = if cfg!(feature = "db") { 54 } else { 53 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
+        assert!(
+            names.contains(&"impact_analysis"),
+            "missing impact_analysis"
+        );
         assert_eq!(names.contains(&"graph_query"), cfg!(feature = "db"));
         for name in [
             "evaluation",
