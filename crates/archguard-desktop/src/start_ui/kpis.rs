@@ -43,6 +43,33 @@ pub struct Glance {
     /// Snapshot runs: scroll to the section, open the profile.
     pub reveal: bool,
     pub profile: bool,
+    /// Retroactive Git history build UI state (ADR 0029).
+    pub history_running: bool,
+    pub history_preset: usize,
+    pub history_status: String,
+}
+
+/// Config-filtered and commit-deduplicated snapshots for the active policy.
+pub fn snapshots_for_config(
+    root: &std::path::Path,
+    config: &archguard_engine::core::Config,
+) -> Vec<Snapshot> {
+    let cfg_hash = archguard_engine::history_config_hash(config, false);
+    archguard_engine::read_snapshots_for_config(root, &cfg_hash)
+}
+
+/// Convert snapshots into measured sparkline points (oldest first).
+pub fn history_points(snapshots: &[Snapshot]) -> Vec<Point> {
+    snapshots
+        .iter()
+        .filter_map(|s| {
+            let score = s.review_kpis.as_ref()?.health.as_ref()?.score?;
+            score.is_finite().then_some(Point {
+                timestamp: s.timestamp,
+                score,
+            })
+        })
+        .collect()
 }
 
 impl Glance {
@@ -53,16 +80,7 @@ impl Glance {
                 .find(|f| f.kind == FindingKind::Cycle && f.id == top.scc_id)
                 .and_then(|f| f.nodes.first().cloned())
         });
-        let history = snapshots
-            .iter()
-            .filter_map(|s| {
-                let score = s.review_kpis.as_ref()?.health.as_ref()?.score?;
-                score.is_finite().then_some(Point {
-                    timestamp: s.timestamp,
-                    score,
-                })
-            })
-            .collect();
+        let history = history_points(snapshots);
         Glance {
             kpis,
             history,
@@ -88,6 +106,9 @@ pub fn fill(m: &mut StartModel, old: &StartModel, g: &Glance, project: &str, l: 
     gl.measured = g.kpis.is_some();
     gl.reveal = g.reveal;
     gl.profile = g.profile;
+    gl.history_running = g.history_running;
+    gl.history_preset = g.history_preset as i32;
+    gl.history_status = g.history_status.as_str().into();
     gl.cards = sync_rows(&old.glance.cards, cards);
     gl.missing = sync_rows(&old.glance.missing, missing);
     if let Some(k) = &g.kpis {

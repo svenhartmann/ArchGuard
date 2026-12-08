@@ -43,11 +43,26 @@ pub(super) struct Visit {
     pub(super) limit: usize,
 }
 
+/// Inline state of the cycle-blame worker for the Start details panel (ADR 0029).
+#[derive(Debug, Clone, Default)]
+pub struct BlameUiState {
+    pub running: bool,
+    pub area: String,
+    pub summary: String,
+    pub edge: String,
+    pub notes: String,
+}
+
 /// Everything the tab knows: the evidence and the viewer's position.
 pub struct StartState {
     pub(super) ev: Evidence,
     /// The project root as the MCP requests of "AI context" name it.
     pub(super) root: String,
+    /// Active effective config and its history cache hash (ADR 0029).
+    pub(super) config: archguard_engine::core::Config,
+    pub(super) config_hash: String,
+    /// Cached blame result for the selected cyclic area.
+    pub(super) blame: BlameUiState,
     /// The analysis' effective source roots: module names of projects
     /// start below them (ADR 0010).
     pub(super) source_roots: Vec<String>,
@@ -93,6 +108,9 @@ pub(super) fn from_evidence(ev: Evidence, services: Option<ServicesWorld>) -> St
     let mut s = StartState {
         ev,
         root: String::new(),
+        config: archguard_engine::core::Config::default(),
+        config_hash: String::new(),
+        blame: BlameUiState::default(),
         source_roots: Vec::new(),
         // As the web, a repository opens on its services.
         mode: if services.is_some() {

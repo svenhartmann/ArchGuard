@@ -191,6 +191,9 @@ export struct StartGlance {
     spark: string,
     spark-from: string,
     spark-to: string,
+    history-running: bool,
+    history-preset: int,
+    history-status: string,
     reveal: bool,
     profile: bool,
 }
@@ -255,6 +258,11 @@ export struct StartModel {
     // The selection is a class (Calls, Class metrics); the texts of
     // Copy path and AI context (src/start_ui/actions.rs).
     detail-class: bool,
+    detail-cyclic: bool,
+    blame-running: bool,
+    blame-summary: string,
+    blame-edge: string,
+    blame-notes: string,
     detail-copy: string,
     detail-ai: string,
     services: StartServices,
@@ -334,6 +342,10 @@ export global StartData {
     callback enter-area(int);
     callback zoom-into();
     callback open-project();
+    // Retroactive Git history builder & cycle bisect (ADR 0029).
+    callback build-history(int);
+    callback cancel-history();
+    callback blame-cycle();
 }
 
 export global StartTones {

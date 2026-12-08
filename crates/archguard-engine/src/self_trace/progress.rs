@@ -12,12 +12,31 @@ use tracing_subscriber::registry::LookupSpan;
 // ponytail: the most recently entered span wins across threads; parallel
 // analyzers take turns in the display. Per-thread phases if that confuses.
 static CURRENT: Mutex<Option<(&'static str, &'static str)>> = Mutex::new(None);
+/// Optional dynamic phase override (e.g. `History 3/12 · 2026-03`).
+static CUSTOM: Mutex<Option<String>> = Mutex::new(None);
 
 /// The current phase as "module › span", e.g. `csharp calls › run helper`;
 /// `None` before the first analysis span.
 pub fn current() -> Option<String> {
+    if let Some(custom) = CUSTOM.lock().ok().and_then(|c| c.clone()) {
+        return Some(custom);
+    }
     let (target, name) = (*CURRENT.lock().ok()?)?;
     Some(label(target, name))
+}
+
+/// Set a dynamic progress phase label until [`clear_custom`] or [`clear`].
+pub fn set_custom(phase: impl Into<String>) {
+    if let Ok(mut custom) = CUSTOM.lock() {
+        *custom = Some(phase.into());
+    }
+}
+
+/// Clear the dynamic progress phase override.
+pub fn clear_custom() {
+    if let Ok(mut custom) = CUSTOM.lock() {
+        *custom = None;
+    }
 }
 
 /// Forget the last phase: a new run shows none until it enters one.
@@ -25,6 +44,7 @@ pub fn clear() {
     if let Ok(mut current) = CURRENT.lock() {
         *current = None;
     }
+    clear_custom();
 }
 
 fn label(target: &str, name: &str) -> String {
