@@ -90,8 +90,10 @@ fn json_size(value: &Value) -> usize {
     serde_json::to_vec(value).expect("plain JSON").len()
 }
 
-/// Enriches MCP `service_topology` JSON with trust-boundary summary counts
-/// (only when `topology.trust_boundaries` is non-empty).
+/// Enriches MCP `service_topology` JSON with trust-boundary totals and summary
+/// counts (only when `topology.trust_boundaries` is non-empty). Keeps the fixed
+/// `totals` map untouched so empty topologies and project-set comparisons stay
+/// byte-identical.
 pub(crate) fn enrich_topology(
     value: &mut Value,
     topology: &archguard_engine::core::ServiceTopology,
@@ -100,6 +102,13 @@ pub(crate) fn enrich_topology(
     if tb.is_empty() {
         return;
     }
+    value["trust_totals"] = json!({
+        "trust_zones": tb.zones.len(),
+        "trust_endpoints": tb.endpoints.len(),
+        "data_classifications": tb.classifications.len(),
+        "pii_lineage_paths": tb.lineage.len(),
+        "boundary_findings": tb.findings.len(),
+    });
     let s = &tb.summary;
     value["trust_zone_counts"] =
         serde_json::to_value(&s.zone_counts).expect("zone counts serialize");
@@ -108,6 +117,15 @@ pub(crate) fn enrich_topology(
         "heuristic_candidate": s.heuristic_classifications,
     });
 }
+
+const TRUST_SHRINK_POINTERS: [&str; 6] = [
+    "/trust_boundaries/zones",
+    "/trust_boundaries/endpoints",
+    "/trust_boundaries/classifications",
+    "/trust_boundaries/lineage",
+    "/trust_boundaries/findings",
+    "/trust_boundaries/diagnostics",
+];
 
 /// Drops detailed `hops` arrays first, then shrinks the largest sampled lists
 /// until `value` fits within `MAX_RESPONSE_BYTES` while preserving exact `totals`.
@@ -122,10 +140,11 @@ pub(crate) fn shrink_topology(value: &mut Value, lists: &[(&str, &str)]) {
         );
         let largest = lists
             .iter()
-            .filter_map(|(_, pointer)| {
+            .map(|(_, pointer)| *pointer)
+            .chain(TRUST_SHRINK_POINTERS)
+            .filter_map(|pointer| {
                 let items = value.pointer(pointer)?.as_array()?;
-                (!items.is_empty())
-                    .then(|| (*pointer, Value::from(items.clone()).to_string().len()))
+                (!items.is_empty()).then(|| (pointer, Value::from(items.clone()).to_string().len()))
             })
             .max_by_key(|(_, size)| *size);
         let Some((pointer, _)) = largest else { break };

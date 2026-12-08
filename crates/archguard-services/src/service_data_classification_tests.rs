@@ -210,3 +210,25 @@ fn annotation_scanner_scales_linearly_with_file_size() {
         "expected linear scaling, got ratio={ratio:.2} (small={small:.4}s, large={large:.4}s)"
     );
 }
+
+#[test]
+fn annotation_lookahead_handles_multibyte_utf8_at_512_byte_boundary() {
+    for pad in 502..=512 {
+        let dir = tempfile::tempdir().unwrap();
+        let padding = " ".repeat(pad);
+        let java = format!(
+            "public class Utf8Entity {{\n  @PersonalData\n  // {padding}äöü€🔒\n  private String customerEmail;\n}}\n"
+        );
+        fs::write(dir.path().join("Utf8Entity.java"), java).unwrap();
+        let report = analyze_services(dir.path()).unwrap();
+        assert_eq!(
+            report.trust_boundaries.classifications.len(),
+            1,
+            "pad={pad}"
+        );
+        assert_eq!(
+            report.trust_boundaries.classifications[0].evidence_level,
+            ClassificationEvidenceLevel::Declared
+        );
+    }
+}

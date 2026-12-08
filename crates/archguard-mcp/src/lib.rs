@@ -1188,11 +1188,6 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
         ("data_contract_findings", "/data_contracts/findings"),
         ("semantic_models", "/semantic_models/models"),
         ("semantic_model_findings", "/semantic_models/findings"),
-        ("trust_zones", "/trust_boundaries/zones"),
-        ("trust_endpoints", "/trust_boundaries/endpoints"),
-        ("data_classifications", "/trust_boundaries/classifications"),
-        ("pii_lineage_paths", "/trust_boundaries/lineage"),
-        ("boundary_findings", "/trust_boundaries/findings"),
     ];
     value["totals"] = Value::Object(
         lists

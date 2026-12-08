@@ -200,6 +200,27 @@ fn empty_trust_model_leaves_chapters_8_and_10_unchanged() {
 }
 
 #[test]
+fn diagnostics_only_trust_model_emits_no_empty_chapter_8_heading() {
+    let mut services = ServiceTopology::default();
+    services
+        .trust_boundaries
+        .diagnostics
+        .push(archguard_core::ServiceDiagnostic {
+            file: "Controller.java".into(),
+            service: None,
+            message: "Orphan endpoint".into(),
+        });
+    let doc = render_doc(&services, &Config::default(), DocLang::En);
+    let ch8 = doc.chapters.iter().find(|c| c.number == 8).unwrap();
+    assert!(
+        !ch8.markdown
+            .contains("Trust boundaries and data classification (static)"),
+        "diagnostics-only trust model must not emit empty chapter 8 heading: {}",
+        ch8.markdown
+    );
+}
+
+#[test]
 fn chapter_8_and_10_render_bilingual_with_strict_tier_separation_and_sanitization() {
     let services = ServiceTopology {
         trust_boundaries: sample_trust_model(),

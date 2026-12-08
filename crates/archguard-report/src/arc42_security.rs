@@ -30,7 +30,7 @@ fn safe_code(s: &str) -> String {
 /// Chapter 8: static trust boundaries, two-tier data classification, and PII lineage.
 pub(crate) fn chapter8_security(input: &Arc42Inputs<'_>, md: &mut String, q: &mut Vec<String>) {
     let tb = &input.services.trust_boundaries;
-    if tb.is_empty() {
+    if tb.zones.is_empty() && tb.classifications.is_empty() && tb.lineage.is_empty() {
         return;
     }
     let l = input.lang;

@@ -26,7 +26,6 @@ pub fn augment_trust_lineage(topology: &mut ServiceTopology, flow: &UiFlow) {
     if topology.trust_boundaries.is_empty()
         && topology.services.is_empty()
         && topology.routes.is_empty()
-        && flow.endpoints.is_empty()
     {
         return;
     }

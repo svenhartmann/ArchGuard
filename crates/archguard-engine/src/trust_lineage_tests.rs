@@ -308,3 +308,19 @@ fn unread_orphan_endpoint_without_service_emits_diagnostic() {
         topo.trust_boundaries.diagnostics
     );
 }
+
+#[test]
+fn single_app_web_repo_without_services_keeps_trust_boundaries_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("UsersController.java"),
+        "@RestController\npublic class UsersController {\n  @GetMapping(\"/api/users\")\n  public String list() { return \"ok\"; }\n}\n",
+    )
+    .unwrap();
+    let topo = analyze_services_with_trust(dir.path(), &Config::default()).unwrap();
+    assert!(
+        topo.trust_boundaries.is_empty(),
+        "single-app web repo without services/routes/trust data must keep trust_boundaries empty, got {:?}",
+        topo.trust_boundaries
+    );
+}

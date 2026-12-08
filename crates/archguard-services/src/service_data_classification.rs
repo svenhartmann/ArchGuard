@@ -742,8 +742,15 @@ impl<'a> AnnotationScanner<'a> {
     /// Bounded lookahead after an annotation to extract the declared field/property name
     /// without advancing the main scanner past the member declaration.
     fn peek_following_field(&self) -> Option<String> {
-        let tail = &self.text[self.pos..self.text.len().min(self.pos + 512)];
-        extract_member_name(tail)
+        let mut start = self.pos.min(self.text.len());
+        while start < self.text.len() && !self.text.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut end = self.text.len().min(start + 512);
+        while end > start && !self.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        extract_member_name(&self.text[start..end])
     }
 
     fn skip_ws_inline(&mut self) {

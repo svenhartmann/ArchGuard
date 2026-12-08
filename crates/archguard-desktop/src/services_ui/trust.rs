@@ -57,7 +57,11 @@ impl Trust {
     }
 
     pub fn has_data(&self) -> bool {
-        !self.model.is_empty()
+        !self.model.zones.is_empty()
+            || !self.model.endpoints.is_empty()
+            || !self.model.classifications.is_empty()
+            || !self.model.lineage.is_empty()
+            || !self.model.findings.is_empty()
     }
 
     /// `(zone_badge, zone_tier, pii_badge, pii_heuristic)` for a service row
@@ -492,6 +496,21 @@ mod tests {
     #[test]
     fn empty_topology_has_no_trust_data() {
         let trust = Trust::from_topology(&ServiceTopology::default());
+        assert!(!trust.has_data());
+        assert!(!trust.section_model().has_data);
+    }
+
+    #[test]
+    fn diagnostics_only_trust_model_reports_no_overlay_data() {
+        let mut topo = ServiceTopology::default();
+        topo.trust_boundaries
+            .diagnostics
+            .push(archguard_engine::core::ServiceDiagnostic {
+                file: "Controller.java".into(),
+                service: None,
+                message: "Orphan endpoint".into(),
+            });
+        let trust = Trust::from_topology(&topo);
         assert!(!trust.has_data());
         assert!(!trust.section_model().has_data);
     }
