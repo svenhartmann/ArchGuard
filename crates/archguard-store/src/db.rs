@@ -14,7 +14,7 @@ use archguard_core::{
 use lbug::{Connection, Database, LogicalType, SystemConfig, Value};
 use serde_json::{Number, Value as JsonValue};
 
-use crate::api::{QueryResult, SnapshotRecord};
+use crate::api::{QueryResult, RichGraphPayload, SnapshotRecord};
 
 /// Schema of Kap. 8.2, in creation order (node tables before their rel
 /// tables). `(table name, CREATE statement)`.
@@ -178,6 +178,7 @@ impl LadybugStore {
                 conn.query(ddl).map_err(db_error)?;
             }
         }
+        crate::db_rich::ensure_rich_schema(&conn, &existing)?;
         Ok(())
     }
 
@@ -233,6 +234,33 @@ impl LadybugStore {
         self.insert_modules(conn, g, r)?;
         insert_edges(conn, g, r)?;
         insert_findings(conn, r)
+    }
+
+    /// Idempotent multi-layer refresh (ADR 0035): runs the base mirror sync and
+    /// replaces all rich-graph node and relationship tables inside one
+    /// transaction without touching `snapshot`.
+    pub fn sync_rich(
+        &mut self,
+        g: &Graph,
+        r: &Report,
+        rich: &RichGraphPayload,
+    ) -> Result<(), ArchguardError> {
+        self.ensure_schema()?;
+        let conn = Connection::new(&self.db).map_err(db_error)?;
+        conn.query("BEGIN TRANSACTION;").map_err(db_error)?;
+        match self
+            .sync_rows(&conn, g, r)
+            .and_then(|()| crate::db_rich::sync_rich_rows(&conn, rich))
+        {
+            Ok(()) => {
+                conn.query("COMMIT;").map_err(db_error)?;
+                Ok(())
+            }
+            Err(err) => {
+                let _ = conn.query("ROLLBACK;");
+                Err(err)
+            }
+        }
     }
 }
 

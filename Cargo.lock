@@ -621,6 +621,7 @@ version = "0.3.18"
 dependencies = [
  "archguard-core",
  "lbug",
+ "serde",
  "serde_json",
  "tempfile",
 ]
