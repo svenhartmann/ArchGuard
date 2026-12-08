@@ -60,7 +60,9 @@ pub use search_quality::{
     RuleKind, SEARCH_RULES, SearchKpi, SearchQuality, SearchQualityConfig, SearchQualityFinding,
     SearchRule, parse_es_duration_ms, search_rule,
 };
+mod data_contracts;
 mod datastore_engines;
+mod service_evidence;
 mod services;
 mod staged;
 pub mod trace_sequences;
@@ -116,6 +118,12 @@ pub use calls::{
     TypeScriptSemanticConfig,
 };
 pub use config::{AccessMeaning, Config};
+pub use data_contracts::{
+    DataContract, DataContractChange, DataContractComparisonReport, DataContractFinding,
+    DataContractMember, DataContractObject, DataContractProperty, DataContractQuality,
+    DataContractReport, DataContractRole, DataContractServer, DataContractSla, DataContractTeam,
+    SharedTableContract,
+};
 pub use datastore_engines::{
     ENGINES_WITHOUT_TABLES, Sharing, TableUse, engine_has_tables, relational_usages, schemas_match,
     table_uses,

@@ -9,6 +9,13 @@ pub mod graphql_model;
 mod graphql_scan;
 #[cfg(test)]
 mod manifest_render_tests;
+pub mod odcs_changes;
+pub(crate) mod odcs_correlate;
+pub(crate) mod odcs_lines;
+mod odcs_parse;
+pub(crate) mod odcs_scan;
+#[cfg(test)]
+mod odcs_tests;
 mod service_flows;
 mod service_projects;
 pub mod services;
@@ -19,4 +26,5 @@ pub use graphql_model::{
     GraphqlArgument, GraphqlChange, GraphqlContract, GraphqlField, GraphqlLink, GraphqlReport,
     GraphqlType, GraphqlUnresolved,
 };
+pub use odcs_changes::{compare_odcs_baseline, save_odcs_baseline};
 pub use services::{analyze_service_set, analyze_services};

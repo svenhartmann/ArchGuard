@@ -71,9 +71,11 @@ struct ParsedService {
 pub fn analyze_services(root: &Path) -> Result<ServiceTopology, ArchguardError> {
     analyze_services_with(root, &manifest_render::Tools::from_env())
 }
-/// Analyze several projects and merge their Elasticsearch maps (ADR 0024); one root equals `analyze_services`.
+/// Analyze several projects and merge their Elasticsearch maps and data contracts (ADR 0024/0027); one root equals `analyze_services`.
 pub fn analyze_service_set(roots: &[PathBuf]) -> Result<ServiceTopology, ArchguardError> {
-    archguard_search::merge_set(roots, analyze_services)
+    let mut report = archguard_search::merge_set(roots, analyze_services)?;
+    crate::odcs_correlate::merge_project_set(&mut report, roots);
+    Ok(report)
 }
 pub(crate) fn analyze_services_with(
     root: &Path,
@@ -115,6 +117,7 @@ pub(crate) fn analyze_services_with(
     service_clients::augment(&root, &mut report, &deployments);
     service_datastores::augment(&mut report, &deployments, &spring_datasources, &root);
     service_tables::augment(&root, &discovery, &mut report);
+    crate::odcs_correlate::augment(&root, &discovery, &mut report);
     // After the tables: no step above reads `report.elasticsearch` (checked with rg).
     tracing::info_span!("search_analyze").in_scope(|| {
         archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report)

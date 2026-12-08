@@ -1,5 +1,7 @@
 //! Static service topology. Configured endpoints are evidence of configuration,
 //! never evidence that a request ran or that an endpoint exists.
+use crate::data_contracts::{DataContractReport, SharedTableContract};
+pub use crate::service_evidence::{ServiceDiagnostic, ServiceEvidence};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -38,6 +40,9 @@ pub struct ServiceTopology {
     /// Elasticsearch artifacts, index usages and findings read statically.
     #[serde(default, skip_serializing_if = "ElasticsearchModel::is_empty")]
     pub elasticsearch: ElasticsearchModel,
+    /// Declarative data contracts (Bitol ODCS v3.x) discovered from the repo (ADR 0027).
+    #[serde(default, skip_serializing_if = "DataContractReport::is_empty")]
+    pub data_contracts: DataContractReport,
 }
 
 /// Static Elasticsearch view: declared artifacts, which services use which
@@ -432,28 +437,11 @@ pub struct ServiceDependency {
     pub evidence: Vec<ServiceEvidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct ServiceEvidence {
-    pub file: String,
-    /// Pointer into the parsed Compose document (including merged YAML keys).
-    pub pointer: String,
-    pub line: Option<u32>,
-    /// Sanitized explanation; no raw environment values or URL credentials.
-    pub description: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceCycle {
     pub kind: ServiceDependencyKind,
     /// A strongly connected component, not an ordered cycle path.
     pub nodes: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct ServiceDiagnostic {
-    pub file: String,
-    pub service: Option<String>,
-    pub message: String,
 }
 
 /// Datastore references read from static configuration. A reference is evidence of
@@ -627,6 +615,9 @@ pub struct SharedDatastore {
     /// tables nobody writes have no entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writers: Vec<SharedTableWriters>,
+    /// For `Table`: ODCS contracts covering shared tables (ADR 0027).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<SharedTableContract>,
 }
 
 /// The services that write one shared table, sorted.

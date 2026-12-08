@@ -258,6 +258,7 @@ mod tests {
             tables: tables.iter().map(|t| t.to_string()).collect(),
             disjoint_tables: false,
             writers: Vec::new(),
+            contracts: Vec::new(),
         }
     }
 

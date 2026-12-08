@@ -433,6 +433,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                     tables: Vec::new(),
                     disjoint_tables: false,
                     writers: Vec::new(),
+                    contracts: Vec::new(),
                 });
             }
         }
@@ -446,6 +447,7 @@ fn shared(usages: &[DatastoreUsage]) -> Vec<SharedDatastore> {
                 tables: Vec::new(),
                 disjoint_tables: false,
                 writers: Vec::new(),
+                contracts: Vec::new(),
             });
         }
     }
