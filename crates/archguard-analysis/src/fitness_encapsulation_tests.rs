@@ -108,7 +108,8 @@ fn public_api_picks_deepest_matching_module_root_and_honors_unless() {
         ..CustomRule::default()
     };
 
-    let findings = check_fitness_encapsulation_rules(&graph, &attrs, &[rule.clone()]).unwrap();
+    let findings =
+        check_fitness_encapsulation_rules(&graph, &attrs, std::slice::from_ref(&rule)).unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(
         findings[0].nodes,

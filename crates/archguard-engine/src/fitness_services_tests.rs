@@ -78,8 +78,10 @@ fn forbid_shared_table_handles_any_write_unless_and_odcs_contracts() {
         access_mode: Some(TableRuleMode::Any),
         ..CustomRule::default()
     };
-    let findings =
-        evaluate_service_rules_with(&ctx, &[rule_any.clone()], || Ok(base_topo.clone())).unwrap();
+    let findings = evaluate_service_rules_with(&ctx, std::slice::from_ref(&rule_any), || {
+        Ok(base_topo.clone())
+    })
+    .unwrap();
     assert_eq!(findings.len(), 2, "{findings:?}");
 
     // 2. access_mode = "write" ignores read-only `audit_log` and reports only `orders`.
@@ -91,7 +93,10 @@ fn forbid_shared_table_handles_any_write_unless_and_odcs_contracts() {
         ..CustomRule::default()
     };
     let write_findings =
-        evaluate_service_rules_with(&ctx, &[rule_write.clone()], || Ok(base_topo.clone())).unwrap();
+        evaluate_service_rules_with(&ctx, std::slice::from_ref(&rule_write), || {
+            Ok(base_topo.clone())
+        })
+        .unwrap();
     assert_eq!(write_findings.len(), 1, "{write_findings:?}");
     assert!(
         write_findings[0]
@@ -126,8 +131,10 @@ fn forbid_shared_table_handles_any_write_unless_and_odcs_contracts() {
         ..DataContract::default()
     });
     let after_contract =
-        evaluate_service_rules_with(&ctx, &[rule_write.clone()], || Ok(contracted_topo.clone()))
-            .unwrap();
+        evaluate_service_rules_with(&ctx, std::slice::from_ref(&rule_write), || {
+            Ok(contracted_topo.clone())
+        })
+        .unwrap();
     assert!(
         after_contract.is_empty(),
         "active ODCS contract must exempt orders: {after_contract:?}"
@@ -137,7 +144,8 @@ fn forbid_shared_table_handles_any_write_unless_and_odcs_contracts() {
     let mut draft_topo = contracted_topo.clone();
     draft_topo.data_contracts.contracts[0].status = "draft".into();
     let draft_res =
-        evaluate_service_rules_with(&ctx, &[rule_write.clone()], || Ok(draft_topo)).unwrap();
+        evaluate_service_rules_with(&ctx, std::slice::from_ref(&rule_write), || Ok(draft_topo))
+            .unwrap();
     assert_eq!(draft_res.len(), 1);
 
     // 6. Active ODCS contract with `contract_undeclared_writer` under `write` MUST NOT exempt.

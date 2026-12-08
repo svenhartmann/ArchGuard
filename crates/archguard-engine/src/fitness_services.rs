@@ -326,7 +326,7 @@ fn collect_shared_table_evidence(
         for ev in items {
             refs.push(Ref {
                 file: ev.file.clone(),
-                line: ev.line.unwrap_or(1) as u32,
+                line: ev.line.unwrap_or(1),
                 raw: ev.description.clone(),
             });
         }
@@ -436,7 +436,7 @@ fn record_direct_evidence(
             .or_default()
             .push(Ref {
                 file: ev.file.clone(),
-                line: ev.line.unwrap_or(1) as u32,
+                line: ev.line.unwrap_or(1),
                 raw: ev.description.clone(),
             });
     }

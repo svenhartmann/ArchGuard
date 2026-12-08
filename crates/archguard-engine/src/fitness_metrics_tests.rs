@@ -441,8 +441,10 @@ fn missing_or_partial_analyzer_emits_one_grouped_unmeasured_finding_per_rule_and
         coverage_actions: vec![],
     };
     let partial_findings =
-        evaluate_metric_rules_with(&ctx, &[rules[1].clone()], || Ok(partial_report.clone()))
-            .unwrap();
+        evaluate_metric_rules_with(&ctx, std::slice::from_ref(&rules[1]), || {
+            Ok(partial_report.clone())
+        })
+        .unwrap();
     assert_eq!(partial_findings.len(), 1);
     assert_eq!(
         partial_findings[0].id,
