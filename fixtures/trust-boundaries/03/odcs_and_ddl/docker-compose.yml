@@ -1,0 +1,8 @@
+services:
+  billing:
+    build: ./billing
+    expose: ["8080"]
+    environment:
+      DATABASE_URL: postgresql://db:5432/billing
+  db:
+    image: postgres:16-alpine

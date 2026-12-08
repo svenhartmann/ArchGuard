@@ -130,6 +130,7 @@ pub(crate) fn analyze_services_with(
     tracing::info_span!("search_analyze").in_scope(|| {
         archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report)
     });
+    crate::service_data_classification::augment(&root, &discovery, &mut report);
     service_traces::augment(&root, &mut report);
     crate::service_flows::augment(&root, &mut report);
     crate::graphql_contracts::augment(&root, &discovery, &mut report);

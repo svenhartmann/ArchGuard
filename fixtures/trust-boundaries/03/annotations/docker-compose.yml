@@ -1,0 +1,4 @@
+services:
+  identity:
+    build: ./identity
+    expose: ["8080"]

@@ -97,6 +97,9 @@ mod structurizr;
 mod target_architecture;
 mod test_coverage;
 mod test_evidence;
+pub mod trust_classification;
+#[cfg(test)]
+mod trust_classification_tests;
 pub mod ui_flow;
 pub mod ui_flow_replay;
 pub mod ui_flow_roles;
