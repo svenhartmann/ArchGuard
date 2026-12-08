@@ -21,6 +21,7 @@ mod duplicates_cli;
 mod engineering_cli;
 mod evaluate_cli;
 mod export_cli;
+mod fitness_rules_cli;
 mod goldens;
 mod graphql_cli;
 mod insights_cli;

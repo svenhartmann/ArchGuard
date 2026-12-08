@@ -104,11 +104,7 @@ pub(crate) fn pr_comment(cli: &Cli, root: &Path, base: Option<&str>, out: Option
             ArchguardError::Analysis("comparison returned no base review report".to_string())
         })?;
         let register = archguard_engine::load_register(&root)?;
-        Ok(archguard_engine::report::render_pr_comment(
-            &base_report,
-            &current,
-            &register,
-        ))
+        render_pr_markdown(&root, &run, &base_report, &current, &comparison, &register)
     };
     match result() {
         Ok(markdown) => match out {
@@ -133,6 +129,28 @@ pub(crate) fn pr_comment(cli: &Cli, root: &Path, base: Option<&str>, out: Option
         },
         Err(error) => analysis_error(error),
     }
+}
+
+fn render_pr_markdown(
+    root: &Path,
+    run: &archguard_engine::AnalysisRun,
+    base_report: &archguard_engine::core::ReviewReport,
+    current: &archguard_engine::core::ReviewReport,
+    comparison: &archguard_engine::Comparison,
+    register: &archguard_engine::core::ReviewRegister,
+) -> Result<String, ArchguardError> {
+    let mut markdown = archguard_engine::report::render_pr_comment(base_report, current, register);
+    if run.config.rules.has_fitness_rules() {
+        let current_fitness =
+            archguard_engine::evaluate_fitness_rules(root, &run.config, &run.graph, &run.report)?;
+        archguard_engine::report::append_fitness_section(
+            &mut markdown,
+            &comparison.base_fitness,
+            &current_fitness,
+            register,
+        );
+    }
+    Ok(markdown)
 }
 
 /// Below `<root>/.archguard` no component may be a symlink (the default

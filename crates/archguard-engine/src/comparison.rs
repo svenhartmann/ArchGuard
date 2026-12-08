@@ -32,6 +32,10 @@ pub struct Comparison {
     /// renderer; never serialized into the comparison JSON.
     #[serde(skip)]
     pub base_review: Option<archguard_core::ReviewReport>,
+    /// Fitness findings evaluated on the isolated base tree when fitness rules
+    /// are configured; never serialized into comparison JSON.
+    #[serde(skip)]
+    pub base_fitness: Vec<Finding>,
 }
 
 /// Compare the supplied current graph/report with an isolated historical tree.
@@ -82,26 +86,7 @@ pub fn compare_to_ref(
     )?;
     let previous_findings = comparison_findings(&base_graph, &previous, config)?;
     let current_findings = comparison_findings(current_graph, current, config)?;
-    // R27: the base side of the PR comment reuses this isolated snapshot
-    // so the renderer can diff priority findings without a second
-    // checkout. The freshly initialized snapshot repo carries no
-    // history, so git churn evidence is absent on the base side; the
-    // graph metrics that drive the findings are complete.
-    let base_view = aggregate(
-        &base_graph,
-        &Cut::at_depth(&base_graph, config.modules.depth as usize),
-    );
-    let base_review = archguard_analysis::analyze_review(
-        &base_graph,
-        &base_view,
-        &crate::review_sources::collect_review_sources(
-            &base_root,
-            config,
-            &base_graph,
-            &config.review.git_since,
-        )?,
-        &config.review.entry_points,
-    )?;
+    let (base_review, base_fitness) = base_pr_snapshot(&base_root, config, &base_graph, &previous)?;
     let old: BTreeSet<_> = previous_findings.iter().map(identity).collect();
     let new: BTreeSet<_> = current_findings.iter().map(identity).collect();
     Ok(Comparison {
@@ -113,6 +98,7 @@ pub fn compare_to_ref(
         acd_delta:current.summary.acd-previous.summary.acd,
         acd_percent:(previous.summary.acd>0.0).then(||100.0*(current.summary.acd/previous.summary.acd-1.0)),
         base_review:Some(base_review),
+        base_fitness,
         limitations:vec![
             "Both revisions use current policy and module depth, preserving declared/derived layer origins. Uncommitted source changes are included in the supplied current graph.".into(),
             "Layer violations are compared as complete directed pairs rather than sampled groups; counts can differ from the grouped check report.".into(),
@@ -120,6 +106,35 @@ pub fn compare_to_ref(
             "Both revisions include resolved compiler calls and supertypes. Missing historical dependency assets may reduce semantic coverage; zero findings do not prove cycle freedom.".into(),
         ],
     })
+}
+
+fn base_pr_snapshot(
+    base_root: &Path,
+    config: &archguard_core::Config,
+    base_graph: &Graph,
+    previous: &Report,
+) -> Result<(archguard_core::ReviewReport, Vec<Finding>), ArchguardError> {
+    let base_view = aggregate(
+        base_graph,
+        &Cut::at_depth(base_graph, config.modules.depth as usize),
+    );
+    let base_review = archguard_analysis::analyze_review(
+        base_graph,
+        &base_view,
+        &crate::review_sources::collect_review_sources(
+            base_root,
+            config,
+            base_graph,
+            &config.review.git_since,
+        )?,
+        &config.review.entry_points,
+    )?;
+    let base_fitness = if config.rules.has_fitness_rules() {
+        crate::fitness::evaluate_fitness_rules(base_root, config, base_graph, previous)?
+    } else {
+        Vec::new()
+    };
+    Ok((base_review, base_fitness))
 }
 
 pub(crate) fn comparison_findings(

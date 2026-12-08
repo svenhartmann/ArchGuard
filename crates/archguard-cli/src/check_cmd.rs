@@ -227,6 +227,7 @@ pub(crate) fn check(
     };
     let mut report = report.clone();
     archguard_engine::apply_convention_baseline(&mut report.findings, baseline.as_ref());
+    archguard_engine::apply_fitness_baseline(&mut report.findings, baseline.as_ref());
     let fails = gate_fails(&report.findings, baseline.as_ref(), notes);
     report.summary.status = if fails {
         archguard_engine::core::Status::Fail
