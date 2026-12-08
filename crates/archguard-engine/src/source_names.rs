@@ -15,6 +15,10 @@ use archguard_extract::{Extraction, Extractor, SourceFile, extractor_for};
 /// so its files are named by extracting them again.
 pub type SourceNames = BTreeMap<String, String>;
 
+/// Compact symbol declaration index (`<module_path>/<stem>` -> `rel_path`)
+/// stored in cache schema v10 for fast incremental resolution.
+pub type DeclIndex = BTreeMap<String, String>;
+
 /// A full graph, plus the [`SourceNames`] of the run that built it when the
 /// caller has them. A bare `&Graph` converts too: its names are re-extracted.
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +53,33 @@ pub(super) fn names<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Sour
     }
     names.retain(|path, _| !twice.contains(path.as_str()));
     names
+}
+
+/// Build the compact declaration index (`<module>/<stem>` -> `rel_path`)
+/// from extracted declarations and `(stripped, rel_path)` pairs.
+pub(super) fn decl_index<'a>(
+    declarations: &[archguard_extract::Declaration],
+    rel_by_stripped: &BTreeMap<&'a str, &'a str>,
+) -> DeclIndex {
+    let mut index = DeclIndex::new();
+    for decl in declarations {
+        let base = decl.file.rsplit('/').next().unwrap_or(&decl.file);
+        let stem = match base.rsplit_once('.') {
+            Some((s, _)) if !s.is_empty() => s,
+            _ => base,
+        };
+        let key = if decl.module_path.is_empty() {
+            stem.to_string()
+        } else {
+            format!("{}/{stem}", decl.module_path)
+        };
+        let rel = rel_by_stripped
+            .get(decl.file.as_str())
+            .copied()
+            .unwrap_or(decl.file.as_str());
+        index.entry(key).or_insert_with(|| rel.to_string());
+    }
+    index
 }
 
 pub(crate) use archguard_extract::{file_node_name, project_prefix};

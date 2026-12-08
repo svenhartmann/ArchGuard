@@ -40,6 +40,9 @@ pub(crate) struct Cli {
     /// Extra diagnostics on stdout.
     #[arg(long, short = 'v', global = true)]
     pub(crate) verbose: bool,
+    /// Set by `main` when `--format` was explicitly passed on the command line.
+    #[arg(skip)]
+    pub(crate) format_explicit: bool,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -74,7 +77,8 @@ pub(crate) enum Format {
     Asciidoc,
     /// Word document of `doc --arc42`, e.g. for a Confluence import.
     Docx,
-    /// Markdown assessment of `review`, as the desktop exports it.
+    /// Markdown output (accepts `--format md` or `--format markdown`).
+    #[value(alias = "md")]
     Markdown,
     /// Interactive self-contained offline HTML report of `report` (ADR 0030).
     Html,
@@ -207,6 +211,14 @@ pub(crate) enum Command {
         /// Zones stay "not measured" without Java/C# abstractness.
         #[arg(long)]
         measure_zones: bool,
+        /// Fast incremental check for specific changed source file(s) against
+        /// the cached graph (ADR 0031). Repeatable.
+        #[arg(long, value_name = "DATEI", conflicts_with = "measure_zones")]
+        changed: Vec<PathBuf>,
+        /// Optional latency budget in milliseconds for `--changed` checks;
+        /// on cold cache or exceeded budget returns a non-blocking skip hint.
+        #[arg(long, value_name = "N", requires = "changed")]
+        budget_ms: Option<u64>,
     },
     /// Scan dependency advisories with Trivy and save .archguard/security.json.
     Security {
@@ -639,6 +651,24 @@ pub(crate) enum Command {
         /// Applied after operations supplied as command-line flags.
         #[arg(long, value_name = "DATEI")]
         ops: Option<PathBuf>,
+        /// Output format (default: text; with `--brief`: md).
+        #[arg(long, value_enum, default_value = "text")]
+        format: Format,
+        /// Generate an executable Refactoring Brief instead of a SimDelta.
+        #[arg(long)]
+        brief: bool,
+        /// With `--brief`: write the brief to this file instead of stdout.
+        #[arg(long, requires = "brief", value_name = "DATEI")]
+        out: Option<PathBuf>,
+    },
+    /// Verify an executable Refactoring Brief JSON against the current repository.
+    VerifyBrief {
+        /// Path to the Refactoring Brief JSON file.
+        #[arg(value_name = "BRIEF")]
+        brief: PathBuf,
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
         /// Output format (default: text).
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
@@ -657,6 +687,15 @@ pub(crate) enum Command {
         /// Up to three repair plans (sets of dependencies to remove) per cycle instead.
         #[arg(long, conflicts_with = "max")]
         plans: bool,
+        /// Generate an executable Refactoring Brief for one repair plan (requires `--plans` and `--cycle`).
+        #[arg(long, requires_all = ["plans", "cycle"])]
+        brief: bool,
+        /// 1-based repair plan index for `--brief` (1..=3, default: 1).
+        #[arg(long, requires = "brief", default_value_t = 1, value_name = "N")]
+        plan: usize,
+        /// With `--brief`: write the brief to this file instead of stdout.
+        #[arg(long, requires = "brief", value_name = "DATEI")]
+        out: Option<PathBuf>,
     },
     /// Baseline ratchet: accept existing cycles, block new ones.
     Baseline {
@@ -720,6 +759,14 @@ pub(crate) enum Command {
         /// Project root the tools analyse by default.
         #[arg(long, value_name = "PFAD", default_value = ".")]
         root: PathBuf,
+        /// Exposed MCP tool surface: `full` (default) or `compact`.
+        #[arg(long, value_enum, default_value = "full")]
+        profile: McpProfileArg,
+    },
+    /// Coding-agent integrations: fast post-edit hook runner and setup.
+    Agent {
+        #[command(subcommand)]
+        action: AgentAction,
     },
 }
 
@@ -857,6 +904,70 @@ impl BaselineAction {
     }
 }
 
+/// Subcommands of `agent`; the handler lives in [`agent_cmd`].
+#[derive(Subcommand)]
+pub(crate) enum AgentAction {
+    /// Idempotently configure MCP, instructions and post-edit hooks for a coding agent.
+    Init {
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+        /// Target coding agent configuration layout.
+        #[arg(long, value_enum)]
+        target: AgentInitTargetArg,
+        /// MCP tool profile written into the server config (default: compact).
+        #[arg(long, value_enum, default_value = "compact")]
+        mcp_profile: McpProfileArg,
+        /// Do not install or update a native post-edit hook.
+        #[arg(long)]
+        no_hook: bool,
+        /// Configure the post-edit hook in blocking mode (`--block`).
+        #[arg(long)]
+        block: bool,
+        /// Print planned changes without creating or modifying any files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Write user-level config under the user's home directory instead of project root.
+        #[arg(long)]
+        user: bool,
+    },
+    /// Native post-edit hook runner for Claude Code, Cursor or generic workflows.
+    Hook {
+        /// Project root (default: current directory), plus optional changed file
+        /// paths for `--target generic`.
+        #[arg(value_name = "PFAD")]
+        paths: Vec<PathBuf>,
+        /// Hook payload and output protocol.
+        #[arg(long, value_enum)]
+        target: AgentHookTargetArg,
+        /// Block on newly introduced violations (exit 2 for claude/cursor, exit 1 for generic).
+        #[arg(long)]
+        block: bool,
+        /// Latency budget in milliseconds before returning a non-blocking skip hint.
+        #[arg(long, value_name = "MS", default_value_t = 300)]
+        budget_ms: u64,
+        /// Explicit changed file path(s) (repeatable, primarily for `--target generic`).
+        #[arg(long = "file", value_name = "DATEI")]
+        files: Vec<PathBuf>,
+    },
+}
+
+impl AgentAction {
+    pub(crate) fn path(&self) -> Option<&Path> {
+        match self {
+            AgentAction::Init { path, .. } => path.as_deref(),
+            AgentAction::Hook { paths, target, .. } => match target {
+                AgentHookTargetArg::Generic => {
+                    paths.first().filter(|p| p.is_dir()).map(PathBuf::as_path)
+                }
+                AgentHookTargetArg::Claude | AgentHookTargetArg::Cursor => {
+                    paths.first().map(PathBuf::as_path)
+                }
+            },
+        }
+    }
+}
+
 impl LevelArg {
     pub(crate) fn to_engine(self) -> Level {
         match self {
@@ -902,19 +1013,20 @@ impl Command {
             | Command::Suggest { path, .. }
             | Command::Dsm { path, .. }
             | Command::Simulate { path, .. }
+            | Command::VerifyBrief { path, .. }
             | Command::Snapshot { path, .. }
             | Command::Trend { path, .. }
             | Command::Init { path, .. }
             | Command::Config { path, .. }
+            | Command::AccessLayers { path, .. }
             | Command::Impact { path, .. } => path.as_deref(),
             Command::Baseline { action } => action.path(),
             Command::Rules { action } => action.path(),
             Command::Db { action } => match action {
                 DbAction::Sync { path, .. } => path.as_deref(),
-                // `query` only opens the database file — no project root.
                 DbAction::Query { .. } => None,
             },
-            Command::AccessLayers { path, .. } => path.as_deref(),
+            Command::Agent { action } => action.path(),
             Command::Services { paths, .. } => paths.first().map(PathBuf::as_path),
             Command::UiFlow { path, action, .. } => action
                 .as_ref()
@@ -1008,6 +1120,50 @@ fn format_label_documents(format: Format) -> &'static str {
 pub(crate) enum AccessFrom {
     Endpoint,
     Screen,
+}
+
+/// `mcp --profile`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum McpProfileArg {
+    Full,
+    Compact,
+}
+
+/// `agent hook --target`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum AgentHookTargetArg {
+    Claude,
+    Cursor,
+    Generic,
+}
+
+/// `agent init --target`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum AgentInitTargetArg {
+    Claude,
+    Cursor,
+    Codex,
+    Generic,
+}
+
+impl AgentInitTargetArg {
+    pub(crate) fn to_engine(self) -> archguard_engine::AgentTarget {
+        match self {
+            Self::Claude => archguard_engine::AgentTarget::Claude,
+            Self::Cursor => archguard_engine::AgentTarget::Cursor,
+            Self::Codex => archguard_engine::AgentTarget::Codex,
+            Self::Generic => archguard_engine::AgentTarget::Generic,
+        }
+    }
+}
+
+impl McpProfileArg {
+    pub(crate) fn to_agent_profile(self) -> archguard_engine::AgentMcpProfile {
+        match self {
+            Self::Compact => archguard_engine::AgentMcpProfile::Compact,
+            Self::Full => archguard_engine::AgentMcpProfile::Full,
+        }
+    }
 }
 
 /// `access-layers --only`.

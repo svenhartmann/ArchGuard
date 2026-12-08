@@ -2,8 +2,11 @@
 // Guard: a file not listed here (and not its own [[test]]) is never compiled.
 
 mod access_layers_cli;
+mod agent_hook_cli;
+mod agent_init_cli;
 mod arc42_file_cli;
 mod branch_diff_cli;
+mod brief_cli;
 mod check_baseline_cli;
 mod check_conventions_baseline_cli;
 mod check_false_green_cli;
@@ -26,6 +29,7 @@ mod goldens;
 mod graphql_cli;
 mod history_blame_tests;
 mod impact_cli;
+mod incremental_check_cli;
 mod insights_cli;
 mod metrics_cli;
 mod metrics_kpi_cli;

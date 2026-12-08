@@ -18,6 +18,9 @@ pub use blame::{
     blame_finding_cancellable,
 };
 pub use world::{ArchitectureWorld, WorldCoverage, WorldEntity, architecture_world};
+mod agent_init;
+#[cfg(test)]
+mod agent_init_tests;
 mod api_contracts;
 mod arc42;
 pub mod arc42_data;
@@ -82,12 +85,20 @@ mod fitness_tests;
 mod fitness_validate;
 #[cfg(test)]
 mod fitness_validate_tests;
+mod incremental_check;
+#[cfg(test)]
+mod incremental_check_tests;
+mod incremental_patch;
 mod lockfiles;
 mod sbom;
 pub use evaluation::{
     DEFAULT_ASSESSMENT_PATH, EvaluatedFinding, Evaluation, MatchedExpectation, MissedExpectation,
     Ratio, assessment_template, evaluate, evaluate_project, finding_id, init_assessment,
     parse_assessment,
+};
+pub use incremental_check::{
+    IncrementalCheckOptions, IncrementalCheckResult, IncrementalDiagnostic, IncrementalStatus,
+    check_changed_files, is_manifest_or_config,
 };
 mod evidence_import;
 pub mod impact;
@@ -101,6 +112,9 @@ mod quality_findings;
 mod quality_gate;
 mod quality_goals;
 mod quality_history;
+mod refactoring_brief;
+#[cfg(test)]
+mod refactoring_brief_tests;
 mod reference_paths;
 mod review_decision_doc;
 mod review_markdown;
@@ -154,6 +168,10 @@ pub mod view_conventions;
 mod workspace;
 mod workspace_sources;
 
+pub use agent_init::{
+    AgentInitEntry, AgentInitOptions, AgentInitReport, AgentMcpProfile, AgentTarget,
+    FileChangeKind, init_agent,
+};
 pub use api_contracts::{
     ApiChange, ApiContract, ApiContractReport, ApiOperation, ApiUsage, api_contracts_fingerprint,
     import_api_contract, read_api_contracts,
@@ -268,6 +286,10 @@ pub use quality_history::{
     QualityModulePoint, QualitySnapshot, RecordedMetric, build_quality_snapshot,
     compare_quality_snapshots, quality_history_fingerprint, read_quality_history,
     record_quality_snapshot,
+};
+pub use refactoring_brief::{
+    build_project_brief, build_repair_plan_brief, read_brief_file, render_brief_markdown,
+    verify_project_brief, verify_project_invariants,
 };
 pub use reference_paths::source_reference_paths;
 pub use review_decision_doc::review_decision_document;

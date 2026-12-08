@@ -13,6 +13,51 @@ pub struct StagedDiffParams {
     /// Return the revision from page one on every subsequent page.
     pub expected_revision: Option<String>,
 }
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CompareParams {
+    pub path: Option<String>,
+    #[serde(default = "default_head")]
+    pub base: String,
+    /// Optional right-hand branch/tag/commit; otherwise uses the working tree.
+    pub target: Option<String>,
+    /// Compare `base` against the staged Git index (excludes `target`).
+    #[serde(default)]
+    pub staged: Option<bool>,
+    /// Substring filter when `staged: true`.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// First record offset when `staged: true`.
+    #[serde(default)]
+    pub offset: Option<usize>,
+    /// Max records when `staged: true` (1..=200).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Revision from page 0 when continuing `staged: true` pagination.
+    #[serde(default)]
+    pub expected_revision: Option<String>,
+}
+
+pub(crate) fn default_head() -> String {
+    "HEAD".to_string()
+}
+
+pub fn run_staged(
+    server_root: &std::path::Path,
+    params: &StagedDiffParams,
+) -> Result<String, ErrorData> {
+    crate::engineering_tools::validate(&params.page)?;
+    let root = crate::tools::resolve_root(server_root, params.page.path.as_deref())?;
+    let base = params.base.as_deref().unwrap_or("HEAD");
+    if base.len() > 512 || base.contains('\0') {
+        return Err(crate::tools::invalid_params(
+            "base must be a Git commit reference of at most 512 bytes",
+        ));
+    }
+    let diff = archguard_engine::compare_staged(&root, base, None)
+        .map_err(crate::server::insight_error)?;
+    value(&diff, params).map(|v| v.to_string())
+}
+
 pub fn value(diff: &StagedArchitectureDiff, params: &StagedDiffParams) -> Result<Value, ErrorData> {
     let revision = format!("{}:{}", diff.base_commit, diff.index_fingerprint);
     if params

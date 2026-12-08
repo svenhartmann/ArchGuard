@@ -14,6 +14,14 @@ use archguard_engine::analysis::{
 };
 use archguard_engine::core::{Config, Cut, Graph, NodeId, aggregate};
 
+/// Outcome of the last Refactoring Brief copy/export action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BriefStatus {
+    Copied,
+    Exported(String),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct Simulation {
     /// Proposing is on (web: the "Manual simulation" toggle). Turning it
@@ -24,6 +32,8 @@ pub struct Simulation {
     pub pending: Vec<SimOp>,
     /// Why the ops do not apply to the current analysis.
     pub error: Option<String>,
+    /// Last brief copy/export feedback.
+    pub brief_status: Option<BriefStatus>,
     /// Before/after of the confirmed ops, from the last [`Self::apply`].
     pub delta: Option<SimDelta>,
     /// Cycle groups of the simulated graph by member name, from the last

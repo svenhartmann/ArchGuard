@@ -86,7 +86,9 @@ export component CyclePlansView inherits VerticalLayout {
         }
         HorizontalLayout {
             alignment: start;
+            spacing: 6px;
             Button { text: @tr("Preview"); compact: true; clicked => { root.action("plan", p.arg); } }
+            Button { text: @tr("Copy brief"); compact: true; clicked => { root.action("copy-plan-brief", p.arg); } }
         }
     }
     if root.data.error == "" && !root.data.complete: Text {

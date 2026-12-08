@@ -32,14 +32,16 @@ use serde_json::{Value, json};
 mod output;
 mod args;
 mod suggest_cmd;
-use args::{BaselineAction, Cli, Command, Format, format_label};
+use args::{BaselineAction, Cli, Command, Format, McpProfileArg, format_label};
 use cycle_view::{cycle_findings, cyclic_edges};
 use export_cmd::doc;
 use output::{EXIT_FOUND, EXIT_OK, EXIT_USAGE, analysis_error, emit, to_pretty_json, usage};
 mod access_layers_cmd;
+mod agent_cmd;
 mod architecture_cmd;
 mod assessment_cmd;
 mod blame_cmd;
+mod brief_cmd;
 mod check_cmd;
 mod coverage_cmd;
 mod cycle_view;
@@ -80,9 +82,17 @@ mod workspace_cmd;
 /// named `archguard <command>`; under `mcp` each tool call is one.
 fn main() -> ExitCode {
     let matches = Cli::command().get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let sub_explicit = matches.subcommand().and_then(|(_, sub)| {
+        sub.try_contains_id("format")
+            .ok()
+            .filter(|&ok| ok)
+            .and_then(|_| sub.value_source("format"))
+    }) == Some(clap::parser::ValueSource::CommandLine);
+    cli.format_explicit = sub_explicit
+        || matches.value_source("format") == Some(clap::parser::ValueSource::CommandLine);
     let probe_root = match &cli.command {
-        Command::Mcp { root } => resolve_root(Some(root)),
+        Command::Mcp { root, .. } => resolve_root(Some(root)),
         command => resolve_root(command.path()),
     };
     let _probe = self_trace::start(&probe_root.unwrap_or_default(), "archguard");
@@ -120,7 +130,7 @@ fn analyze_with_zones(
 /// `mcp`, `doctor`, `update` and `impact` manage their own project root(s).
 fn tool_command(cli: &Cli) -> Option<i32> {
     match &cli.command {
-        Command::Mcp { root } => Some(mcp(root)),
+        Command::Mcp { root, profile } => Some(mcp(root, *profile)),
         Command::Doctor => Some(doctor_cmd::run(cli)),
         Command::Update { check } => Some(update_cmd::run(cli, *check)),
         Command::Impact {
@@ -218,25 +228,10 @@ fn run(cli: &Cli) -> i32 {
             Err(error) => analysis_error(error),
         };
     }
-    if let Some(code) = standalone(cli, &root).or_else(|| review_command(cli, &root)) {
-        return code;
-    }
-    if let Command::QualityHistory { record: false, .. } = &cli.command {
-        return engineering_cmd::history(cli, &root);
-    }
-    // `db query` never analyses; `db sync` loads the config and analyses
-    // inside its handler. Without the `db` feature both are a usage error
-    // with a build hint (Kap. 8/9, T33).
-    if let Command::Db { action } = &cli.command {
-        return db::dispatch(action, cli, &root);
-    }
-    // `init` only writes a config — no analysis, no config load.
-    if let Command::Init { defaults, .. } = &cli.command {
-        return init(cli, &root, *defaults);
-    }
-    // `trend`, `history`, `blame-cycle`, and `blame-finding` need no live
-    // semantic analysis; `snapshot` needs the analysis and runs below.
-    if let Some(code) = history_cmd::dispatch(cli, &root) {
+    if let Some(code) = standalone(cli, &root)
+        .or_else(|| review_command(cli, &root))
+        .or_else(|| pre_analysis(cli, &root))
+    {
         return code;
     }
     let loaded = match load_config(cli.config.as_deref(), &root) {
@@ -378,24 +373,8 @@ fn run(cli: &Cli) -> i32 {
             format,
             ..
         } => dsm_cmd::run(cli, *format, expand, within.as_deref(), &loaded, &graph),
-        Command::Simulate {
-            cut,
-            move_node,
-            merge,
-            ops,
-            format,
-            ..
-        } => simulate_cmd::run(
-            cli,
-            *format,
-            cut,
-            move_node,
-            merge,
-            ops.as_deref(),
-            &loaded,
-            &graph,
-        ),
-        Command::Suggest { .. } => suggest_cmd::run(cli, &graph, &report),
+        Command::Simulate { .. } => simulate_cmd::run(cli, &root, &loaded, &graph),
+        Command::Suggest { .. } => suggest_cmd::run(cli, &root, &loaded, &graph, &report),
         Command::Baseline { action } => baseline(cli, &root, &loaded, action, &graph, &report),
         Command::Config { .. } => config(cli, &report, &loaded),
         Command::Snapshot { tag, .. } => {
@@ -404,6 +383,33 @@ fn run(cli: &Cli) -> i32 {
         // Dispatched before the analysis above; reaching them is a bug.
         _ => unreachable!("handled before the analysis"),
     }
+}
+
+/// Commands that skip the full graph analysis (history, db, init, trend,
+/// incremental `check --changed`).
+fn pre_analysis(cli: &Cli, root: &Path) -> Option<i32> {
+    if let Some(code) = history_cmd::dispatch(cli, root) {
+        return Some(code);
+    }
+    Some(match &cli.command {
+        Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
+        Command::Db { action } => db::dispatch(action, cli, root),
+        Command::Init { defaults, .. } => init(cli, root, *defaults),
+        Command::Agent { action } => agent_cmd::run(cli, root, action),
+        Command::Check {
+            baseline,
+            changed,
+            budget_ms,
+            ..
+        } if !changed.is_empty() => check_cmd::run_changed_standalone(
+            cli,
+            root,
+            changed,
+            baseline.as_ref().map(|b| b.as_deref()),
+            *budget_ms,
+        ),
+        _ => return None,
+    })
 }
 
 /// Review, review decisions and expert evaluation: they run their own
@@ -504,6 +510,7 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
         ),
         Command::Sbom { .. } => sbom_cmd::run(cli, root),
         Command::Report { out, .. } => report_cmd::run(cli, root, out.as_deref()),
+        Command::VerifyBrief { brief, format, .. } => brief_cmd::verify(cli, root, brief, *format),
         Command::Workspace {
             sources, target, ..
         } => workspace_cmd::run(cli, root, *sources, target),
@@ -520,12 +527,16 @@ fn resolve_root(path: Option<&Path>) -> Result<PathBuf, std::io::Error> {
 
 /// The `mcp` subcommand: canonicalise `--root` (an unreadable path is a
 /// Kap. 9 error 3) and hand over to the stdio MCP server (Kap. 10).
-fn mcp(root: &Path) -> i32 {
+fn mcp(root: &Path, profile: McpProfileArg) -> i32 {
     let root = match resolve_root(Some(root)) {
         Ok(root) => root,
         Err(err) => return analysis_error(err),
     };
-    match archguard_mcp::run_stdio_server(root) {
+    let profile = match profile {
+        McpProfileArg::Full => archguard_mcp::McpProfile::Full,
+        McpProfileArg::Compact => archguard_mcp::McpProfile::Compact,
+    };
+    match archguard_mcp::run_stdio_server_with_profile(root, profile) {
         Ok(()) => EXIT_OK,
         Err(err) => analysis_error(err),
     }

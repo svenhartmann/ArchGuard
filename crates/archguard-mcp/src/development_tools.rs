@@ -1,5 +1,6 @@
 //! Task-oriented discovery and exact, paginated architecture maps.
 use crate::engineering_tools::EngineeringParams;
+use crate::profile::McpProfile;
 use archguard_engine::{ArchitectureAtlas, core::DEVELOPMENT_PATHS};
 use rmcp::{ErrorData, schemars};
 use serde::Deserialize;
@@ -66,11 +67,49 @@ pub fn validate_atlas(p: &ArchitectureAtlasParams) -> Result<(), ErrorData> {
     }
     Ok(())
 }
-pub fn guide_value(
-    run: &crate::tools::Run,
-    p: &DevelopmentGuideParams,
-) -> Result<Value, ErrorData> {
-    let q = p.page.query.as_deref().unwrap_or("").to_lowercase();
+fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<&'static str>) {
+    let p = json!(root);
+    let tools = match view {
+        "graph" => json!([
+            {"name":"architecture_atlas","project_scope":"selected_project","arguments":{"path":p}},
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"cycle","path":p},"requires":["id"]},
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"edge","path":p},"requires":["from","to"]}
+        ]),
+        "dsm" => json!([
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"cuts","path":p},"requires":["id"]},
+            {"name":"simulate","project_scope":"selected_project","arguments":{"path":p},"requires_one_of":["ops","cycle_id"]},
+            {"name":"verify_brief","project_scope":"selected_project","arguments":{"path":p},"requires_one_of":["brief_path","target_invariants"]}
+        ]),
+        "calls" => json!([
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"semantic","semantic_kind":"classes","path":p}},
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"semantic","semantic_kind":"calls","path":p}},
+            {"name":"change_context","project_scope":"selected_project","arguments":{"path":p},"requires_one_of":["targets","symbols","base"]}
+        ]),
+        "services" => json!([
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"services","path":p}}
+        ]),
+        "architecture" => json!([
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"context","path":p}}
+        ]),
+        "assessment" => json!([
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"findings","path":p}},
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"finding","path":p},"requires":["id"]},
+            {"name":"compare","project_scope":"selected_project","arguments":{"path":p},"requires":["base"]}
+        ]),
+        "quality" => json!([
+            {"name":"check","project_scope":"selected_project","arguments":{"path":p}}
+        ]),
+        _ => {
+            return (
+                json!([]),
+                Some("Specialized view not in compact profile; use --profile full or the CLI."),
+            );
+        }
+    };
+    (tools, None)
+}
+
+fn full_tools_for_route(route: &Value, root: &std::path::Path) -> Value {
     let server_only = [
         "cycles_list",
         "edge_evidence",
@@ -78,15 +117,96 @@ pub fn guide_value(
         "suggest_cuts",
         "simulate",
     ];
-    let rows:Vec<_>=routes().into_iter().filter(|r|p.view.as_ref().is_none_or(|v|r["view"]==*v)&&p.mission.as_ref().is_none_or(|m|r["missions"].as_array().unwrap().iter().any(|v|v==m))).map(|r|{
-        let mut tools=r["tools"].clone();
-        for tool in tools.as_array_mut().unwrap(){
-            let scoped=!server_only.contains(&tool["name"].as_str().unwrap());
-            tool["project_scope"]=json!(if scoped{"selected_project"}else{"server_root_only"});
-            if scoped { if tool["arguments"].is_null(){tool["arguments"]=json!({});}tool["arguments"]["path"]=json!(run.root); }
+    let mut tools = route["tools"].clone();
+    for tool in tools.as_array_mut().unwrap() {
+        let scoped = !server_only.contains(&tool["name"].as_str().unwrap());
+        tool["project_scope"] = json!(if scoped {
+            "selected_project"
+        } else {
+            "server_root_only"
+        });
+        if scoped {
+            if tool["arguments"].is_null() {
+                tool["arguments"] = json!({});
+            }
+            tool["arguments"]["path"] = json!(root);
         }
-        json!({"view":r["view"],"title":r["title"]["en"],"purpose":r["help"]["en"],"missions":r["missions"],"tools":tools})
-    }).filter(|r|q.is_empty()||r.to_string().to_lowercase().contains(&q)).collect();
+    }
+    tools
+}
+
+fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
+    let source_files = run
+        .file_graph
+        .nodes
+        .iter()
+        .filter(|n| n.kind == archguard_engine::core::NodeKind::File && !n.name.ends_with("/*"))
+        .count();
+    match profile {
+        McpProfile::Full => json!({
+            "profile": "full",
+            "project": run.root,
+            "source_files": source_files,
+            "workflow": [
+                {"step":"understand constraints","tool":"architecture_context"},
+                {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
+                {"step":"select relevant tests","tool":"test_impact","requires":["targets"]},
+                {"step":"check after editing and running project tests","tool":"check"},
+                {"step":"compare the result","tool":"compare","requires":["base"]}
+            ],
+            "limitations": "Guidance and static observations, not a successful build or test run. Read source evidence, use project tests, then re-analyze. Server-root-only tools do not inherit path; rebind before using them on a nested project. Unknown or stale evidence is not a pass."
+        }),
+        McpProfile::Compact => json!({
+            "profile": "compact",
+            "project": run.root,
+            "source_files": source_files,
+            "workflow": [
+                {"step":"understand constraints","tool":"inspect","arguments":{"kind":"context"}},
+                {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
+                {"step":"simulate virtual refactorings or build a brief","tool":"simulate","requires_one_of":["ops","cycle_id"]},
+                {"step":"verify brief invariants after editing","tool":"verify_brief","requires_one_of":["brief_path","target_invariants"]},
+                {"step":"check after editing and running project tests","tool":"check"},
+                {"step":"compare the result","tool":"compare","requires":["base"]}
+            ],
+            "limitations": "Compact profile active: specialized views (sbom, ui_flow, domain_model, runtime_profile, security_findings) require --profile full or the CLI. Guidance and static observations do not replace project tests. Unknown or stale evidence is not a pass."
+        }),
+    }
+}
+
+pub fn guide_value(
+    run: &crate::tools::Run,
+    p: &DevelopmentGuideParams,
+    profile: McpProfile,
+) -> Result<Value, ErrorData> {
+    let q = p.page.query.as_deref().unwrap_or("").to_lowercase();
+    let rows: Vec<_> = routes()
+        .into_iter()
+        .filter(|r| {
+            p.view.as_ref().is_none_or(|v| r["view"] == *v)
+                && p.mission
+                    .as_ref()
+                    .is_none_or(|m| r["missions"].as_array().unwrap().iter().any(|v| v == m))
+        })
+        .map(|r| {
+            let view = r["view"].as_str().unwrap_or("");
+            let (tools, note) = match profile {
+                McpProfile::Full => (full_tools_for_route(&r, &run.root), None),
+                McpProfile::Compact => compact_tools_for_view(view, &run.root),
+            };
+            let mut row = json!({
+                "view": r["view"],
+                "title": r["title"]["en"],
+                "purpose": r["help"]["en"],
+                "missions": r["missions"],
+                "tools": tools,
+            });
+            if let Some(note) = note {
+                row["note"] = json!(note);
+            }
+            row
+        })
+        .filter(|r| q.is_empty() || r.to_string().to_lowercase().contains(&q))
+        .collect();
     let status = run
         .file_graph
         .semantic
@@ -95,7 +215,7 @@ pub fn guide_value(
         .unwrap_or("imports_only");
     crate::engineering_tools::page(
         status,
-        json!({"project":run.root,"source_files":run.file_graph.nodes.iter().filter(|n|n.kind==archguard_engine::core::NodeKind::File&&!n.name.ends_with("/*")).count(),"workflow":[{"step":"understand constraints","tool":"architecture_context"},{"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},{"step":"select relevant tests","tool":"test_impact","requires":["targets"]},{"step":"check after editing and running project tests","tool":"check"},{"step":"compare the result","tool":"compare","requires":["base"]}],"limitations":"Guidance and static observations, not a successful build or test run. Read source evidence, use project tests, then re-analyze. Server-root-only tools do not inherit path; rebind before using them on a nested project. Unknown or stale evidence is not a pass."}),
+        guide_metadata(run, profile),
         rows.iter(),
         &p.page,
         Clone::clone,
