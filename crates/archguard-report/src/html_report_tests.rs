@@ -7,8 +7,8 @@ use archguard_core::{
 use sha2::{Digest, Sha256};
 
 use crate::html_report::{
-    ALL_ASSETS, base64_encode, escape_html_text, escape_json_for_script, render_html_report,
-    render_html_report_with_budget,
+    ALL_ASSETS, CSS_SOURCE, I18N_SOURCE, base64_encode, escape_html_text, escape_json_for_script,
+    render_html_report, render_html_report_with_budget, script_bundle,
 };
 use crate::html_report_payload::{
     HTML_REPORT_SCHEMA_VERSION, HtmlBudget, HtmlContractsInput, HtmlDataContract, HtmlEvidenceGap,
@@ -530,5 +530,74 @@ fn large_repository_scale_stays_under_two_mib_with_truncations() {
             .nodes
             .iter()
             .any(|n| n.synthetic && n.folded_count == 50)
+    );
+}
+
+fn extract_i18n_keys(source: &str, block_header: &str) -> BTreeSet<String> {
+    let start = source
+        .find(block_header)
+        .expect("missing i18n language block")
+        + block_header.len();
+    let end = source[start..].find("\n    }").expect("block end") + start;
+    let mut keys = BTreeSet::new();
+    for line in source[start..end].lines() {
+        let trimmed = line.trim();
+        if let Some((key, rest)) = trimmed.split_once(':') {
+            let k = key.trim();
+            assert!(!k.is_empty(), "empty key in {trimmed}");
+            assert!(
+                rest.contains('"') && !rest.trim().starts_with("\"\""),
+                "empty value for key {k}"
+            );
+            assert!(keys.insert(k.to_string()), "duplicate i18n key `{k}`");
+        }
+    }
+    keys
+}
+
+#[test]
+fn i18n_catalog_has_exact_de_en_key_parity() {
+    let en = extract_i18n_keys(I18N_SOURCE, "en: {");
+    let de = extract_i18n_keys(I18N_SOURCE, "de: {");
+    assert!(!en.is_empty(), "expected non-empty i18n catalog");
+    assert_eq!(en, de, "DE and EN i18n catalogs must have 100% key parity");
+}
+
+#[test]
+fn css_contains_light_dark_theme_and_print_rules() {
+    for needle in [
+        "[data-theme=\"light\"]",
+        "[data-theme=\"dark\"]",
+        "@media print",
+        "break-inside: avoid",
+        ".header-actions",
+    ] {
+        assert!(CSS_SOURCE.contains(needle), "missing CSS rule `{needle}`");
+    }
+}
+
+#[test]
+fn js_bundle_passes_optional_node_syntax_check() {
+    let has_node = archguard_core::command("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_node {
+        return;
+    }
+    let path = std::env::temp_dir().join(format!(
+        "archguard_html_report_syntax_{}.js",
+        std::process::id()
+    ));
+    std::fs::write(&path, script_bundle()).expect("write temp js");
+    let output = archguard_core::command("node")
+        .args(["--check", path.to_str().expect("utf8 path")])
+        .output()
+        .expect("run node --check");
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        output.status.success(),
+        "node --check failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
