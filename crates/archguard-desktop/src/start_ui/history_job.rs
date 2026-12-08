@@ -80,9 +80,15 @@ pub(super) fn start_history(ui: &AppWindow, preset: usize) {
         s.glance.history_running = true;
         s.glance.history_preset = preset;
         s.glance.history_status = "Building history from Git…".into();
-        (PathBuf::from(&s.root), s.config.clone())
+        (
+            PathBuf::from(&s.root),
+            s.config.clone(),
+            s.config_hash.clone(),
+        )
     });
-    let Some((root, config)) = info else { return };
+    let Some((root, config, cfg_hash)) = info else {
+        return;
+    };
     documents::with_active_state(|s: &mut StartState| view::push(ui, s));
 
     let token = replace_token(&HISTORY_JOB, doc, generation);
@@ -123,6 +129,7 @@ pub(super) fn start_history(ui: &AppWindow, preset: usize) {
                     s.glance.history_status = status;
                     view::push(&ui, s);
                 });
+                super::timelapse_ui::reload_frames(&ui, &root, &cfg_hash);
             }
         });
     });

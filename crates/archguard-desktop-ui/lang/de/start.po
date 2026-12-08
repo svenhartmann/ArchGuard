@@ -634,3 +634,12 @@ msgstr "Einführenden Commit suchen"
 
 msgid "Searching introducing commit…"
 msgstr "Suche einführenden Commit…"
+
+msgid "Play"
+msgstr "Abspielen"
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Return to Live"
+msgstr "Zurück zu Live"

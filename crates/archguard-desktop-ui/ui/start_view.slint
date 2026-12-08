@@ -10,6 +10,7 @@ import { StartData, StartTones, StartModel } from "start_data.slint";
 import { StartStage } from "start_world.slint";
 import { StartDetails } from "start_details.slint";
 import { StartKpis } from "start_kpis.slint";
+import { TimelapseBar } from "timelapse_bar.slint";
 import { ScrollView } from "std-widgets.slint";
 
 export { StartData }
@@ -379,6 +380,7 @@ export component StartView inherits Rectangle {
                 services-status: root.services-status;
                 metric: root.metric;
             }
+            if !root.services: TimelapseBar { }
             stage := StartStage {
                 vertical-stretch: 1;
                 min-height: 360px;

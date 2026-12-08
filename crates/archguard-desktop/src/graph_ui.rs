@@ -114,6 +114,26 @@ thread_local! {
 impl Instance for Graph {
     fn show(&mut self, ui: &AppWindow, pane: usize, id: u32) {
         let old = PANES.with(|m| m.row_data(pane)).unwrap_or_default();
+        let replay = crate::start_ui::timelapse::with_active_graph_replay(
+            self.g.display,
+            self.g.mode,
+            |rg| {
+                let empty_cuts: &[CutItem] = &[];
+                let empty_plans = CyclePlans::default();
+                let empty_findings = quality::Findings::default();
+                let cycles = data::Cycles {
+                    list: &rg.cycles,
+                    chosen: None,
+                    cuts: empty_cuts,
+                    plans: &empty_plans,
+                };
+                data::graph_data(ui, &rg.state, &empty_findings, cycles, id, &old)
+            },
+        );
+        if let Some(row) = replay {
+            PANES.with(|m| instances::set_row(m, pane, row));
+            return;
+        }
         let cycles = data::Cycles {
             list: &self.cycles,
             chosen: self.cycle,
@@ -501,6 +521,7 @@ pub fn export(ui: &AppWindow, id: u32) -> Option<(GraphInput, Option<Diagram>)> 
 /// the header search's hits (the Graphs follow `panes_ui::sync`) and the
 /// review insights.
 pub fn show(ui: &AppWindow) {
+    crate::start_ui::timelapse_ui::sync_for_active(ui);
     push_hits(ui);
     insights::show(ui);
 }

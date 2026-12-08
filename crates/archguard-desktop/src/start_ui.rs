@@ -37,6 +37,8 @@ mod services_wire;
 mod source_deps;
 mod stage;
 mod state;
+pub(crate) mod timelapse;
+pub(crate) mod timelapse_ui;
 mod view;
 
 use std::path::PathBuf;
@@ -204,6 +206,7 @@ pub fn wire(ui: &AppWindow) {
     d.on_cancel_history(move || cancel_h(()));
     let blame_c = tab_support::with_ui(ui, |ui, ()| history_job::start_blame(ui));
     d.on_blame_cycle(move || blame_c(()));
+    timelapse_ui::wire(ui);
 }
 
 fn wire_selection(ui: &AppWindow, d: &StartData<'_>) {
@@ -353,6 +356,7 @@ impl TabState for StartState {
 /// on a worker thread.
 pub fn show(ui: &AppWindow, data: &Loaded) {
     history_job::on_document_switch(crate::documents::active_id());
+    timelapse_ui::sync_for_active(ui);
     tab_support::show_async(ui, || {
         let inputs = Inputs::of(data);
         move || inputs.build()
