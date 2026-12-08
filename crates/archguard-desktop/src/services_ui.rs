@@ -22,6 +22,7 @@ mod state;
 mod sync;
 #[cfg(test)]
 mod tree_check;
+pub(crate) mod trust;
 pub(crate) mod view;
 
 use std::path::Path;
@@ -34,7 +35,7 @@ use crate::context::Loaded;
 use crate::documents;
 use crate::graph_ui::{self, simulation::Simulation};
 use crate::panes_ui;
-use crate::tab_support::{self, Actions, Calls, Shared, TabState, Texts, Topology, index};
+use crate::tab_support::{self, Actions, Calls, Flow, Shared, TabState, Texts, Topology, index};
 use crate::ui::{AppWindow, ServicesData, ServicesModel};
 use state::KINDS;
 pub use state::{Mode, ServicesState};
@@ -114,6 +115,9 @@ pub fn wire(ui: &AppWindow) {
         s.cycles_only = !s.cycles_only;
         s.cycle = None;
     }));
+    d.on_toggle_trust_overlay(a.on0(|s, _| {
+        s.show_trust_overlay = !s.show_trust_overlay;
+    }));
     let all = follow::navigation(ui, a.on(|s, _, ()| s.show_all()));
     d.on_show_all(move || all(()));
     d.on_close_details(a.on0(|s, _| s.details_hidden = true));
@@ -153,6 +157,7 @@ pub fn wire(ui: &AppWindow) {
         d.set_patterns_open(open.contains("patterns"));
         d.set_contracts_open(open.contains("contracts"));
         d.set_search_open(open.contains("search"));
+        d.set_trust_open(open.contains("trust"));
     }
     follow::wire();
 }
@@ -191,12 +196,21 @@ pub fn show(ui: &AppWindow, data: &Loaded) {
         let set = crate::documents_set::active_set();
         let analysis = documents::with_store(|s| s.active()?.analysis.clone());
         let calls = Calls::of(data);
+        let flow = Flow::of(data);
+        let config = data.run.config.clone();
         move || {
             let topology = tab_support::topology(&slot, &root, set.as_deref());
             let run = analysis
                 .as_ref()
                 .map(|a| (root.as_path(), &a.run, calls.get()));
-            build_from(topology, run.as_ref().map(|(r, a, c)| (*r, *a, &**c)))
+            let mut state = build_from(topology, run.as_ref().map(|(r, a, c)| (*r, *a, &**c)));
+            if let Ok(t) = &*state.topology {
+                let ui_flow = flow.get();
+                state
+                    .trust
+                    .enrich(&root, t, &config, (*ui_flow).as_ref().ok());
+            }
+            state
         }
     });
 }

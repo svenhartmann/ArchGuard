@@ -11,6 +11,18 @@ import { CommandField, LineEdit } from "fields.slint";
 
 export { SecurityLine, SecurityFindingItem }
 
+export struct SecurityBoundaryItem {
+    // Severity key: critical, high, medium, low or unknown.
+    severity: string,
+    rule: string,
+    // false = Declared, true = Heuristic candidate.
+    heuristic: bool,
+    subject: string,
+    summary: string,
+    lineage: string,
+    caveat: string,
+}
+
 // Everything the tab shows, set from Rust as one value.
 export struct SecurityModel {
     loaded: bool,
@@ -31,6 +43,9 @@ export struct SecurityModel {
     diagnostics: [SecurityLine],
     // Static findings of the project files: `file:line · rule · key · engine`.
     configuration: [SecurityLine],
+    // Static trust-boundary and PII-lineage findings (ADR 0033).
+    trust-summary: string,
+    boundary-findings: [SecurityBoundaryItem],
     query: string,
     // 0 all, then critical, high, medium, low, unknown.
     severity: int,
@@ -214,6 +229,75 @@ component NotScanned inherits VerticalLayout {
     if root.copied != "": Text { text: root.copied; color: Theme.muted; font-size: Theme.font-small; horizontal-alignment: center; }
 }
 
+component BoundaryCard inherits Rectangle {
+    in property <SecurityBoundaryItem> item;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: item.heuristic ? Theme.warning : Theme.border;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            SeverityChip { key: root.item.severity; }
+            Rectangle {
+                border-radius: 4px;
+                background: root.item.heuristic ? Theme.warning.with-alpha(0.18) : Theme.accent.with-alpha(0.18);
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+                    Text {
+                        text: root.item.heuristic ? @tr("Security" => "Heuristic candidate") : @tr("Security" => "Declared");
+                        color: root.item.heuristic ? Theme.warning : Theme.accent;
+                        font-size: Theme.font-caption;
+                        font-weight: Theme.weight-strong;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Text {
+                text: root.item.rule;
+                color: Theme.text;
+                font-family: Theme.mono-family;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-strong;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        Text {
+            text: root.item.subject;
+            color: Theme.text;
+            font-family: Theme.mono-family;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.item.summary;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.item.lineage != "": Text {
+            text: @tr("Security" => "Lineage: {}", root.item.lineage);
+            color: Theme.muted;
+            font-family: Theme.mono-family;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        if root.item.caveat != "": Text {
+            text: root.item.caveat;
+            color: Theme.muted;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component SecurityView inherits Rectangle {
     property <SecurityModel> model: SecurityData.model;
     background: Theme.bg;
@@ -272,6 +356,25 @@ export component SecurityView inherits Rectangle {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
+            }
+            // Static trust-boundary and PII-lineage findings (ADR 0033), also shown without a Trivy scan.
+            if root.model.boundary-findings.length > 0 || root.model.trust-summary != "": VerticalLayout {
+                padding-top: 16px;
+                spacing: 6px;
+                Text {
+                    text: @tr("Security" => "Trust boundaries and PII findings ({})", Fmt.int(root.model.boundary-findings.length));
+                    color: Theme.text;
+                    font-size: Theme.font-section;
+                    font-weight: Theme.weight-title;
+                    wrap: word-wrap;
+                }
+                if root.model.trust-summary != "": Text {
+                    text: root.model.trust-summary;
+                    color: Theme.muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                for b in root.model.boundary-findings: BoundaryCard { item: b; }
             }
             if root.model.status == "not_scanned": VerticalLayout {
                 padding-top: 24px;

@@ -51,11 +51,15 @@ pub struct ServicesState {
     pub(super) patterns: super::patterns::Patterns,
     pub(super) contracts: super::contracts::Contracts,
     pub(super) search: super::search::Search,
+    /// Trust & PII overlay toggle (default false) and details model (ADR 0033).
+    pub(super) show_trust_overlay: bool,
+    pub(super) trust: super::trust::Trust,
 }
 
 pub fn build_from(topology: Topology) -> ServicesState {
     let mut project_order = Vec::new();
     let mut kind = ServiceDependencyKind::ConfiguredHttp;
+    let mut trust = super::trust::Trust::default();
     if let Ok(t) = &*topology {
         project_order = (0..t.projects.len()).collect();
         project_order.sort_by(|&a, &b| {
@@ -63,6 +67,7 @@ pub fn build_from(topology: Topology) -> ServicesState {
             (&x.path, &x.manifest).cmp(&(&y.path, &y.manifest))
         });
         kind = initial_kind(t);
+        trust = super::trust::Trust::from_topology(t);
     }
     ServicesState {
         topology,
@@ -82,6 +87,8 @@ pub fn build_from(topology: Topology) -> ServicesState {
         patterns: Default::default(),
         contracts: Default::default(),
         search: Default::default(),
+        show_trust_overlay: false,
+        trust,
     }
 }
 

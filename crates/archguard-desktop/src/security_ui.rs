@@ -5,6 +5,7 @@
 //! All tab state is one [`SecurityState`], built by [`build_from`] and shown by
 //! [`push`] as one `SecurityModel` value.
 
+mod boundaries;
 mod config;
 pub(crate) mod snapshot;
 
@@ -182,6 +183,8 @@ fn model(s: &SecurityState, texts: &Texts) -> SecurityModel {
         ),
         diagnostics: rows(r.diagnostics.iter().map(|d| line(d.clone(), -1))),
         configuration: rows(config::lines(r)),
+        trust_summary: boundaries::summary(r).into(),
+        boundary_findings: rows(boundaries::items(r)),
         query: s.query.as_str().into(),
         severity: s.severity as i32,
         shown: page.len() as i32,
@@ -201,6 +204,7 @@ fn keep(old: &SecurityModel, new: &mut SecurityModel) {
     new.targets = sync_rows(&old.targets, new.targets.iter());
     new.diagnostics = sync_rows(&old.diagnostics, new.diagnostics.iter());
     new.configuration = sync_rows(&old.configuration, new.configuration.iter());
+    new.boundary_findings = sync_rows(&old.boundary_findings, new.boundary_findings.iter());
     new.findings = sync_rows_with(&old.findings, new.findings.iter(), |o, n| {
         n.targets = sync_rows(&o.targets, n.targets.iter());
     });
@@ -400,6 +404,36 @@ mod tests {
         assert_eq!(m.configuration.row_count(), 1);
         let m = model(&state(report("not_scanned", Vec::new())), &Texts::default());
         assert_eq!(m.configuration.row_count(), 0);
+        assert_eq!(m.boundary_findings.row_count(), 0);
+        assert_eq!(m.trust_summary, "");
+    }
+
+    #[test]
+    fn boundary_section_is_populated_even_without_dependency_scan() {
+        use archguard_engine::core::{
+            BoundaryFinding, ClassificationEvidenceLevel, TrustBoundarySummary,
+        };
+        let mut r = report("not_scanned", Vec::new());
+        r.trust_summary = Some(TrustBoundarySummary {
+            public_datastores: 1,
+            ..Default::default()
+        });
+        r.boundary_findings = vec![BoundaryFinding {
+            id: "trust-boundary:public_datastore_exposure:db".into(),
+            rule: "public_datastore_exposure".into(),
+            severity: "high".into(),
+            evidence_level: ClassificationEvidenceLevel::Declared,
+            subject: "db".into(),
+            message: "Datastore exposed".into(),
+            caveat: None,
+            services: vec!["db".into()],
+            lineage: Vec::new(),
+            evidence: Vec::new(),
+        }];
+        let m = model(&state(r), &Texts::default());
+        assert_eq!(m.status, "not_scanned");
+        assert_eq!(m.boundary_findings.row_count(), 1);
+        assert!(m.trust_summary.contains("public datastores=1"));
     }
 
     #[test]

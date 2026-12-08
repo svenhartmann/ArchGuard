@@ -25,6 +25,16 @@ export struct SvcCycle {
     names: string,
 }
 
+export struct SvcTrust {
+    has-data: bool,
+    summary: string,
+    zones: [string],
+    declared-classifications: [string],
+    heuristic-classifications: [string],
+    lineage: [string],
+    findings: [string],
+}
+
 // Everything the tab shows, set from Rust as one value.
 export struct ServicesModel {
     // 0 loading, 1 ready, 2 topology unavailable, 3 no manifests or Compose files.
@@ -70,6 +80,10 @@ export struct ServicesModel {
     contracts: SvcContracts,
     // Details → Elasticsearch artifacts.
     search: SvcSearch,
+    // Trust boundaries & PII overlay + details section (ADR 0033).
+    has-trust-boundaries: bool,
+    show-trust-overlay: bool,
+    trust: SvcTrust,
 }
 
 export global ServicesData {
@@ -79,6 +93,7 @@ export global ServicesData {
     in-out property <bool> patterns-open;
     in-out property <bool> contracts-open;
     in-out property <bool> search-open;
+    in-out property <bool> trust-open;
 
     // Group name of a service without project and Compose file.
 
@@ -86,6 +101,7 @@ export global ServicesData {
     callback select-mode(int);
     callback select-routing(int);
     callback toggle-cycles-only();
+    callback toggle-trust-overlay();
     callback show-all();
     callback select-service(int);
     callback select-project(int);
@@ -211,13 +227,16 @@ component Toolbar inherits Rectangle {
     property <length> w6: routing.preferred-width;
     property <length> x6: self.fx(self.x5 + self.w5, self.w6);
     property <int> r6: self.fr(self.x5 + self.w5, self.w6, self.r5);
+    property <length> w7: m.has-trust-boundaries ? trust-overlay.preferred-width : 0px;
+    property <length> x7: m.has-trust-boundaries ? self.fx(self.x6 + self.w6, self.w7) : self.x6 + self.w6;
+    property <int> r7: m.has-trust-boundaries ? self.fr(self.x6 + self.w6, self.w7, self.r6) : self.r6;
     // An item of width `w` after one ending at `end` (from the left
     // padding) stays on its row when it fits, else starts the next row.
     pure function fits(end: length, w: length) -> bool { return end + self.gap + w <= self.avail; }
     pure function fx(end: length, w: length) -> length { return self.fits(end, w) ? end + self.gap : 0; }
     pure function fr(end: length, w: length, r: int) -> int { return self.fits(end, w) ? r : r + 1; }
     pure function row-y(r: int) -> length { return 8px + r * (self.row-h + 8px); }
-    height: 16px + (self.r6 + 1) * self.row-h + self.r6 * 8px;
+    height: 16px + (self.r7 + 1) * self.row-h + self.r7 * 8px;
     callback fit();
     relation := HorizontalLayout {
         x: root.pad;
@@ -295,6 +314,15 @@ component Toolbar inherits Rectangle {
             selected => { ServicesData.select-routing(self.current-index); }
         }
     }
+    trust-overlay := Button {
+        visible: m.has-trust-boundaries;
+        x: root.pad + root.x7;
+        y: root.row-y(root.r7);
+        width: self.preferred-width;
+        text: @tr("Trust & PII overlay");
+        pressed-state: m.show-trust-overlay;
+        clicked => { ServicesData.toggle-trust-overlay(); }
+    }
 }
 
 export component ServicesView inherits Rectangle {
@@ -306,7 +334,7 @@ export component ServicesView inherits Rectangle {
     property <bool> diagnostics-open;
     background: Theme.bg;
     // Snapshot runs open a section through the global flags.
-    init => { details-open = details-open || ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open; }
+    init => { details-open = details-open || ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open || ServicesData.trust-open; }
     // Tabs must not change the window's preferred size; a split pane can
     // be narrow.
     min-width: 360px;
@@ -326,7 +354,7 @@ export component ServicesView inherits Rectangle {
             horizontal-stretch: 1;
             summary := ScrollView {
                 // Open pattern or contract lists get most of the height.
-                height: min(desc.preferred-height, root.height * (ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open ? 0.7 : 0.35));
+                height: min(desc.preferred-height, root.height * (ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open || ServicesData.trust-open ? 0.7 : 0.35));
                 // As wide as the visible area, so the summary wraps before
                 // the edge and the scroll bar.
                 desc := VerticalLayout {
@@ -423,6 +451,25 @@ export component ServicesView inherits Rectangle {
                             data: m.search;
                             choose(i) => { ServicesData.select-search(i); }
                             more => { ServicesData.more-search(); }
+                        }
+                    }
+                    if m.trust.has-data: Details {
+                        text: @tr("Trust boundaries & PII lineage");
+                        open <=> ServicesData.trust-open;
+                        if ServicesData.trust-open: VerticalLayout {
+                            spacing: 4px;
+                            padding-left: 8px;
+                            if m.trust.summary != "": Note { text: m.trust.summary; muted: false; }
+                            if m.trust.zones.length > 0: Note { text: @tr("Trust zones"); }
+                            for z in m.trust.zones: Text { text: z; color: Theme.text; font-family: Theme.mono-family; font-size: Theme.font-small; wrap: word-wrap; }
+                            if m.trust.declared-classifications.length > 0: Note { text: @tr("Declared classifications"); }
+                            for c in m.trust.declared-classifications: Text { text: c; color: Theme.text; font-family: Theme.mono-family; font-size: Theme.font-small; wrap: word-wrap; }
+                            if m.trust.heuristic-classifications.length > 0: Note { text: @tr("Heuristic PII candidates (unverified)"); }
+                            for c in m.trust.heuristic-classifications: Text { text: c; color: Theme.warning; font-family: Theme.mono-family; font-size: Theme.font-small; wrap: word-wrap; }
+                            if m.trust.lineage.length > 0: Note { text: @tr("Static PII lineage paths"); }
+                            for l in m.trust.lineage: Text { text: l; color: Theme.text; font-family: Theme.mono-family; font-size: Theme.font-small; wrap: word-wrap; }
+                            if m.trust.findings.length > 0: Note { text: @tr("Boundary findings"); }
+                            for f in m.trust.findings: Text { text: f; color: Theme.danger; font-size: Theme.font-small; wrap: word-wrap; }
                         }
                     }
                     if m.diagnostics.length > 0: Details {

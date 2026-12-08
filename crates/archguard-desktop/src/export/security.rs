@@ -2,6 +2,7 @@
 //! `viewer_export.js`). The severity order, filter and totals follow
 //! `viewer_security.js`, shared with the tab (`security_ui/snapshot.rs`).
 
+use archguard_engine::core::display::one_line;
 use archguard_engine::{SecurityFinding, SecurityReport};
 use serde_json::{Map, Value, json};
 
@@ -78,6 +79,12 @@ pub fn security_snapshot(project: &str, r: &SecurityReport, f: &SecurityFilters)
             "diagnostics": r.diagnostics,
         }),
     );
+    if !r.boundary_findings.is_empty() {
+        map.insert("boundary_findings".into(), json!(r.boundary_findings));
+    }
+    if let Some(summary) = &r.trust_summary {
+        map.insert("trust_summary".into(), json!(summary));
+    }
     Snapshot(Value::Object(map))
 }
 
@@ -178,8 +185,64 @@ pub(super) fn markdown(s: &Value) -> Lines {
         lines.push(row(&["path", "ecosystem", "packages"].map(|k| vcell(&t[k]))));
     }
     configuration(&mut lines, s);
+    boundaries(&mut lines, s);
     findings(&mut lines, s);
     lines
+}
+
+/// Static trust-boundary and PII-lineage findings (ADR 0033); omitted when empty.
+fn boundaries(lines: &mut Lines, s: &Value) {
+    let list = s
+        .get("boundary_findings")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let summary = s.get("trust_summary").filter(|v| !v.is_null());
+    if list.is_empty() && summary.is_none() {
+        return;
+    }
+    lines.extend(["", "## Trust boundaries and PII findings"].map(String::from));
+    if let Some(ts) = summary {
+        lines.push(String::new());
+        let zc = |k: &str| ts["zone_counts"][k].as_u64().unwrap_or(0);
+        lines.push(cell(&format!(
+            "Zones: public={}, edge_dmz={}, internal={}, datastore={}, unknown={} (public datastores={}). Classifications: declared={}, heuristic_candidate={}.",
+            zc("public_internet"),
+            zc("edge_dmz"),
+            zc("internal_service"),
+            zc("datastore"),
+            zc("unknown"),
+            ts["public_datastores"].as_u64().unwrap_or(0),
+            ts["declared_classifications"].as_u64().unwrap_or(0),
+            ts["heuristic_classifications"].as_u64().unwrap_or(0),
+        )));
+    }
+    if list.is_empty() {
+        return;
+    }
+    lines.extend(
+        [
+            "",
+            "| Severity | Evidence | Rule | Subject | Summary |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        .map(String::from),
+    );
+    for b in list {
+        let tier = if b["evidence_level"].as_str() == Some("heuristic_candidate") {
+            "Heuristic candidate"
+        } else {
+            "Declared"
+        };
+        let clean = |v: &Value| cell(&one_line(&text(v)));
+        lines.push(row(&[
+            clean(&b["severity"]),
+            cell(tier),
+            clean(&b["rule"]),
+            clean(&b["subject"]),
+            clean(&b["message"]),
+        ]));
+    }
 }
 
 /// Static findings of the project files (never a value or user name).
@@ -345,5 +408,67 @@ mod tests {
         );
         let md = security_snapshot("demo", &report(), &Default::default()).markdown();
         assert!(!md.contains("Credentials in configuration"), "{md}");
+        assert!(!md.contains("Trust boundaries and PII findings"), "{md}");
+    }
+
+    #[test]
+    fn security_export_includes_boundaries_only_when_present_and_sanitizes() {
+        use archguard_engine::core::{
+            BoundaryFinding, ClassificationEvidenceLevel, TrustBoundarySummary,
+        };
+        let empty = security_snapshot("demo", &report(), &Default::default()).0;
+        assert!(empty.get("boundary_findings").is_none());
+        assert!(empty.get("trust_summary").is_none());
+
+        let mut r = report();
+        r.trust_summary = Some(TrustBoundarySummary {
+            public_datastores: 1,
+            declared_classifications: 1,
+            heuristic_classifications: 1,
+            ..Default::default()
+        });
+        r.boundary_findings = vec![
+            BoundaryFinding {
+                id: "trust-boundary:public_datastore_exposure:db".into(),
+                rule: "public_datastore_exposure".into(),
+                severity: "critical".into(),
+                evidence_level: ClassificationEvidenceLevel::Declared,
+                subject: "orders|db\nforged".into(),
+                message: "Exposed\u{202e}\u{1b}[31m store".into(),
+                caveat: None,
+                services: vec!["orders-db".into()],
+                lineage: Vec::new(),
+                evidence: Vec::new(),
+            },
+            BoundaryFinding {
+                id: "trust-boundary:classified_table_indexed_in_search_without_policy:idx".into(),
+                rule: "classified_table_indexed_in_search_without_policy".into(),
+                severity: "medium".into(),
+                evidence_level: ClassificationEvidenceLevel::HeuristicCandidate,
+                subject: "users_idx".into(),
+                message: "Heuristic candidate indexed".into(),
+                caveat: None,
+                services: Vec::new(),
+                lineage: Vec::new(),
+                evidence: Vec::new(),
+            },
+        ];
+        let snap = security_snapshot("demo", &r, &Default::default());
+        assert_eq!(snap.0["boundary_findings"].as_array().unwrap().len(), 2);
+        assert!(snap.0.get("trust_summary").is_some());
+        let md = snap.markdown();
+        assert!(md.contains("## Trust boundaries and PII findings"), "{md}");
+        assert!(
+            md.contains("| critical | Declared | public&#95;datastore&#95;exposure |"),
+            "{md}"
+        );
+        assert!(
+            md.contains(
+                "| medium | Heuristic candidate | classified&#95;table&#95;indexed&#95;in&#95;search&#95;without&#95;policy |"
+            ),
+            "{md}"
+        );
+        assert!(md.contains("orders&#124;db"), "{md}");
+        assert!(!md.contains('\u{202e}') && !md.contains('\u{1b}'), "{md}");
     }
 }

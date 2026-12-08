@@ -36,6 +36,11 @@ export struct SvcInspector {
     project-evidence: [SvcEvidence],
     evidence: [SvcEvidence],
     links: [SvcLink],
+    // Trust boundaries & PII details for the selected service (ADR 0033).
+    trust-zone: string,
+    trust-evidence: [SvcEvidence],
+    trust-endpoints: [string],
+    trust-lineage: [string],
 }
 
 component Para inherits Text {
@@ -154,6 +159,17 @@ export component ServicesInspector inherits Rectangle {
                 muted: true;
             }
             if data.mode == 3 && data.profiles != "": Para { text: @tr("Profiles: {}", data.profiles); muted: true; }
+            if data.mode == 3 && (data.trust-zone != "" || data.trust-endpoints.length > 0 || data.trust-lineage.length > 0): VerticalLayout {
+                spacing: 4px;
+                padding-top: 6px;
+                Heading { text: @tr("Trust boundaries & PII"); }
+                if data.trust-zone != "": Para { text: @tr("Trust zone: {}", data.trust-zone); }
+                for te in data.trust-evidence: EvidenceBox { item: te; }
+                if data.trust-endpoints.length > 0: Para { text: @tr("Endpoint authentication (static)"); muted: true; }
+                for ep in data.trust-endpoints: Para { text: ep; mono: true; }
+                if data.trust-lineage.length > 0: Para { text: @tr("Classified data lineage"); muted: true; }
+                for ln in data.trust-lineage: Para { text: ln; mono: true; }
+            }
             if data.mode == 3: Heading { text: @tr("{} connections", root.kind-text); }
             if data.mode == 3 && data.links.length == 0: Para {
                 text: @tr("No connections of this kind were found for this service.");
