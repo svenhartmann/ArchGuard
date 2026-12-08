@@ -1,0 +1,4 @@
+services:
+  orders:
+    environment:
+      PAYMENTS_URL: https://payments.external.example/v1
