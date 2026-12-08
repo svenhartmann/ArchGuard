@@ -32,6 +32,10 @@ mod package_cycle;
 #[cfg(test)]
 mod package_cycle_tests;
 mod pc;
+mod refactoring_brief;
+#[cfg(test)]
+mod refactoring_brief_tests;
+mod refactoring_brief_verify;
 mod repair_plans;
 #[cfg(test)]
 mod repair_plans_tests;
@@ -62,6 +66,16 @@ pub use package_cycle::{
     explain_package_cycle, source_scope,
 };
 pub use pc::{propagation_cost, propagation_cost_with_sccs};
+pub use refactoring_brief::{
+    BRIEF_SCHEMA_VERSION, BriefBoundaries, BriefMeta, BriefOperation, BriefProvenance, BriefSource,
+    BriefVerificationCommands, DependencyViolationInvariant, LayerPairInvariant,
+    MAX_BRIEF_EVIDENCE, MergedNodeInvariant, RefactoringBrief, RelocatedNodeInvariant,
+    RemovedEdgeInvariant, ResolvedCycleInvariant, TargetInvariants, build_refactoring_brief,
+};
+pub use refactoring_brief_verify::{
+    BriefCheckItem, BriefCheckStatus, BriefMetricsComparison, BriefVerificationResult,
+    verify_invariants, verify_refactoring_brief,
+};
 pub use repair_plans::{
     DEFAULT_MAX_EXAMINED, MAX_PLANS, RepairPlan, RepairPlans, RepairSearch, RepairStats,
     plan_cycle_repairs,

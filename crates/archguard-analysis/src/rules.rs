@@ -56,6 +56,37 @@ pub fn validate_dependency_rules(rules: &[DependencyRule]) -> Result<(), Archgua
     compile_rules(rules).map(|_| ())
 }
 
+pub(crate) type RuleViolationTuple = (String, String, String, Vec<archguard_core::Ref>);
+
+/// Directed `(rule_name, from, to, sorted_refs)` tuples for every active
+/// `[[dependency_rules]]` violation on `full`.
+pub(crate) fn dependency_rule_violations(
+    full: &Graph,
+    rules: &[DependencyRule],
+) -> Result<Vec<RuleViolationTuple>, ArchguardError> {
+    let compiled = compile_rules(rules)?;
+    if compiled.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for ((from, to), (rule_indices, mut raw_refs)) in collect_rule_pairs(full, &compiled) {
+        raw_refs.sort_by(|a, b| (&a.file, a.line, &a.raw).cmp(&(&b.file, b.line, &b.raw)));
+        raw_refs.dedup();
+        raw_refs.truncate(10);
+        let evidence: Vec<archguard_core::Ref> = raw_refs.into_iter().cloned().collect();
+        for idx in rule_indices {
+            out.push((
+                compiled[idx].rule.name.clone(),
+                from.to_string(),
+                to.to_string(),
+                evidence.clone(),
+            ));
+        }
+    }
+    out.sort_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
+    Ok(out)
+}
+
 /// Evaluate prohibitions against original file imports, never a collapsed view.
 /// Rule/pair identities are independent of input ordering and unrelated findings.
 #[tracing::instrument(skip_all)]

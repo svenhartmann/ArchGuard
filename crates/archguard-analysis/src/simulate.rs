@@ -360,7 +360,7 @@ fn lookup(g: &Graph, id: NodeId) -> &archguard_core::Node {
 /// `root` plus all its containment-tree descendants, ids in a
 /// `BTreeSet` for deterministic iteration. The children are indexed in
 /// one pass; asking the graph per visited node would scan it every time.
-fn subtree(g: &Graph, root: NodeId) -> BTreeSet<NodeId> {
+pub(crate) fn subtree(g: &Graph, root: NodeId) -> BTreeSet<NodeId> {
     let mut children = HashMap::<NodeId, Vec<NodeId>>::with_capacity(g.nodes.len() / 2);
     for node in &g.nodes {
         if let Some(parent) = node.parent {
@@ -442,7 +442,7 @@ fn rename_subtree(
 /// its node, the name of a merged node continues as the survivor's
 /// name. The result is the [`Cut`] for the after-graph that keeps the
 /// before zoom level.
-fn translate_cut(before: &Graph, after: &Graph, cut: &Cut, ops: &[SimOp]) -> Cut {
+pub(crate) fn translate_cut(before: &Graph, after: &Graph, cut: &Cut, ops: &[SimOp]) -> Cut {
     let mut names: BTreeSet<String> = cut
         .nodes()
         .iter()

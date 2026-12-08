@@ -62,6 +62,9 @@ mod quality_findings;
 mod quality_gate;
 mod quality_goals;
 mod quality_history;
+mod refactoring_brief;
+#[cfg(test)]
+mod refactoring_brief_tests;
 mod reference_paths;
 mod review_decision_doc;
 mod review_markdown;
@@ -197,6 +200,10 @@ pub use quality_history::{
     QualityModulePoint, QualitySnapshot, RecordedMetric, build_quality_snapshot,
     compare_quality_snapshots, quality_history_fingerprint, read_quality_history,
     record_quality_snapshot,
+};
+pub use refactoring_brief::{
+    build_project_brief, build_repair_plan_brief, read_brief_file, render_brief_markdown,
+    verify_project_brief, verify_project_invariants,
 };
 pub use reference_paths::source_reference_paths;
 pub use review_decision_doc::review_decision_document;
