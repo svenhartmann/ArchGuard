@@ -13,7 +13,7 @@ use archguard_engine::report::Arc42Document;
 use archguard_engine::report::arc42_file::MARKER;
 
 use super::visual::{self, Kind, Map, MapState, RELATIONS_PAGE};
-use super::{catalogue, edit, target};
+use super::{catalogue, edit, fitness, target};
 use crate::documents::{self, DocId};
 use crate::tab_support::Texts;
 use crate::ui::AppWindow;
@@ -30,6 +30,9 @@ pub struct ArchitectureState {
     /// The target architecture page and whether it is open instead of a chapter.
     pub(super) target: target::TargetView,
     pub(super) target_open: bool,
+    /// Fitness rule findings and whether the Fitness rules page is open.
+    pub(super) fitness: Result<Vec<archguard_engine::core::Finding>, String>,
+    pub(super) fitness_open: bool,
     pub(super) model: SourceModel,
     pub(super) deps: Vec<(usize, usize)>,
     pub(super) calls: Vec<(usize, usize)>,
@@ -96,6 +99,8 @@ pub(super) fn build_from(
         calls_status: calls.status.clone(),
         target: target::build(&graph, config),
         target_open: false,
+        fitness: fitness::evaluate(root, config, &graph, report),
+        fitness_open: false,
         graph,
         doc,
         model,

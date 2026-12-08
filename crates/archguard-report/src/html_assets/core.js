@@ -100,10 +100,10 @@
     } catch (_err) {
       // Sandboxed file:// contexts may forbid storage access.
     }
-    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-      return "dark";
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+      return "light";
     }
-    return "light";
+    return "dark";
   }
 
   function applyTheme(theme, listeners) {

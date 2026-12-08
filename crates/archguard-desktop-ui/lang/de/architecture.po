@@ -429,3 +429,48 @@ msgid "{0} · {1} file"
 msgid_plural "{0} · {1} files"
 msgstr[0] "{0} · {1} Datei"
 msgstr[1] "{0} · {1} Dateien"
+
+msgid "Declarative polyglot architecture rules and built-in rule packs from archguard.toml."
+msgstr "Deklarative, sprachübergreifende Architekturregeln und eingebaute Rule-Packs aus archguard.toml."
+
+msgid "Edit in Settings"
+msgstr "In Einstellungen bearbeiten"
+
+msgid "Active packs"
+msgstr "Aktive Packs"
+
+msgid "Custom rules"
+msgstr "Eigene Regeln"
+
+msgid "Errors"
+msgstr "Fehler"
+
+msgid "Warnings"
+msgstr "Warnungen"
+
+msgid "Unmeasured"
+msgstr "Nicht messbar"
+
+msgid "No fitness rule packs or custom rules are active for this project yet. Enable a built-in pack or define custom rules in Settings → Rules to check architecture invariants automatically."
+msgstr "Für dieses Projekt sind noch keine Fitness-Rule-Packs oder eigenen Regeln aktiv. Aktiviere ein eingebautes Pack oder definiere eigene Regeln unter Einstellungen → Regeln, um Architektur-Invarianten automatisch zu prüfen."
+
+msgid "Configure rules in Settings"
+msgstr "Regeln in Einstellungen konfigurieren"
+
+msgid "Pass"
+msgstr "Bestanden"
+
+msgid "All active fitness rules passed with zero violations."
+msgstr "Alle aktiven Fitness-Regeln bestanden ohne Verstöße."
+
+msgid "Built-in rule packs"
+msgstr "Eingebaute Rule-Packs"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Available"
+msgstr "Verfügbar"
+
+msgid "{} rules"
+msgstr "{} Regeln"
