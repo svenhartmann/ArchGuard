@@ -4,6 +4,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, Button } from "widgets.slint";
+import { ImpactData } from "impact_view.slint";
 
 export struct SvcEvidence {
     location: string,
@@ -146,6 +147,10 @@ export component ServicesInspector inherits Rectangle {
                     : @tr("No service declaration is associated with this project. Libraries and test tools remain project inventory.");
             }
             if data.mode == 3 && data.compose-file != "": Para { text: @tr("Compose service · {}", data.compose-file); muted: true; }
+            if data.mode == 3: HorizontalLayout {
+                alignment: start;
+                Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-target("service:" + data.title); } }
+            }
             if data.mode == 3 && data.compose-file != "": Para {
                 text: data.build-context != "" ? @tr("Local build context: {}", data.build-context) : @tr("No local build context identified.");
             }

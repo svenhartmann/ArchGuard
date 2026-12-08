@@ -15,6 +15,7 @@ import { CyclePlans, CyclePlansView } from "cycle_plans.slint";
 import { ReviewData, ReviewList, ReviewDetails } from "review.slint";
 import { QualityCard, FindingsSection } from "quality_cards.slint";
 import { QualityData } from "quality_view.slint";
+import { ImpactData } from "impact_view.slint";
 import { GraphPanels, PanelHandle } from "graph_panels.slint";
 
 export struct Crumb {
@@ -674,11 +675,13 @@ export component GraphView inherits HorizontalLayout {
                 alignment: start;
                 Button { text: @tr("Open in new tab"); compact: true; clicked => { root.node-tab("file", root.data.selected-node, false); } }
                 Button { text: @tr("Open to the side"); compact: true; clicked => { root.node-tab("file", root.data.selected-node, true); } }
+                Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-node(root.data.selected-node); } }
             }
             if root.details-w < 320px: VerticalLayout {
                 spacing: 6px;
                 Button { text: @tr("Open in new tab"); compact: true; clicked => { root.node-tab("file", root.data.selected-node, false); } }
                 Button { text: @tr("Open to the side"); compact: true; clicked => { root.node-tab("file", root.data.selected-node, true); } }
+                Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-node(root.data.selected-node); } }
             }
             if root.data.sim.on: SimDetails { sim: root.data.sim; action(a, b) => { root.action(a, b); } }
             ScrollView {

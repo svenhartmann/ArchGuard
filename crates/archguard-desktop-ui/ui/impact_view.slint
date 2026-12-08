@@ -1,0 +1,444 @@
+// On-demand Cross-Layer Impact Inspector (ADR 0028, src/impact_ui.rs).
+// Opened from View → Impact analysis… or from items in Database, Graph,
+// File, Services, Domain and Screens; never a 14th top-level view-bar tab.
+import { ScrollView, Spinner } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Badge, EmptyState } from "widgets.slint";
+import { ComboBox } from "combo.slint";
+import { LineEdit } from "fields.slint";
+import { Fmt } from "format.slint";
+
+export struct ImpactNodeItem {
+    id: string,
+    label: string,
+    kind: string,
+    project: string,
+    depth: int,
+    // 0 seed, 1 downstream, 2 upstream, 3 both.
+    direction: int,
+    provenance: string,
+    file: string,
+    line: int,
+}
+
+export struct ImpactSection {
+    // 0..=6 matching ImpactLayer::ALL (data, code, domain, service, contract, ui, test).
+    layer-index: int,
+    count: int,
+    collapsed: bool,
+    nodes: [ImpactNodeItem],
+}
+
+export struct ImpactGapItem {
+    kind: string,
+    message: string,
+    file: string,
+    line: int,
+    truncated: bool,
+}
+
+export global ImpactData {
+    in-out property <string> query;
+    // 0 downstream, 1 upstream, 2 both.
+    in-out property <int> direction: 0;
+    // 0..=7 for max-depth 1..=8 (default index 3 = depth 4).
+    in-out property <int> depth-index: 3;
+    in-out property <[bool]> layer-mask: [false, false, false, false, false, false, false];
+    in-out property <bool> all-layers: true;
+    in-out property <bool> running: false;
+    in-out property <bool> has-result: false;
+    in-out property <bool> complete: true;
+    in-out property <bool> gaps-open: true;
+    in-out property <bool> is-project-set: false;
+    in-out property <int> node-count;
+    in-out property <int> edge-count;
+    in-out property <int> gap-count;
+    in-out property <int> truncated-branches;
+    in-out property <int> project-count;
+    in-out property <string> error;
+    in-out property <string> problem;
+    in-out property <[string]> candidates;
+    in-out property <[ImpactSection]> sections;
+    in-out property <[ImpactGapItem]> gaps;
+
+    callback open();
+    callback analyze-target(string);
+    callback analyze-node(int);
+    callback run();
+    callback cancel();
+    callback set-query(string);
+    callback set-direction(int);
+    callback set-depth(int);
+    callback pick-candidate(string);
+    callback toggle-layer(int);
+    callback clear-layers();
+    callback toggle-section(int);
+    callback toggle-gaps();
+    callback open-source(string, int);
+    callback show-in-graph(string);
+
+    public pure function layer-label(idx: int) -> string {
+        if idx == 0 { return @tr("Impact" => "Data"); }
+        if idx == 1 { return @tr("Impact" => "Code"); }
+        if idx == 2 { return @tr("Impact" => "Domain"); }
+        if idx == 3 { return @tr("Impact" => "Service"); }
+        if idx == 4 { return @tr("Impact" => "Contract"); }
+        if idx == 5 { return @tr("Impact" => "UI"); }
+        return @tr("Impact" => "Test");
+    }
+}
+
+component NodeCard inherits Rectangle {
+    in property <ImpactNodeItem> item;
+    border-radius: Theme.radius-sm;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: item.direction == 0 ? Theme.accent : Theme.border;
+    height: body.preferred-height;
+
+    body := VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Text {
+                text: item.label;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-strong;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if item.project != "": Badge { text: item.project; variant: "neutral"; }
+            Badge {
+                text: item.direction == 0 ? @tr("Impact" => "Seed") : "d" + Fmt.int(item.depth);
+                variant: item.direction == 0 ? "accent" : "neutral";
+            }
+            if item.direction == 1: Badge { text: @tr("Impact" => "Downstream"); variant: "neutral"; }
+            if item.direction == 2: Badge { text: @tr("Impact" => "Upstream"); variant: "neutral"; }
+            if item.direction == 3: Badge { text: @tr("Impact" => "Both"); variant: "accent"; }
+        }
+        Text {
+            text: item.id;
+            color: Theme.muted;
+            font-family: Theme.mono-family;
+            font-size: Theme.font-caption;
+            overflow: elide;
+        }
+        if item.provenance != "": Text {
+            text: item.provenance;
+            color: Theme.muted;
+            font-family: Theme.mono-family;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        if item.file != "": HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Rectangle {
+                height: loc.preferred-height;
+                width: loc.preferred-width;
+                loc := Text {
+                    text: item.file + (item.line > 0 ? ":" + Fmt.int(item.line) : "");
+                    color: Theme.accent;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.font-caption;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ImpactData.open-source(item.file, item.line); }
+                }
+            }
+            Rectangle {
+                height: graph-link.preferred-height;
+                width: graph-link.preferred-width;
+                graph-link := Text {
+                    text: @tr("Show in graph");
+                    color: Theme.muted;
+                    font-size: Theme.font-caption;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ImpactData.show-in-graph(item.file); }
+                }
+            }
+        }
+    }
+}
+
+component GapBanner inherits Rectangle {
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.warning;
+    background: Theme.warning.with-alpha(0.10);
+    height: box.preferred-height;
+
+    box := VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "⚠ " + @tr("Partial impact coverage: {} gaps, {} truncated branches", Fmt.int(ImpactData.gap-count), Fmt.int(ImpactData.truncated-branches));
+                color: Theme.warning;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-strong;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            Button {
+                compact: true;
+                text: ImpactData.gaps-open ? @tr("Hide gaps") : @tr("Show gaps");
+                clicked => { ImpactData.toggle-gaps(); }
+            }
+        }
+        Text {
+            text: @tr("Static evidence only: gaps and truncated branches mean additional callers, dynamic queries or external services may exist.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if ImpactData.gaps-open: VerticalLayout {
+            spacing: 4px;
+            for g in ImpactData.gaps: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Badge {
+                    text: g.kind;
+                    variant: g.truncated ? "warning" : "neutral";
+                }
+                Text {
+                    text: g.message;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                if g.file != "": Rectangle {
+                    height: gloc.preferred-height;
+                    width: gloc.preferred-width;
+                    gloc := Text {
+                        text: g.file + (g.line > 0 ? ":" + Fmt.int(g.line) : "");
+                        color: Theme.accent;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.font-caption;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { ImpactData.open-source(g.file, g.line); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ImpactView inherits Rectangle {
+    background: Theme.bg;
+    min-width: 0;
+    preferred-width: 960px;
+    preferred-height: 860px;
+
+    property <int> dir-prop: ImpactData.direction;
+    property <int> depth-prop: ImpactData.depth-index;
+    changed dir-prop => { dir-box.current-index = root.dir-prop; }
+    changed depth-prop => { depth-box.current-index = root.depth-prop; }
+
+    VerticalLayout {
+        // ----------------------------------------------------- toolbar
+        Rectangle {
+            background: Theme.panel;
+            height: toolbar.preferred-height;
+            toolbar := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        text: ImpactData.query;
+                        placeholder-text: @tr("Target (e.g. table:orders, endpoint:POST /checkout, file:src/app.ts)");
+                        horizontal-stretch: 1;
+                        edited(t) => { ImpactData.set-query(t); }
+                        accepted(t) => { ImpactData.set-query(t); ImpactData.run(); }
+                    }
+                    dir-box := ComboBox {
+                        width: 130px;
+                        model: [@tr("Impact" => "Downstream"), @tr("Impact" => "Upstream"), @tr("Impact" => "Both")];
+                        current-index: ImpactData.direction;
+                        selected => { ImpactData.set-direction(self.current-index); }
+                    }
+                    depth-box := ComboBox {
+                        width: 96px;
+                        model: ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"];
+                        current-index: ImpactData.depth-index;
+                        selected => { ImpactData.set-depth(self.current-index); }
+                    }
+                    if !ImpactData.running: Button {
+                        text: @tr("Analyze impact");
+                        clicked => { ImpactData.run(); }
+                    }
+                    if ImpactData.running: Button {
+                        text: @tr("Cancel");
+                        clicked => { ImpactData.cancel(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    Button {
+                        compact: true;
+                        text: @tr("Impact" => "All layers");
+                        pressed-state: ImpactData.all-layers;
+                        clicked => { ImpactData.clear-layers(); }
+                    }
+                    for l[i] in ImpactData.layer-mask: Button {
+                        compact: true;
+                        text: ImpactData.layer-label(i);
+                        pressed-state: l;
+                        clicked => { ImpactData.toggle-layer(i); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+
+        // ----------------------------------------------------- body
+        if ImpactData.running: Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: center;
+                    Spinner { indeterminate: true; width: 28px; height: 28px; }
+                }
+                Text {
+                    text: @tr("Analyzing cross-layer impact …");
+                    color: Theme.muted;
+                    font-size: Theme.font-body;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if !ImpactData.running: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                alignment: start;
+
+                if ImpactData.problem != "": Text {
+                    text: ImpactData.problem;
+                    color: Theme.warning;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+
+                if ImpactData.error != "": Rectangle {
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.danger;
+                    background: Theme.danger.with-alpha(0.08);
+                    height: err-box.preferred-height;
+                    err-box := VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        Text {
+                            text: ImpactData.error;
+                            color: Theme.danger;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                        }
+                        if ImpactData.candidates.length > 0: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Pick an exact target candidate:");
+                                color: Theme.text;
+                                font-size: Theme.font-small;
+                                font-weight: Theme.weight-strong;
+                            }
+                            for c in ImpactData.candidates: HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    compact: true;
+                                    text: c;
+                                    clicked => { ImpactData.pick-candidate(c); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !ImpactData.has-result && ImpactData.error == "": EmptyState {
+                    title: @tr("Cross-layer impact inspector");
+                    reason: @tr("Enter a target above (table:, column:, file:, symbol:, service:, endpoint:, event:, screen:, contract:) or choose Analyze impact from Database, Graph, File, Services, Domain or Screens.");
+                }
+
+                if ImpactData.has-result: VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Badge {
+                            text: ImpactData.complete ? @tr("Impact" => "Complete") : @tr("Impact" => "Partial");
+                            variant: ImpactData.complete ? "success" : "warning";
+                        }
+                        Text {
+                            text: @tr("{} nodes · {} edges · {} gaps", Fmt.int(ImpactData.node-count), Fmt.int(ImpactData.edge-count), Fmt.int(ImpactData.gap-count));
+                            color: Theme.text;
+                            font-size: Theme.font-small;
+                            font-weight: Theme.weight-strong;
+                            vertical-alignment: center;
+                        }
+                        if ImpactData.is-project-set && ImpactData.project-count > 0: Badge {
+                            text: @tr("{} projects", Fmt.int(ImpactData.project-count));
+                            variant: "accent";
+                        }
+                    }
+
+                    if !ImpactData.complete || ImpactData.gap-count > 0 || ImpactData.truncated-branches > 0: GapBanner { }
+
+                    for sec in ImpactData.sections: VerticalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            height: 32px;
+                            border-radius: Theme.radius-sm;
+                            background: sec-touch.has-hover ? Theme.panel-2 : Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            sec-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { ImpactData.toggle-section(sec.layer-index); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                Text {
+                                    text: (sec.collapsed ? "▸ " : "▾ ") + ImpactData.layer-label(sec.layer-index);
+                                    color: Theme.text;
+                                    font-size: Theme.font-body;
+                                    font-weight: Theme.weight-strong;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Badge {
+                                    text: Fmt.int(sec.count);
+                                    variant: "neutral";
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+                        }
+                        if !sec.collapsed: VerticalLayout {
+                            spacing: 6px;
+                            padding-left: 8px;
+                            for n in sec.nodes: NodeCard { item: n; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

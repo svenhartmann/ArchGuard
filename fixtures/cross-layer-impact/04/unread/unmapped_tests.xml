@@ -1,0 +1,3 @@
+<testsuite name="orders" tests="1">
+  <testcase classname="OrdersTest" name="test_checkout" time="0.012"/>
+</testsuite>

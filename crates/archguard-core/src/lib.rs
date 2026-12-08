@@ -43,6 +43,9 @@ pub use semantic_details::{
     SourceMethodMetrics, StateField,
 };
 mod graph;
+mod impact;
+#[cfg(test)]
+mod impact_tests;
 mod performance;
 mod review;
 mod review_kpi;
@@ -130,6 +133,14 @@ pub use datastore_engines::{
     table_uses,
 };
 pub use graph::GraphBuilder;
+pub use impact::{
+    DEFAULT_IMPACT_DEPTH, DEFAULT_IMPACT_EDGES, DEFAULT_IMPACT_NODES, EdgeProvenance,
+    IMPACT_SCHEMA_VERSION, ImpactCoverage, ImpactDirection, ImpactEdge, ImpactEdgeRelation,
+    ImpactEvidence, ImpactGap, ImpactGapKind, ImpactLayer, ImpactNode, ImpactNodeKind,
+    ImpactQueryDirection, ImpactReport, ImpactSelection, ImpactSummary, ImpactTarget,
+    MAX_EVIDENCE_PER_EDGE, MAX_EXPLICIT_TARGETS, MAX_IMPACT_DEPTH, MAX_IMPACT_EDGES,
+    MAX_IMPACT_NODES, MAX_TARGET_BYTES,
+};
 pub use model::{
     ArchguardError, ConfigSource, CycleSampling, Edge, Finding, FindingKind, Graph, ModuleMetrics,
     Node, NodeId, NodeKind, Ref, Report, Severity, Status, SuggestedCut, Summary,

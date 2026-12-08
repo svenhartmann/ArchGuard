@@ -6,6 +6,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, Icons, Button } from "widgets.slint";
 import { Fmt } from "format.slint";
+import { ImpactData } from "impact_view.slint";
 
 // The node on the other end of dependencies, with their evidence.
 export struct NodeDep {
@@ -102,6 +103,7 @@ export component FileView inherits Rectangle {
             alignment: start;
             Button { text: @tr("Open in graph"); compact: true; clicked => { root.show-in-graph(root.data.node); } }
             if !root.data.file: Button { text: @tr("Open graph to the side"); compact: true; clicked => { root.node-tab("graph", root.data.node, true); } }
+            Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-target(root.data.file ? "file:" + root.data.name : root.data.name); } }
         }
         ScrollView {
             vertical-stretch: 1;

@@ -25,6 +25,8 @@ pub struct ChangeContextParams {
     pub limit: Option<usize>,
     /// Revision from the preceding page. Rejects continuation if source/config/compiler context, selectors or depth changed; restart at offset 0.
     pub expected_revision: Option<String>,
+    /// Opt-in cross-layer impact summary (`false` by default keeps output byte-identical and skips extra analyzers).
+    pub include_impact: Option<bool>,
 }
 
 pub fn validate(params: &ChangeContextParams) -> Result<(), ErrorData> {

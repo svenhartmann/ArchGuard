@@ -23,7 +23,7 @@ use crate::matrix_ui::MatrixState;
 use crate::panes::Tab;
 use crate::tab_support::{self, Texts, index, with_ui};
 use crate::ui::AppWindow;
-use crate::{graph_ui, instances, panes_ui, quality_ui, security_ui, services_ui};
+use crate::{graph_ui, impact_ui, instances, panes_ui, quality_ui, security_ui, services_ui};
 pub use choice::Choice;
 use choice::Hint;
 
@@ -216,8 +216,8 @@ fn prepare(ui: &AppWindow, tab: &Tab, pane: usize, choice: Choice) -> Result<Pre
     let (bytes, notice) = match Prepared::worker(ui, choice)? {
         Some(worker) => worker,
         None => match choice {
-            Choice::Markdown => (Bytes::Now(data(ui, tab)?.1.markdown().into_bytes()), DONE),
-            Choice::Json => (Bytes::Now(data(ui, tab)?.1.json().into_bytes()), DONE),
+            Choice::Markdown => (Bytes::Now(markdown_bytes(ui, tab)?), DONE),
+            Choice::Json => (Bytes::Now(json_bytes(ui, tab)?), DONE),
             Choice::Svg => (Bytes::Now(svg(ui, tab)?.into_bytes()), DONE),
             Choice::Png => (Bytes::Now(image(ui, pane)?), DONE_IMAGE),
             _ => unreachable!("worker choices handled above"),
@@ -228,6 +228,24 @@ fn prepare(ui: &AppWindow, tab: &Tab, pane: usize, choice: Choice) -> Result<Pre
         bytes,
         notice,
     })
+}
+
+fn markdown_bytes(ui: &AppWindow, tab: &Tab) -> Result<Vec<u8>, Failure> {
+    if tab.kind == crate::panes::IMPACT {
+        return impact_ui::export_markdown()
+            .map(String::into_bytes)
+            .ok_or(Failure::Loading);
+    }
+    Ok(data(ui, tab)?.1.markdown().into_bytes())
+}
+
+fn json_bytes(ui: &AppWindow, tab: &Tab) -> Result<Vec<u8>, Failure> {
+    if tab.kind == crate::panes::IMPACT {
+        return impact_ui::export_json()
+            .map(String::into_bytes)
+            .ok_or(Failure::Loading);
+    }
+    Ok(data(ui, tab)?.1.json().into_bytes())
 }
 
 /// The export snapshot of the view instance `tab`.
@@ -249,6 +267,7 @@ fn data(ui: &AppWindow, tab: &Tab) -> Result<(View, Snapshot), Failure> {
         View::Quality => quality_ui::export(ui),
         View::Architecture => Some(architecture(&project)?),
         View::Calls => crate::calls_ui::export_snapshot(&project),
+        View::Impact => None,
     };
     snapshot.map(|s| (view, s)).ok_or(Failure::Loading)
 }

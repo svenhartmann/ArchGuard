@@ -1,0 +1,106 @@
+msgid "Impact"
+msgstr "Auswirkungen"
+
+msgid "Impact analysis…"
+msgstr "Auswirkungsanalyse …"
+
+msgid "Analyze impact"
+msgstr "Auswirkungen analysieren"
+
+msgid "Show in graph"
+msgstr "Im Graph zeigen"
+
+msgid "Hide gaps"
+msgstr "Lücken ausblenden"
+
+msgid "Show gaps"
+msgstr "Lücken anzeigen"
+
+msgid "Partial impact coverage: {} gaps, {} truncated branches"
+msgstr "Teilweise Abdeckung: {} Lücken, {} abgeschnittene Zweige"
+
+msgid "Static evidence only: gaps and truncated branches mean additional callers, dynamic queries or external services may exist."
+msgstr "Nur statische Belege: Lücken und abgeschnittene Zweige bedeuten, dass weitere Aufrufer, dynamische Abfragen oder externe Dienste bestehen können."
+
+msgid "Target (e.g. table:orders, endpoint:POST /checkout, file:src/app.ts)"
+msgstr "Ziel (z. B. table:orders, endpoint:POST /checkout, file:src/app.ts)"
+
+msgid "Analyzing cross-layer impact …"
+msgstr "Schichtenübergreifende Auswirkungen werden analysiert …"
+
+msgid "Pick an exact target candidate:"
+msgstr "Eindeutigen Zielkandidaten wählen:"
+
+msgid "Cross-layer impact inspector"
+msgstr "Schichtenübergreifende Auswirkungsanalyse"
+
+msgid "Enter a target above (table:, column:, file:, symbol:, service:, endpoint:, event:, screen:, contract:) or choose Analyze impact from Database, Graph, File, Services, Domain or Screens."
+msgstr "Oben ein Ziel eingeben (table:, column:, file:, symbol:, service:, endpoint:, event:, screen:, contract:) oder in Daten, Graph, Datei, Dienste, Domäne oder Screens „Auswirkungen analysieren“ wählen."
+
+msgid "{} nodes · {} edges · {} gaps"
+msgstr "{} Knoten · {} Kanten · {} Lücken"
+
+msgid "{} projects"
+msgstr "{} Projekte"
+
+msgid "Trace cross-layer impact across data, code, domain, services, contracts, UI and tests with provenance and explicit gaps."
+msgstr "Verfolgt schichtenübergreifende Auswirkungen über Daten, Code, Domäne, Dienste, Verträge, UI und Tests mit Herkunft und expliziten Lücken."
+
+msgid "Trace cross-layer impact for canonical targets or Git changes within a 4 KiB budget, preserving gaps and provenance."
+msgstr "Verfolgt schichtenübergreifende Auswirkungen für kanonische Ziele oder Git-Änderungen innerhalb eines 4-KiB-Budgets mit Lücken und Herkunft."
+
+msgctxt "Impact"
+msgid "Data"
+msgstr "Daten"
+
+msgctxt "Impact"
+msgid "Code"
+msgstr "Code"
+
+msgctxt "Impact"
+msgid "Domain"
+msgstr "Domäne"
+
+msgctxt "Impact"
+msgid "Service"
+msgstr "Dienste"
+
+msgctxt "Impact"
+msgid "Contract"
+msgstr "Verträge"
+
+msgctxt "Impact"
+msgid "UI"
+msgstr "UI"
+
+msgctxt "Impact"
+msgid "Test"
+msgstr "Tests"
+
+msgctxt "Impact"
+msgid "Seed"
+msgstr "Start"
+
+msgctxt "Impact"
+msgid "Downstream"
+msgstr "Abwärts"
+
+msgctxt "Impact"
+msgid "Upstream"
+msgstr "Aufwärts"
+
+msgctxt "Impact"
+msgid "Both"
+msgstr "Beide"
+
+msgctxt "Impact"
+msgid "All layers"
+msgstr "Alle Schichten"
+
+msgctxt "Impact"
+msgid "Complete"
+msgstr "Vollständig"
+
+msgctxt "Impact"
+msgid "Partial"
+msgstr "Teilweise"

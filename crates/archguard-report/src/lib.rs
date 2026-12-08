@@ -31,6 +31,9 @@ mod html_report;
 mod html_report_payload;
 #[cfg(test)]
 mod html_report_tests;
+mod impact;
+#[cfg(test)]
+mod impact_tests;
 mod json;
 mod mermaid;
 pub mod package_map;
@@ -69,6 +72,7 @@ pub use html_report_payload::{
     HtmlSecurityScan, HtmlSecurityVuln, HtmlServiceDep, HtmlServiceItem, HtmlServiceProject,
     HtmlServiceTable, HtmlServices, HtmlTruncation, build_payload,
 };
+pub use impact::{to_impact_json, to_impact_mermaid, to_impact_text};
 pub use json::to_json;
 pub use mermaid::to_mermaid;
 pub use pr_comment::render_pr_comment;

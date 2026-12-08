@@ -45,6 +45,8 @@ mod graph_ui;
 #[cfg(feature = "snapshot")]
 mod headless;
 mod help_ui;
+mod impact_state;
+mod impact_ui;
 mod instances;
 mod kpi;
 mod matrix;
@@ -125,6 +127,7 @@ fn main() -> Result<(), slint::PlatformError> {
     shell_ui::wire(&ui);
     review_decisions_ui::wire(&ui);
     compare_ui::wire(&ui);
+    impact_ui::wire(&ui);
     project_set_ui::wire(&ui, documents_ui::open);
     help_ui::wire(&ui);
     shell_ui::start(&ui, args, settings_file::default_path());

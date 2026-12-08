@@ -1,0 +1,3 @@
+# Depth truncation probe: deep chain exceeding default max_depth=4.
+# Traversal must emit `truncated_depth` + `coverage.truncated_branches > 0`.
+chain: a -> b -> c -> d -> e -> f -> g
