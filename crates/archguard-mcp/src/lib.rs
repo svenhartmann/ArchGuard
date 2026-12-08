@@ -1181,6 +1181,8 @@ fn service_topology_value(topology: &archguard_engine::core::ServiceTopology) ->
         ("elasticsearch_findings", "/elasticsearch/findings"),
         ("data_contracts", "/data_contracts/contracts"),
         ("data_contract_findings", "/data_contracts/findings"),
+        ("semantic_models", "/semantic_models/models"),
+        ("semantic_model_findings", "/semantic_models/findings"),
     ];
     value["totals"] = Value::Object(
         lists

@@ -9,6 +9,7 @@ mod contracts;
 mod model;
 mod objects;
 mod relational;
+mod semantic;
 #[cfg(test)]
 mod view_check;
 
@@ -88,13 +89,16 @@ impl DbState {
         let es = name == Some("elasticsearch");
         let rel_mode = engine.is_some_and(|e| e.orphan || model::is_relational(&e.name));
         let is_contracts = name == Some(contracts::SUB_ITEM);
-        let relational = rel_mode || is_contracts;
+        let is_semantic = name == Some(semantic::SUB_ITEM);
+        let relational = rel_mode || is_contracts || is_semantic;
         let rows = match name {
             Some(e) if !es && !relational => model::rows(t, e),
             _ => Vec::new(),
         };
         let mut rel = if is_contracts {
             contracts::lines(t, &self.open)
+        } else if is_semantic {
+            semantic::lines(t, &self.open)
         } else {
             engine
                 .filter(|_| rel_mode)

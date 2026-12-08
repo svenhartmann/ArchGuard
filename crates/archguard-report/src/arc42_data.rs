@@ -14,6 +14,11 @@ pub(crate) fn chapter3_data_contracts(input: &Arc42Inputs<'_>, md: &mut String) 
 }
 
 fn render_chapter3(services: &ServiceTopology, l: DocLang, md: &mut String) {
+    render_chapter3_odcs(services, l, md);
+    render_chapter3_ossie(services, l, md);
+}
+
+fn render_chapter3_odcs(services: &ServiceTopology, l: DocLang, md: &mut String) {
     let dc = &services.data_contracts;
     if dc.contracts.is_empty() {
         return;
@@ -82,6 +87,43 @@ fn render_chapter3(services: &ServiceTopology, l: DocLang, md: &mut String) {
     }
 }
 
+fn render_chapter3_ossie(services: &ServiceTopology, l: DocLang, md: &mut String) {
+    let sm = &services.semantic_models;
+    if sm.models.is_empty() {
+        return;
+    }
+    let t = |en: &'static str, de: &'static str| l.pick(en, de);
+    md.push_str(t(
+        "\n### Semantic models (Apache Ossie)\n\nSource: Apache Ossie YAML/JSON semantic models discovered in the repository.\n\n",
+        "\n### Semantikmodelle (Apache Ossie)\n\nQuelle: Apache-Ossie-YAML/JSON-Semantikmodelle aus dem Repository.\n\n",
+    ));
+    table(
+        md,
+        t(
+            "| Model | Spec version | Datasets | Relationships | Metrics | Source |\n| --- | --- | --- | --- | --- | --- |",
+            "| Modell | Spec-Version | Datasets | Beziehungen | Metriken | Quelle |\n| --- | --- | --- | --- | --- | --- |",
+        ),
+        sm.models
+            .iter()
+            .take(LIMIT)
+            .map(|m| {
+                format!(
+                    "| {} | {} | {} | {} | {} | `{}:{}` |",
+                    cell(&m.name),
+                    cell(&m.version),
+                    m.datasets.len(),
+                    m.relationships.len(),
+                    m.metrics.len(),
+                    cell(&m.file),
+                    m.line
+                )
+            })
+            .collect(),
+        t("No Apache Ossie models.", "Keine Apache-Ossie-Modelle."),
+    );
+    note(l, md, sm.models.len());
+}
+
 /// Chapter 10: declared ODCS SLAs and quality rules (never runtime measurements).
 pub(crate) fn chapter10_data_slas(input: &Arc42Inputs<'_>, md: &mut String) {
     render_chapter10(input.services, input.lang, md);
@@ -145,7 +187,14 @@ pub(crate) fn chapter12_data_glossary(input: &Arc42Inputs<'_>, md: &mut String) 
 }
 
 fn render_chapter12(services: &ServiceTopology, md: &mut String) {
-    let contracts = &services.data_contracts.contracts;
+    let mut entries = odcs_glossary_rows(&services.data_contracts.contracts);
+    entries.extend(ossie_glossary_rows(&services.semantic_models.models));
+    for row in entries.into_iter().take(LIMIT) {
+        let _ = writeln!(md, "{row}");
+    }
+}
+
+fn odcs_glossary_rows(contracts: &[archguard_core::DataContract]) -> Vec<String> {
     let mut entries = Vec::new();
     for c in contracts {
         let mut parts = Vec::new();
@@ -166,9 +215,34 @@ fn render_chapter12(services: &ServiceTopology, md: &mut String) {
             ));
         }
     }
-    for row in entries.into_iter().take(LIMIT) {
-        let _ = writeln!(md, "{row}");
+    entries
+}
+
+fn ossie_glossary_rows(models: &[archguard_core::SemanticModel]) -> Vec<String> {
+    let mut entries = Vec::new();
+    for m in models {
+        for metric in &m.metrics {
+            let mut parts = Vec::new();
+            if let Some(d) = &metric.description {
+                parts.push(d.clone());
+            }
+            if let Some(sql) = &metric.expression_sql {
+                parts.push(format!("`{sql}`"));
+            }
+            if let Some(ai) = &metric.ai_context {
+                parts.push(format!("AI context: {ai}"));
+            }
+            if !parts.is_empty() {
+                entries.push(format!(
+                    "| {}.{} (Ossie metric) | {} |",
+                    cell(&m.name),
+                    cell(&metric.name),
+                    cell(&parts.join(" · "))
+                ));
+            }
+        }
     }
+    entries
 }
 
 #[cfg(test)]

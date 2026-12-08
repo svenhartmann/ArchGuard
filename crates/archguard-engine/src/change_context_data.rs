@@ -1,5 +1,6 @@
-//! Data-contract (ODCS) impact enrichment for `change_context` (ADR 0027).
-use archguard_core::{DataContract, DataContractObject, ServiceTopology};
+//! Data-contract (ODCS) and semantic-model (Apache Ossie) impact enrichment
+//! for `change_context` (ADR 0027).
+use archguard_core::{DataContract, DataContractObject, SemanticModel, ServiceTopology};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,7 +24,7 @@ pub(crate) fn merge_items(
 }
 
 pub(crate) fn impact_items(topology: &ServiceTopology, targets: &[String]) -> Vec<Value> {
-    if topology.data_contracts.contracts.is_empty() {
+    if topology.data_contracts.contracts.is_empty() && topology.semantic_models.models.is_empty() {
         return Vec::new();
     }
     let touched_files: BTreeSet<String> = targets.iter().map(|t| norm(t)).collect();
@@ -42,7 +43,37 @@ pub(crate) fn impact_items(topology: &ServiceTopology, targets: &[String]) -> Ve
             }
         }
     }
+    for model in &topology.semantic_models.models {
+        append_semantic_impact(model, &touched_files, &touched_tables, &mut out);
+    }
     out
+}
+
+fn append_semantic_impact(
+    model: &SemanticModel,
+    touched_files: &BTreeSet<String>,
+    touched_tables: &BTreeSet<String>,
+    out: &mut Vec<Value>,
+) {
+    let direct = touched_files.contains(&norm(&model.file));
+    let metric_names: Vec<&str> = model.metrics.iter().map(|m| m.name.as_str()).collect();
+    for ds in &model.datasets {
+        if direct || touched_tables.contains(&ds.table) {
+            out.push(json!({
+                "kind": "semantic_model_impact",
+                "model": model.name,
+                "version": model.version,
+                "dataset": ds.name,
+                "source": ds.source,
+                "table": ds.table,
+                "direct_model_edit": direct,
+                "metrics": metric_names,
+                "ai_context": ds.ai_context.as_deref().or(model.ai_context.as_deref()),
+                "file": model.file,
+                "line": ds.line,
+            }));
+        }
+    }
 }
 
 fn tables_in_files(topology: &ServiceTopology, files: &BTreeSet<String>) -> BTreeSet<String> {

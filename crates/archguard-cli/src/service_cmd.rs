@@ -156,6 +156,9 @@ fn print_datastores_and_search(topology: &archguard_engine::core::ServiceTopolog
     for line in data_contract_lines(&topology.data_contracts) {
         line!("{line}");
     }
+    for line in semantic_model_lines(&topology.semantic_models) {
+        line!("{line}");
+    }
 }
 
 /// Datastore usages and shared datastores; informational, never a gate.
@@ -416,6 +419,38 @@ fn print_projects(topology: &archguard_engine::core::ServiceTopology) {
 }
 
 /// Elasticsearch artifacts, index usages and findings; nothing for an empty model.
+fn semantic_model_lines(report: &archguard_engine::core::SemanticModelReport) -> Vec<String> {
+    if report.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![format!(
+        "Semantic models (Apache Ossie): {} · findings: {}",
+        report.models.len(),
+        report.findings.len()
+    )];
+    for m in &report.models {
+        out.push(format!(
+            "semantic_model {} ({}) · datasets: {} · relationships: {} · metrics: {} ({}:{})",
+            one_line(&m.name),
+            one_line(&m.version),
+            m.datasets.len(),
+            m.relationships.len(),
+            m.metrics.len(),
+            one_line(&m.file),
+            m.line
+        ));
+    }
+    for f in &report.findings {
+        out.push(format!(
+            "semantic_model finding {}: {} — {}",
+            one_line(&f.kind),
+            one_line(&f.subject),
+            one_line(&f.message)
+        ));
+    }
+    out
+}
+
 fn data_contract_lines(report: &archguard_engine::core::DataContractReport) -> Vec<String> {
     if report.is_empty() {
         return Vec::new();

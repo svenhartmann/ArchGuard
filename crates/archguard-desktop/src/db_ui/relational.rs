@@ -123,6 +123,7 @@ fn service_lines(t: &ServiceTopology, s: &Svc, open: &HashSet<String>, out: &mut
     for tb in &s.tables {
         objects::table_rows(t, &s.id, tb, open, out);
         super::contracts::table_badges(t, &tb.name, out);
+        super::semantic::table_badges(t, &tb.name, out);
     }
 }
 

@@ -24,6 +24,7 @@ pub struct Row {
 
 const ES: &str = "elasticsearch";
 const DATA_CONTRACTS: &str = "data_contracts";
+const SEMANTIC_MODELS: &str = "semantic_models";
 const UNKNOWN: &str = "unknown";
 
 pub(super) fn engine_of(engine: &Option<String>) -> &str {
@@ -41,6 +42,7 @@ fn rank(name: &str) -> u8 {
     match name {
         ES => 0,
         DATA_CONTRACTS => 4,
+        SEMANTIC_MODELS => 5,
         UNKNOWN => 3,
         n if !engine_has_tables(Some(n)) => 2,
         _ => 1,
@@ -59,6 +61,9 @@ pub fn engines(t: &ServiceTopology) -> Vec<Engine> {
     }
     if !t.data_contracts.is_empty() {
         count.insert(DATA_CONTRACTS, t.data_contracts.contracts.len());
+    }
+    if !t.semantic_models.is_empty() {
+        count.insert(SEMANTIC_MODELS, t.semantic_models.models.len());
     }
     let mut out: Vec<Engine> = count
         .into_iter()
