@@ -444,6 +444,7 @@ mod tests {
                 }),
                 ..Default::default()
             }),
+            ..Default::default()
         };
         let snaps = [snap(1, Some(50.0)), snap(2, None), snap(3, Some(60.0))];
         let g = Glance::new(Some(kpis()), &[finding], &snaps);

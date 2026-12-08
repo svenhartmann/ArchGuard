@@ -33,17 +33,27 @@ use archguard_analysis::cycle_hash;
 const SNAPSHOT_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Subdirectory of [`CACHE_DIR`] holding the snapshot JSON files.
-const HISTORY_DIR: &str = "history";
+pub(crate) const HISTORY_DIR: &str = "history";
 /// Filename fallback when the git SHA cannot be determined.
 const NOTAG: &str = "notag";
 /// Format marker of the snapshot files, kept for future migrations.
-const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub(crate) const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+
+/// Optional static service-topology counters attached to retroactive history snapshots.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryServicesSummary {
+    pub services: u32,
+    pub service_edges: u32,
+    pub shared_tables: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_table_names: Vec<String>,
+}
 
 /// One persisted metrics snapshot (the JSON document in
 /// `.archguard/history/`): the summary numbers Kap. 9 lists for the
 /// trend — cycle count, largest SCC, ACD/NCCD — plus node/edge counts
 /// and the stable cycle hashes of the T36 baseline identity.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analysis_scope: Option<String>,
@@ -74,6 +84,30 @@ pub struct Snapshot {
     /// the KPI delta column reads them as "no baseline".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_kpis: Option<archguard_core::ReviewKpis>,
+    /// Snapshot origin (`manual` or `git_history`, ADR 0029); omitted on legacy writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// Full Git commit SHA for retroactive history entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    /// SHA-256 digest of effective policy + extractor schema + `include_services`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_hash: Option<String>,
+    /// Total nodes inside cyclic SCCs at the module view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyclic_nodes: Option<u32>,
+    /// Count of directed layer-violation pairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_violations: Option<u32>,
+    /// Semantic coverage marker (`unmeasured` in retroactive static-only runs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_status: Option<String>,
+    /// Sanitized commit subject (max 200 chars) for retroactive entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_subject: Option<String>,
+    /// Optional service topology summary when `--include-services` was enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services_summary: Option<HistoryServicesSummary>,
 }
 
 /// One [`Snapshot`] reduced to the trend row the CLI table and the MCP
@@ -363,6 +397,7 @@ fn build_snapshot(timestamp: u64, git_sha: &str, tag: Option<&str>, report: &Rep
         nccd: report.summary.nccd,
         cycle_hashes,
         review_kpis: report.review_kpis.clone(),
+        ..Default::default()
     }
 }
 
@@ -511,6 +546,7 @@ mod tests {
             nccd: 0.25,
             cycle_hashes: vec![],
             review_kpis: None,
+            ..Default::default()
         })
         .expect("plain data")
     }

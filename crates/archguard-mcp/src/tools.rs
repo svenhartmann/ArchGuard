@@ -1496,6 +1496,7 @@ mod tests {
                 nccd: 0.25,
                 cycle_hashes: vec![],
                 review_kpis: None,
+                ..Default::default()
             };
             std::fs::write(
                 history.join(format!("{timestamp}-abc1234.json")),

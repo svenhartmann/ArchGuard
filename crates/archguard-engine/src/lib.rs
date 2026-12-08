@@ -31,6 +31,9 @@ mod cohesion;
 pub use archguard_semantic::class_cohesion;
 mod comparison;
 mod git_cmd;
+mod history_cache;
+#[cfg(test)]
+mod history_cache_tests;
 mod history_git;
 #[cfg(test)]
 mod history_git_tests;
@@ -170,6 +173,13 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
+pub use history_cache::{
+    FRAMES_DIR, HISTORY_FRAME_SCHEMA_VERSION, HISTORY_ORIGIN_GIT, HISTORY_ORIGIN_MANUAL,
+    HistoryFrame, HistoryFrameEdge, HistoryFrameNode, MAX_FRAME_BYTES, SEMANTIC_STATUS_UNMEASURED,
+    history_config_hash, history_frame_filename, history_snapshot_filename,
+    load_history_snapshot_index, read_history_frame, read_history_frames,
+    read_snapshots_for_config, write_history_frame, write_history_snapshot,
+};
 pub use history_git::{
     CommitSamplingResult, DEFAULT_HISTORY_MAX_POINTS, GitHistoryEvidence, HARD_HISTORY_MAX_POINTS,
     HistoryStep, MAX_HISTORY_SCAN_COMMITS, SampledCommit, sample_git_commits,
@@ -228,8 +238,8 @@ pub use security::{
 };
 pub use share_report::share_report;
 pub use snapshot::{
-    Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend, snapshot_record,
-    write_snapshot,
+    HistoryServicesSummary, Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend,
+    snapshot_record, write_snapshot,
 };
 pub use snapshot::{snapshot_scope, write_snapshot_with_scope};
 pub use structurizr::{c4_service, structurizr_workspace};

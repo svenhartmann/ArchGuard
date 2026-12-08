@@ -170,6 +170,7 @@ mod tests {
             nccd: 0.0,
             cycle_hashes: hashes.iter().map(|h| h.to_string()).collect(),
             review_kpis: None,
+            ..Default::default()
         }
     }
 
