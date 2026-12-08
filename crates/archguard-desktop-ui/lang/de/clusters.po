@@ -1,0 +1,62 @@
+msgid "Clusters"
+msgstr "Cluster"
+
+msgid "Structural hypotheses — verify with domain experts."
+msgstr "Strukturelle Hypothesen — mit Fachexperten prüfen."
+
+msgid "Coarse"
+msgstr "Grob"
+
+msgid "Balanced"
+msgstr "Ausgewogen"
+
+msgid "Fine"
+msgstr "Fein"
+
+msgid "Weight by CODEOWNERS"
+msgstr "Nach CODEOWNERS gewichten"
+
+msgid "Recompute"
+msgstr "Neu berechnen"
+
+msgid "Computing bounded-context hypotheses…"
+msgstr "Berechne Bounded-Context-Hypothesen…"
+
+msgid "Active & excluded signals"
+msgstr "Aktive & ausgeschlossene Signale"
+
+msgid "Modularity Q: {} · {} clusters · {} unassigned"
+msgstr "Modularität Q: {} · {} Cluster · {} unzugeordnet"
+
+msgid "Shared-table warnings: {}"
+msgstr "Geteilte-Tabellen-Warnungen: {}"
+
+msgid "Simulate full split"
+msgstr "Vollsplit simulieren"
+
+msgid "No connected clusters proposed."
+msgstr "Keine zusammenhängenden Cluster vorgeschlagen."
+
+msgid "Simulate boundary"
+msgstr "Grenze simulieren"
+
+msgid "Simulate re-homing"
+msgstr "Verschiebung simulieren"
+
+msgid "Members"
+msgstr "Mitglieder"
+
+msgid "Cut edges"
+msgstr "Schnittkanten"
+
+msgid "Database tables"
+msgstr "Datenbanktabellen"
+
+msgid "Team ownership"
+msgstr "Team-Zuständigkeit"
+
+msgid "{} tbl"
+msgstr "{} Tab."
+
+msgid "{} members · coh {} · {} cuts · {}"
+msgstr "{} Mitglieder · Koh. {} · {} Schnitte · {}"

@@ -68,15 +68,7 @@ pub fn graph_data(
         selected_node: g.selected.map_or(-1, |n| n as i32),
         crumbs: crumbs(ui, g, &old.crumbs),
         dep_count: v.links.len() as i32,
-        kpis: sync_rows(
-            &old.kpis,
-            [
-                kpi::SHOWN_MODULES.item(&texts, v.scope_rows().len()),
-                kpi::SHOWN_DEPENDENCIES.item(&texts, v.links.len()),
-                kpi::SHOWN_CYCLE_GROUPS.item(&texts, v.cycle_groups),
-                kpi::SHOWN_ACD.item(&texts, kpi::Value::Real(v.acd(&g.tree))),
-            ],
-        ),
+        kpis: top_kpis(&texts, g, &old.kpis),
         more_kpis: sync_rows(&old.more_kpis, more_kpis(&texts, g)),
         count_in: cin as i32,
         count_out: cout as i32,
@@ -102,9 +94,23 @@ pub fn graph_data(
         node_total: g.tree.nodes.len() as i32,
         sim: super::simulation::data(g, texts.locale(), &old.sim),
         review: super::review::data(g, &old.review),
+        clusters: super::clusters::data(&old.clusters),
         findings: findings_cards,
         findings_total,
     }
+}
+
+fn top_kpis(texts: &Texts, g: &GraphState, old: &ModelRc<KpiItem>) -> ModelRc<KpiItem> {
+    let v = &g.view;
+    sync_rows(
+        old,
+        [
+            kpi::SHOWN_MODULES.item(texts, v.scope_rows().len()),
+            kpi::SHOWN_DEPENDENCIES.item(texts, v.links.len()),
+            kpi::SHOWN_CYCLE_GROUPS.item(texts, v.cycle_groups),
+            kpi::SHOWN_ACD.item(texts, kpi::Value::Real(v.acd(&g.tree))),
+        ],
+    )
 }
 
 /// The tree display's links; empty while another display is shown.

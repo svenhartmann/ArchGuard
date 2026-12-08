@@ -1,0 +1,443 @@
+// Explorer → Clusters (ADR 0034): multi-signal bounded-context structural
+// hypotheses, signal availability pills, shared-table warnings, Conway's-Law
+// alignment and direct hand-off into virtual simulation (`SimStrip`).
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Badge, EmptyState } from "widgets.slint";
+import { Fmt } from "format.slint";
+
+export struct SignalPill {
+    label: string,
+    status: string,
+    weight: string,
+    active: bool,
+}
+
+export struct ClusterRow {
+    id: string,
+    label: string,
+    members: int,
+    cohesion: string,
+    cuts: int,
+    shared-tables: int,
+    alignment: string,
+}
+
+export struct ClusterMemberItem {
+    name: string,
+}
+
+export struct ClusterCutItem {
+    from: string,
+    to: string,
+    refs: string,
+    other: string,
+}
+
+export struct ClusterTableItem {
+    label: string,
+    mode: string,
+    shared: bool,
+    severity: string,
+    warning: string,
+}
+
+export struct ClusterOwnerItem {
+    owner: string,
+    files: int,
+    share: string,
+}
+
+export struct ClustersData {
+    loading: bool,
+    ready: bool,
+    error: string,
+    // 0 Coarse (0.75), 1 Balanced (1.0), 2 Fine (1.5).
+    resolution-preset: int,
+    weight-ownership: bool,
+    modularity: string,
+    cluster-count: int,
+    shared-table-count: int,
+    unassigned-count: int,
+    conway-summary: string,
+    full-split-summary: string,
+    can-simulate-full: bool,
+    signals: [SignalPill],
+    clusters: [ClusterRow],
+    selected: int,
+    selected-id: string,
+    selected-label: string,
+    selected-cohesion: string,
+    selected-sim-summary: string,
+    can-simulate-boundary: bool,
+    can-simulate-rehome: bool,
+    rehome-summary: string,
+    members: [ClusterMemberItem],
+    cut-edges: [ClusterCutItem],
+    tables: [ClusterTableItem],
+    owners: [ClusterOwnerItem],
+    alignment-summary: string,
+}
+
+component ClusterListRow inherits Rectangle {
+    in property <ClusterRow> item;
+    in property <bool> chosen;
+    callback clicked;
+    height: box.preferred-height;
+    border-radius: 6px;
+    background: root.chosen ? Theme.accent.with-alpha(0.14) : touch.has-hover ? Theme.panel-2 : transparent;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    box := VerticalLayout {
+        padding: 6px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.item.id + " · " + root.item.label;
+                color: root.chosen ? Theme.accent : Theme.text;
+                font-size: Theme.font-body;
+                font-weight: root.chosen ? Theme.weight-strong : Theme.weight-regular;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.item.shared-tables > 0: Badge {
+                text: @tr("{} tbl", Fmt.int(root.item.shared-tables));
+                variant: "danger";
+            }
+        }
+        Text {
+            text: @tr("{} members · coh {} · {} cuts · {}", Fmt.int(root.item.members), root.item.cohesion, Fmt.int(root.item.cuts), root.item.alignment);
+            color: Theme.muted;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component ClustersPanel inherits VerticalLayout {
+    in property <ClustersData> data;
+    callback action(string, string);
+    spacing: 8px;
+
+    // Hypothesis banner — epistemic honesty (ADR 0034 §1).
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.35);
+        background: Theme.accent.with-alpha(0.08);
+        height: banner.preferred-height + 12px;
+        banner := Text {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            text: @tr("Structural hypotheses — verify with domain experts.");
+            color: Theme.text;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+    }
+
+    // Resolution presets & CODEOWNERS opt-in.
+    HorizontalLayout {
+        spacing: 4px;
+        Button {
+            text: @tr("Coarse");
+            compact: true;
+            pressed-state: root.data.resolution-preset == 0;
+            clicked => { root.action("clusters-res", "0"); }
+        }
+        Button {
+            text: @tr("Balanced");
+            compact: true;
+            pressed-state: root.data.resolution-preset == 1;
+            clicked => { root.action("clusters-res", "1"); }
+        }
+        Button {
+            text: @tr("Fine");
+            compact: true;
+            pressed-state: root.data.resolution-preset == 2;
+            clicked => { root.action("clusters-res", "2"); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Button {
+            text: @tr("Weight by CODEOWNERS");
+            compact: true;
+            pressed-state: root.data.weight-ownership;
+            clicked => { root.action("clusters-owner-weight", ""); }
+        }
+        Button {
+            text: @tr("Recompute");
+            compact: true;
+            clicked => { root.action("clusters-recompute", ""); }
+        }
+    }
+
+    if root.data.loading: Text {
+        text: @tr("Computing bounded-context hypotheses…");
+        color: Theme.muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    if !root.data.loading && root.data.error != "": Text {
+        text: root.data.error;
+        color: Theme.danger;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    if !root.data.loading && root.data.ready && root.data.error == "": ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            spacing: 10px;
+            padding-right: 6px;
+
+            // Signal status pills.
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: @tr("Active & excluded signals");
+                    color: Theme.muted;
+                    font-size: Theme.font-caption;
+                    font-weight: Theme.weight-strong;
+                }
+                for sig in root.data.signals: HorizontalLayout {
+                    spacing: 6px;
+                    Badge {
+                        text: sig.label;
+                        variant: sig.active ? "accent" : "neutral";
+                    }
+                    Text {
+                        text: sig.status + " · " + sig.weight;
+                        color: sig.active ? Theme.text : Theme.muted;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            // Overview metrics & full-split simulation trigger.
+            VerticalLayout {
+                spacing: 3px;
+                Text {
+                    text: @tr("Modularity Q: {} · {} clusters · {} unassigned", root.data.modularity, Fmt.int(root.data.cluster-count), Fmt.int(root.data.unassigned-count));
+                    color: Theme.text;
+                    font-size: Theme.font-caption;
+                    font-weight: Theme.weight-strong;
+                    wrap: word-wrap;
+                }
+                if root.data.shared-table-count > 0: Text {
+                    text: @tr("Shared-table warnings: {}", Fmt.int(root.data.shared-table-count));
+                    color: Theme.danger;
+                    font-size: Theme.font-caption;
+                    font-weight: Theme.weight-strong;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.data.conway-summary;
+                    color: Theme.muted;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                }
+                if root.data.full-split-summary != "": Text {
+                    text: root.data.full-split-summary;
+                    color: Theme.muted;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                }
+                if root.data.can-simulate-full: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Simulate full split");
+                        compact: true;
+                        clicked => { root.action("clusters-sim-full", ""); }
+                    }
+                }
+            }
+
+            if root.data.clusters.length == 0: EmptyState {
+                title: @tr("No connected clusters proposed.");
+            }
+
+            // Clickable cluster list.
+            if root.data.clusters.length > 0: VerticalLayout {
+                spacing: 4px;
+                for c[i] in root.data.clusters: ClusterListRow {
+                    item: c;
+                    chosen: i == root.data.selected;
+                    clicked => { root.action("clusters-select", i); }
+                }
+            }
+
+            // Selected cluster detail inspector.
+            if root.data.selected >= 0 && root.data.selected-id != "": Rectangle {
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.panel-2;
+                height: detail.preferred-height + 16px;
+                detail := VerticalLayout {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    spacing: 6px;
+                    Text {
+                        text: root.data.selected-id + " · " + root.data.selected-label;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        font-weight: Theme.weight-strong;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.data.selected-cohesion;
+                        color: Theme.muted;
+                        font-size: Theme.font-caption;
+                        wrap: word-wrap;
+                    }
+                    if root.data.selected-sim-summary != "": Text {
+                        text: root.data.selected-sim-summary;
+                        color: Theme.muted;
+                        font-size: Theme.font-caption;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        if root.data.can-simulate-boundary: Button {
+                            text: @tr("Simulate boundary");
+                            primary: true;
+                            compact: true;
+                            clicked => { root.action("clusters-sim-boundary", root.data.selected-id); }
+                        }
+                        if root.data.can-simulate-rehome: Button {
+                            text: @tr("Simulate re-homing");
+                            compact: true;
+                            clicked => { root.action("clusters-sim-rehome", root.data.selected-id); }
+                        }
+                    }
+                    if root.data.rehome-summary != "": Text {
+                        text: root.data.rehome-summary;
+                        color: Theme.muted;
+                        font-size: Theme.font-caption;
+                        wrap: word-wrap;
+                    }
+
+                    // Members (click to reveal in Tree/Network).
+                    Text {
+                        text: @tr("Members");
+                        color: Theme.text;
+                        font-size: Theme.font-caption;
+                        font-weight: Theme.weight-strong;
+                    }
+                    for m in root.data.members: Rectangle {
+                        height: 22px;
+                        border-radius: 4px;
+                        background: mt.has-hover ? Theme.panel : transparent;
+                        mt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.action("clusters-reveal", m.name); }
+                        }
+                        Text {
+                            x: 4px;
+                            width: parent.width - 8px;
+                            height: parent.height;
+                            text: m.name;
+                            color: Theme.accent;
+                            font-family: Theme.mono-family;
+                            font-size: Theme.font-caption;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    // Cut edges.
+                    if root.data.cut-edges.length > 0: VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: @tr("Cut edges");
+                            color: Theme.text;
+                            font-size: Theme.font-caption;
+                            font-weight: Theme.weight-strong;
+                        }
+                        for ce in root.data.cut-edges: Text {
+                            text: ce.from + " → " + ce.to + " (" + ce.refs + " · " + ce.other + ")";
+                            color: Theme.muted;
+                            font-family: Theme.mono-family;
+                            font-size: Theme.font-caption;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // Database tables & shared-table warnings.
+                    if root.data.tables.length > 0: VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: @tr("Database tables");
+                            color: Theme.text;
+                            font-size: Theme.font-caption;
+                            font-weight: Theme.weight-strong;
+                        }
+                        for tbl in root.data.tables: VerticalLayout {
+                            spacing: 1px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Badge {
+                                    text: tbl.shared ? tbl.severity : tbl.mode;
+                                    variant: tbl.shared ? (tbl.severity == "high" ? "danger" : "warning") : "neutral";
+                                }
+                                Text {
+                                    text: tbl.label;
+                                    color: tbl.shared ? Theme.danger : Theme.text;
+                                    font-family: Theme.mono-family;
+                                    font-size: Theme.font-caption;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            if tbl.warning != "": Text {
+                                text: tbl.warning;
+                                color: Theme.warning;
+                                font-size: Theme.font-caption;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Conway's-Law team ownership breakdown.
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: @tr("Team ownership");
+                            color: Theme.text;
+                            font-size: Theme.font-caption;
+                            font-weight: Theme.weight-strong;
+                        }
+                        Text {
+                            text: root.data.alignment-summary;
+                            color: Theme.muted;
+                            font-size: Theme.font-caption;
+                            wrap: word-wrap;
+                        }
+                        for own in root.data.owners: Text {
+                            text: own.owner + " · " + Fmt.int(own.files) + " (" + own.share + ")";
+                            color: Theme.text;
+                            font-size: Theme.font-caption;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
