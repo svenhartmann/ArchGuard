@@ -21,7 +21,8 @@
       overviewFilter: { query: "", severity: "", kind: "" },
       graphFilter: { query: "", scc: "all", violationsOnly: false, focusNode: null },
       graphZoom: { tx: 0, ty: 0, scale: 1 },
-      dsmState: { cellSize: 22, query: "", collapseMode: "none", collapsed: {} }
+      dsmState: { cellSize: 22, query: "", collapseMode: "none", collapsed: {} },
+      servicesFilter: { query: "", focusId: null }
     };
   }
 
@@ -98,12 +99,13 @@
     var nav = core.el("nav", { className: "tab-bar", role: "tablist" });
     for (var i = 0; i < TABS.length; i += 1) {
       (function (tab, index) {
+        var emptySvc = tab.id === "services" && !(state.data.services && state.data.services.present);
         var btn = core.el("button", {
-          className: "tab-btn" + (state.tab === tab.id ? " active" : ""),
+          className: "tab-btn" + (state.tab === tab.id ? " active" : "") + (emptySvc ? " is-empty" : ""),
           type: "button",
           role: "tab",
           "aria-selected": state.tab === tab.id ? "true" : "false",
-          text: core.t(state.lang, tab.labelKey)
+          text: core.t(state.lang, tab.labelKey) + (emptySvc ? " (0)" : "")
         });
         btn.addEventListener("click", function () {
           state.tab = tab.id;

@@ -617,6 +617,12 @@ fn graph_explorer_bundle_includes_deterministic_layout_filters_and_cuts() {
         "getComputedStyle",
         "buildDsmModel",
         "drawSccFrames",
+        "AG_VIEWS.services",
+        "renderServiceSvg",
+        "renderSharedSection",
+        "renderContractsSection",
+        "disjoint_tables",
+        "data_contracts",
     ] {
         assert!(bundle.contains(symbol), "missing UI symbol `{symbol}`");
     }

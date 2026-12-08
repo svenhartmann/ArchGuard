@@ -386,6 +386,19 @@ table.ag-table th {
   border: 1px solid var(--border-soft);
   color: var(--text);
 }
+.tab-btn.is-empty {
+  opacity: 0.65;
+}
+.svc-col-title {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.svc-sub-text {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
 
 @media print {
   :root, [data-theme="dark"], [data-theme="light"] {

@@ -19,6 +19,7 @@ const CORE_JS: &str = include_str!("html_assets/core.js");
 const OVERVIEW_JS: &str = include_str!("html_assets/overview.js");
 const GRAPH_JS: &str = include_str!("html_assets/graph.js");
 const DSM_JS: &str = include_str!("html_assets/dsm.js");
+const SERVICES_JS: &str = include_str!("html_assets/services.js");
 const APP_JS: &str = include_str!("html_assets/app.js");
 
 /// All embedded asset files with their repository-relative labels (for static lint tests).
@@ -31,6 +32,7 @@ pub(crate) const ALL_ASSETS: &[(&str, &str)] = &[
     ("overview.js", OVERVIEW_JS),
     ("graph.js", GRAPH_JS),
     ("dsm.js", DSM_JS),
+    ("services.js", SERVICES_JS),
     ("app.js", APP_JS),
 ];
 
@@ -78,7 +80,15 @@ pub fn render_payload(payload: &HtmlReportPayload) -> String {
 /// Concatenated static JS bundle whose exact bytes are hashed into the CSP header.
 pub(crate) fn script_bundle() -> String {
     let mut out = String::new();
-    for chunk in [I18N_JS, CORE_JS, OVERVIEW_JS, GRAPH_JS, DSM_JS, APP_JS] {
+    for chunk in [
+        I18N_JS,
+        CORE_JS,
+        OVERVIEW_JS,
+        GRAPH_JS,
+        DSM_JS,
+        SERVICES_JS,
+        APP_JS,
+    ] {
         out.push_str(chunk);
         if !out.ends_with('\n') {
             out.push('\n');

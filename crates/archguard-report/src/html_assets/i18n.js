@@ -104,7 +104,21 @@
       dsmCollapseNone: "Flat (no collapse)",
       dsmCollapsePrefix: "Collapse by prefix",
       dsmCollapseScc: "Collapse by SCC",
-      dsmGroupEdges: "Underlying edges in collapsed cell"
+      dsmGroupEdges: "Underlying edges in collapsed cell",
+      servicesHeading: "Service & Datastore Map",
+      servicesEmpty: "No services, deployable projects, datastores, or API/data contracts were detected in this repository.",
+      servicesSearchPlaceholder: "Search services, datastores, tables, contracts…",
+      servicesResetFocus: "Reset focus",
+      svcColServices: "Services & Projects",
+      svcColDatastores: "Datastores",
+      svcColShared: "Shared Stores & Tables",
+      svcSharedHeading: "Shared Datastores & Tables",
+      svcNoShared: "No shared datastores or shared tables detected.",
+      svcSharedWriters: "Shared writers",
+      svcDisjointTables: "Disjoint tables",
+      svcContractsHeading: "API & Data Contracts",
+      svcNoContracts: "No OpenAPI, GraphQL, or ODCS data contracts imported or found.",
+      svcEvidenceTitle: "Static Service & Datastore Evidence"
     },
     de: {
       appTitle: "ArchGuard-Architekturbericht",
@@ -209,7 +223,21 @@
       dsmCollapseNone: "Flach (nicht klappen)",
       dsmCollapsePrefix: "Nach Präfix klappen",
       dsmCollapseScc: "Nach SCC klappen",
-      dsmGroupEdges: "Zugrunde liegende Kanten in geklappter Zelle"
+      dsmGroupEdges: "Zugrunde liegende Kanten in geklappter Zelle",
+      servicesHeading: "Service- & Datastore-Karte",
+      servicesEmpty: "In diesem Repository wurden keine Services, Projekte, Datastores oder API-/Data-Contracts gefunden.",
+      servicesSearchPlaceholder: "Services, Datastores, Tabellen, Contracts durchsuchen…",
+      servicesResetFocus: "Fokus zurücksetzen",
+      svcColServices: "Services & Projekte",
+      svcColDatastores: "Datastores",
+      svcColShared: "Geteilte Stores & Tabellen",
+      svcSharedHeading: "Geteilte Datastores & Tabellen",
+      svcNoShared: "Keine geteilten Datastores oder Tabellen erkannt.",
+      svcSharedWriters: "Gemeinsame Schreiber",
+      svcDisjointTables: "Disjunkte Tabellen",
+      svcContractsHeading: "API- & Data-Contracts",
+      svcNoContracts: "Keine OpenAPI-, GraphQL- oder ODCS-Data-Contracts importiert oder gefunden.",
+      svcEvidenceTitle: "Statische Service- & Datastore-Belege"
     }
   };
   window.AG_I18N = I18N;
