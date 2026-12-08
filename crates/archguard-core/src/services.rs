@@ -1,6 +1,7 @@
 //! Static service topology. Configured endpoints are evidence of configuration,
 //! never evidence that a request ran or that an endpoint exists.
 use crate::data_contracts::{DataContractReport, SharedTableContract};
+use crate::semantic_models::SemanticModelReport;
 pub use crate::service_evidence::{ServiceDiagnostic, ServiceEvidence};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -43,6 +44,9 @@ pub struct ServiceTopology {
     /// Declarative data contracts (Bitol ODCS v3.x) discovered from the repo (ADR 0027).
     #[serde(default, skip_serializing_if = "DataContractReport::is_empty")]
     pub data_contracts: DataContractReport,
+    /// Semantic models (Apache Ossie / OSI) discovered from the repo (ADR 0027).
+    #[serde(default, skip_serializing_if = "SemanticModelReport::is_empty")]
+    pub semantic_models: SemanticModelReport,
 }
 
 /// Static Elasticsearch view: declared artifacts, which services use which

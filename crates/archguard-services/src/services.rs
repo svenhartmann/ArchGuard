@@ -75,6 +75,7 @@ pub fn analyze_services(root: &Path) -> Result<ServiceTopology, ArchguardError> 
 pub fn analyze_service_set(roots: &[PathBuf]) -> Result<ServiceTopology, ArchguardError> {
     let mut report = archguard_search::merge_set(roots, analyze_services)?;
     crate::odcs_correlate::merge_project_set(&mut report, roots);
+    crate::ossie_correlate::merge_project_set(&mut report, roots);
     Ok(report)
 }
 pub(crate) fn analyze_services_with(
@@ -118,6 +119,7 @@ pub(crate) fn analyze_services_with(
     service_datastores::augment(&mut report, &deployments, &spring_datasources, &root);
     service_tables::augment(&root, &discovery, &mut report);
     crate::odcs_correlate::augment(&root, &discovery, &mut report);
+    crate::ossie_correlate::augment(&root, &discovery, &mut report);
     // After the tables: no step above reads `report.elasticsearch` (checked with rg).
     tracing::info_span!("search_analyze").in_scope(|| {
         archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report)

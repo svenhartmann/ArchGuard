@@ -16,6 +16,11 @@ mod odcs_parse;
 pub(crate) mod odcs_scan;
 #[cfg(test)]
 mod odcs_tests;
+pub(crate) mod ossie_correlate;
+mod ossie_parse;
+pub(crate) mod ossie_scan;
+#[cfg(test)]
+mod ossie_tests;
 mod service_flows;
 mod service_projects;
 pub mod services;

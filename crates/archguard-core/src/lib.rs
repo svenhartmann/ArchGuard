@@ -62,6 +62,7 @@ pub use search_quality::{
 };
 mod data_contracts;
 mod datastore_engines;
+mod semantic_models;
 mod service_evidence;
 mod services;
 mod staged;
@@ -152,6 +153,10 @@ pub use review_kpi::{
 };
 pub use review_session::{DecisionKind, FindingRef, ReviewDecision, ReviewRegister};
 pub use rules::{DependencyRule, OwnershipRule};
+pub use semantic_models::{
+    SemanticDataset, SemanticField, SemanticJoinKey, SemanticMetric, SemanticModel,
+    SemanticModelFinding, SemanticModelReport, SemanticRelationship,
+};
 pub use services::{
     AccessMode, Datastore, DatastoreUsage, DbObject, DbObjectKind, ElasticsearchModel,
     RouteFailure, RouteStep, SearchAnalysis, SearchArtifact, SearchField, SearchFinding,
