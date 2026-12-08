@@ -1,0 +1,4 @@
+services:
+  host-net:
+    image: myorg/app:1.0
+    network_mode: host

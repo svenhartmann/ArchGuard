@@ -1,0 +1,173 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: myorg/web:1.0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-svc
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web-ingress
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            backend:
+              service:
+                name: web-svc
+                port:
+                  number: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-proxy
+spec:
+  template:
+    metadata:
+      labels:
+        app: edge-proxy
+    spec:
+      containers:
+        - name: envoy
+          image: envoyproxy/envoy:v1.31
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-svc
+spec:
+  type: ClusterIP
+  selector:
+    app: edge-proxy
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: edge-route
+spec:
+  rules:
+    - backendRefs:
+        - name: edge-svc
+          port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: public-lb
+spec:
+  template:
+    metadata:
+      labels:
+        app: public-lb
+    spec:
+      containers:
+        - name: app
+          image: myorg/public-lb:1.0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: public-lb-svc
+spec:
+  type: LoadBalancer
+  selector:
+    app: public-lb
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: internal-lb
+spec:
+  template:
+    metadata:
+      labels:
+        app: internal-lb
+    spec:
+      containers:
+        - name: app
+          image: myorg/internal-lb:1.0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: internal-lb-svc
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-internal: "true"
+spec:
+  type: LoadBalancer
+  selector:
+    app: internal-lb
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: app
+          image: myorg/backend:1.0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-svc
+spec:
+  type: ClusterIP
+  selector:
+    app: backend
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-netpol
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: public-pg
+spec:
+  template:
+    metadata:
+      labels:
+        app: public-pg
+    spec:
+      containers:
+        - name: pg
+          image: postgres:16-alpine
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: public-pg-svc
+spec:
+  type: NodePort
+  selector:
+    app: public-pg

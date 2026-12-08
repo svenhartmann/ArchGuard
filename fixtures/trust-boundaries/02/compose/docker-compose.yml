@@ -1,0 +1,47 @@
+services:
+  edge:
+    image: nginx:1.27-alpine
+    ports:
+      - "0.0.0.0:80:80"
+    networks: [pub, priv]
+  bridge:
+    image: myorg/router:1.0
+    ports:
+      - "8080:8080"
+    networks: [pub, priv]
+  api-gateway:
+    image: myorg/api-gateway:1.0
+    ports:
+      - "8081:8081"
+    networks: [pub]
+  local-api:
+    image: myorg/local:1.0
+    ports:
+      - "127.0.0.1:9000:9000"
+    networks: [priv]
+  worker:
+    image: myorg/worker:1.0
+    expose:
+      - "5000"
+    networks: [priv]
+  public-db:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    networks: [pub]
+  loopback-db:
+    image: postgres:16-alpine
+    ports:
+      - target: 5432
+        published: "5433"
+        host_ip: "127.0.0.1"
+    networks: [priv]
+  internal-db:
+    image: postgres:16-alpine
+    expose:
+      - "5432"
+    networks: [priv]
+networks:
+  pub: {}
+  priv:
+    internal: true

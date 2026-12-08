@@ -42,6 +42,10 @@ mod service_tables;
 mod service_terraform;
 #[path = "service_traces.rs"]
 mod service_traces;
+#[path = "service_trust_boundaries.rs"]
+mod service_trust_boundaries;
+#[path = "service_trust_boundaries_tf.rs"]
+mod service_trust_boundaries_tf;
 
 const COMPOSE_NAMES: [&str; 4] = [
     "compose.yaml",
@@ -117,6 +121,8 @@ pub(crate) fn analyze_services_with(
     let spring_datasources = service_spring::augment(&root, &mut report);
     service_clients::augment(&root, &mut report, &deployments);
     service_datastores::augment(&mut report, &deployments, &spring_datasources, &root);
+    let exposure_views: Vec<_> = deployments.iter().map(|d| d.exposure_view()).collect();
+    service_trust_boundaries::augment(&mut report, &exposure_views);
     service_tables::augment(&root, &discovery, &mut report);
     crate::odcs_correlate::augment(&root, &discovery, &mut report);
     crate::ossie_correlate::augment(&root, &discovery, &mut report);

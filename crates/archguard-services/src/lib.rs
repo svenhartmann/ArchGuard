@@ -23,6 +23,8 @@ pub(crate) mod ossie_scan;
 mod ossie_tests;
 mod service_flows;
 mod service_projects;
+#[cfg(test)]
+mod service_trust_boundaries_tests;
 pub mod services;
 pub mod yaml_guarded;
 
