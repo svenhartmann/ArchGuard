@@ -106,10 +106,21 @@ pub struct Field {
 /// Config keys the editor does not list because their shape has no field
 /// kind: `views.run` holds one table per application with test users and
 /// `views.access` maps project-specific names to meanings; both are edited
-/// in `archguard.toml` only (ADR 0021, decision 7). `search_quality` is
-/// file-only for now: no editor is needed yet (es-quality ticket 00).
+/// in `archguard.toml` only (ADR 0021, decision 7). `search_quality`,
+/// `security`, and the ADR 0035 deep-analysis keys (`services`,
+/// `rules.cypher`, `review.hotspot_thresholds`, `store.rich_sync`) are
+/// file-only until dedicated editor controls are added.
 #[cfg(test)]
-pub const FILE_ONLY: &[&str] = &["views.access", "views.run", "search_quality", "security"];
+pub const FILE_ONLY: &[&str] = &[
+    "views.access",
+    "views.run",
+    "search_quality",
+    "security",
+    "services",
+    "rules.cypher",
+    "review.hotspot_thresholds",
+    "store.rich_sync",
+];
 
 pub const SEVERITIES: &[&str] = &["error", "warning", "info"];
 pub const FITNESS_SEVERITIES: &[&str] = &["error", "warn"];
