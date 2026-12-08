@@ -3411,6 +3411,7 @@ message = "Keep adapters out of domain"
             .check(Parameters(CheckParams {
                 use_baseline: Some(false),
                 path: None,
+                changed: None,
             }))
             .await
             .expect("check");
@@ -3451,6 +3452,7 @@ message = "Keep adapters out of domain"
                 .check(Parameters(CheckParams {
                     use_baseline: Some(false),
                     path: None,
+                    changed: None,
                 }))
                 .await
                 .unwrap(),
@@ -3480,6 +3482,7 @@ message = "Keep adapters out of domain"
                 .check(Parameters(CheckParams {
                     use_baseline: Some(false),
                     path: None,
+                    changed: None,
                 }))
                 .await
                 .unwrap(),
@@ -3503,6 +3506,7 @@ message = "Keep adapters out of domain"
                 .check(Parameters(CheckParams {
                     use_baseline: Some(true),
                     path: None,
+                    changed: None,
                 }))
                 .await
                 .unwrap(),
