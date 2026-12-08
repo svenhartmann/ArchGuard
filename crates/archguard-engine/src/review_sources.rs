@@ -138,6 +138,9 @@ fn source_evidence_from_files(
                 path: source.map(|(path, _)| path.clone()),
                 lines: source.map(|(_, lines)| *lines),
                 changes: None,
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             }
         })
         .collect();

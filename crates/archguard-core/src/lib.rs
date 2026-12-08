@@ -18,6 +18,7 @@ mod calls;
 mod canonical;
 pub use canonical::{CanonicalPath, strip_verbatim};
 mod config;
+mod deep_analysis;
 mod diagrams;
 pub use diagrams::{
     Arc42Config, Diagram, DiagramElement, DiagramFormat, DiagramKind, DiagramRelation, DocLang,
@@ -40,8 +41,8 @@ mod quality_goal;
 mod semantic_details;
 mod settings;
 pub use semantic_details::{
-    ClassCohesion, ClassInheritance, ClassState, FieldAccess, SemanticDetails, SemanticTypeUse,
-    SourceMethodMetrics, StateField,
+    CallLoopSite, ClassCohesion, ClassInheritance, ClassState, FieldAccess, MethodLoopDepth,
+    SemanticDetails, SemanticTypeUse, SourceMethodMetrics, StateField,
 };
 mod graph;
 mod impact;
@@ -136,6 +137,13 @@ pub use datastore_engines::{
     ENGINES_WITHOUT_TABLES, Sharing, TableUse, engine_has_tables, relational_usages, schemas_match,
     table_uses,
 };
+pub use deep_analysis::{
+    DEEP_ANALYSIS_SCHEMA_VERSION, DeadCodeLanguageCoverage, DeadCodeReport, HotspotArchetype,
+    HotspotDimensions, HotspotProfile, HotspotProfilesReport, HotspotSeverity,
+    LanguageLoopCoverage, LoopCallStep, LoopDepthReport, MethodTransitiveLoop, NPlusOneCandidate,
+    NPlusOneKind, ServiceCouplingMetrics, ServiceCouplingReport, ServicePairCoupling,
+    SharedTypeRef, SymbolExposure, UnreferencedSymbol,
+};
 pub use fitness_packs::{
     BUILTIN_PACKS, DEFAULT_PUBLIC_API_GLOBS, PackDef, PackRuleTemplate, PackSlot, builtin_packs,
     find_pack, parse_pack_spec, resolve_pack,
@@ -162,8 +170,9 @@ pub use quality_goal::{
     ImportedEvidence, QualityAttribute,
 };
 pub use review::{
-    GitEvidence, GitStatus, ModuleReview, OrphanCandidate, OrphanPolicy, ReviewConfig,
-    ReviewPriority, ReviewReport, ReviewScore, ReviewSources, ReviewSummary, SourceEvidence,
+    GitEvidence, GitStatus, HotspotThresholdsConfig, ModuleReview, OrphanCandidate, OrphanPolicy,
+    ReviewConfig, ReviewPriority, ReviewReport, ReviewScore, ReviewSources, ReviewSummary,
+    SourceEvidence,
 };
 pub use review_kpi::{
     ApiSurface, DebtDensity, DebtMarker, DependencyInventory, ExternalDependency, HealthIndex,
@@ -172,8 +181,9 @@ pub use review_kpi::{
 };
 pub use review_session::{DecisionKind, FindingRef, ReviewDecision, ReviewRegister};
 pub use rules::{
-    CustomRule, DependencyRule, FitnessRuleKind, FitnessSeverity, MetricLevel, OnUnmeasured,
-    OwnershipRule, PackMappingConfig, PackOverridesConfig, StringOrList, TableRuleMode,
+    CustomRule, CypherRule, DependencyRule, FitnessRuleKind, FitnessSeverity, MetricLevel,
+    OnUnmeasured, OwnershipRule, PackMappingConfig, PackOverridesConfig, StringOrList,
+    TableRuleMode,
 };
 pub use semantic_models::{
     SemanticDataset, SemanticField, SemanticJoinKey, SemanticMetric, SemanticModel,
@@ -184,12 +194,13 @@ pub use services::{
     RouteFailure, RouteStep, SearchAnalysis, SearchArtifact, SearchField, SearchFinding,
     SearchIndexDetail, SearchIndexUsage, SearchReference, Service, ServiceCycle, ServiceDatastores,
     ServiceDependency, ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceProject,
-    ServiceResilience, ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore,
-    SharedDatastoreScope, SharedTableWriters, TableAccess, TableColumn, TableForeignKey,
-    TraceSequence, TraceStep,
+    ServiceResilience, ServiceRoute, ServiceSelfCall, ServiceTable, ServiceTopology,
+    SharedDatastore, SharedDatastoreScope, SharedTableWriters, TableAccess, TableColumn,
+    TableForeignKey, TraceSequence, TraceStep,
 };
 pub use settings::{
-    DenyCycles, LayerConfig, LayerOrigin, ModulesConfig, ProjectConfig, RulesConfig, StoreConfig,
+    DenyCycles, LayerConfig, LayerOrigin, ModulesConfig, ProjectConfig, RulesConfig,
+    ServicesConfig, StoreConfig,
 };
 pub use trust_boundaries::{
     BOUNDARY_RULES, BoundaryFinding, BoundaryRule, ClassificationEvidenceLevel,

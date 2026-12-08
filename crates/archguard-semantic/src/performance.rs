@@ -779,6 +779,9 @@ mod tests {
                     path: Some(node.name.clone()),
                     lines: Some(10),
                     changes: None,
+                    first_commit_ts: None,
+                    last_commit_ts: None,
+                    active_days: None,
                 })
                 .collect(),
             ..ReviewSources::default()

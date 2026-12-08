@@ -1,8 +1,10 @@
 //! The `[project]`, `[modules]`, `[[layers]]`, `[rules]` and `[store]` sections of the configuration.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::rules::{CustomRule, PackMappingConfig, PackOverridesConfig};
+use crate::rules::{CustomRule, CypherRule, PackMappingConfig, PackOverridesConfig};
 
 /// `[project]` — where to look for sources and what to skip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,12 +104,20 @@ pub struct RulesConfig {
     /// Declarative custom fitness rules (ADR 0032).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom: Vec<CustomRule>,
+    /// Declarative read-only openCypher constraints (ADR 0035).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cypher: Vec<CypherRule>,
 }
 
 impl RulesConfig {
-    /// Whether any built-in fitness pack or custom fitness rule is configured.
+    /// Whether any built-in fitness pack, custom fitness rule, or openCypher rule is configured.
     pub fn has_fitness_rules(&self) -> bool {
-        !self.packs.is_empty() || !self.custom.is_empty()
+        !self.packs.is_empty() || !self.custom.is_empty() || !self.cypher.is_empty()
+    }
+
+    /// Whether any declarative openCypher constraint is configured.
+    pub fn has_cypher_rules(&self) -> bool {
+        !self.cypher.is_empty()
     }
 }
 
@@ -123,6 +133,7 @@ impl Default for RulesConfig {
             pack_mapping: PackMappingConfig::default(),
             pack_overrides: PackOverridesConfig::default(),
             custom: Vec::new(),
+            cypher: Vec::new(),
         }
     }
 }
@@ -150,6 +161,9 @@ pub struct StoreConfig {
     pub db: String,
     /// `true`: every `archguard check` refreshes the DB mirror.
     pub sync_on_check: bool,
+    /// `true`: sync the multi-layer graph (files, types, methods, services, tables; ADR 0035).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rich_sync: bool,
 }
 
 impl Default for StoreConfig {
@@ -157,6 +171,26 @@ impl Default for StoreConfig {
         Self {
             db: ".archguard/graph.db".to_string(),
             sync_on_check: false,
+            rich_sync: false,
         }
+    }
+}
+
+/// `[services]` — shared-library call attribution and logical module mapping (ADR 0035).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServicesConfig {
+    /// Service names or path globs of shared libraries whose outgoing service
+    /// calls are attributed to their consuming services instead of self-calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_libraries: Vec<String>,
+    /// Glob/pattern to logical service or module name (e.g. `"*.Shared" = "platform"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub module_mappings: BTreeMap<String, String>,
+}
+
+impl ServicesConfig {
+    pub fn is_empty(&self) -> bool {
+        self.shared_libraries.is_empty() && self.module_mappings.is_empty()
     }
 }

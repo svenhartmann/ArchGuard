@@ -260,6 +260,9 @@ fn build_review_sources(
                 .or_else(|| Some(node.name.clone())),
             lines: None,
             changes: None,
+            first_commit_ts: None,
+            last_commit_ts: None,
+            active_days: None,
         })
         .collect();
     let total = files.len() as u32;

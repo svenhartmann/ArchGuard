@@ -495,6 +495,10 @@ fn validate_policies(config: &Config) -> Result<(), ArchguardError> {
     validate_performance(&config.performance)?;
     validate_runtime(&config.runtime)?;
     validate_search_quality(&config.search_quality)?;
+    crate::fitness_validate::deep::validate_hotspot_thresholds(
+        config.review.hotspot_thresholds.as_ref(),
+    )?;
+    crate::fitness_validate::deep::validate_services_config(&config.services)?;
     crate::fitness_validate::validate_fitness_rules(&config.rules)
 }
 

@@ -16,6 +16,12 @@ pub struct SemanticDetails {
     pub method_metrics: Vec<SourceMethodMetrics>,
     #[serde(default)]
     pub inheritance: Vec<ClassInheritance>,
+    /// Maximum lexical loop nesting depth recorded per method (ADR 0035).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_loops: Vec<MethodLoopDepth>,
+    /// Lexical loop nesting depth recorded at call sites inside loops (ADR 0035).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_loops: Vec<CallLoopSite>,
 }
 impl Default for SemanticDetails {
     fn default() -> Self {
@@ -27,8 +33,28 @@ impl Default for SemanticDetails {
             cohesion: vec![],
             method_metrics: vec![],
             inheritance: vec![],
+            method_loops: vec![],
+            call_loops: vec![],
         }
     }
+}
+
+/// Maximum lexical loop nesting depth recorded inside one method (ADR 0035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MethodLoopDepth {
+    pub method_id: String,
+    pub max_loop_depth: u32,
+}
+
+/// Lexical loop nesting depth at one method call site (ADR 0035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallLoopSite {
+    pub from_method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_method: Option<String>,
+    pub file: String,
+    pub line: u32,
+    pub loop_depth: u32,
 }
 /// Raw AST counts. Derived floating-point metrics are computed by the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

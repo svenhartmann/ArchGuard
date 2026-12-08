@@ -51,6 +51,9 @@ pub struct ServiceTopology {
     /// Static trust boundaries, data classification and PII lineage overlay (ADR 0033).
     #[serde(default, skip_serializing_if = "TrustBoundaryModel::is_empty")]
     pub trust_boundaries: TrustBoundaryModel,
+    /// Explicit static self-calls (`from == to`) on HTTP or gRPC channels (ADR 0035).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub self_calls: Vec<ServiceSelfCall>,
 }
 
 /// Static Elasticsearch view: declared artifacts, which services use which
@@ -441,6 +444,14 @@ pub enum ServiceDependencyKind {
 pub struct ServiceDependency {
     pub from: String,
     pub to: String,
+    pub kind: ServiceDependencyKind,
+    pub evidence: Vec<ServiceEvidence>,
+}
+
+/// Explicit static self-call where a service calls itself over HTTP or gRPC (ADR 0035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceSelfCall {
+    pub service: String,
     pub kind: ServiceDependencyKind,
     pub evidence: Vec<ServiceEvidence>,
 }
