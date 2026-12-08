@@ -354,6 +354,7 @@ mod tests {
             routes: vec![],
             resilience: vec![],
             elasticsearch: Default::default(),
+            ..Default::default()
         }
     }
 

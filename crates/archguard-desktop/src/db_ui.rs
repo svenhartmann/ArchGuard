@@ -5,6 +5,7 @@
 mod access;
 #[cfg(test)]
 mod access_check;
+mod contracts;
 mod model;
 mod objects;
 mod relational;
@@ -85,15 +86,21 @@ impl DbState {
         let engine = self.engines.get(self.active);
         let name = engine.map(|e| e.name.as_str());
         let es = name == Some("elasticsearch");
-        let relational = engine.is_some_and(|e| e.orphan || model::is_relational(&e.name));
+        let rel_mode = engine.is_some_and(|e| e.orphan || model::is_relational(&e.name));
+        let is_contracts = name == Some(contracts::SUB_ITEM);
+        let relational = rel_mode || is_contracts;
         let rows = match name {
             Some(e) if !es && !relational => model::rows(t, e),
             _ => Vec::new(),
         };
-        let mut rel = engine
-            .filter(|_| relational)
-            .map(|e| relational::lines(t, e, &self.open))
-            .unwrap_or_default();
+        let mut rel = if is_contracts {
+            contracts::lines(t, &self.open)
+        } else {
+            engine
+                .filter(|_| rel_mode)
+                .map(|e| relational::lines(t, e, &self.open))
+                .unwrap_or_default()
+        };
         let more = rel.len().saturating_sub(self.limit);
         rel.truncate(self.limit);
         DbModel {

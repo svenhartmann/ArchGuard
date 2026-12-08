@@ -198,7 +198,10 @@ export component DbView inherits Rectangle {
             spacing: 2px;
             alignment: start;
             for e[i] in m.engines: Tab {
-                text: (e.orphan ? @tr("Tables without datastore") : e.name) + " (" + Fmt.int(e.count) + ")";
+                text: (e.orphan ? @tr("Tables without datastore")
+                    : e.name == "data_contracts" ? @tr("Data contracts")
+                    : e.name == "semantic_models" ? @tr("Semantic models")
+                    : e.name) + " (" + Fmt.int(e.count) + ")";
                 active: i == m.active;
                 clicked => { DatabaseData.select(i); }
             }

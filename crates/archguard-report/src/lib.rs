@@ -12,6 +12,7 @@
 mod arc42;
 mod arc42_blocks;
 mod arc42_chapters;
+mod arc42_data;
 mod arc42_diagrams;
 mod arc42_errors;
 pub mod arc42_file;

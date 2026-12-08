@@ -161,6 +161,7 @@ pub(crate) fn contracts(input: &Arc42Inputs<'_>, md: &mut String) {
         );
     }
     note(l, md, rows(&insights["contracts"]["contracts"]).len());
+    crate::arc42_data::chapter3_data_contracts(input, md);
 }
 
 /// Chapter 4: the declared target model.

@@ -65,10 +65,22 @@ fn warn(t: &ServiceTopology, s: &SharedDatastore) -> Warn {
     names.sort();
     let services = names.join(", ");
     match s.scope {
-        SharedDatastoreScope::Table => Warn::Table {
-            tables: s.tables.join(", "),
-            services,
-        },
+        SharedDatastoreScope::Table => {
+            let suffix = if s.contracts.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<String> = s
+                    .contracts
+                    .iter()
+                    .map(|c| format!("{} [{}]", c.contract_name, c.status))
+                    .collect();
+                format!(" (ODCS: {})", names.join(", "))
+            };
+            Warn::Table {
+                tables: format!("{}{suffix}", s.tables.join(", ")),
+                services,
+            }
+        }
         SharedDatastoreScope::Database => Warn::Database {
             database: s.database.clone().unwrap_or_default(),
             services,
@@ -110,6 +122,7 @@ fn service_lines(t: &ServiceTopology, s: &Svc, open: &HashSet<String>, out: &mut
     out.push(line(1, &s.name, &s.database));
     for tb in &s.tables {
         objects::table_rows(t, &s.id, tb, open, out);
+        super::contracts::table_badges(t, &tb.name, out);
     }
 }
 

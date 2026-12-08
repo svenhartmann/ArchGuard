@@ -40,7 +40,7 @@ const VIEWS: [(&str, &str); 13] = [
     ("dsm", "Matrix"),
     ("calls", "Calls"),
     ("services", "Services"),
-    ("database", "Database"),
+    ("database", "Data"),
     ("runtime", "Runtime"),
     ("screens", "Screens"),
     ("access", "Access layers"),

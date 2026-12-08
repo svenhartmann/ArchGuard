@@ -18,6 +18,7 @@ pub(crate) fn requirements(input: &Arc42Inputs<'_>, md: &mut String, q: &mut Vec
     method_values(input, md);
     imported_reports(input, md);
     run_measurements(input, md);
+    crate::arc42_data::chapter10_data_slas(input, md);
     q.push(
         t(
             "Set measurable quality scenarios with context, trigger, response and acceptance limit. Do not derive runtime goals from static metrics.",
@@ -418,6 +419,7 @@ pub(crate) fn glossary(input: &Arc42Inputs<'_>, md: &mut String, q: &mut Vec<Str
         "| Term | Meaning in this document |\n| --- | --- |\n| SCC | Group of mutually reachable nodes; a cyclic group is not a list of all single cycles. |\n| CCD / ACD | Sum / average of transitively reachable nodes including the start node. |\n| NCCD | CCD relative to the balanced tree reference used. |\n| CBO / RFC | Recorded class target coupling / own methods plus direct call targets. |\n| DIT / NOC | Compiler-known base class depth / direct subclasses within the source scope. |\n| WMC / LCOM4 | Summed method complexity / groups of explicit instance methods by state and calls. |\n| Cognitive / Halstead / MI | Versioned source or AST measurements; no runtime measurement and no promised tool equivalence. |\n| Unknown | No sufficient basis for a measurement; explicitly not zero. |\n",
         "| Begriff | Bedeutung in diesem Dokument |\n| --- | --- |\n| SCC | Gruppe gegenseitig erreichbarer Knoten; eine zyklische Gruppe ist keine Liste aller Einzelzyklen. |\n| CCD / ACD | Summe / Durchschnitt transitiv erreichbarer Knoten einschließlich des Ausgangsknotens. |\n| NCCD | CCD im Verhältnis zur verwendeten balancierten Baumreferenz. |\n| CBO / RFC | Erfasste Klassenzielkopplung / eigene Methoden plus direkte Aufrufziele. |\n| DIT / NOC | Compilerbekannte Basisklassentiefe / direkte Unterklassen im Quellumfang. |\n| WMC / LCOM4 | Summierte Methodenkomplexität / Gruppen expliziter Instanzmethoden anhand Zustand und Aufrufen. |\n| Cognitive / Halstead / MI | Versionierte Quellcode- bzw. AST-Messungen; keine Laufzeitmessung oder zugesicherte Werkzeuggleichheit. |\n| Unbekannt | Keine ausreichende Messgrundlage; ausdrücklich kein Nullwert. |\n",
     ));
+    crate::arc42_data::chapter12_data_glossary(input, md);
     q.push(
         t(
             "Add the project's technical terms and abbreviations with agreed definitions.",
