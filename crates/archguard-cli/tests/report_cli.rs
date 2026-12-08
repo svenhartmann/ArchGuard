@@ -73,3 +73,46 @@ fn report_out_writes_the_file() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("share.md"), "{stdout}");
 }
+
+#[test]
+fn report_html_writes_deterministic_self_contained_bundle_without_local_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fixture(dir.path());
+    let out1 = dir.path().join("report1.html");
+    let out2 = dir.path().join("report2.html");
+    for target in [&out1, &out2] {
+        let output = archguard(
+            dir.path(),
+            &[
+                "report",
+                root.to_str().unwrap(),
+                "--format",
+                "html",
+                "--out",
+                target.to_str().unwrap(),
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+    let html1 = fs::read_to_string(&out1).expect("read html1");
+    let html2 = fs::read_to_string(&out2).expect("read html2");
+    assert_eq!(html1, html2, "two runs must be byte-identical");
+    assert!(html1.starts_with("<!DOCTYPE html>"), "{html1}");
+    assert!(html1.contains("Content-Security-Policy"));
+    assert!(html1.contains("sha256-"));
+    assert!(html1.contains("<script type=\"application/json\" id=\"archguard-data\">"));
+    assert!(!html1.contains(&*root.to_string_lossy()));
+}
+
+#[test]
+fn html_format_is_rejected_on_check_and_scan_with_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fixture(dir.path());
+    for cmd in ["check", "scan"] {
+        let output = archguard(
+            dir.path(),
+            &[cmd, root.to_str().unwrap(), "--format", "html"],
+        );
+        assert_eq!(output.status.code(), Some(2), "{cmd}: {output:?}");
+    }
+}

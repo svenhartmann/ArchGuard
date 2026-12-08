@@ -76,6 +76,8 @@ pub(crate) enum Format {
     Docx,
     /// Markdown assessment of `review`, as the desktop exports it.
     Markdown,
+    /// Interactive self-contained offline HTML report of `report` (ADR 0030).
+    Html,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
@@ -912,6 +914,7 @@ fn format_label_documents(format: Format) -> &'static str {
         Format::Asciidoc => "asciidoc",
         Format::Docx => "docx",
         Format::Markdown => "markdown",
+        Format::Html => "html",
         _ => unreachable!("labelled by format_label"),
     }
 }

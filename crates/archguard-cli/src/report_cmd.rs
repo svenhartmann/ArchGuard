@@ -1,18 +1,23 @@
 //! `archguard report`: the shareable single-file report, the same file
-//! the desktop writes with File → Export → Report… (`archguard_engine::share_report`).
+//! the desktop writes with File → Export → Report… (`archguard_engine::share_report`)
+//! and File → Export → Interactive HTML report… (`archguard_engine::share_report_html`).
 use std::path::Path;
 
 use crate::args::{Cli, Format};
 use crate::output::{EXIT_OK, analysis_error, emit, usage};
 
 pub(crate) fn run(cli: &Cli, root: &Path, out: Option<&Path>) -> i32 {
-    if cli.format != Format::Text {
-        return usage("report writes Markdown; leave out --format");
+    if !matches!(cli.format, Format::Text | Format::Html) {
+        return usage("report supports --format text (Markdown) or --format html");
     }
     let made = archguard_engine::load_config(cli.config.as_deref(), root).and_then(|loaded| {
         let run =
             archguard_engine::analyze_run_quiet(root, &loaded, archguard_engine::Level::Module)?;
-        archguard_engine::share_report(root, &run)
+        match cli.format {
+            Format::Text => archguard_engine::share_report(root, &run),
+            Format::Html => archguard_engine::share_report_html(root, &run, run.config.arc42.lang),
+            _ => unreachable!("checked above"),
+        }
     });
     let text = match made {
         Ok(text) => text,

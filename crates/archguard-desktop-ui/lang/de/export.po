@@ -19,6 +19,9 @@ msgstr "arc42 als Word (.docx)"
 msgid "Report…"
 msgstr "Bericht …"
 
+msgid "Interactive HTML report…"
+msgstr "Interaktiver HTML-Bericht …"
+
 msgid "SVG diagram"
 msgstr "SVG-Diagramm"
 

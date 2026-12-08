@@ -92,6 +92,9 @@ mod security_tests;
 mod semantic_crates;
 mod semantic_graph;
 mod share_report;
+mod share_report_html;
+#[cfg(test)]
+mod share_report_html_tests;
 mod snapshot;
 mod structurizr;
 mod target_architecture;
@@ -221,6 +224,7 @@ pub use security::{
     read_security, scan_security, security_fingerprint,
 };
 pub use share_report::share_report;
+pub use share_report_html::share_report_html;
 pub use snapshot::{
     Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend, snapshot_record,
     write_snapshot,

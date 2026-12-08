@@ -13,6 +13,8 @@ pub enum Choice {
     Arc42(Arc42Format),
     /// The shareable single-file report (`archguard report`).
     Report,
+    /// The interactive offline HTML report (`archguard report --format html`).
+    HtmlReport,
     Svg,
     Png,
 }
@@ -26,6 +28,7 @@ impl Choice {
             "arc42-adoc" => Choice::Arc42(Arc42Format::Asciidoc),
             "arc42-docx" => Choice::Arc42(Arc42Format::Docx),
             "report" => Choice::Report,
+            "report-html" => Choice::HtmlReport,
             "svg" => Choice::Svg,
             "png" => Choice::Png,
             _ => return None,
@@ -34,7 +37,9 @@ impl Choice {
 
     pub fn format(self) -> Format {
         match self {
-            Choice::Markdown | Choice::Arc42(_) | Choice::Report => Format::Markdown,
+            Choice::Markdown | Choice::Arc42(_) | Choice::Report | Choice::HtmlReport => {
+                Format::Markdown
+            }
             Choice::Json => Format::Json,
             Choice::Svg => Format::Svg,
             Choice::Png => Format::Png,
@@ -68,7 +73,7 @@ pub fn view(kind: &str) -> Option<View> {
 /// Whether a view of `kind` at Graph `display` (0 tree) offers `choice`.
 pub fn check(kind: &str, display: i32, choice: Choice) -> Result<(), Hint> {
     match choice {
-        Choice::Arc42(_) | Choice::Report | Choice::Png => Ok(()),
+        Choice::Arc42(_) | Choice::Report | Choice::HtmlReport | Choice::Png => Ok(()),
         Choice::Markdown | Choice::Json if view(kind).is_some() => Ok(()),
         Choice::Markdown | Choice::Json => Err(Hint::Data),
         Choice::Svg if kind == "services" || (kind == "graph" && display == 0) => Ok(()),
@@ -82,6 +87,7 @@ pub fn file_name(kind: &str, choice: Choice) -> String {
     match (choice, view(kind)) {
         (Choice::Arc42(f), _) => crate::export::arc42_file_name(None, f),
         (Choice::Report, _) => "archguard-report.md".into(),
+        (Choice::HtmlReport, _) => "archguard-report.html".into(),
         (_, Some(v)) => crate::export::file_name(v, choice.format()),
         (_, None) => format!("archguard-{kind}.{}", choice.format().extension()),
     }
@@ -138,5 +144,15 @@ mod tests {
         assert_eq!(Choice::parse("report"), Some(Choice::Report));
         assert_eq!(file_name("start", Choice::Report), "archguard-report.md");
         assert_eq!(check("start", 0, Choice::Report), Ok(()), "from every view");
+        assert_eq!(Choice::parse("report-html"), Some(Choice::HtmlReport));
+        assert_eq!(
+            file_name("start", Choice::HtmlReport),
+            "archguard-report.html"
+        );
+        assert_eq!(
+            check("start", 0, Choice::HtmlReport),
+            Ok(()),
+            "HTML report from every view"
+        );
     }
 }

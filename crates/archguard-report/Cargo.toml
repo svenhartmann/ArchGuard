@@ -16,6 +16,8 @@ tracing.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 # The .docx package is a zip archive (ADR 0013); the same crate archguard-update reads releases with.
 zip.workspace = true
+# SHA-256 CSP script hash for the interactive HTML report (ADR 0030); already in Cargo.lock.
+sha2.workspace = true
 
 [dev-dependencies]
 archguard-test-support = { path = "../archguard-test-support" }
