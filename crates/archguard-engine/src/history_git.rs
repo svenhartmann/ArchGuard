@@ -250,7 +250,7 @@ impl RepoContext {
         } else {
             if let Some(window) = since {
                 validate_review_since(window)?;
-                args.push(format!("--since={window}").into());
+                args.push(Self::git_since_arg(window));
             }
             args.push("--end-of-options".into());
             args.push(to_sha.into());
@@ -344,6 +344,14 @@ impl RepoContext {
         evidence
     }
 
+    fn git_since_arg(since: &str) -> OsString {
+        if since.len() == 10 && since.as_bytes()[4] == b'-' && since.as_bytes()[7] == b'-' {
+            format!("--since={since}T00:00:00Z").into()
+        } else {
+            format!("--since={since}").into()
+        }
+    }
+
     fn scan_first_parent_since(
         &self,
         tip_sha: &str,
@@ -351,7 +359,7 @@ impl RepoContext {
         evidence: &mut GitHistoryEvidence,
     ) -> Result<Vec<SampledCommit>, ArchguardError> {
         let mut args = log_base_args(true, MAX_HISTORY_SCAN_COMMITS + 1);
-        args.push(format!("--since={since}").into());
+        args.push(Self::git_since_arg(since));
         args.push("--end-of-options".into());
         args.push(tip_sha.into());
         args.push("--".into());
