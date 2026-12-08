@@ -829,6 +829,30 @@ pub(crate) enum BaselineAction {
 /// Subcommands of `agent`; the handler lives in [`agent_cmd`].
 #[derive(Subcommand)]
 pub(crate) enum AgentAction {
+    /// Idempotently configure MCP, instructions and post-edit hooks for a coding agent.
+    Init {
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+        /// Target coding agent configuration layout.
+        #[arg(long, value_enum)]
+        target: AgentInitTargetArg,
+        /// MCP tool profile written into the server config (default: compact).
+        #[arg(long, value_enum, default_value = "compact")]
+        mcp_profile: McpProfileArg,
+        /// Do not install or update a native post-edit hook.
+        #[arg(long)]
+        no_hook: bool,
+        /// Configure the post-edit hook in blocking mode (`--block`).
+        #[arg(long)]
+        block: bool,
+        /// Print planned changes without creating or modifying any files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Write user-level config under the user's home directory instead of project root.
+        #[arg(long)]
+        user: bool,
+    },
     /// Native post-edit hook runner for Claude Code, Cursor or generic workflows.
     Hook {
         /// Project root (default: current directory), plus optional changed file
@@ -853,6 +877,7 @@ pub(crate) enum AgentAction {
 impl AgentAction {
     pub(crate) fn path(&self) -> Option<&Path> {
         match self {
+            AgentAction::Init { path, .. } => path.as_deref(),
             AgentAction::Hook { paths, target, .. } => match target {
                 AgentHookTargetArg::Generic => {
                     paths.first().filter(|p| p.is_dir()).map(PathBuf::as_path)
@@ -1023,6 +1048,35 @@ pub(crate) enum AgentHookTargetArg {
     Claude,
     Cursor,
     Generic,
+}
+
+/// `agent init --target`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum AgentInitTargetArg {
+    Claude,
+    Cursor,
+    Codex,
+    Generic,
+}
+
+impl AgentInitTargetArg {
+    pub(crate) fn to_engine(self) -> archguard_engine::AgentTarget {
+        match self {
+            Self::Claude => archguard_engine::AgentTarget::Claude,
+            Self::Cursor => archguard_engine::AgentTarget::Cursor,
+            Self::Codex => archguard_engine::AgentTarget::Codex,
+            Self::Generic => archguard_engine::AgentTarget::Generic,
+        }
+    }
+}
+
+impl McpProfileArg {
+    pub(crate) fn to_agent_profile(self) -> archguard_engine::AgentMcpProfile {
+        match self {
+            Self::Compact => archguard_engine::AgentMcpProfile::Compact,
+            Self::Full => archguard_engine::AgentMcpProfile::Full,
+        }
+    }
 }
 
 /// `access-layers --only`.

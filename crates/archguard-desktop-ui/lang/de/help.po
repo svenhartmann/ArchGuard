@@ -154,6 +154,9 @@ msgstr "sync spiegelt die Analyse in die Graphdatenbank; query führt openCypher
 msgid "Start the stdio MCP server for assistant/tool integration; --root sets the project."
 msgstr "Den stdio-MCP-Server für Assistenten-/Werkzeugintegration starten; --root setzt das Projekt."
 
+msgid "init configures MCP, instructions and post-edit hooks for coding agents; hook runs fast incremental checks after edits."
+msgstr "init richtet MCP, Anweisungen und Post-Edit-Hooks für Coding-Agenten ein; hook führt schnelle inkrementelle Prüfungen nach Änderungen aus."
+
 msgid "Class and method KPIs need the language’s compiler context where named; ArchGuard computes the metrics itself, no separate metrics service is needed."
 msgstr "Klassen- und Methoden-KPIs brauchen den genannten Compilerkontext der Sprache; ArchGuard berechnet die Metriken selbst, ein separater Metrikdienst ist nicht nötig."
 

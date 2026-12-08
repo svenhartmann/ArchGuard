@@ -1,4 +1,5 @@
-//! `archguard agent` subcommands: fast native post-edit hook runner (ADR 0031 T07).
+//! `archguard agent` subcommands: idempotent agent setup (`init`) and
+//! fast native post-edit hook runner (`hook`) (ADR 0031 T07–T08).
 
 use std::fs;
 use std::io::{self, Read};
@@ -6,7 +7,8 @@ use std::path::{Component, Path, PathBuf};
 
 use archguard_engine::core::{CanonicalPath, Excludes, Finding, Severity};
 use archguard_engine::{
-    IncrementalCheckOptions, IncrementalStatus, check_changed_files, load_config,
+    AgentInitOptions, AgentInitReport, FileChangeKind, IncrementalCheckOptions, IncrementalStatus,
+    check_changed_files, init_agent, load_config,
 };
 use serde_json::{Value, json};
 
@@ -51,6 +53,7 @@ enum HookOutcome<'a> {
 
 pub(crate) fn run(cli: &Cli, root: &Path, action: &AgentAction) -> i32 {
     match action {
+        AgentAction::Init { .. } => run_init(cli, root, action),
         AgentAction::Hook {
             paths,
             target,
@@ -59,6 +62,82 @@ pub(crate) fn run(cli: &Cli, root: &Path, action: &AgentAction) -> i32 {
             files,
         } => run_hook(cli, root, *target, *block, *budget_ms, (paths, files)),
     }
+}
+
+fn run_init(cli: &Cli, root: &Path, action: &AgentAction) -> i32 {
+    if !matches!(cli.format, Format::Text | Format::Json) {
+        return usage(format!(
+            "invalid value '{}' for '--format': agent init supports text and json",
+            cli.format_name()
+        ));
+    }
+    let AgentAction::Init {
+        target,
+        mcp_profile,
+        no_hook,
+        block,
+        dry_run,
+        user,
+        ..
+    } = action
+    else {
+        unreachable!("run_init only handles AgentAction::Init");
+    };
+    let user_home = if *user {
+        match std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            Some(home) if !home.is_empty() => Some(PathBuf::from(home)),
+            _ => return analysis_error("cannot determine home directory for --user"),
+        }
+    } else {
+        None
+    };
+    let opts = AgentInitOptions {
+        target: target.to_engine(),
+        mcp_profile: mcp_profile.to_agent_profile(),
+        install_hook: !*no_hook,
+        block: *block,
+        dry_run: *dry_run,
+        user_home,
+    };
+    let report = match init_agent(root, &opts) {
+        Ok(r) => r,
+        Err(err) => return analysis_error(err),
+    };
+    if !cli.quiet {
+        let out = match cli.format {
+            Format::Json => format!(
+                "{}\n",
+                serde_json::to_string_pretty(&report).expect("agent init report serializes")
+            ),
+            _ => format_init_text(&report),
+        };
+        emit(&out);
+    }
+    EXIT_OK
+}
+
+fn format_init_text(report: &AgentInitReport) -> String {
+    let mode = if report.dry_run { " (dry-run)" } else { "" };
+    let scope = if report.user_scope { "user" } else { "project" };
+    let mut out = format!(
+        "archguard agent init [{:?}, {scope} scope]{mode}:\n",
+        report.target
+    );
+    for entry in &report.entries {
+        let label = match entry.action {
+            FileChangeKind::Create => "create",
+            FileChangeKind::Update => "update",
+            FileChangeKind::Unchanged => "unchanged",
+            FileChangeKind::Skip => "skip",
+        };
+        let reason = entry
+            .reason
+            .as_deref()
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
+        out.push_str(&format!("  {label:9} {}{reason}\n", entry.path));
+    }
+    out
 }
 
 fn run_hook(
@@ -86,7 +165,12 @@ fn run_hook(
     }
     let candidates: Vec<String> = inside
         .into_iter()
-        .filter(|p| !is_config_path(p) && is_source_extension(p) && !in_ignored_dir(p))
+        .filter(|p| {
+            p != "archguard.toml"
+                && p != ".archguard/archguard.toml"
+                && is_source_extension(p)
+                && !p.split('/').any(|seg| IGNORED_DIRS.contains(&seg))
+        })
         .collect();
     if candidates.is_empty() {
         return EXIT_OK;
@@ -325,7 +409,10 @@ fn check_config_edits(
     target: AgentHookTargetArg,
     block: bool,
 ) -> Option<i32> {
-    let configs: Vec<&String> = inside.iter().filter(|p| is_config_path(p)).collect();
+    let configs: Vec<&String> = inside
+        .iter()
+        .filter(|p| *p == "archguard.toml" || *p == ".archguard/archguard.toml")
+        .collect();
     if configs.is_empty() {
         return None;
     }
@@ -347,14 +434,6 @@ fn check_config_edits(
         }
     }
     (configs.len() == inside.len()).then_some(EXIT_OK)
-}
-
-fn is_config_path(rel: &str) -> bool {
-    rel == "archguard.toml" || rel == ".archguard/archguard.toml"
-}
-
-fn in_ignored_dir(rel: &str) -> bool {
-    rel.split('/').any(|seg| IGNORED_DIRS.contains(&seg))
 }
 
 fn is_excluded_path(rel: &str, excludes: &Excludes) -> bool {

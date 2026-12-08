@@ -7,6 +7,9 @@ mod atlas;
 mod world;
 pub use atlas::{ArchitectureAtlas, AtlasArea, AtlasConnection, architecture_atlas};
 pub use world::{ArchitectureWorld, WorldCoverage, WorldEntity, architecture_world};
+mod agent_init;
+#[cfg(test)]
+mod agent_init_tests;
 mod api_contracts;
 mod arc42;
 pub mod arc42_data;
@@ -123,6 +126,10 @@ pub mod view_conventions;
 mod workspace;
 mod workspace_sources;
 
+pub use agent_init::{
+    AgentInitEntry, AgentInitOptions, AgentInitReport, AgentMcpProfile, AgentTarget,
+    FileChangeKind, init_agent,
+};
 pub use api_contracts::{
     ApiChange, ApiContract, ApiContractReport, ApiOperation, ApiUsage, api_contracts_fingerprint,
     import_api_contract, read_api_contracts,
