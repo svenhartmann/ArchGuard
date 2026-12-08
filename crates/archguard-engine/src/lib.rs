@@ -74,6 +74,9 @@ mod risk_gap;
 mod runtime_traces;
 pub mod search_quality;
 mod security;
+pub mod security_boundaries;
+#[cfg(test)]
+mod security_boundaries_tests;
 mod security_config;
 pub mod self_trace;
 // Declared here, not in their modules: a test file that imports its parent
@@ -226,6 +229,7 @@ pub use security::{
     ConfigurationFinding, SecurityFinding, SecurityReport, SecurityScanOptions, SecurityTarget,
     read_security, scan_security, security_fingerprint,
 };
+pub use security_boundaries::analyze_services_with_trust;
 pub use share_report::share_report;
 pub use snapshot::{
     Snapshot, SnapshotRow, latest_snapshot, read_snapshots, read_trend, snapshot_record,
@@ -242,7 +246,6 @@ pub use test_evidence::{
     TestCaseEvidence, TestEvidenceReport, TestImpactMatch, TestImpactReport, TestSourceMapping,
     import_test_evidence, read_test_evidence, test_evidence_fingerprint, test_impact,
 };
-pub use trust_lineage::analyze_services_with_trust;
 pub use workspace::{analyze_workspace, analyze_workspace_with_topology};
 pub use workspace_sources::{
     WorkspaceImpactedTest, WorkspaceProjectCoverage, WorkspaceSourceFile, WorkspaceSourceReport,

@@ -6,39 +6,19 @@
 //! `HeuristicCandidate` classifications.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use archguard_core::display::one_line;
 use archguard_core::{
-    ANY_METHOD, AccessMode, AccessState, ArchguardError, ClassificationEvidenceLevel, Condition,
-    Config, DataLineagePath, DataSensitivity, DiagnosticSeverity, EndpointAccess,
-    EndpointAuthState, EndpointAuthSummary, LineageHop, LineageHopKind, NO_STATIC_AUTH_CAVEAT,
-    SearchIndexUsage, ServiceDependencyKind, ServiceDiagnostic, ServiceEvidence, ServiceTopology,
-    TrustZone, UiFlow, path_patterns_match,
+    ANY_METHOD, AccessMode, AccessState, ClassificationEvidenceLevel, Condition, DataLineagePath,
+    DataSensitivity, DiagnosticSeverity, EndpointAccess, EndpointAuthState, EndpointAuthSummary,
+    LineageHop, LineageHopKind, NO_STATIC_AUTH_CAVEAT, SearchIndexUsage, ServiceDependencyKind,
+    ServiceDiagnostic, ServiceEvidence, ServiceTopology, TrustZone, UiFlow, path_patterns_match,
 };
-use archguard_flow_common::extract_ctx::ExtractContext;
 use archguard_flow_common::support::owners;
-
-use crate::trust_classification::apply_config_classifications;
-use crate::ui_flow;
 
 const MAX_SERVICE_HOPS: usize = 4;
 const MAX_LINEAGE_PATHS: usize = 512;
 const STATIC_LINEAGE_CAVEAT: &str = "Static service/table reachability along configured edges; runtime data flow and field-level taint are not proven.";
-
-/// Runs static service topology analysis enriched with `[security]` config
-/// classifications, `UiFlow` endpoint auth correlation, and PII lineage paths.
-pub fn analyze_services_with_trust(
-    root: &Path,
-    config: &Config,
-) -> Result<ServiceTopology, ArchguardError> {
-    let mut topology = archguard_services::analyze_services(root)?;
-    apply_config_classifications(root, &mut topology, &config.security.data_classification);
-    let ctx = ExtractContext::new(root, config);
-    let flow = ui_flow::analyze_with(&ctx)?;
-    augment_trust_lineage(&mut topology, &flow);
-    Ok(topology)
-}
 
 /// Correlates `UiFlow` endpoint authentication and derives static PII lineage
 /// paths onto `topology.trust_boundaries`.

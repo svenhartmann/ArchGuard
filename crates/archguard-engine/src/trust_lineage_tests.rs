@@ -8,7 +8,8 @@ use archguard_core::{
     UiFlowDiagnostic,
 };
 
-use crate::trust_lineage::{analyze_services_with_trust, augment_trust_lineage};
+use crate::security_boundaries::analyze_services_with_trust;
+use crate::trust_lineage::augment_trust_lineage;
 
 fn fixture_dir(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

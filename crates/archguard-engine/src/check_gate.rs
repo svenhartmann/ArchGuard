@@ -192,6 +192,9 @@ pub fn check_gate_findings_in(
     if config.search_quality.check {
         findings.extend(crate::search_quality::search_quality_findings(root, config));
     }
+    if config.security.trust_boundaries.check {
+        findings.extend(crate::security_boundaries::gate_findings(root, config));
+    }
     findings
 }
 
