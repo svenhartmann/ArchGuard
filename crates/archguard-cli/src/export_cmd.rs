@@ -37,11 +37,12 @@ pub(crate) fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
         }
         (command, Format::Structurizr) => matches!(command, Command::Graph { .. }),
         (command, Format::Asciidoc | Format::Docx) => matches!(command, Command::Doc { .. }),
+        (command, Format::Html) => matches!(command, Command::Report { .. }),
         _ => return None,
     };
     (!home).then(|| {
         usage(format!(
-            "invalid value '{}' for '--format': structurizr is a graph format, asciidoc and docx are doc --arc42 formats",
+            "invalid value '{}' for '--format': structurizr is a graph format, asciidoc and docx are doc --arc42 formats, html is a report format",
             cli.format_name()
         ))
     })

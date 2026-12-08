@@ -105,7 +105,7 @@ pub fn run(ui: &AppWindow, format: &str, path: Option<PathBuf>) -> Option<PathBu
     let tab = layout.view(layout.focus)?.clone();
     // One arc42 or report export at a time; a request meanwhile does nothing.
     let busy = match choice {
-        Choice::Arc42(_) | Choice::Report => Some(Busy::begin()?),
+        Choice::Arc42(_) | Choice::Report | Choice::HtmlReport => Some(Busy::begin()?),
         _ => None,
     };
     let prepared = match prepare(ui, &tab, layout.focus, choice) {
@@ -196,23 +196,32 @@ fn display(tab: &Tab) -> i32 {
     }
 }
 
+impl Prepared {
+    fn worker(ui: &AppWindow, choice: Choice) -> Result<Option<(Bytes, i32)>, Failure> {
+        let job = match choice {
+            Choice::Arc42(format) => {
+                arc42_job(active_analysis()?, Texts::of(ui).doc_lang(), format)
+            }
+            Choice::Report => report_job(active_analysis()?),
+            Choice::HtmlReport => html_report_job(active_analysis()?, Texts::of(ui).doc_lang()),
+            _ => return Ok(None),
+        };
+        Ok(Some((Bytes::Later(job), DONE_ARC42)))
+    }
+}
+
 fn prepare(ui: &AppWindow, tab: &Tab, pane: usize, choice: Choice) -> Result<Prepared, Failure> {
     choice::check(&tab.kind, display(tab), choice).map_err(Failure::Hint)?;
     let name = choice::file_name(&tab.kind, choice);
-    let (bytes, notice) = match choice {
-        Choice::Markdown => (Bytes::Now(data(ui, tab)?.1.markdown().into_bytes()), DONE),
-        Choice::Json => (Bytes::Now(data(ui, tab)?.1.json().into_bytes()), DONE),
-        Choice::Svg => (Bytes::Now(svg(ui, tab)?.into_bytes()), DONE),
-        Choice::Arc42(format) => (
-            Bytes::Later(arc42_job(
-                active_analysis()?,
-                Texts::of(ui).doc_lang(),
-                format,
-            )),
-            DONE_ARC42,
-        ),
-        Choice::Report => (Bytes::Later(report_job(active_analysis()?)), DONE_ARC42),
-        Choice::Png => (Bytes::Now(image(ui, pane)?), DONE_IMAGE),
+    let (bytes, notice) = match Prepared::worker(ui, choice)? {
+        Some(worker) => worker,
+        None => match choice {
+            Choice::Markdown => (Bytes::Now(data(ui, tab)?.1.markdown().into_bytes()), DONE),
+            Choice::Json => (Bytes::Now(data(ui, tab)?.1.json().into_bytes()), DONE),
+            Choice::Svg => (Bytes::Now(svg(ui, tab)?.into_bytes()), DONE),
+            Choice::Png => (Bytes::Now(image(ui, pane)?), DONE_IMAGE),
+            _ => unreachable!("worker choices handled above"),
+        },
     };
     Ok(Prepared {
         name,
@@ -312,6 +321,16 @@ fn arc42_job(
 fn report_job(analysis: Arc<Analysis>) -> Job {
     Box::new(move || {
         archguard_engine::share_report(&analysis.root, &analysis.run)
+            .map(String::into_bytes)
+            .map_err(|e| Failure::Error(e.to_string()))
+    })
+}
+
+/// The interactive HTML report of `analysis` (`archguard report --format html`),
+/// built on a worker thread off the UI thread.
+fn html_report_job(analysis: Arc<Analysis>, lang: archguard_engine::core::DocLang) -> Job {
+    Box::new(move || {
+        archguard_engine::share_report_html(&analysis.root, &analysis.run, lang)
             .map(String::into_bytes)
             .map_err(|e| Failure::Error(e.to_string()))
     })
@@ -428,6 +447,36 @@ mod tests {
         assert_eq!(
             choice::file_name("graph", Choice::Report),
             "archguard-report.md"
+        );
+    }
+
+    #[test]
+    fn the_html_report_export_matches_the_cli_and_runs_on_a_worker() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.py"), "import b\n").unwrap();
+        std::fs::write(dir.path().join("src/b.py"), "import a\n").unwrap();
+        let root = dir.path().to_path_buf();
+        let loaded = archguard_engine::load_config(None, &root).expect("config");
+        let run =
+            archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)
+                .expect("analysis");
+        let expected =
+            archguard_engine::share_report_html(&root, &run, archguard_engine::core::DocLang::De)
+                .expect("direct html");
+        let analysis = Arc::new(Analysis {
+            root,
+            run,
+            sources: Default::default(),
+        });
+        let job = html_report_job(analysis, archguard_engine::core::DocLang::De);
+        let bytes = std::thread::spawn(job).join().expect("worker");
+        let html = String::from_utf8(bytes.ok().expect("html report")).unwrap();
+        assert_eq!(html, expected);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert_eq!(
+            choice::file_name("graph", Choice::HtmlReport),
+            "archguard-report.html"
         );
     }
 
