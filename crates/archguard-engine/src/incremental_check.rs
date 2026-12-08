@@ -2,7 +2,7 @@
 //!
 //! Re-extracts only the changed source files, patches an in-memory copy of
 //! `.archguard/cache.json`, runs structural analyses (`aggregate`, `find_sccs`,
-//! `check_layers`, `check_dependency_rules`), and diffs against the unpatched
+//! `check_layer_pairs`, `check_dependency_rules`), and diffs against the unpatched
 //! cached graph. Expensive phases (compiler calls, Git churn, review KPIs) are
 //! skipped and explicitly reported via `scope` and `semantic_status`.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use archguard_analysis::{
-    check_dependency_rules, check_layers, cycle_hash, find_sccs, infer_layers, suggest_depth,
+    check_dependency_rules, check_layer_pairs, cycle_hash, find_sccs, infer_layers, suggest_depth,
 };
 use archguard_core::{
     ArchguardError, CanonicalPath, Config, ConfigSource, Cut, DenyCycles, Finding, FindingKind,
@@ -289,7 +289,7 @@ fn structural_findings(graph: &Graph, config: &Config) -> Result<Vec<Finding>, A
         ));
     }
     let layers = merge_effective_layers(config, &view, &sccs);
-    findings.extend(check_layers(&view, &layers)?);
+    findings.extend(check_layer_pairs(&view, &layers)?);
     findings.extend(check_dependency_rules(graph, &config.dependency_rules)?);
     findings.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.id.cmp(&b.id)));
     Ok(findings)
@@ -375,7 +375,13 @@ fn finding_identity(f: &Finding) -> String {
             };
             format!("cycle:{prefix}{}", cycle_hash(&f.nodes))
         }
-        FindingKind::LayerViolation => format!("layer:{}", f.id),
+        FindingKind::LayerViolation => {
+            if f.id.starts_with("layer-pair:") {
+                f.id.clone()
+            } else {
+                format!("layer:{}", f.nodes.join("->"))
+            }
+        }
         FindingKind::DependencyRule => format!("dep:{}:{}", f.id, f.nodes.join("->")),
         _ => format!("other:{}", f.id),
     }

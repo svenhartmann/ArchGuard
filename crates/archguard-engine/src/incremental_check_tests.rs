@@ -314,3 +314,115 @@ fn incremental_check_cpu_scales_cleanly_and_beats_full_scan() {
         "incremental ({inc_large:.4}s) should beat full scan ({full_large:.4}s)"
     );
 }
+
+fn layered_depth1_fixture() -> (tempfile::TempDir, LoadedConfig) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_files(
+        dir.path(),
+        &[
+            ("src/domain/a/a.ts", "export const da = 1;\n"),
+            ("src/domain/b/b.ts", "export const db = 1;\n"),
+            (
+                "src/app/x/x.ts",
+                "import { u } from '../../ui/u/u';\nexport const ax = u;\n",
+            ),
+            ("src/ui/u/u.ts", "export const u = 1;\n"),
+        ],
+    );
+    let mut cfg = Config::default();
+    cfg.project.source_roots = vec!["src".into()];
+    cfg.project.languages = vec!["ts".into()];
+    cfg.modules.depth = 1;
+    cfg.derive_layers = false;
+    cfg.layers = vec![
+        LayerConfig {
+            name: "domain".into(),
+            contains: vec!["domain/**".into()],
+            may_depend_on: vec![],
+            origin: LayerOrigin::Declared,
+        },
+        LayerConfig {
+            name: "app".into(),
+            contains: vec!["app/**".into()],
+            may_depend_on: vec!["domain".into()],
+            origin: LayerOrigin::Declared,
+        },
+        LayerConfig {
+            name: "ui".into(),
+            contains: vec!["ui/**".into()],
+            may_depend_on: vec!["app".into(), "domain".into()],
+            origin: LayerOrigin::Declared,
+        },
+    ];
+    let mut loaded = ts_loaded(dir.path(), cfg);
+    loaded
+        .sources
+        .insert("layers".into(), ConfigSource::Declared);
+    analyze_run_quiet(dir.path(), &loaded, Level::Module).expect("warm cache");
+    (dir, loaded)
+}
+
+#[test]
+fn incremental_layer_diff_is_immune_to_renumbering_and_same_layer_pairs() {
+    let (dir, loaded) = layered_depth1_fixture();
+    let opts = IncrementalCheckOptions {
+        budget_ms: None,
+        allow_full_fallback: false,
+    };
+
+    // Case 1: Prepended layer violation — base has (app/x -> ui/u) as layer-1.
+    // Adding (domain/a -> ui/u) sorts before (app -> ui) and would renumber it.
+    fs::write(
+        dir.path().join("src/domain/a/a.ts"),
+        "import { u } from '../../ui/u/u';\nexport const da = u;\n",
+    )
+    .unwrap();
+    let prepended = check_changed_files(
+        dir.path(),
+        &loaded,
+        &[PathBuf::from("src/domain/a/a.ts")],
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(prepended.status, IncrementalStatus::Fail);
+    assert_eq!(prepended.new_findings.len(), 1);
+    assert_eq!(prepended.new_findings[0].kind, FindingKind::LayerViolation);
+    assert_eq!(prepended.new_findings[0].nodes, ["domain/a", "ui/u"]);
+
+    // Case 2: New violating module pair within the SAME layer pair (domain -> ui).
+    analyze_run_quiet(dir.path(), &loaded, Level::Module).expect("rewarm cache");
+    fs::write(
+        dir.path().join("src/domain/b/b.ts"),
+        "import { u } from '../../ui/u/u';\nexport const db = u;\n",
+    )
+    .unwrap();
+    let same_pair = check_changed_files(
+        dir.path(),
+        &loaded,
+        &[PathBuf::from("src/domain/b/b.ts")],
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(same_pair.status, IncrementalStatus::Fail);
+    assert_eq!(same_pair.new_findings.len(), 1);
+    assert_eq!(same_pair.new_findings[0].nodes, ["domain/b", "ui/u"]);
+
+    // Case 3: Replacing one violating pair with another in the same file.
+    fs::write(
+        dir.path().join("src/domain/a/a.ts"),
+        "import { ax } from '../../app/x/x';\nexport const da = ax;\n",
+    )
+    .unwrap();
+    let replaced = check_changed_files(
+        dir.path(),
+        &loaded,
+        &[PathBuf::from("src/domain/a/a.ts")],
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(replaced.status, IncrementalStatus::Fail);
+    assert_eq!(replaced.new_findings.len(), 1);
+    assert_eq!(replaced.new_findings[0].nodes, ["domain/a", "app/x"]);
+    assert_eq!(replaced.resolved_findings.len(), 1);
+    assert_eq!(replaced.resolved_findings[0].nodes, ["domain/a", "ui/u"]);
+}
