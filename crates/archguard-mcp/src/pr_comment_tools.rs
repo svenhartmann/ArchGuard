@@ -166,12 +166,23 @@ impl ArchguardTools {
         })?;
         let register = load_register(&run.root)
             .map_err(|err| ErrorData::internal_error(format!("review register: {err}"), None))?;
-        comment_value(
-            &render_pr_comment(&base_report, &current, &register),
-            base,
-            &params,
-        )
-        .map(|value| value.to_string())
+        let mut markdown = render_pr_comment(&base_report, &current, &register);
+        if config.rules.has_fitness_rules() {
+            let current_fitness = archguard_engine::evaluate_fitness_rules(
+                &run.root,
+                config,
+                &run.file_graph,
+                &run.report,
+            )
+            .map_err(|err| ErrorData::internal_error(format!("fitness rules: {err}"), None))?;
+            archguard_engine::report::append_fitness_section(
+                &mut markdown,
+                &comparison.base_fitness,
+                &current_fitness,
+                &register,
+            );
+        }
+        comment_value(&markdown, base, &params).map(|value| value.to_string())
     }
 }
 
