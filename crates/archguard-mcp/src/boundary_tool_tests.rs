@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use archguard_engine::analysis::{
-    ClusteringConfig, ClusteringInput, SimOp, cluster_bounded_contexts,
+    ClusteringConfig, ClusteringInput, NodeOwnership, OwnershipSignalInput, SignalAvailability,
+    SimOp, cluster_bounded_contexts,
 };
 use archguard_engine::core::{Edge, Graph, Node, NodeId, NodeKind};
 use serde_json::Value;
@@ -244,4 +246,113 @@ fn development_guide_lists_suggest_boundaries_before_simulate() {
         b_pos < s_pos,
         "expected suggest_boundaries before simulate: {tools_list:?}"
     );
+}
+
+fn make_module(id: u32, name: String) -> Node {
+    Node {
+        id: NodeId(id),
+        name,
+        kind: NodeKind::Module,
+        parent: None,
+        lang: None,
+    }
+}
+
+fn make_edge(from: u32, to: u32, count: u64) -> Edge {
+    Edge {
+        from: NodeId(from),
+        to: NodeId(to),
+        refs: Vec::new(),
+        count: Some(count),
+    }
+}
+
+fn many_teams_cluster_graph() -> (Graph, OwnershipSignalInput) {
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut owners = Vec::new();
+    for i in 0..80u32 {
+        let name = format!("platform_domain/service_module_{i:02}");
+        nodes.push(make_module(i, name.clone()));
+        let counts = BTreeMap::from([(format!("@acme-enterprise/platform-squad-{i:02}"), 3)]);
+        owners.push(NodeOwnership {
+            node: name,
+            owned_files: 3,
+            unowned_files: 0,
+            owner_file_counts: counts,
+        });
+        for step in [1u32, 2, 3, 4] {
+            edges.push(make_edge(i, (i + step) % 80, 25));
+        }
+    }
+    for i in 0..20u32 {
+        nodes.push(make_module(
+            80 + i,
+            format!("checkout_domain/worker_module_{i:02}"),
+        ));
+        for j in (i + 1)..20u32 {
+            edges.push(make_edge(80 + i, 80 + j, 25));
+        }
+    }
+    for i in 0..30u32 {
+        edges.push(make_edge(i, 80 + (i % 20), 1));
+    }
+    let g = Graph {
+        schema_version: 1,
+        root: "/abs".into(),
+        nodes,
+        edges,
+        semantic: None,
+        review_kpis: None,
+    };
+    let ownership = OwnershipSignalInput {
+        status: SignalAvailability::Available,
+        reason: "CODEOWNERS mapped 80 teams".into(),
+        nodes: owners,
+    };
+    (g, ownership)
+}
+
+#[test]
+fn suggest_boundaries_drill_down_enforces_4kib_budget_with_many_teams_findings_and_ops() {
+    let (g, ownership) = many_teams_cluster_graph();
+    let mut input = ClusteringInput::from_view(&g);
+    input.ownership = Some(ownership);
+
+    let mut report = cluster_bounded_contexts(&input, &ClusteringConfig::default()).unwrap();
+    let bc1 = report
+        .clusters
+        .iter_mut()
+        .find(|c| c.ownership.owners.len() >= 40)
+        .expect("large cluster with many teams must exist");
+    let bc1_id = bc1.id.clone();
+    let total_teams = bc1.ownership.owners.len();
+    assert!(total_teams >= 40, "expected >=40 teams, got {total_teams}");
+
+    for i in 0..40usize {
+        bc1.extraction_sim.delta.resolved_findings.push(format!(
+            "cycle:platform_domain/service_module_{i:02}->checkout_domain/worker_module_{:02}",
+            i % 20
+        ));
+    }
+
+    let drill = format_boundaries_response(
+        &report,
+        &SuggestBoundariesParams {
+            cluster_id: Some(bc1_id.clone()),
+            limit: Some(50),
+            offset: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes = serde_json::to_string(&drill).unwrap().len();
+    assert!(
+        bytes <= MAX_RESPONSE_BYTES,
+        "drill-down exceeded 4 KiB budget: {bytes} bytes"
+    );
+    assert_eq!(drill["cluster_id"], bc1_id);
+    assert_eq!(drill["ownership"]["team_count"], total_teams);
+    assert_eq!(drill["ownership"]["owners_truncated"], true);
+    assert!(drill["extraction_sim"]["resolved_finding_count"].as_u64() >= Some(20));
 }

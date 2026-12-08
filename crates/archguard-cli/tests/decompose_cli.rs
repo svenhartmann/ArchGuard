@@ -161,3 +161,107 @@ fn decompose_rejects_foreign_format_unknown_cluster_and_honors_disable_flags() {
         assert_eq!(sig["effective_weight"], 0.0);
     }
 }
+
+fn write_rehome_clique(root: &Path, prefix: &str, legacy_dir: &str) {
+    let m = [
+        format!("{prefix}1"),
+        format!("{prefix}2"),
+        format!("{prefix}3"),
+    ];
+    for (i, cur) in m.iter().enumerate() {
+        let o1 = &m[(i + 1) % 3];
+        let o2 = &m[(i + 2) % 3];
+        write(
+            root,
+            &format!("src/app/{cur}/a.ts"),
+            &format!(
+                "import {{ f as f1 }} from '../{o1}/a';\n\
+                 import {{ f as f2 }} from '../{o2}/a';\n\
+                 import {{ u }} from '../../{legacy_dir}/util/a';\n\
+                 export const f = () => f1() + f2() + u();\n"
+            ),
+        );
+        write(
+            root,
+            &format!("src/app/{cur}/b.ts"),
+            "import { f } from './a';\nexport const g = () => f();\n",
+        );
+    }
+    write(
+        root,
+        &format!("src/{legacy_dir}/util/a.ts"),
+        &format!(
+            "import {{ f as f1 }} from '../../app/{}/a';\n\
+             import {{ f as f2 }} from '../../app/{}/a';\n\
+             import {{ f as f3 }} from '../../app/{}/a';\n\
+             export const u = () => f1() + f2() + f3();\n",
+            m[0], m[1], m[2]
+        ),
+    );
+    write(
+        root,
+        &format!("src/{legacy_dir}/util/b.ts"),
+        "import { u } from './a';\nexport const ub = () => u();\n",
+    );
+}
+
+#[test]
+fn decompose_combined_rehome_emit_ops_avoids_cross_cluster_basename_collision() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "archguard.toml", "[modules]\ndepth = 1\n");
+    write_rehome_clique(root, "a", "leg1");
+    write_rehome_clique(root, "b", "leg2");
+
+    let root_str = root.to_str().unwrap();
+    let ops_file = root.join("rehome-ops.json");
+    let ops_str = ops_file.to_str().unwrap();
+
+    let decomp = archguard(&[
+        "decompose",
+        root_str,
+        "--format",
+        "json",
+        "--no-git",
+        "--no-tables",
+        "--no-ownership",
+        "--ops-mode",
+        "rehome",
+        "--emit-ops",
+        ops_str,
+    ]);
+    assert!(
+        decomp.status.success(),
+        "decompose stderr: {}",
+        String::from_utf8_lossy(&decomp.stderr)
+    );
+    let report: Value = serde_json::from_slice(&decomp.stdout).unwrap();
+    let clusters = report["clusters"].as_array().unwrap();
+    assert_eq!(clusters.len(), 2, "expected 2 clusters: {report}");
+    let individual_rehome_ops: usize = clusters
+        .iter()
+        .map(|c| c["rehome_sim"]["ops"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(
+        individual_rehome_ops, 2,
+        "both clusters should individually propose moving their util into app: {report}"
+    );
+
+    let sim = archguard(&["simulate", root_str, "--ops", ops_str, "--format", "json"]);
+    assert!(
+        sim.status.success(),
+        "simulate must succeed with Exit 0 on emitted combined rehome ops, stderr: {}",
+        String::from_utf8_lossy(&sim.stderr)
+    );
+    let delta: Value = serde_json::from_slice(&sim.stdout).unwrap();
+    assert!(delta["acd_before"].is_f64());
+    assert!(delta["acd_after"].is_f64());
+
+    let emitted: Value = serde_json::from_str(&fs::read_to_string(&ops_file).unwrap()).unwrap();
+    let emitted_ops = emitted.as_array().unwrap();
+    assert_eq!(
+        emitted_ops.len(),
+        1,
+        "combined rehome ops must drop colliding second basename move: {emitted}"
+    );
+}
