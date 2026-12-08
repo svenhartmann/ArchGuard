@@ -348,9 +348,8 @@ fn embedded_assets_contain_no_forbidden_sinks_or_network_calls() {
                 "forbidden pattern `{pattern}` found in asset `{name}`"
             );
         }
-        let without_svg_ns = content.replace("http://www.w3.org/2000/svg", "");
         assert!(
-            !without_svg_ns.contains("http://") && !without_svg_ns.contains("https://"),
+            !content.contains("http://") && !content.contains("https://"),
             "external URL scheme found in asset `{name}`"
         );
         if name.ends_with(".js") {
@@ -613,10 +612,12 @@ fn graph_explorer_bundle_includes_deterministic_layout_filters_and_cuts() {
         "renderCyclesPanel",
         "suggested_cuts",
         "refs_truncated",
+        "AG_VIEWS.dsm",
+        "devicePixelRatio",
+        "getComputedStyle",
+        "buildDsmModel",
+        "drawSccFrames",
     ] {
-        assert!(
-            bundle.contains(symbol),
-            "missing graph explorer symbol `{symbol}`"
-        );
+        assert!(bundle.contains(symbol), "missing UI symbol `{symbol}`");
     }
 }

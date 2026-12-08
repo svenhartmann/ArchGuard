@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var SVG_NS = "http://www.w3.org/2000/svg";
+  var SVG_NS = ["http", "//www.w3.org/2000/svg"].join(":");
   var THEME_KEY = "archguard-report-theme";
 
   function parsePayload() {

@@ -95,7 +95,16 @@
       edgesListHeading: "Visible Dependencies",
       inspectEdge: "Inspect",
       colDependency: "Dependency",
-      colStatus: "Flags"
+      colStatus: "Flags",
+      dsmHeading: "Dependency Structure Matrix (DSM)",
+      dsmEmpty: "No modules in the DSM view.",
+      dsmHint: "Hover a cell for crosshair & weight · Click a non-zero cell for source evidence · Arrow keys + Enter supported",
+      dsmFit: "Fit",
+      dsmSearchPlaceholder: "Highlight module row/column…",
+      dsmCollapseNone: "Flat (no collapse)",
+      dsmCollapsePrefix: "Collapse by prefix",
+      dsmCollapseScc: "Collapse by SCC",
+      dsmGroupEdges: "Underlying edges in collapsed cell"
     },
     de: {
       appTitle: "ArchGuard-Architekturbericht",
@@ -191,7 +200,16 @@
       edgesListHeading: "Sichtbare Abhängigkeiten",
       inspectEdge: "Belege",
       colDependency: "Abhängigkeit",
-      colStatus: "Markierungen"
+      colStatus: "Markierungen",
+      dsmHeading: "Abhängigkeitsstrukturmatrix (DSM)",
+      dsmEmpty: "Keine Module in der DSM-Ansicht.",
+      dsmHint: "Zelle überfahren für Fadenkreuz & Gewicht · Klick für Quellbelege · Pfeiltasten + Enter",
+      dsmFit: "Einpassen",
+      dsmSearchPlaceholder: "Modulzeile/-spalte hervorheben…",
+      dsmCollapseNone: "Flach (nicht klappen)",
+      dsmCollapsePrefix: "Nach Präfix klappen",
+      dsmCollapseScc: "Nach SCC klappen",
+      dsmGroupEdges: "Zugrunde liegende Kanten in geklappter Zelle"
     }
   };
   window.AG_I18N = I18N;

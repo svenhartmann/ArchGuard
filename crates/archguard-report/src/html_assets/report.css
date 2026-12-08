@@ -367,6 +367,25 @@ table.ag-table th {
   align-items: center;
   gap: 0.5rem;
 }
+.dsm-stage {
+  overflow: auto;
+  max-height: 680px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.dsm-canvas {
+  display: block;
+  cursor: crosshair;
+}
+.dsm-status {
+  padding: 0.4rem 0.65rem;
+  margin-bottom: 0.5rem;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-soft);
+  color: var(--text);
+}
 
 @media print {
   :root, [data-theme="dark"], [data-theme="light"] {
