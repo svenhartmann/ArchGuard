@@ -169,6 +169,7 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
+pub use impact::{ImpactOptions, analyze_impact, analyze_impact_set, analyze_impact_set_file};
 pub use kpi_payload::ReviewKpis;
 pub use mutation_report::{
     MutationFile, MutationLocation, MutationPosition, MutationRecord, MutationReport,

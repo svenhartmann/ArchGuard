@@ -1,0 +1,3 @@
+# Budget truncation probe: fan-out exceeding max_nodes / max_edges.
+# Traversal must emit `truncated_budget` + `coverage.truncated_branches > 0`.
+fanout: hub -> leaf_1..leaf_50
