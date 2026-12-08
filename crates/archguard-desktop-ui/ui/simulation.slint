@@ -50,6 +50,9 @@ export struct SimData {
     // the name, or the reason).
     status-kind: int,
     status-text: string,
+    // Brief copy/export outcome: 0 none, 1 copied, 2 exported, 3 failed.
+    brief-status-kind: int,
+    brief-status-text: string,
 }
 
 // A cut that breaks sampled cycles of the selected cycle group.
@@ -193,7 +196,13 @@ component ScenarioPanel inherits VerticalLayout {
 export component SimStrip inherits Rectangle {
     in property <SimData> sim;
     callback action(string, string);
-    height: root.sim.ops.length > 0 || root.sim.error != "" || root.sim.pending.length > 0 || root.sim.scenarios-open ? box.preferred-height : 0;
+    pure function brief-status() -> string {
+        if root.sim.brief-status-kind == 1 { return @tr("Refactoring brief copied."); }
+        if root.sim.brief-status-kind == 2 { return @tr("Refactoring brief exported: {}", root.sim.brief-status-text); }
+        if root.sim.brief-status-kind == 3 { return @tr("Brief export failed: {}", root.sim.brief-status-text); }
+        return "";
+    }
+    height: root.sim.ops.length > 0 || root.sim.error != "" || root.sim.pending.length > 0 || root.sim.scenarios-open || root.sim.brief-status-kind > 0 ? box.preferred-height : 0;
     visible: self.height > 0;
     background: Theme.panel;
     Rectangle { y: 0; height: 1px; background: Theme.border; }
@@ -215,7 +224,15 @@ export component SimStrip inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             Button { text: @tr("Undo"); compact: true; enabled: root.sim.ops.length > 0; clicked => { root.action("undo", ""); } }
             Button { text: @tr("Clear changes"); compact: true; enabled: root.sim.ops.length > 0; clicked => { root.action("clear", ""); } }
+            Button { text: @tr("Copy brief"); compact: true; enabled: root.sim.ops.length > 0; clicked => { root.action("copy-brief", ""); } }
+            Button { text: @tr("Export brief…"); compact: true; enabled: root.sim.ops.length > 0; clicked => { root.action("export-brief", ""); } }
             Button { text: @tr("Export changes"); primary: true; compact: true; enabled: root.sim.ops.length > 0; clicked => { root.action("export", ""); } }
+        }
+        if root.sim.brief-status-kind > 0: Text {
+            text: root.brief-status();
+            color: root.sim.brief-status-kind == 3 ? Theme.danger : Theme.muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
         }
         if root.sim.pending.length > 0: Rectangle {
             background: Theme.accent.with-alpha(0.08);

@@ -127,6 +127,9 @@ msgstr "Schnitte für Zyklen als Prüfkandidaten vorschlagen, keine automatische
 msgid "Simulate cut/move/merge operations and report their effect without changing source files."
 msgstr "Cut-/Move-/Merge-Operationen simulieren und ihre Wirkung ohne Änderungen an Quelldateien ausgeben."
 
+msgid "Verify an executable refactoring brief JSON against the current repository."
+msgstr "Ein ausführbares Refactoring-Brief-JSON gegen das aktuelle Repository prüfen."
+
 msgid "write accepts existing cycles as the baseline; diff compares against it to identify new cycles."
 msgstr "write übernimmt bestehende Zyklen als Baseline; diff vergleicht damit, um neue Zyklen zu erkennen."
 

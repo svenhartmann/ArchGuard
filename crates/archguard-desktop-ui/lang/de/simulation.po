@@ -144,3 +144,18 @@ msgstr "Die Reihenfolge ist unsicher: Einige Belegzahlen sind nur Untergrenzen."
 
 msgid "Ranked by affected files and references, not by effort. Every removed dependency still needs a source change."
 msgstr "Gereiht nach betroffenen Dateien und Belegen, nicht nach Aufwand. Jede entfernte Abhängigkeit braucht noch eine Änderung im Quellcode."
+
+msgid "Copy brief"
+msgstr "Brief kopieren"
+
+msgid "Export brief…"
+msgstr "Brief exportieren …"
+
+msgid "Refactoring brief copied."
+msgstr "Refactoring-Brief kopiert."
+
+msgid "Refactoring brief exported: {}"
+msgstr "Refactoring-Brief exportiert: {}"
+
+msgid "Brief export failed: {}"
+msgstr "Brief-Export fehlgeschlagen: {}"

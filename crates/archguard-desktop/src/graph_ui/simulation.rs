@@ -4,8 +4,11 @@
 
 use std::path::Path;
 
-use archguard_engine::analysis::{DEFAULT_MAX_EXAMINED, SimOp, plan_cycle_repairs};
-use archguard_engine::core::Graph;
+use archguard_engine::analysis::{
+    DEFAULT_MAX_EXAMINED, RefactoringBrief, SimOp, plan_cycle_repairs,
+};
+use archguard_engine::core::{ArchguardError, Graph};
+use archguard_engine::{LoadedConfig, build_project_brief, render_brief_markdown};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::documents::{self, with_store};
@@ -15,26 +18,29 @@ use crate::panes_ui;
 use crate::state::GraphState;
 use crate::tree::Tree;
 use crate::tree::scenario::{Ask, Scenarios, Status};
-pub use crate::tree::simulation::Simulation;
+pub use crate::tree::simulation::{BriefStatus, Simulation};
 use crate::ui::{AppWindow, CutItem, CyclePlans, PlanItem, ScenarioRow, SimData, SimOpRow};
+
+/// Parse `from\nto\n…` cut pairs produced by [`cycle_plans`].
+pub fn plan_ops_from_arg(arg: &str) -> Vec<SimOp> {
+    let names: Vec<&str> = arg.lines().collect();
+    names
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[from, to]| SimOp::CutEdge {
+            from: (*from).into(),
+            to: (*to).into(),
+        })
+        .collect()
+}
 
 /// What Graph `g` proposes for `action` (`cut-out`/`cut-in` with the
 /// neighbour's row, `move` with the target module), from its selection;
 /// empty for nothing.
 pub fn proposal(g: &GraphState, action: &str, arg: &str) -> Vec<SimOp> {
-    // Cuts from the cycle planner: `from\nto` pairs by name, no selection;
-    // a repair plan has several.
     if action == "plan" {
-        let names: Vec<&str> = arg.lines().collect();
-        return names
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|[from, to]| SimOp::CutEdge {
-                from: (*from).into(),
-                to: (*to).into(),
-            })
-            .collect();
+        return plan_ops_from_arg(arg);
     }
     single(g, action, arg).into_iter().collect()
 }
@@ -127,6 +133,16 @@ pub fn act(ui: &AppWindow, action: &str, arg: &str, proposed: Vec<SimOp>) -> boo
         export(ui);
         return false;
     }
+    if try_brief_action(
+        ui,
+        action,
+        arg,
+        &analysis.root,
+        &analysis.run.effective_config(),
+        &analysis.run.graph,
+    ) {
+        return false;
+    }
     let full = &analysis.run.graph;
     if action.starts_with("scenario") {
         let Some(root) = with_store(|s| s.active().map(|d| d.root.clone())) else {
@@ -134,30 +150,33 @@ pub fn act(ui: &AppWindow, action: &str, arg: &str, proposed: Vec<SimOp>) -> boo
         };
         return scenario(action, arg, &root, full);
     }
-    let changed = documents::with_active_state_or(Simulation::default, |s| match action {
-        "toggle" => {
-            s.on = !s.on;
-            s.pending.clear();
-            false
+    let changed = documents::with_active_state_or(Simulation::default, |s| {
+        s.brief_status = None;
+        match action {
+            "toggle" => {
+                s.on = !s.on;
+                s.pending.clear();
+                false
+            }
+            "cut-out" | "cut-in" | "move" => {
+                s.pending = proposed;
+                false
+            }
+            // The planner's "Preview" turns proposing on, as the web viewer's.
+            "plan" => {
+                s.on = true;
+                s.pending = proposed;
+                false
+            }
+            "confirm" => s.confirm(full),
+            "cancel" => {
+                s.pending.clear();
+                false
+            }
+            "undo" => s.ops.pop().is_some(),
+            "clear" => !std::mem::take(&mut s.ops).is_empty(),
+            _ => false,
         }
-        "cut-out" | "cut-in" | "move" => {
-            s.pending = proposed;
-            false
-        }
-        // The planner's "Preview" turns proposing on, as the web viewer's.
-        "plan" => {
-            s.on = true;
-            s.pending = proposed;
-            false
-        }
-        "confirm" => s.confirm(full),
-        "cancel" => {
-            s.pending.clear();
-            false
-        }
-        "undo" => s.ops.pop().is_some(),
-        "clear" => !std::mem::take(&mut s.ops).is_empty(),
-        _ => false,
     });
     changed == Some(true)
 }
@@ -216,6 +235,112 @@ fn scenario(action: &str, arg: &str, root: &Path, full: &Graph) -> bool {
         s.pending.clear();
     });
     true
+}
+
+/// Build a [`RefactoringBrief`] for `ops` and serialize as Markdown (`.md`) or JSON.
+pub fn brief_payload_for_path(brief: &RefactoringBrief, path: &Path) -> String {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if matches!(ext.as_deref(), Some("md" | "markdown")) {
+        render_brief_markdown(brief)
+    } else {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(brief).expect("RefactoringBrief serializes")
+        )
+    }
+}
+
+/// Build a [`RefactoringBrief`] for `ops` on `full`.
+pub fn build_brief_for_ops(
+    root: &Path,
+    loaded: &LoadedConfig,
+    full: &Graph,
+    ops: &[SimOp],
+) -> Result<RefactoringBrief, ArchguardError> {
+    build_project_brief(root, loaded, full, ops, None)
+}
+
+fn try_brief_action(
+    ui: &AppWindow,
+    action: &str,
+    arg: &str,
+    root: &Path,
+    loaded: &LoadedConfig,
+    full: &Graph,
+) -> bool {
+    match action {
+        "copy-brief" => {
+            let ops = documents::with_active_state(|s: &mut Simulation| s.ops.clone())
+                .unwrap_or_default();
+            copy_brief(ui, root, loaded, full, &ops);
+            true
+        }
+        "copy-plan-brief" => {
+            let ops = plan_ops_from_arg(arg);
+            copy_brief(ui, root, loaded, full, &ops);
+            true
+        }
+        "export-brief" => {
+            export_brief(ui, root, loaded, full);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn copy_brief(ui: &AppWindow, root: &Path, loaded: &LoadedConfig, full: &Graph, ops: &[SimOp]) {
+    if ops.is_empty() {
+        return;
+    }
+    let outcome = match build_brief_for_ops(root, loaded, full, ops) {
+        Ok(brief) => {
+            let md = render_brief_markdown(&brief);
+            ui.invoke_copy_to_clipboard(md.into());
+            BriefStatus::Copied
+        }
+        Err(err) => BriefStatus::Failed(err.to_string()),
+    };
+    documents::with_active_state_or(Simulation::default, |s| {
+        s.brief_status = Some(outcome);
+    });
+}
+
+fn export_brief(ui: &AppWindow, root: &Path, loaded: &LoadedConfig, full: &Graph) {
+    let ops = documents::with_active_state(|s: &mut Simulation| s.ops.clone()).unwrap_or_default();
+    if ops.is_empty() {
+        return;
+    }
+    let brief = match build_brief_for_ops(root, loaded, full, &ops) {
+        Ok(b) => b,
+        Err(err) => {
+            documents::with_active_state_or(Simulation::default, |s| {
+                s.brief_status = Some(BriefStatus::Failed(err.to_string()));
+            });
+            panes_ui::sync(ui);
+            return;
+        }
+    };
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("JSON", &["json"])
+        .add_filter("Markdown", &["md"])
+        .set_file_name("archguard-refactoring-brief.json")
+        .set_directory(root)
+        .save_file()
+    else {
+        return;
+    };
+    let content = brief_payload_for_path(&brief, &path);
+    let outcome = match std::fs::write(&path, content) {
+        Ok(()) => BriefStatus::Exported(path.display().to_string()),
+        Err(err) => BriefStatus::Failed(format!("{}: {err}", path.display())),
+    };
+    documents::with_active_state_or(Simulation::default, |s| {
+        s.brief_status = Some(outcome);
+    });
+    panes_ui::sync(ui);
 }
 
 /// Save the ops where the user chooses; a failure shows as the error.
@@ -280,6 +405,12 @@ pub fn data(g: &GraphState, locale: Locale, old: &SimData) -> SimData {
             _ => Vec::new(),
         };
         let d = s.delta.as_ref();
+        let (brief_status_kind, brief_status_text) = match &s.brief_status {
+            None => (0, ""),
+            Some(BriefStatus::Copied) => (1, ""),
+            Some(BriefStatus::Exported(p)) => (2, p.as_str()),
+            Some(BriefStatus::Failed(e)) => (3, e.as_str()),
+        };
         SimData {
             on: s.on,
             ops: sync_rows(&old.ops, s.ops.iter().map(op_row)),
@@ -295,6 +426,8 @@ pub fn data(g: &GraphState, locale: Locale, old: &SimData) -> SimData {
                 .map_or(String::new(), |d| locale.dec(d.acd_after, 2))
                 .into(),
             targets: sync_rows(&old.targets, targets.into_iter().map(SharedString::from)),
+            brief_status_kind,
+            brief_status_text: brief_status_text.into(),
             ..scenario_data(old)
         }
     })
@@ -414,5 +547,50 @@ mod tests {
         let at = |name: &str| t.nodes.iter().position(|n| n.name == name).expect("node");
         assert_eq!(targets(&t, at("app/a.rs")), ["core"], "not its parent app");
         assert_eq!(targets(&t, at("app")), ["core"], "not itself");
+    }
+
+    #[test]
+    fn brief_from_confirmed_simulation_ops_renders_markdown_and_valid_v1_json() {
+        let g = graph();
+        let mut s = Simulation {
+            pending: vec![cut("core", "app")],
+            ..Default::default()
+        };
+        assert!(s.confirm(&g));
+        let mut loaded = LoadedConfig {
+            config: archguard_engine::core::Config::default(),
+            sources: Default::default(),
+        };
+        loaded.config.modules.depth = 0;
+        let brief = build_brief_for_ops(Path::new("."), &loaded, &g, &s.ops).unwrap();
+        let md = brief_payload_for_path(&brief, Path::new("brief.md"));
+        assert!(md.contains("# Refactoring Brief:"), "{md}");
+        assert!(md.contains("Cut dependency core -> app"), "{md}");
+        assert!(md.contains("f:1"), "{md}");
+        assert!(md.contains("archguard verify-brief"), "{md}");
+        let json = brief_payload_for_path(&brief, Path::new("brief.json"));
+        let parsed: RefactoringBrief = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.schema_version, 1);
+        assert_eq!(parsed, brief);
+    }
+
+    #[test]
+    fn brief_from_cycle_plan_arg_builds_without_modifying_simulation() {
+        use slint::Model;
+        let g = graph();
+        let sim = Simulation::default();
+        let plans = cycle_plans(&g, &["core".into(), "app".into()]);
+        let first = plans.plans.row_data(0).expect("plan");
+        let ops = plan_ops_from_arg(&first.arg);
+        assert_eq!(ops, [cut("app", "core")]);
+        let mut loaded = LoadedConfig {
+            config: archguard_engine::core::Config::default(),
+            sources: Default::default(),
+        };
+        loaded.config.modules.depth = 0;
+        let brief = build_brief_for_ops(Path::new("."), &loaded, &g, &ops).unwrap();
+        assert_eq!(brief.schema_version, 1);
+        assert_eq!(brief.target_invariants.resolved_cycles.len(), 1);
+        assert!(sim.ops.is_empty(), "plan brief must not mutate simulation");
     }
 }

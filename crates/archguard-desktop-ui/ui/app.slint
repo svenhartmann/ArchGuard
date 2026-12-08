@@ -996,6 +996,21 @@ export component AppWindow inherits Window {
     // Tooltips above everything else, menus and the save prompt included.
     TipLayer { }
 
+    // Hidden input used by Rust callbacks (e.g. Copy brief) to copy text to the system clipboard.
+    app-clipboard := TextInput {
+        width: 0;
+        height: 0;
+        opacity: 0;
+        read-only: true;
+    }
+
+    public function copy-to-clipboard(text: string) {
+        app-clipboard.text = text;
+        app-clipboard.select-all();
+        app-clipboard.copy();
+        app-clipboard.clear-selection();
+    }
+
     about := PopupWindow {
         x: (root.width - 420px) / 2;
         y: (root.height - 410px) / 2;
