@@ -20,6 +20,9 @@ mod clustering_explain_tests;
 #[cfg(test)]
 #[path = "clustering/louvain_tests.rs"]
 mod clustering_louvain_tests;
+#[cfg(test)]
+#[path = "clustering/sim_bridge_tests.rs"]
+mod clustering_sim_bridge_tests;
 mod cuts;
 mod cycles;
 mod derive;
@@ -55,13 +58,14 @@ mod zones;
 pub use baseline::{Baseline, BaselineDiff, cycle_hash, diff};
 pub use clustering::{
     CLUSTERING_DEFINITION, CLUSTERING_KIND, CLUSTERING_SCHEMA_VERSION, ClusterCutEdge,
-    ClusterOwnershipAlignment, ClusterProposal, ClusteringConfig, ClusteringInput,
-    ClusteringReport, CoChangePairWeight, CoChangeSignalInput, ConwayAlignment, ConwaySummary,
-    CrossClusterSharedTable, DEFAULT_EPISTEMIC_NOTE, DEFAULT_MAX_LEVELS, DEFAULT_MAX_LOCAL_SWEEPS,
-    MAX_RESOLUTION, MIN_MODULARITY_GAIN, MIN_RESOLUTION, NodeOwnership, NodeTableUse,
-    OwnerClusterSplit, OwnerShare, OwnershipSignalInput, SharedTableSeverity,
-    SharedTablesSignalInput, SignalAvailability, SignalBreakdown, SignalKind, SignalStatus,
-    TableRef, TableTouchKind, cluster_bounded_contexts,
+    ClusterOwnershipAlignment, ClusterProposal, ClusterSimulationPreview, ClusteringConfig,
+    ClusteringInput, ClusteringReport, CoChangePairWeight, CoChangeSignalInput, ConwayAlignment,
+    ConwaySummary, CrossClusterSharedTable, DEFAULT_EPISTEMIC_NOTE, DEFAULT_MAX_LEVELS,
+    DEFAULT_MAX_LOCAL_SWEEPS, MAX_RESOLUTION, MIN_MODULARITY_GAIN, MIN_RESOLUTION, NodeOwnership,
+    NodeTableUse, OwnerClusterSplit, OwnerShare, OwnershipSignalInput, RehomeSimulationPreview,
+    SharedTableSeverity, SharedTablesSignalInput, SignalAvailability, SignalBreakdown, SignalKind,
+    SignalStatus, SimulationContext, SkippedRehomeMove, TableRef, TableTouchKind,
+    cluster_bounded_contexts,
 };
 pub use cuts::suggest_cuts;
 pub use cycles::{CycleSample, DEFAULT_EDGE_BUDGET, sample_cycles, sample_cycles_bounded};

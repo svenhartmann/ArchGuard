@@ -92,6 +92,7 @@ fn cohesion_coupling_signal_breakdown_and_cut_edges_are_exact() {
         }),
         shared_tables: None,
         ownership: None,
+        simulation: None,
     };
     let report = cluster_bounded_contexts(&input, &ClusteringConfig::default()).unwrap();
     assert_eq!(report.clusters.len(), 2);
@@ -197,6 +198,7 @@ fn shared_tables_classify_write_read_high_read_read_medium_and_exclusive_owned()
             ],
         }),
         ownership: None,
+        simulation: None,
     };
     let report = cluster_bounded_contexts(
         &input,
@@ -268,6 +270,7 @@ fn shared_tables_lookalike_schemas_stay_distinct_while_unnamed_matches_named() {
             ],
         }),
         ownership: None,
+        simulation: None,
     };
     let report = cluster_bounded_contexts(
         &input,
@@ -366,6 +369,7 @@ fn conway_alignment_classifies_teams_splits_and_missing_codeowners() {
         co_change: None,
         shared_tables: None,
         ownership: Some(ownership),
+        simulation: None,
     };
     // Default weight_ownership == 0.0 still runs Conway evaluation!
     let report = cluster_bounded_contexts(&input, &ClusteringConfig::default()).unwrap();

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use archguard_core::{ArchguardError, Graph, NodeId, schemas_match};
+use archguard_core::{ArchguardError, Cut, Graph, LayerConfig, NodeId, schemas_match};
 use serde::{Deserialize, Serialize};
 
 pub const CLUSTERING_SCHEMA_VERSION: u32 = 1;
@@ -184,6 +184,15 @@ pub struct OwnershipSignalInput {
     pub nodes: Vec<NodeOwnership>,
 }
 
+/// Optional full-graph context so simulation previews (`SimOp` / `SimDelta` /
+/// re-homing moves) run against the original containment tree and layer rules.
+#[derive(Debug, Clone, Copy)]
+pub struct SimulationContext<'a> {
+    pub full_graph: &'a Graph,
+    pub cut: &'a Cut,
+    pub layers: &'a [LayerConfig],
+}
+
 /// Full inputs for bounded-context clustering on an aggregated `Cut` view.
 #[derive(Debug, Clone)]
 pub struct ClusteringInput<'a> {
@@ -191,6 +200,7 @@ pub struct ClusteringInput<'a> {
     pub co_change: Option<CoChangeSignalInput>,
     pub shared_tables: Option<SharedTablesSignalInput>,
     pub ownership: Option<OwnershipSignalInput>,
+    pub simulation: Option<SimulationContext<'a>>,
 }
 
 impl<'a> ClusteringInput<'a> {
@@ -201,6 +211,7 @@ impl<'a> ClusteringInput<'a> {
             co_change: None,
             shared_tables: None,
             ownership: None,
+            simulation: None,
         }
     }
 }

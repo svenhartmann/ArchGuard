@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use archguard_core::{ArchguardError, Edge, Graph, Node, NodeId, NodeKind};
 
-use crate::clustering::louvain::{LevelGraph, refine_connected};
+use crate::clustering::louvain::{LevelGraph, refine_connected, run_louvain};
+use crate::clustering::signals::build_signal_matrix;
 use crate::clustering::{
     CLUSTERING_DEFINITION, CLUSTERING_KIND, CLUSTERING_SCHEMA_VERSION, ClusteringConfig,
     ClusteringInput, CoChangePairWeight, CoChangeSignalInput, NodeOwnership, NodeTableUse,
@@ -238,6 +239,7 @@ fn honest_renormalization_matches_explicitly_disabled_optional_signals() {
             reason: "codeowners ok".into(),
             nodes: vec![],
         }),
+        simulation: None,
     };
     let disabled_cfg = ClusteringConfig {
         weight_static: 0.5,
@@ -466,6 +468,7 @@ fn multi_signal_co_change_tables_and_ownership_renormalize_and_respect_schema_ru
                 },
             ],
         }),
+        simulation: None,
     };
     let cfg = ClusteringConfig {
         weight_static: 0.4,
@@ -564,11 +567,13 @@ fn cpu_time_grows_near_linearly_with_graph_size() {
     let (small_s, large_s) = archguard_test_support::test_clock::fastest_pair(
         3,
         || {
-            let r = cluster_bounded_contexts(&small_input, &cfg).unwrap();
+            let m = build_signal_matrix(&small_input, &cfg).unwrap();
+            let r = run_louvain(m.node_names.len(), &m.combined_adj, &cfg);
             assert!(r.converged && !r.clusters.is_empty());
         },
         || {
-            let r = cluster_bounded_contexts(&large_input, &cfg).unwrap();
+            let m = build_signal_matrix(&large_input, &cfg).unwrap();
+            let r = run_louvain(m.node_names.len(), &m.combined_adj, &cfg);
             assert!(r.converged && !r.clusters.is_empty());
         },
     );

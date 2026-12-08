@@ -3,6 +3,7 @@
 pub(crate) mod explain;
 pub(crate) mod louvain;
 pub(crate) mod signals;
+pub(crate) mod sim_bridge;
 
 use archguard_core::ArchguardError;
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,9 @@ pub use signals::{
     ClusteringInput, CoChangePairWeight, CoChangeSignalInput, DEFAULT_EPISTEMIC_NOTE,
     DEFAULT_MAX_LEVELS, DEFAULT_MAX_LOCAL_SWEEPS, MAX_RESOLUTION, MIN_MODULARITY_GAIN,
     MIN_RESOLUTION, NodeOwnership, NodeTableUse, OwnershipSignalInput, SharedTablesSignalInput,
-    SignalAvailability, SignalKind, SignalStatus, TableTouchKind,
+    SignalAvailability, SignalKind, SignalStatus, SimulationContext, TableTouchKind,
 };
+pub use sim_bridge::{ClusterSimulationPreview, RehomeSimulationPreview, SkippedRehomeMove};
 
 /// One proposed bounded context (structural hypothesis, never ground truth).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +41,8 @@ pub struct ClusterProposal {
     pub owned_tables: Vec<TableRef>,
     pub shared_tables: Vec<TableRef>,
     pub ownership: ClusterOwnershipAlignment,
+    pub extraction_sim: ClusterSimulationPreview,
+    pub rehome_sim: RehomeSimulationPreview,
 }
 
 /// Full bounded-context clustering report (schema v1, ADR 0034).
@@ -59,11 +63,12 @@ pub struct ClusteringReport {
     pub unassigned_nodes: Vec<String>,
     pub shared_tables: Vec<CrossClusterSharedTable>,
     pub conway_summary: ConwaySummary,
+    pub decomposition_sim: ClusterSimulationPreview,
 }
 
 /// Run deterministic multi-signal Leiden-refined Louvain clustering on the
 /// visible nodes of `input.view`, enriched with explainability, shared-table
-/// warnings and Conway's-Law alignment.
+/// warnings, Conway's-Law alignment and validated `SimOp` simulation previews.
 #[tracing::instrument(skip_all)]
 pub fn cluster_bounded_contexts(
     input: &ClusteringInput<'_>,
@@ -85,34 +90,17 @@ pub fn cluster_bounded_contexts(
     }
     let (explains, shared_tables, conway_summary) =
         explain::explain_clusters(input, &matrix, &out.clusters);
+    let cut_refs: Vec<&[ClusterCutEdge]> =
+        explains.iter().map(|e| e.cut_edges.as_slice()).collect();
+    let sims = sim_bridge::build_simulation_previews(input, &matrix, &out.clusters, &cut_refs)?;
 
-    let clusters: Vec<ClusterProposal> = out
-        .clusters
-        .iter()
-        .zip(explains)
-        .enumerate()
-        .map(|(i, (member_idxs, ex))| {
-            let members: Vec<String> = member_idxs
-                .iter()
-                .map(|&idx| matrix.node_names[idx].clone())
-                .collect();
-            ClusterProposal {
-                id: format!("bc-{}", i + 1),
-                label: ex.label,
-                member_count: members.len(),
-                members,
-                internal_weight: ex.internal_weight,
-                external_weight: ex.external_weight,
-                cohesion_ratio: ex.cohesion_ratio,
-                signal_breakdown: ex.signal_breakdown,
-                internal_static_edges: ex.internal_static_edges,
-                cut_edges: ex.cut_edges,
-                owned_tables: ex.owned_tables,
-                shared_tables: ex.shared_tables,
-                ownership: ex.ownership,
-            }
-        })
-        .collect();
+    let clusters = assemble_clusters(
+        &matrix.node_names,
+        &out.clusters,
+        explains,
+        sims.extraction,
+        sims.rehome,
+    );
 
     Ok(ClusteringReport {
         schema_version: CLUSTERING_SCHEMA_VERSION,
@@ -130,5 +118,45 @@ pub fn cluster_bounded_contexts(
         unassigned_nodes,
         shared_tables,
         conway_summary,
+        decomposition_sim: sims.decomposition,
     })
+}
+
+fn assemble_clusters(
+    node_names: &[String],
+    cluster_idxs: &[Vec<usize>],
+    explains: Vec<explain::ClusterExplain>,
+    extractions: Vec<ClusterSimulationPreview>,
+    rehomes: Vec<RehomeSimulationPreview>,
+) -> Vec<ClusterProposal> {
+    cluster_idxs
+        .iter()
+        .zip(explains)
+        .zip(extractions)
+        .zip(rehomes)
+        .enumerate()
+        .map(|(i, (((member_idxs, ex), extraction_sim), rehome_sim))| {
+            let members: Vec<String> = member_idxs
+                .iter()
+                .map(|&idx| node_names[idx].clone())
+                .collect();
+            ClusterProposal {
+                id: format!("bc-{}", i + 1),
+                label: ex.label,
+                member_count: members.len(),
+                members,
+                internal_weight: ex.internal_weight,
+                external_weight: ex.external_weight,
+                cohesion_ratio: ex.cohesion_ratio,
+                signal_breakdown: ex.signal_breakdown,
+                internal_static_edges: ex.internal_static_edges,
+                cut_edges: ex.cut_edges,
+                owned_tables: ex.owned_tables,
+                shared_tables: ex.shared_tables,
+                ownership: ex.ownership,
+                extraction_sim,
+                rehome_sim,
+            }
+        })
+        .collect()
 }
