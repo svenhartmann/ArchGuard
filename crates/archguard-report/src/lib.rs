@@ -27,6 +27,9 @@ mod dot;
 mod dsm;
 mod gexf;
 mod graphml;
+mod impact;
+#[cfg(test)]
+mod impact_tests;
 mod json;
 mod mermaid;
 pub mod package_map;
@@ -52,6 +55,7 @@ pub use dot::to_dot;
 pub use dsm::{to_dsm_json, to_dsm_text};
 pub use gexf::to_gexf;
 pub use graphml::to_graphml;
+pub use impact::{to_impact_json, to_impact_mermaid, to_impact_text};
 pub use json::to_json;
 pub use mermaid::to_mermaid;
 pub use pr_comment::render_pr_comment;
