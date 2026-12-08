@@ -202,26 +202,11 @@ fn run(cli: &Cli) -> i32 {
     if let Some(code) = standalone(cli, &root) {
         return code;
     }
-    if let Command::QualityHistory { record: false, .. } = &cli.command {
-        return engineering_cmd::history(cli, &root);
-    }
     if let Some(code) = review_command(cli, &root) {
         return code;
     }
-    // `db query` never analyses; `db sync` loads the config and analyses
-    // inside its handler. Without the `db` feature both are a usage error
-    // with a build hint (Kap. 8/9, T33).
-    if let Command::Db { action } = &cli.command {
-        return db::dispatch(action, cli, &root);
-    }
-    // `init` only writes a config — no analysis, no config load.
-    if let Command::Init { defaults, .. } = &cli.command {
-        return init(cli, &root, *defaults);
-    }
-    // `trend` only reads `.archguard/history/` — no analysis, no config
-    // load (T41); `snapshot` needs the analysis and runs below.
-    if let Command::Trend { last, format, .. } = &cli.command {
-        return trend_cmd::trend(cli, &root, *last, *format);
+    if let Some(code) = pre_analysis(cli, &root) {
+        return code;
     }
     let loaded = match load_config(cli.config.as_deref(), &root) {
         Ok(loaded) => loaded,
@@ -392,6 +377,30 @@ fn run(cli: &Cli) -> i32 {
         | Command::VerifyBrief { .. }
         | Command::ReviewDecision { .. } => unreachable!("handled before the analysis"),
     }
+}
+
+/// Commands that skip the full graph analysis (history, db, init, trend,
+/// incremental `check --changed`).
+fn pre_analysis(cli: &Cli, root: &Path) -> Option<i32> {
+    Some(match &cli.command {
+        Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
+        Command::Db { action } => db::dispatch(action, cli, root),
+        Command::Init { defaults, .. } => init(cli, root, *defaults),
+        Command::Trend { last, format, .. } => trend_cmd::trend(cli, root, *last, *format),
+        Command::Check {
+            baseline,
+            changed,
+            budget_ms,
+            ..
+        } if !changed.is_empty() => check_cmd::run_changed_standalone(
+            cli,
+            root,
+            changed,
+            baseline.as_ref().map(|b| b.as_deref()),
+            *budget_ms,
+        ),
+        _ => return None,
+    })
 }
 
 /// Review, review decisions and expert evaluation: they run their own

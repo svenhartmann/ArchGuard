@@ -44,12 +44,20 @@ mod dep_inventory;
 mod duplicates;
 mod effective;
 mod evaluation;
+mod incremental_check;
+#[cfg(test)]
+mod incremental_check_tests;
+mod incremental_patch;
 mod lockfiles;
 mod sbom;
 pub use evaluation::{
     DEFAULT_ASSESSMENT_PATH, EvaluatedFinding, Evaluation, MatchedExpectation, MissedExpectation,
     Ratio, assessment_template, evaluate, evaluate_project, finding_id, init_assessment,
     parse_assessment,
+};
+pub use incremental_check::{
+    IncrementalCheckOptions, IncrementalCheckResult, IncrementalDiagnostic, IncrementalStatus,
+    check_changed_files, is_manifest_or_config,
 };
 mod evidence_import;
 mod kpi_payload;

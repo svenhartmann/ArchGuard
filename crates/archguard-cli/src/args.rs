@@ -174,6 +174,14 @@ pub(crate) enum Command {
         /// Zones stay "not measured" without Java/C# abstractness.
         #[arg(long)]
         measure_zones: bool,
+        /// Fast incremental check for specific changed source file(s) against
+        /// the cached graph (ADR 0031). Repeatable.
+        #[arg(long, value_name = "DATEI", conflicts_with = "measure_zones")]
+        changed: Vec<PathBuf>,
+        /// Optional latency budget in milliseconds for `--changed` checks;
+        /// on cold cache or exceeded budget returns a non-blocking skip hint.
+        #[arg(long, value_name = "N", requires = "changed")]
+        budget_ms: Option<u64>,
     },
     /// Scan dependency advisories with Trivy and save .archguard/security.json.
     Security {

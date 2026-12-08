@@ -50,7 +50,7 @@ mod ruby_imports;
 mod source_names;
 #[cfg(test)]
 pub(crate) use source_names::extractions;
-pub use source_names::{NamedGraph, SourceNames};
+pub use source_names::{DeclIndex, NamedGraph, SourceNames};
 pub(crate) use source_names::{file_node_name, source_node_name};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -155,7 +155,9 @@ pub(crate) fn build_graph_named(
     files: &[SourceFile],
     config: &Config,
 ) -> Result<(Graph, SourceNames, Vec<String>), ArchguardError> {
-    build_graph_included(root, files, config, cpp_include_dirs(root, files))
+    let (graph, names, _, warnings) =
+        build_graph_included(root, files, config, cpp_include_dirs(root, files))?;
+    Ok((graph, names, warnings))
 }
 
 /// [`build_graph_named`] over `cpp_dirs` read once by [`cpp_include_dirs`].
@@ -166,7 +168,7 @@ pub(crate) fn build_graph_included(
     files: &[SourceFile],
     config: &Config,
     cpp_dirs: BTreeSet<String>,
-) -> Result<(Graph, SourceNames, Vec<String>), ArchguardError> {
+) -> Result<(Graph, SourceNames, DeclIndex, Vec<String>), ArchguardError> {
     // ---- Kap. 6 step 4: extract every file against its stripped path.
     let scanned = scan(files, config)?;
 
@@ -226,7 +228,8 @@ pub(crate) fn build_graph_included(
     let names = scanned
         .iter()
         .map(|f| (f.rel_path.as_str(), f.node_name.as_str()));
-    Ok((full, source_names::names(names), warnings))
+    let decls = source_names::decl_index(&declarations, &first_path);
+    Ok((full, source_names::names(names), decls, warnings))
 }
 
 /// Kap. 6 step 4: read and extract every file against its stripped path.

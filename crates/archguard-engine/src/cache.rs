@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::kpi_payload::FileScans;
-use crate::pipeline::{self, SourceNames};
+use crate::pipeline::{self, DeclIndex, SourceNames};
 
 /// Cache directory under the analysed root (hidden, hence never walked).
 /// Also the anchor of the T41 snapshot history (see [`crate::snapshot`]).
@@ -48,7 +48,7 @@ pub(crate) const CACHE_DIR: &str = archguard_flow_common::project_files::PROJECT
 /// The single cache entry inside [`CACHE_DIR`]: [`CacheEntry`] as JSON.
 pub(crate) const CACHE_FILE: &str = "cache.json";
 // Increment when extractor semantics or the cache contract change.
-const CACHE_SCHEMA: u32 = 9;
+const CACHE_SCHEMA: u32 = 10;
 
 /// On-disk shape of [`CACHE_FILE`]: graph and fingerprint are
 /// serialised as one unit and committed via one atomic replacement,
@@ -57,8 +57,10 @@ const CACHE_SCHEMA: u32 = 9;
 struct CacheEntryRef<'a> {
     schema_version: u32,
     fingerprint: &'a str,
+    build_identity: &'a str,
     graph: &'a Graph,
     source_names: &'a SourceNames,
+    decl_index: &'a DeclIndex,
     warnings: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     file_scans: Option<&'a FileScans>,
@@ -67,10 +69,14 @@ struct CacheEntryRef<'a> {
 /// Owned [`CacheEntryRef`] for deserialisation.
 #[derive(Deserialize)]
 pub(crate) struct CacheEntry {
-    schema_version: u32,
+    pub(crate) schema_version: u32,
     pub(crate) fingerprint: String,
-    graph: Graph,
-    source_names: SourceNames,
+    #[serde(default)]
+    pub(crate) build_identity: String,
+    pub(crate) graph: Graph,
+    pub(crate) source_names: SourceNames,
+    #[serde(default)]
+    pub(crate) decl_index: DeclIndex,
     warnings: Vec<String>,
     #[serde(default)]
     file_scans: Option<FileScans>,
@@ -88,27 +94,26 @@ pub use archguard_semantic::source_fingerprint::{
 /// never depends on the cache being writable.
 #[tracing::instrument(skip_all)]
 pub fn save_graph(dir: &Path, graph: &Graph, fp: &str) -> Result<(), ArchguardError> {
-    save_entry(dir, graph, &SourceNames::new(), fp, &[], None)
+    let empty_names = SourceNames::new();
+    let empty_decls = DeclIndex::new();
+    save_entry(
+        dir,
+        &CacheEntryRef {
+            schema_version: CACHE_SCHEMA,
+            fingerprint: fp,
+            build_identity: build_identity(),
+            graph,
+            source_names: &empty_names,
+            decl_index: &empty_decls,
+            warnings: &[],
+            file_scans: None,
+        },
+    )
 }
 
 #[tracing::instrument(skip_all)]
-fn save_entry(
-    dir: &Path,
-    graph: &Graph,
-    source_names: &SourceNames,
-    fp: &str,
-    warnings: &[String],
-    file_scans: Option<&FileScans>,
-) -> Result<(), ArchguardError> {
-    let json = serde_json::to_vec(&CacheEntryRef {
-        schema_version: CACHE_SCHEMA,
-        fingerprint: fp,
-        graph,
-        source_names,
-        warnings,
-        file_scans,
-    })
-    .map_err(|e| ArchguardError::Analysis(e.to_string()))?;
+fn save_entry(dir: &Path, entry: &CacheEntryRef<'_>) -> Result<(), ArchguardError> {
+    let json = serde_json::to_vec(entry).map_err(|e| ArchguardError::Analysis(e.to_string()))?;
     safe::save(dir, &json).map_err(ArchguardError::Io)
 }
 
@@ -120,6 +125,19 @@ pub fn load_graph_if_fresh(dir: &Path, fp: &str) -> Option<Graph> {
     load_entry(dir, fp).map(|entry| entry.graph)
 }
 
+/// Load a structurally valid v10 cache entry for incremental checking even
+/// when edited files have changed the whole-repository fingerprint.
+/// Refuses symlinks, non-regular files, schema mismatches and other builds.
+#[tracing::instrument(skip_all)]
+pub(crate) fn load_for_incremental(dir: &Path) -> Option<CacheEntry> {
+    let raw = safe::load_for_schema(dir, CACHE_SCHEMA)?;
+    let entry: CacheEntry = serde_json::from_str(&raw).ok()?;
+    (entry.schema_version == CACHE_SCHEMA
+        && entry.build_identity == build_identity()
+        && valid_graph(&entry.graph))
+    .then_some(entry)
+}
+
 #[tracing::instrument(skip_all)]
 fn load_entry(dir: &Path, fp: &str) -> Option<CacheEntry> {
     let raw = safe::load_matching(dir, CACHE_SCHEMA, fp)?;
@@ -128,10 +146,8 @@ fn load_entry(dir: &Path, fp: &str) -> Option<CacheEntry> {
         .then_some(entry)
 }
 
-/// Fast-reject compact cache entries whose leading `schema_version` or
-/// `fingerprint` does not match, avoiding full I/O and JSON deserialisation
-/// on misses. Returns `false` for non-compact layouts so `serde_json` decides.
-fn header_mismatch(prefix: &[u8], schema: u32, fp: &str) -> bool {
+/// Fast-reject compact cache entries whose leading `schema_version` does not match.
+fn schema_mismatch(prefix: &[u8], schema: u32) -> bool {
     let Some(rest) = prefix.strip_prefix(b"{\"schema_version\":") else {
         return false;
     };
@@ -141,12 +157,22 @@ fn header_mismatch(prefix: &[u8], schema: u32, fp: &str) -> bool {
     let Ok(s) = std::str::from_utf8(&rest[..comma]) else {
         return false;
     };
-    let Ok(parsed_schema) = s.parse::<u32>() else {
-        return false;
-    };
-    if parsed_schema != schema {
+    s.parse::<u32>().is_ok_and(|parsed| parsed != schema)
+}
+
+/// Fast-reject compact cache entries whose leading `schema_version` or
+/// `fingerprint` does not match, avoiding full I/O and JSON deserialisation
+/// on misses. Returns `false` for non-compact layouts so `serde_json` decides.
+fn header_mismatch(prefix: &[u8], schema: u32, fp: &str) -> bool {
+    if schema_mismatch(prefix, schema) {
         return true;
     }
+    let Some(rest) = prefix.strip_prefix(b"{\"schema_version\":") else {
+        return false;
+    };
+    let Some(comma) = rest.iter().position(|&b| b == b',') else {
+        return false;
+    };
     let Some(fp_rest) = rest[comma..].strip_prefix(b",\"fingerprint\":\"") else {
         return false;
     };
@@ -372,6 +398,14 @@ pub(crate) mod safe {
     }
 
     pub fn load_matching(dir: &Path, schema: u32, fp: &str) -> Option<String> {
+        load_checked(dir, |head| !super::header_mismatch(head, schema, fp))
+    }
+
+    pub fn load_for_schema(dir: &Path, schema: u32) -> Option<String> {
+        load_checked(dir, |head| !super::schema_mismatch(head, schema))
+    }
+
+    fn load_checked(dir: &Path, accept_head: impl FnOnce(&[u8]) -> bool) -> Option<String> {
         let mut file = open_cache_file(dir)?;
         let mut head = [0u8; 256];
         let mut filled = 0;
@@ -381,7 +415,7 @@ pub(crate) mod safe {
                 n => filled += n,
             }
         }
-        if super::header_mismatch(&head[..filled], schema, fp) {
+        if !accept_head(&head[..filled]) {
             return None;
         }
         let cap = file.metadata().map(|m| m.len() as usize).unwrap_or(filled);
@@ -429,6 +463,11 @@ mod safe {
         let raw = load(dir)?;
         (!super::header_mismatch(raw.as_bytes(), schema, fp)).then_some(raw)
     }
+
+    pub fn load_for_schema(dir: &Path, schema: u32) -> Option<String> {
+        let raw = load(dir)?;
+        (!super::schema_mismatch(raw.as_bytes(), schema)).then_some(raw)
+    }
 }
 
 /// The extraction of `files`: graph, [`SourceNames`], warnings, optional
@@ -467,7 +506,7 @@ pub(crate) fn extract_cached(
             true,
         ));
     }
-    let (full, names, mut warnings) =
+    let (full, names, decls, mut warnings) =
         pipeline::build_graph_included(root, files, config, cpp_dirs.clone())?;
     let scans = FileScans::collect(files, &config.project.source_roots);
     // A source changing during extraction must not be saved under an old key.
@@ -478,7 +517,17 @@ pub(crate) fn extract_cached(
         );
         return Ok((full, names, warnings, Some(scans), false));
     }
-    if let Err(e) = save_entry(root, &full, &names, &fp, &warnings, Some(&scans)) {
+    let entry = CacheEntryRef {
+        schema_version: CACHE_SCHEMA,
+        fingerprint: &fp,
+        build_identity: build_identity(),
+        graph: &full,
+        source_names: &names,
+        decl_index: &decls,
+        warnings: &warnings,
+        file_scans: Some(&scans),
+    };
+    if let Err(e) = save_entry(root, &entry) {
         warnings.insert(
             0,
             format!(
@@ -597,8 +646,10 @@ mod tests {
             serde_json::to_vec(&CacheEntryRef {
                 schema_version: 2,
                 fingerprint: &old_fingerprint,
+                build_identity: build_identity(),
                 graph: &old_graph,
                 source_names: &SourceNames::new(),
+                decl_index: &DeclIndex::new(),
                 warnings: &[],
                 file_scans: None,
             })
@@ -655,8 +706,10 @@ mod tests {
             serde_json::to_vec(&CacheEntryRef {
                 schema_version: 5,
                 fingerprint: &extraction_fingerprint(dir.path(), &files, &config).unwrap(),
+                build_identity: build_identity(),
                 graph: &old_graph,
                 source_names: &SourceNames::new(),
+                decl_index: &DeclIndex::new(),
                 warnings: &[],
                 file_scans: None,
             })
@@ -695,8 +748,10 @@ mod tests {
             serde_json::to_vec(&CacheEntryRef {
                 schema_version: 6,
                 fingerprint: &extraction_fingerprint(dir.path(), &files, &config).unwrap(),
+                build_identity: build_identity(),
                 graph: &old_graph,
                 source_names: &SourceNames::new(),
+                decl_index: &DeclIndex::new(),
                 warnings: &[],
                 file_scans: None,
             })

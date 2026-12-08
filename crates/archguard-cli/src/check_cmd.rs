@@ -303,3 +303,114 @@ fn text(mut text: String, report: &Report, notes: &ViewNotes) -> String {
     }
     text
 }
+
+/// Load config and run fast incremental check for `archguard check --changed`.
+pub(crate) fn run_changed_standalone(
+    cli: &Cli,
+    root: &Path,
+    changed: &[PathBuf],
+    baseline: Option<Option<&Path>>,
+    budget_ms: Option<u64>,
+) -> i32 {
+    let loaded = match archguard_engine::load_config(cli.config.as_deref(), root) {
+        Ok(loaded) => loaded,
+        Err(err) => return analysis_error(err),
+    };
+    run_changed(cli, root, &loaded, changed, baseline, budget_ms)
+}
+
+/// Fast incremental check for `archguard check --changed <FILE>...` (ADR 0031 T06).
+pub(crate) fn run_changed(
+    cli: &Cli,
+    root: &Path,
+    loaded: &LoadedConfig,
+    changed: &[PathBuf],
+    baseline: Option<Option<&Path>>,
+    budget_ms: Option<u64>,
+) -> i32 {
+    if !matches!(cli.format, Format::Text | Format::Json) {
+        return usage(format!(
+            "invalid value '{}' for '--format': check --changed supports text and json",
+            cli.format_name()
+        ));
+    }
+    let baseline = match baseline
+        .map(|file| load_baseline(root, loaded, file))
+        .transpose()
+    {
+        Ok(b) => b,
+        Err(err) => return analysis_error(err),
+    };
+    let notes = match archguard_engine::view_notes(root, &loaded.config) {
+        Ok(n) => n,
+        Err(err) => return analysis_error(err),
+    };
+    let opts = archguard_engine::IncrementalCheckOptions {
+        budget_ms,
+        allow_full_fallback: budget_ms.is_none(),
+    };
+    let mut result = match archguard_engine::check_changed_files(root, loaded, changed, &opts) {
+        Ok(r) => r,
+        Err(err) => return analysis_error(err),
+    };
+    let fails = if matches!(
+        result.status,
+        archguard_engine::IncrementalStatus::ColdCacheSkipped
+            | archguard_engine::IncrementalStatus::BudgetExceeded
+    ) {
+        false
+    } else {
+        archguard_engine::apply_convention_baseline(&mut result.findings, baseline.as_ref());
+        let f = gate_fails(&result.findings, baseline.as_ref(), &notes);
+        result.status = if f {
+            archguard_engine::IncrementalStatus::Fail
+        } else {
+            archguard_engine::IncrementalStatus::Pass
+        };
+        f
+    };
+    if !cli.quiet {
+        let out = match cli.format {
+            Format::Json => format!(
+                "{}\n",
+                serde_json::to_string_pretty(&result).expect("incremental result serializes")
+            ),
+            _ => format_changed_text(&result),
+        };
+        emit(&out);
+    }
+    if fails { EXIT_FOUND } else { EXIT_OK }
+}
+
+fn format_changed_text(result: &archguard_engine::IncrementalCheckResult) -> String {
+    let mut out = format!(
+        "{:?}: {} changed file(s), {} new, {} touched, {} resolved (scope: {}, semantic: {}, {} ms)\n",
+        result.status,
+        result.changed_files.len(),
+        result.new_findings.len(),
+        result.touched_findings.len(),
+        result.resolved_findings.len(),
+        result.scope,
+        result.semantic_status,
+        result.elapsed_ms,
+    );
+    for finding in &result.findings {
+        out.push_str(&format!(
+            "  [{:?}] {} ({:?}): {}\n",
+            finding.severity,
+            finding.id,
+            finding.kind,
+            finding.nodes.join(" -> ")
+        ));
+    }
+    for diag in &result.diagnostics {
+        out.push_str(&format!(
+            "  diagnostic [{}] {}: {}\n",
+            diag.kind, diag.file, diag.message
+        ));
+    }
+    if let Some(hint) = &result.hint {
+        out.push_str(&format!("hint: {hint}\n"));
+    }
+    out
+}

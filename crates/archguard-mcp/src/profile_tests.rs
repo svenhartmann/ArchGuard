@@ -593,3 +593,54 @@ async fn compare_supports_staged_index_and_rejects_target_with_staged() {
         "{value}"
     );
 }
+
+#[tokio::test]
+async fn check_with_changed_detects_new_cycle_and_enforces_root_confinement() {
+    let dir = cyclic_fixture();
+    std::fs::write(
+        dir.path().join("src/lib/two.ts"),
+        "export const two = () => 2;\n",
+    )
+    .unwrap();
+    let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+
+    // Warm cache via normal check.
+    let clean: Value = serde_json::from_str(
+        &handler
+            .check(Parameters(crate::incremental_tools::CheckParams::default()))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(clean["status"], "pass");
+
+    // Reject path escaping server root (F02).
+    let escaped = handler
+        .check(Parameters(crate::incremental_tools::CheckParams {
+            changed: Some(vec!["../outside.ts".into()]),
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(escaped.code, ErrorCode::INVALID_PARAMS);
+
+    // Introduce cycle and check incrementally.
+    std::fs::write(
+        dir.path().join("src/lib/two.ts"),
+        "import { one } from '../app/one';\nexport const two = () => one();\n",
+    )
+    .unwrap();
+    let text = handler
+        .check(Parameters(crate::incremental_tools::CheckParams {
+            changed: Some(vec!["src/lib/two.ts".into()]),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    assert!(text.len() <= tools::MAX_RESPONSE_BYTES);
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["status"], "fail");
+    assert_eq!(value["scope"], "incremental_imports_only");
+    assert_eq!(value["semantic_status"], "skipped_fast_hook");
+    assert!(value["counts"]["new"].as_u64().unwrap() >= 1);
+}

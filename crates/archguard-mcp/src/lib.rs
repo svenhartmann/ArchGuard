@@ -34,7 +34,9 @@ use serde_json::{Value, json};
 mod brief_tools;
 pub use brief_tools::{SimulateParams, VerifyBriefParams};
 mod development_tools;
+mod incremental_tools;
 pub use development_tools::{ArchitectureAtlasParams, DevelopmentGuideParams};
+pub use incremental_tools::CheckParams;
 mod inspect_tools;
 pub use inspect_tools::InspectParams;
 mod profile;
@@ -284,12 +286,20 @@ impl ArchguardTools {
 
     /// Compact gate answer (Kap. 10.2 `check`).
     #[tool(
-        description = "Gate answer {status, summary, counts, findings}: status is fail on any Error finding unless a baseline accepts its cycle. Example: {\"use_baseline\": true}."
+        description = "Gate answer {status, summary, counts, findings}: status is fail on any Error finding unless a baseline accepts its cycle. Optional `changed` runs a fast incremental check on specific changed file paths inside the root. Example: {\"use_baseline\": true} or {\"changed\": [\"src/app/order.ts\"]}."
     )]
     async fn check(
         &self,
         Parameters(params): Parameters<CheckParams>,
     ) -> Result<String, ErrorData> {
+        if let Some(changed) = params.changed.as_deref().filter(|c| !c.is_empty()) {
+            return incremental_tools::run_check_changed(
+                &self.root,
+                params.path.as_deref(),
+                changed,
+                params.use_baseline.unwrap_or(false),
+            );
+        }
         let mut run = tools::analyze_run(&self.root, params.path.as_deref())?;
         if let Some(message) = archguard_engine::empty_analysis_error(&run.root, &run.file_graph) {
             return Err(tools::invalid_params(message));
@@ -1068,17 +1078,6 @@ pub struct CycleGetParams {
     /// `"module"` (default) or `"file"`: the `cycles_list` level the id
     /// comes from.
     pub level: Option<String>,
-}
-
-/// Input of the `check` tool (Kap. 10.2: `{ path?, use_baseline? }`).
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct CheckParams {
-    /// Project root; defaults to the root given to the server. Relative
-    /// paths resolve against that root and must stay inside it (F02).
-    pub path: Option<String>,
-    /// Accept baseline-recorded cycles (like `archguard check --baseline`).
-    pub use_baseline: Option<bool>,
 }
 
 /// Input of the `metrics` tool (Kap. 10.2: `{ module?, top? }`).
@@ -2364,6 +2363,7 @@ links = ["docs/adr/1.md"]
             .check(Parameters(CheckParams {
                 path: None,
                 use_baseline: Some(true),
+                changed: None,
             }))
             .await
             .expect_err("a baseline outside the server root must be rejected");
@@ -2457,6 +2457,7 @@ links = ["docs/adr/1.md"]
                 .check(Parameters(CheckParams {
                     path: None,
                     use_baseline: Some(true),
+                    changed: None,
                 }))
                 .await
                 .expect("in-root baseline check"),
