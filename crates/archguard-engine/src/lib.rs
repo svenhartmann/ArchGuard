@@ -100,6 +100,9 @@ mod test_evidence;
 pub mod trust_classification;
 #[cfg(test)]
 mod trust_classification_tests;
+pub mod trust_lineage;
+#[cfg(test)]
+mod trust_lineage_tests;
 pub mod ui_flow;
 pub mod ui_flow_replay;
 pub mod ui_flow_roles;
@@ -239,6 +242,7 @@ pub use test_evidence::{
     TestCaseEvidence, TestEvidenceReport, TestImpactMatch, TestImpactReport, TestSourceMapping,
     import_test_evidence, read_test_evidence, test_evidence_fingerprint, test_impact,
 };
+pub use trust_lineage::analyze_services_with_trust;
 pub use workspace::{analyze_workspace, analyze_workspace_with_topology};
 pub use workspace_sources::{
     WorkspaceImpactedTest, WorkspaceProjectCoverage, WorkspaceSourceFile, WorkspaceSourceReport,
