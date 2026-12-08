@@ -12,8 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 
 pub(crate) const MAX_TREE_BYTES: usize = 32 * 1024 * 1024;
-const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
-const MAX_SNAPSHOT_FILES: usize = 100_000;
+pub(crate) const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_SNAPSHOT_FILES: usize = 100_000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparison {
@@ -146,7 +146,7 @@ pub(crate) fn comparison_findings(
     Ok(findings)
 }
 
-fn context_paths(relative: &Path) -> BTreeSet<PathBuf> {
+pub(crate) fn context_paths(relative: &Path) -> BTreeSet<PathBuf> {
     let mut paths = BTreeSet::from([
         PathBuf::from(".github/CODEOWNERS"),
         PathBuf::from("CODEOWNERS"),
@@ -310,10 +310,10 @@ fn filesystem_name(name: &std::ffi::OsStr) -> String {
     let name = name.split(':').next().unwrap_or_default();
     name.trim_end_matches([' ', '.']).to_ascii_lowercase()
 }
-fn is_dot_git(name: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_dot_git(name: &std::ffi::OsStr) -> bool {
     matches!(filesystem_name(name).as_str(), ".git" | "git~1")
 }
-fn is_dot_archguard(name: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_dot_archguard(name: &std::ffi::OsStr) -> bool {
     matches!(filesystem_name(name).as_str(), ".archguard" | "archgu~1")
 }
 

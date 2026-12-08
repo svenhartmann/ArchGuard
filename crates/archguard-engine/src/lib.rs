@@ -31,6 +31,9 @@ mod cohesion;
 pub use archguard_semantic::class_cohesion;
 mod comparison;
 mod git_cmd;
+mod history_git;
+#[cfg(test)]
+mod history_git_tests;
 mod staged;
 pub use staged::{
     CANCELLED, GitBranch, GitBranches, compare_branches, compare_branches_cancellable,
@@ -166,6 +169,10 @@ pub use duplicates::{
 pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
+};
+pub use history_git::{
+    CommitSamplingResult, DEFAULT_HISTORY_MAX_POINTS, GitHistoryEvidence, HARD_HISTORY_MAX_POINTS,
+    HistoryStep, MAX_HISTORY_SCAN_COMMITS, SampledCommit, sample_git_commits,
 };
 pub use kpi_payload::ReviewKpis;
 pub use mutation_report::{
