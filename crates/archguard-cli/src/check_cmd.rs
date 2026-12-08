@@ -75,7 +75,7 @@ pub(crate) fn run(
     // they are evaluated even when a comparison replaced the list.
     checked
         .findings
-        .extend(check_gate_findings(root, &loaded.config, report));
+        .extend(check_gate_findings(root, &loaded.config, graph, report));
     let (paths, notes) = match output_inputs(cli, root, loaded) {
         Ok(inputs) => inputs,
         Err(error) => return analysis_error(error),
@@ -227,6 +227,7 @@ pub(crate) fn check(
     };
     let mut report = report.clone();
     archguard_engine::apply_convention_baseline(&mut report.findings, baseline.as_ref());
+    archguard_engine::apply_fitness_baseline(&mut report.findings, baseline.as_ref());
     let fails = gate_fails(&report.findings, baseline.as_ref(), notes);
     report.summary.status = if fails {
         archguard_engine::core::Status::Fail

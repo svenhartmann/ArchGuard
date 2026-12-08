@@ -38,6 +38,21 @@ pub struct ReviewFinding {
     pub disposition: String,
     pub decision: Option<ReviewDecision>,
 }
+impl ReviewFinding {
+    fn valid_decision_ref(s: &str) -> bool {
+        if evidence::valid_hash(s) {
+            return true;
+        }
+        let fitness_prefix = s.starts_with("fitness:")
+            || s.starts_with("fitness-unmeasured:")
+            || s.starts_with("fitness-empty-scope:");
+        fitness_prefix
+            && s.len() <= 256
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b":/_-.".contains(&b))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewReport {
     #[serde(skip)]
@@ -424,6 +439,7 @@ impl<'a> ReviewBuilder<'a> {
             .transpose()?;
         let mut review = Self::new(request, run)?;
         review.structural_findings(compared.as_ref())?;
+        review.fitness_findings(compared.as_ref())?;
         let evidence = Evidence::read(root, run, services)?;
         review.record_evidence(&evidence);
         review.findings.extend(evidence.findings()?);
@@ -539,6 +555,87 @@ impl<'a> ReviewBuilder<'a> {
                 .push(structural_finding(f, "not_observed_in_current")?);
         }
         Ok(())
+    }
+    /// Declarative fitness-rule findings as category `fitness_rule`.
+    fn fitness_findings(&mut self, compared: Option<&Comparison>) -> Result<(), ArchguardError> {
+        if !self.run.config.rules.has_fitness_rules() {
+            return Ok(());
+        }
+        let base_ids: BTreeSet<&str> = compared
+            .into_iter()
+            .flat_map(|c| c.base_fitness.iter().map(|f| f.id.as_str()))
+            .collect();
+        let evaluated = crate::fitness::evaluate_fitness_rules(
+            &self.request.root,
+            &self.run.config,
+            &self.run.graph,
+            &self.run.report,
+        )?;
+        for finding in evaluated {
+            let change = if self.request.base.is_none() {
+                "not_compared"
+            } else if base_ids.contains(finding.id.as_str()) {
+                "existing"
+            } else {
+                "new"
+            };
+            self.findings.push(self.fitness_finding(&finding, change)?);
+        }
+        Ok(())
+    }
+    fn fitness_finding(
+        &self,
+        finding: &Finding,
+        change: &str,
+    ) -> Result<ReviewFinding, ArchguardError> {
+        let rule_id = finding
+            .id
+            .strip_prefix("fitness:")
+            .or_else(|| finding.id.strip_prefix("fitness-unmeasured:"))
+            .or_else(|| finding.id.strip_prefix("fitness-empty-scope:"))
+            .and_then(|rest| rest.split(':').next())
+            .unwrap_or("");
+        let mut details = serde_json::to_value(finding).map_err(error)?;
+        if let Some(obj) = details.as_object_mut() {
+            obj.insert("rule_id".into(), json!(rule_id));
+            if let Some((pack, _)) = rule_id.split_once('/') {
+                obj.insert("pack".into(), json!(pack));
+            }
+            obj.insert(
+                "unmeasured".into(),
+                json!(finding.id.starts_with("fitness-unmeasured:")),
+            );
+        }
+        let owners = self
+            .owners
+            .assignments
+            .iter()
+            .filter(|o| finding.nodes.iter().any(|n| n == &o.name))
+            .flat_map(|o| o.owners.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        Ok(ReviewFinding {
+            id: finding.id.clone(),
+            fingerprint: String::new(),
+            category: "fitness_rule".into(),
+            severity: serde_json::to_value(finding.severity)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .into(),
+            title: finding
+                .message
+                .clone()
+                .unwrap_or_else(|| finding.id.clone()),
+            nodes: finding.nodes.clone(),
+            change: change.into(),
+            source_status: "analyzed".into(),
+            evidence: details,
+            suggested_owners: owners,
+            disposition: "open".into(),
+            decision: None,
+        })
     }
     /// Graph edges by node name, so fingerprints survive renumbered node ids.
     fn canonical_edges(&self) -> Vec<Value> {
@@ -865,7 +962,7 @@ fn validate_decisions(decisions: &[ReviewDecision]) -> Result<(), ArchguardError
     }
     let mut ids = BTreeSet::new();
     for d in decisions {
-        if !evidence::valid_hash(&d.finding_ref)
+        if !ReviewFinding::valid_decision_ref(&d.finding_ref)
             || d.id != d.finding_ref
             || !d
                 .finding_fingerprint
@@ -1228,5 +1325,86 @@ mod tests {
         .unwrap();
         assert_eq!(ready.id, stale.id);
         assert_ne!(ready.fingerprint, stale.fingerprint);
+    }
+
+    #[test]
+    fn generate_review_includes_fitness_rule_category_and_requires_adr_on_accept_risk() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("domain")).unwrap();
+        std::fs::create_dir_all(src.join("adapters")).unwrap();
+        std::fs::write(src.join("domain/order.ts"), "import '../adapters/db';\n").unwrap();
+        std::fs::write(src.join("adapters/db.ts"), "export const db = 1;\n").unwrap();
+        std::fs::write(
+            dir.path().join("archguard.toml"),
+            r#"
+derive_layers = false
+[project]
+source_roots = ["src"]
+languages = ["ts"]
+exclude = []
+[rules]
+packs = ["clean-architecture"]
+[review]
+adr_required_on_accept_risk = false
+"#,
+        )
+        .unwrap();
+        let now = 1_793_232_000;
+        let (mut report, _) = generate_review(dir.path(), None, None, now).unwrap();
+        let fitness: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.category == "fitness_rule")
+            .collect();
+        assert!(!fitness.is_empty(), "expected fitness_rule review findings");
+        let f = fitness[0];
+        let fid = f.id.clone();
+        assert!(fid.starts_with("fitness:clean-architecture/"), "{fid}");
+        assert_eq!(f.evidence["pack"], "clean-architecture");
+        assert_eq!(f.evidence["unmeasured"], false);
+        assert!(!f.fingerprint.is_empty());
+
+        let mut draft = ReviewDecision {
+            id: fid.clone(),
+            finding_ref: fid.clone(),
+            finding_fingerprint: Some(f.fingerprint.clone()),
+            decision: DecisionKind::AcceptRisk,
+            author: "Reviewer".into(),
+            note: "Temporary migration".into(),
+            expires_on: Some("2027-01-01".into()),
+            ..Default::default()
+        };
+        let doc = ReviewDecisionImport {
+            schema_version: crate::review_register::IMPORT_SCHEMA,
+            review_revision: report.revision.clone(),
+            decision_revision: Some(report.decision_fingerprint.clone()),
+            decisions: vec![draft.clone()],
+        };
+        let err = apply_review_decisions(
+            dir.path(),
+            &mut report,
+            &serde_json::to_vec(&doc).unwrap(),
+            now,
+        )
+        .expect_err("accept-risk on fitness:* without adr_link must fail");
+        assert!(err.to_string().contains("adr_link"), "{err}");
+
+        draft.adr_link = Some("docs/adr/0032.md".into());
+        let doc = ReviewDecisionImport {
+            schema_version: crate::review_register::IMPORT_SCHEMA,
+            review_revision: report.revision.clone(),
+            decision_revision: Some(report.decision_fingerprint.clone()),
+            decisions: vec![draft],
+        };
+        apply_review_decisions(
+            dir.path(),
+            &mut report,
+            &serde_json::to_vec(&doc).unwrap(),
+            now,
+        )
+        .expect("accept-risk with adr_link succeeds");
+        let updated = report.findings.iter().find(|x| x.id == fid).unwrap();
+        assert_eq!(updated.disposition, "accepted_risk");
     }
 }

@@ -75,7 +75,7 @@ pub use html_report_payload::{
 pub use impact::{to_impact_json, to_impact_mermaid, to_impact_text};
 pub use json::to_json;
 pub use mermaid::to_mermaid;
-pub use pr_comment::render_pr_comment;
+pub use pr_comment::{append_fitness_section, render_pr_comment};
 pub use share_report::{ShareReport, render_share_report};
 pub use structurizr::{C4Components, to_structurizr};
 pub use text::to_text;

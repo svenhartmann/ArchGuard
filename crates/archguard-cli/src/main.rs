@@ -12,12 +12,12 @@
 
 use archguard_engine::core::CanonicalPath;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use archguard_engine::analysis::{Baseline, cycle_hash};
+use archguard_engine::analysis::cycle_hash;
 use archguard_engine::core::{Finding, Graph, ModuleMetrics, Report, Severity, Status};
 use archguard_engine::report::{to_dot, to_gexf, to_graphml, to_json, to_mermaid, to_text};
 use archguard_engine::self_trace;
@@ -59,6 +59,9 @@ mod quality_cmd;
 mod report_cmd;
 mod review_cmd;
 mod review_session_cmd;
+mod rules_cmd;
+#[cfg(test)]
+mod rules_cmd_tests;
 mod runtime_cmd;
 mod sarif;
 mod sbom_cmd;
@@ -215,14 +218,11 @@ fn run(cli: &Cli) -> i32 {
             Err(error) => analysis_error(error),
         };
     }
-    if let Some(code) = standalone(cli, &root) {
+    if let Some(code) = standalone(cli, &root).or_else(|| review_command(cli, &root)) {
         return code;
     }
     if let Command::QualityHistory { record: false, .. } = &cli.command {
         return engineering_cmd::history(cli, &root);
-    }
-    if let Some(code) = review_command(cli, &root) {
-        return code;
     }
     // `db query` never analyses; `db sync` loads the config and analyses
     // inside its handler. Without the `db` feature both are a usage error
@@ -396,7 +396,7 @@ fn run(cli: &Cli) -> i32 {
             &graph,
         ),
         Command::Suggest { .. } => suggest_cmd::run(cli, &graph, &report),
-        Command::Baseline { action } => baseline(cli, &root, &loaded, action, &report),
+        Command::Baseline { action } => baseline(cli, &root, &loaded, action, &graph, &report),
         Command::Config { .. } => config(cli, &report, &loaded),
         Command::Snapshot { tag, .. } => {
             trend_cmd::snapshot(cli, &root, tag.as_deref(), &report, &loaded)
@@ -438,7 +438,9 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
 /// Commands that need neither an import graph nor archguard.toml
 /// (Compose-only repositories, recorded runtime traces, manifests).
 fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
-    if let Some(code) = export_cmd::standalone(cli, root) {
+    if let Some(code) =
+        export_cmd::standalone(cli, root).or_else(|| rules_cmd::standalone(cli, root))
+    {
         return Some(code);
     }
     Some(match &cli.command {
@@ -826,7 +828,7 @@ fn graph_export(
 
 /// `baseline write|diff` (Kap. 7 ratchet). The identity of a cycle is
 /// Kap. 7's [`cycle_hash`] over the sorted member names of its finding
-/// — the very hashes [`Baseline`] stores — so write and `check
+/// — the very hashes `Baseline` stores — so write and `check
 /// --baseline` agree by construction, and so does the default file
 /// ([`check_cmd::baseline_path`]).
 fn baseline(
@@ -834,67 +836,21 @@ fn baseline(
     root: &Path,
     loaded: &LoadedConfig,
     action: &BaselineAction,
+    graph: &Graph,
     report: &Report,
 ) -> i32 {
+    let hashes = cycle_hashes(report);
+    let ctx = rules_cmd::BaselineContext {
+        cli,
+        root,
+        loaded,
+        graph,
+        report,
+        cycle_hashes: &hashes,
+    };
     match action {
-        BaselineAction::Write { file, .. } => {
-            let hashes: BTreeSet<String> = cycle_hashes(report).into_values().collect();
-            let conventions = archguard_engine::baseline_convention_ids(
-                &archguard_engine::view_conventions::convention_findings(root, &loaded.config),
-            );
-            let baseline = Baseline {
-                schema_version: 1,
-                hashes,
-                conventions,
-            };
-            let file = match check_cmd::write_baseline(root, loaded, file.as_deref(), &baseline) {
-                Ok(file) => file,
-                Err(err) => return analysis_error(err),
-            };
-            if !cli.quiet {
-                outln!(
-                    "wrote {} cycle hashes and {} convention ids to {}",
-                    baseline.hashes.len(),
-                    baseline.conventions.len(),
-                    file.display()
-                );
-            }
-            EXIT_OK
-        }
-        BaselineAction::Diff { file, .. } => {
-            let baseline = match check_cmd::load_baseline(root, loaded, file.as_deref()) {
-                Ok(baseline) => baseline,
-                Err(err) => return analysis_error(err),
-            };
-            let current = cycle_hashes(report);
-            let current_hashes: BTreeSet<String> = current.values().cloned().collect();
-            let added: Vec<(&String, &String)> = current
-                .iter()
-                .filter(|(_, hash)| !baseline.hashes.contains(*hash))
-                .collect();
-            let removed: Vec<&String> = baseline
-                .hashes
-                .iter()
-                .filter(|hash| !current_hashes.contains(*hash))
-                .collect();
-            if !cli.quiet {
-                for (id, hash) in &added {
-                    outln!("ADDED {id} {hash}");
-                }
-                for hash in &removed {
-                    outln!("REMOVED {hash}");
-                }
-                if added.is_empty() && removed.is_empty() {
-                    outln!("baseline matches: {} cycles accepted", current.len());
-                }
-            }
-            // Kap. 9: only NEW cycles block; resolved ones are reported.
-            if added.is_empty() {
-                EXIT_OK
-            } else {
-                EXIT_FOUND
-            }
-        }
+        BaselineAction::Write { file, .. } => rules_cmd::run_baseline_write(&ctx, file.as_deref()),
+        BaselineAction::Diff { file, .. } => rules_cmd::run_baseline_diff(&ctx, file.as_deref()),
     }
 }
 
@@ -981,7 +937,7 @@ fn config(cli: &Cli, report: &Report, loaded: &LoadedConfig) -> i32 {
 }
 
 /// `scc-N` id → [`cycle_hash`] of the finding's member names, for every
-/// cycle finding (the identity [`Baseline`] stores, Kap. 7).
+/// cycle finding (the identity `Baseline` stores, Kap. 7).
 fn cycle_hashes(report: &Report) -> BTreeMap<String, String> {
     cycle_findings(report)
         .map(|finding| (finding.id.clone(), cycle_hash(&finding.nodes)))

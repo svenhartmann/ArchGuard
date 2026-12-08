@@ -90,7 +90,19 @@ pub fn run(request: &PreviewRequest) -> Result<Preview, FieldError> {
 
 fn check(request: &PreviewRequest, loaded: &LoadedConfig) -> Result<CheckSummary, String> {
     let run = analyze_run_quiet(&request.root, loaded, Level::Module).map_err(|e| e.to_string())?;
-    let findings = run.report.findings;
+    let fitness = if loaded.config.rules.has_fitness_rules() {
+        archguard_engine::evaluate_fitness_rules(
+            &request.root,
+            &run.config,
+            &run.graph,
+            &run.report,
+        )
+        .map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    let mut findings = run.report.findings;
+    findings.extend(fitness);
     let count = |s: Severity| findings.iter().filter(|f| f.severity == s).count();
     let errors = count(Severity::Error);
     Ok(CheckSummary {

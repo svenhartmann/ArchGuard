@@ -70,6 +70,56 @@ impl SettingsState {
         self.apply(path, |e| e.unset(path));
     }
 
+    /// Toggle a built-in fitness pack in `rules.packs`.
+    pub fn toggle_pack(&mut self, pack: &str) {
+        let current = match &self.editor {
+            Ok(rc) => rc
+                .borrow()
+                .fields(self.effective.as_ref())
+                .into_iter()
+                .find(|f| f.path == "rules.packs")
+                .and_then(|f| match f.value {
+                    Some(FieldValue::List(items)) => Some(items),
+                    _ => None,
+                })
+                .unwrap_or_default(),
+            Err(_) => return,
+        };
+        let mut next: Vec<String> = current
+            .into_iter()
+            .filter(|entry| entry.split_once('@').map_or(entry.as_str(), |(n, _)| n) != pack)
+            .collect();
+        let existed = next.len() != self.pack_count();
+        if !existed {
+            next.push(pack.to_string());
+        }
+        self.drafts.remove("rules.packs");
+        if next.is_empty() {
+            self.apply("rules.packs", |e| e.unset("rules.packs"));
+        } else {
+            self.apply("rules.packs", |e| {
+                e.set("rules.packs", FieldValue::List(next))
+            });
+        }
+    }
+
+    fn pack_count(&self) -> usize {
+        self.editor
+            .as_ref()
+            .ok()
+            .and_then(|rc| {
+                rc.borrow()
+                    .fields(self.effective.as_ref())
+                    .into_iter()
+                    .find(|f| f.path == "rules.packs")
+                    .and_then(|f| match f.value {
+                        Some(FieldValue::List(items)) => Some(items.len()),
+                        _ => None,
+                    })
+            })
+            .unwrap_or(0)
+    }
+
     /// Entry edits renumber the entries: their drafts go.
     fn entries_changed(&mut self, array: &str) {
         let prefix = format!("{array}[");

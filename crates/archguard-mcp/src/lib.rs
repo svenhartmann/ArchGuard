@@ -331,11 +331,13 @@ impl ArchguardTools {
         let gates = archguard_engine::check_gate_findings_in(
             &run.root,
             &run.loaded.config,
+            &run.file_graph,
             &run.report,
             Some(&server_root),
         );
         run.report.findings.extend(gates);
         archguard_engine::apply_convention_baseline(&mut run.report.findings, baseline.as_ref());
+        archguard_engine::apply_fitness_baseline(&mut run.report.findings, baseline.as_ref());
         let notes = archguard_engine::view_notes(&run.root, &run.loaded.config)
             .map_err(tools::invalid_params)?;
         let answer = tools::check_value(&run.report, baseline.as_ref(), &notes);
@@ -3495,5 +3497,203 @@ links = ["docs/adr/1.md"]
         assert!(!inside_module(&finding, "domain/x"));
         // Prefixes must end at a path separator, not mid-name.
         assert!(!inside_module(&finding, "ap"));
+    }
+
+    fn make_fitness_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/domain")).unwrap();
+        std::fs::create_dir_all(dir.path().join("src/adapters")).unwrap();
+        std::fs::write(
+            dir.path().join("src/domain/order.ts"),
+            "import { Db } from '../adapters/db';\nexport const x = new Db();\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/adapters/db.ts"),
+            "export class Db {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("archguard.toml"),
+            r#"[rules]
+packs = ["clean-architecture@1"]
+[rules.pack_mapping]
+domain = ["domain/**"]
+[rules.pack_overrides]
+disabled = ["clean-architecture/domain-cohesion", "clean-architecture/ui-no-direct-sql"]
+[[rules.custom]]
+id = "no-adapter-leak"
+kind = "forbid_dependency"
+from = "domain/**"
+to = "adapters/**"
+severity = "warn"
+message = "Keep adapters out of domain"
+"#,
+        )
+        .unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn mcp_check_evaluates_fitness_rules_baseline_adr_and_4kib_budget() {
+        let dir = make_fitness_repo();
+        let tools = ArchguardTools::new(dir.path().to_path_buf());
+        let raw = tools
+            .check(Parameters(CheckParams {
+                use_baseline: Some(false),
+                path: None,
+            }))
+            .await
+            .expect("check");
+        assert!(raw.len() <= crate::tools::MAX_RESPONSE_BYTES);
+        let val: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(val["status"], "fail");
+        assert!(val["counts"]["fitness_rule"].as_u64().unwrap() >= 2);
+
+        let err_id = val["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["kind"] == "fitness_rule" && f["severity"] == "error")
+            .expect("error fitness finding")["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        std::fs::create_dir_all(dir.path().join(".archguard")).unwrap();
+        std::fs::write(
+            dir.path().join(".archguard/reviews.json"),
+            serde_json::json!({
+                "version": 1,
+                "decisions": [{
+                    "id": "d1",
+                    "finding_ref": err_id,
+                    "decision": "accept-risk",
+                    "note": "missing adr",
+                    "author": "alice",
+                    "ts": "2026-12-08T12:00:00Z"
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let still_fail: Value = serde_json::from_str(
+            &tools
+                .check(Parameters(CheckParams {
+                    use_baseline: Some(false),
+                    path: None,
+                }))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(still_fail["status"], "fail");
+
+        std::fs::write(
+            dir.path().join(".archguard/reviews.json"),
+            serde_json::json!({
+                "version": 1,
+                "decisions": [{
+                    "id": "d1",
+                    "finding_ref": err_id,
+                    "decision": "accept-risk",
+                    "adr_link": "docs/adr/0032-waiver.md",
+                    "note": "tracked",
+                    "author": "alice",
+                    "ts": "2026-12-08T12:00:00Z"
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let passed: Value = serde_json::from_str(
+            &tools
+                .check(Parameters(CheckParams {
+                    use_baseline: Some(false),
+                    path: None,
+                }))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(passed["status"], "pass");
+
+        std::fs::remove_file(dir.path().join(".archguard/reviews.json")).unwrap();
+        std::fs::write(
+            dir.path().join(".archguard/baseline.json"),
+            serde_json::json!({
+                "schema_version": 1,
+                "hashes": [],
+                "fitness_rules": [err_id]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let baselined: Value = serde_json::from_str(
+            &tools
+                .check(Parameters(CheckParams {
+                    use_baseline: Some(true),
+                    path: None,
+                }))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(baselined["status"], "pass");
+    }
+
+    #[tokio::test]
+    async fn mcp_config_view_exposes_fitness_only_when_configured() {
+        let plain_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(plain_dir.path().join("src")).unwrap();
+        std::fs::write(plain_dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+        let plain_tools = ArchguardTools::new(plain_dir.path().to_path_buf());
+        let plain_val: Value = serde_json::from_str(
+            &plain_tools
+                .config_view(Parameters(ConfigViewParams { section: None }))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        for key in ["packs", "pack_mapping", "pack_overrides", "custom_rules"] {
+            assert!(plain_val.get(key).is_none(), "unexpected {key}");
+        }
+
+        let fit_dir = make_fitness_repo();
+        let fit_tools = ArchguardTools::new(fit_dir.path().to_path_buf());
+        let raw = fit_tools
+            .config_view(Parameters(ConfigViewParams {
+                section: Some("rules".into()),
+            }))
+            .await
+            .unwrap();
+        assert!(raw.len() <= crate::tools::MAX_RESPONSE_BYTES);
+        let fit_val: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            fit_val["packs"],
+            serde_json::json!(["clean-architecture@1"])
+        );
+        assert!(fit_val["pack_mapping"]["clean-architecture"]["domain"].is_array());
+        assert!(fit_val["pack_overrides"]["disabled"].is_array());
+        assert_eq!(fit_val["custom_rules"][0]["id"], "no-adapter-leak");
+    }
+
+    #[test]
+    fn mcp_pr_comment_paginates_fitness_section_within_4kib() {
+        let md = "## Architektur-Review\n\n### Fitness-Functions\n\n- Neue Verstöße: 1\n- Neu: `fitness:r:abc` (Error) — violation\n";
+        let reply = crate::pr_comment_tools::comment_value(
+            md,
+            "main",
+            &crate::pr_comment_tools::PrCommentParams {
+                base: Some("main".into()),
+                path: None,
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        let text = reply.to_string();
+        assert!(text.len() <= crate::tools::MAX_RESPONSE_BYTES);
+        assert!(text.contains("Fitness-Functions"));
     }
 }

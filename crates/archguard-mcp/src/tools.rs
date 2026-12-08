@@ -623,11 +623,15 @@ pub fn config_view_value(
             )
         })
         .collect();
-    Ok(json!({
+    let mut out = json!({
         "provenance": provenance,
         "layers": layers,
         "derive_layers": loaded.config.derive_layers,
-    }))
+    });
+    if loaded.config.rules.has_fitness_rules() && matches!(section, None | Some("rules")) {
+        crate::server::attach_fitness_config(&mut out, &loaded.config.rules);
+    }
+    Ok(out)
 }
 
 /// One `[[layers]]` entry as JSON; `origin` drives the agent's

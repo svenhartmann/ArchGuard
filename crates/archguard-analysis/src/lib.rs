@@ -17,6 +17,12 @@ mod cuts;
 mod cycles;
 mod derive;
 mod dsm;
+mod fitness_deps;
+#[cfg(test)]
+mod fitness_deps_tests;
+mod fitness_encapsulation;
+#[cfg(test)]
+mod fitness_encapsulation_tests;
 mod goals;
 // Declared here, not in goals.rs: a test file importing its parent back
 // would close a file cycle.
@@ -50,6 +56,11 @@ pub use cuts::suggest_cuts;
 pub use cycles::{CycleSample, DEFAULT_EDGE_BUDGET, sample_cycles, sample_cycles_bounded};
 pub use derive::{DerivedLayers, infer_layers, suggest_depth};
 pub use dsm::dsm_layout;
+pub use fitness_deps::{
+    CompiledSelector, EdgeException, NodeAttributes, NodeMeta, check_fitness_dependency_rules,
+    fitness_empty_scope_finding, fitness_finding_id, fitness_unmeasured_finding,
+};
+pub use fitness_encapsulation::check_fitness_encapsulation_rules;
 pub use goals::{assess_goals, finding_attribute, goal_evidence_sources};
 pub use health::health_index;
 pub use lakos::{lakos_metrics, lakos_metrics_with_sccs};

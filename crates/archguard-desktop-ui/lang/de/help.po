@@ -130,6 +130,9 @@ msgstr "Cut-/Move-/Merge-Operationen simulieren und ihre Wirkung ohne Änderunge
 msgid "write accepts existing cycles as the baseline; diff compares against it to identify new cycles."
 msgstr "write übernimmt bestehende Zyklen als Baseline; diff vergleicht damit, um neue Zyklen zu erkennen."
 
+msgid "List built-in fitness rule packs and active rules, or explain a pack or rule."
+msgstr "Eingebaute Fitness-Regelpakete und aktive Regeln auflisten oder ein Paket bzw. eine Regel erklären."
+
 msgid "Append a project summary snapshot to .archguard/history/."
 msgstr "Einen Projektzusammenfassungs-Snapshot an .archguard/history/ anhängen."
 

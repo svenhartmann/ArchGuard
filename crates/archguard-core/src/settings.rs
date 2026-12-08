@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::rules::{CustomRule, PackMappingConfig, PackOverridesConfig};
+
 /// `[project]` — where to look for sources and what to skip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -88,6 +90,25 @@ pub struct RulesConfig {
     pub max_acd: f32,
     /// Quality gate for the instability of bottom-layer modules; `0` disables it.
     pub max_instability_core: f32,
+    /// Built-in architecture rule packs (`"clean-architecture"`, `"modular-monolith@1"`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packs: Vec<String>,
+    /// Slot-to-glob overrides for built-in rule packs.
+    #[serde(default, skip_serializing_if = "PackMappingConfig::is_empty")]
+    pub pack_mapping: PackMappingConfig,
+    /// Disable or re-classify individual built-in pack rules.
+    #[serde(default, skip_serializing_if = "PackOverridesConfig::is_empty")]
+    pub pack_overrides: PackOverridesConfig,
+    /// Declarative custom fitness rules (ADR 0032).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<CustomRule>,
+}
+
+impl RulesConfig {
+    /// Whether any built-in fitness pack or custom fitness rule is configured.
+    pub fn has_fitness_rules(&self) -> bool {
+        !self.packs.is_empty() || !self.custom.is_empty()
+    }
 }
 
 impl Default for RulesConfig {
@@ -98,6 +119,10 @@ impl Default for RulesConfig {
             baseline: ".archguard/baseline.json".to_string(),
             max_acd: 0.0,
             max_instability_core: 0.0,
+            packs: Vec::new(),
+            pack_mapping: PackMappingConfig::default(),
+            pack_overrides: PackOverridesConfig::default(),
+            custom: Vec::new(),
         }
     }
 }

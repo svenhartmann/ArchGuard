@@ -53,11 +53,12 @@ fn kinds(items: &[SettingsItem]) -> Vec<i32> {
 fn a_group_lists_its_fields_with_provenance() {
     let (_dir, _, mut s) = project("[rules]\nmax_acd = 3.5\n");
     let items = in_group(&mut s, Group::Rules);
-    // only the nested [views.access_layers] table has a heading
-    let headings: Vec<_> = (items.iter().filter(|i| i.kind != FIELD))
+    // nested tables [rules.pack_overrides] and [views.access_layers] have headings,
+    // and [[rules.custom]] has its table-array header + empty note
+    let headings: Vec<_> = (items.iter().filter(|i| i.kind == HEADING))
         .map(|i| i.label.to_string())
         .collect();
-    assert_eq!(headings, ["views.access_layers"]);
+    assert_eq!(headings, ["rules.pack_overrides", "views.access_layers"]);
     let paths: Vec<_> = (items.iter().filter(|i| i.kind == FIELD))
         .map(|i| i.path.to_string())
         .collect();
@@ -69,6 +70,11 @@ fn a_group_lists_its_fields_with_provenance() {
             "rules.baseline",
             "rules.max_acd",
             "rules.max_instability_core",
+            "rules.packs",
+            "rules.pack_mapping",
+            "rules.pack_overrides.disabled",
+            "rules.pack_overrides.warn",
+            "rules.pack_overrides.error",
             "licenses.allow",
             "licenses.deny",
             "licenses.unknown",
@@ -710,4 +716,44 @@ fn edited_settings_keep_their_edits_when_the_file_changes() {
         item(&in_group(&mut s, Group::Rules), "rules.max_acd").text,
         "3.5"
     );
+}
+
+#[test]
+fn fitness_packs_toggle_pack_mapping_and_custom_rules_validate_per_field() {
+    let (_dir, _, mut s) = project("");
+    s.toggle_pack("clean-architecture");
+    s.toggle_pack("hexagonal");
+    let items = in_group(&mut s, Group::Rules);
+    let packs = item(&items, "rules.packs");
+    assert_eq!(packs.widget, 7);
+    assert_eq!(packs.packs.row_count(), 5);
+    assert!(packs.packs.row_data(0).unwrap().active);
+    assert!(packs.packs.row_data(1).unwrap().active);
+    assert!(!packs.packs.row_data(2).unwrap().active);
+
+    s.toggle_pack("hexagonal");
+    let items = in_group(&mut s, Group::Rules);
+    let packs = item(&items, "rules.packs");
+    assert!(!packs.packs.row_data(1).unwrap().active);
+
+    s.edit(
+        "rules.pack_mapping",
+        "domain = src/domain/**, core/**\nclean-architecture.adapters = src/infra/**",
+    );
+    assert_eq!(s.errors(), 0, "{:?}", s.invalid);
+
+    s.add_entry("rules.custom");
+    s.edit("rules.custom[0].id", "no-ui-to-db");
+    s.choose("rules.custom[0].kind", 0);
+    s.edit("rules.custom[0].from", "unknown:foo");
+    let (items, placed) = {
+        s.group = Group::Rules;
+        s.items()
+    };
+    assert!(placed, "error should attach to rules.custom[0].from");
+    assert!(!item(&items, "rules.custom[0].from").error.is_empty());
+
+    s.edit("rules.custom[0].from", "src/ui/**");
+    s.edit("rules.custom[0].to", "src/db/**");
+    assert_eq!(s.errors(), 0, "{:?}", s.invalid);
 }

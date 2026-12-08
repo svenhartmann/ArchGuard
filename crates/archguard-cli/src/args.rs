@@ -179,6 +179,11 @@ pub(crate) enum Command {
         #[arg(long)]
         fail_on_found: bool,
     },
+    /// List and explain built-in fitness rule packs and active custom rules.
+    Rules {
+        #[command(subcommand)]
+        action: RulesAction,
+    },
     /// The CI command: cycles + layer rules + thresholds against the
     /// config.
     Check {
@@ -795,6 +800,24 @@ pub(crate) enum DbAction {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum RulesAction {
+    /// List built-in rule packs and active pack/custom rules without a full scan.
+    List {
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+    },
+    /// Explain a built-in rule pack or a single rule (pack or custom).
+    Explain {
+        /// Pack name (e.g. clean-architecture) or rule id (e.g. clean-architecture/domain-isolation).
+        target: String,
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum BaselineAction {
     /// Write the current cycle hashes to a baseline file.
     Write {
@@ -816,6 +839,22 @@ pub(crate) enum BaselineAction {
         #[arg(value_name = "DATEI")]
         file: Option<PathBuf>,
     },
+}
+
+impl RulesAction {
+    pub(crate) fn path(&self) -> Option<&Path> {
+        match self {
+            Self::List { path } | Self::Explain { path, .. } => path.as_deref(),
+        }
+    }
+}
+
+impl BaselineAction {
+    pub(crate) fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Write { path, .. } | Self::Diff { path, .. } => path.as_deref(),
+        }
+    }
 }
 
 impl LevelArg {
@@ -868,11 +907,8 @@ impl Command {
             | Command::Init { path, .. }
             | Command::Config { path, .. }
             | Command::Impact { path, .. } => path.as_deref(),
-            Command::Baseline { action } => match action {
-                BaselineAction::Write { path, .. } | BaselineAction::Diff { path, .. } => {
-                    path.as_deref()
-                }
-            },
+            Command::Baseline { action } => action.path(),
+            Command::Rules { action } => action.path(),
             Command::Db { action } => match action {
                 DbAction::Sync { path, .. } => path.as_deref(),
                 // `query` only opens the database file — no project root.

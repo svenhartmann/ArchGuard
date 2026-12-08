@@ -244,6 +244,7 @@ fn mismatch(kind: Kind) -> String {
         Kind::Text => "expected text".into(),
         Kind::List => "expected a list of strings".into(),
         Kind::Map => "expected name = number pairs".into(),
+        Kind::StringListMap => "expected slot = glob1, glob2 pairs".into(),
         Kind::Table | Kind::TableArray => "a section has no value".into(),
     }
 }

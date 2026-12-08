@@ -9,7 +9,7 @@ use slint::ComponentHandle;
 use crate::review_findings::{self, Overview};
 use crate::tab_support::model;
 use crate::tree::Tree;
-use crate::ui::{AppWindow, GapItem, NodeLink, ReviewDecisionsData, ReviewOverview};
+use crate::ui::{AppWindow, GapItem, NodeLink, ReviewDecisionsData, ReviewOverview, SourceRef};
 
 pub fn overview(o: Overview) -> ReviewOverview {
     let gaps = o.gaps.into_iter().map(|(title, reason)| GapItem {
@@ -50,8 +50,19 @@ pub fn show_finding(ui: &AppWindow, f: &ReviewFinding) {
     );
     d.set_sel_title(f.title.as_str().into());
     d.set_sel_meta(meta.into());
+    d.set_sel_badge(review_findings::fitness_badge(f).into());
+    d.set_sel_unmeasured(review_findings::is_unmeasured(f));
+    d.set_sel_adr_required(review_findings::requires_adr_on_accept_risk(f));
     d.set_sel_source(f.source_status.as_str().into());
     d.set_sel_evidence(review_findings::evidence(f).into());
+    let locations = review_findings::source_locations(f)
+        .into_iter()
+        .map(|loc| SourceRef {
+            label: format!("{}:{}", loc.file, loc.line).into(),
+            file: loc.file.into(),
+            line: loc.line as i32,
+        });
+    d.set_sel_locations(model(locations));
     let decision = f.decision.as_ref().map(|x| {
         let expires = x.expires_on.as_deref().map(|e| format!(" · {e} UTC"));
         format!(
@@ -75,4 +86,12 @@ pub fn reveal(ui: &AppWindow, name: &str) {
     let Some(n) = node(name) else { return };
     ui.global::<ReviewDecisionsData>().set_open(false);
     crate::panes_ui::reveal(ui, n);
+}
+
+/// Jump to a project-relative source location (`file:line`) in the configured editor.
+pub fn open_source(file: &str, line: u32) -> Result<(), String> {
+    let Some(root) = crate::documents::with_store(|s| s.active().map(|d| d.root.clone())) else {
+        return Err("no active project".into());
+    };
+    crate::editor::open(&root, file, line)
 }

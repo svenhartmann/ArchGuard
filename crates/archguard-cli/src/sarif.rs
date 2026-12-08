@@ -31,10 +31,14 @@ pub(crate) fn to_sarif(
             if !rule_ids.contains(&id) {
                 rule_ids.push(id.clone());
             }
-            let mut locations:Vec<_>=finding.evidence.iter().filter_map(|reference|source_paths.get(&reference.file).map(|path|{
+            let mut locations:Vec<_>=finding.evidence.iter().filter_map(|reference|{
+                let path = source_paths.get(&reference.file).map(String::as_str).or_else(|| {
+                    (finding.kind == FindingKind::FitnessRule && !reference.file.is_empty())
+                        .then_some(reference.file.as_str())
+                })?;
                 let uri:String=path.bytes().map(|byte|if byte.is_ascii_alphanumeric()||b"-._~/".contains(&byte){(byte as char).to_string()}else{format!("%{byte:02X}")}).collect();
-                json!({"physicalLocation":{"artifactLocation":{"uri":uri},"region":{"startLine":reference.line.max(1)}},"message":{"text":reference.raw}})
-            })).collect();
+                Some(json!({"physicalLocation":{"artifactLocation":{"uri":uri},"region":{"startLine":reference.line.max(1)}},"message":{"text":reference.raw}}))
+            }).collect();
             if locations.is_empty(){locations=finding.nodes.iter().map(|node|json!({"logicalLocations":[{"name":node,"kind":"module"}]})).collect();}
             let mut result = json!({
                 "ruleId": id,
@@ -131,6 +135,18 @@ fn rule_id(finding: &Finding) -> String {
             return format!(
                 "archguard/convention/{}",
                 rule.split(':').next().unwrap_or(rule)
+            );
+        }
+        FindingKind::FitnessRule => {
+            let rest = finding
+                .id
+                .strip_prefix("fitness:")
+                .or_else(|| finding.id.strip_prefix("fitness-unmeasured:"))
+                .or_else(|| finding.id.strip_prefix("fitness-empty-scope:"))
+                .unwrap_or(&finding.id);
+            return format!(
+                "archguard/fitness/{}",
+                rest.split(':').next().unwrap_or(rest)
             );
         }
     };

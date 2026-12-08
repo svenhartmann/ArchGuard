@@ -210,17 +210,22 @@ fn summary_line(r: &Report) -> String {
         FindingKind::License,
         FindingKind::Convention,
         FindingKind::SearchQuality,
+        FindingKind::FitnessRule,
     ]
     .into_iter()
     .filter_map(|kind| {
-        // An info convention finding is a "fixed, remove from the baseline" note.
+        // An info convention/search/fitness finding is a diagnostic or baseline-fixed note.
         let n = r
             .findings
             .iter()
             .filter(|f| {
                 f.kind == kind
-                    && !(matches!(kind, FindingKind::Convention | FindingKind::SearchQuality)
-                        && f.severity == Severity::Info)
+                    && !(matches!(
+                        kind,
+                        FindingKind::Convention
+                            | FindingKind::SearchQuality
+                            | FindingKind::FitnessRule
+                    ) && f.severity == Severity::Info)
             })
             .count();
         (n > 0).then(|| format!("{n} {}", pluralize(kind_label(kind), n)))
@@ -311,6 +316,7 @@ fn kind_label(kind: FindingKind) -> &'static str {
         FindingKind::License => "licence finding",
         FindingKind::Convention => "convention violation",
         FindingKind::SearchQuality => "search quality finding",
+        FindingKind::FitnessRule => "fitness rule violation",
     }
 }
 

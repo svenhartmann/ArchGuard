@@ -15,9 +15,11 @@
 //! module. Every list is sorted, so two runs render byte-identical
 //! Markdown.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use archguard_core::{DecisionKind, ModuleReview, ReviewPriority, ReviewRegister, ReviewReport};
+use archguard_core::{
+    DecisionKind, Finding, FindingKind, ModuleReview, ReviewPriority, ReviewRegister, ReviewReport,
+};
 
 use crate::arc42_text::cell;
 
@@ -178,6 +180,81 @@ pub fn render_pr_comment(
     }
 
     out
+}
+
+/// Append the optional `### Fitness-Functions` section to a PR comment Markdown
+/// body. Emits nothing (byte-identical output) when neither `base_findings` nor
+/// `current_findings` contains any `FitnessRule` finding and no accepted
+/// `fitness:*` decision exists.
+pub fn append_fitness_section(
+    out: &mut String,
+    base_findings: &[Finding],
+    current_findings: &[Finding],
+    register: &ReviewRegister,
+) {
+    let base_map: BTreeMap<&str, &Finding> = base_findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::FitnessRule)
+        .map(|f| (f.id.as_str(), f))
+        .collect();
+    let cur_map: BTreeMap<&str, &Finding> = current_findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::FitnessRule)
+        .map(|f| (f.id.as_str(), f))
+        .collect();
+    let mut accepted: Vec<&archguard_core::ReviewDecision> = register
+        .decisions
+        .iter()
+        .filter(|d| d.decision == DecisionKind::AcceptRisk && d.finding_ref.starts_with("fitness:"))
+        .collect();
+    accepted.sort_by(|a, b| {
+        a.finding_ref
+            .cmp(&b.finding_ref)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    if base_map.is_empty() && cur_map.is_empty() && accepted.is_empty() {
+        return;
+    }
+
+    let new_items: Vec<&Finding> = cur_map
+        .iter()
+        .filter(|(id, _)| !base_map.contains_key(*id))
+        .map(|(_, f)| *f)
+        .collect();
+    let resolved_items: Vec<&Finding> = base_map
+        .iter()
+        .filter(|(id, _)| !cur_map.contains_key(*id))
+        .map(|(_, f)| *f)
+        .collect();
+
+    out.push_str("\n### Fitness-Functions\n\n");
+    out.push_str(&format!(
+        "- Neue Verstöße: {}\n- Behobene Verstöße: {}\n",
+        new_items.len(),
+        resolved_items.len()
+    ));
+    for finding in &new_items {
+        let msg = finding
+            .message
+            .as_deref()
+            .unwrap_or("fitness rule violation");
+        out.push_str(&format!(
+            "- Neu: {} ({:?}) — {}\n",
+            code(&finding.id),
+            finding.severity,
+            text(msg)
+        ));
+    }
+    for finding in &resolved_items {
+        out.push_str(&format!("- Behoben: {}\n", code(&finding.id)));
+    }
+    for decision in &accepted {
+        let adr_str = adr(decision.adr_link.as_deref().unwrap_or_default());
+        out.push_str(&format!(
+            "- Akzeptiert: {} {adr_str}\n",
+            code(&decision.finding_ref)
+        ));
+    }
 }
 
 /// True for `http://`, `https://`, or safe relative paths (no scheme such as
@@ -445,5 +522,50 @@ mod tests {
         for line in rendered.lines().filter(|l| l.starts_with("- `")) {
             assert_eq!(line.matches('`').count(), 2, "{line}");
         }
+    }
+
+    #[test]
+    fn fitness_section_is_omitted_when_empty_and_rendered_deterministically_when_present() {
+        let base = ts_cyclic(&["src/a.ts"]);
+        let mut md = render_pr_comment(&base, &base, &ReviewRegister::default());
+        let before = md.clone();
+        append_fitness_section(&mut md, &[], &[], &ReviewRegister::default());
+        assert_eq!(md, before, "must be byte-identical without fitness data");
+
+        let make = |id: &str, msg: &str| Finding {
+            kind: FindingKind::FitnessRule,
+            id: id.to_string(),
+            severity: archguard_core::Severity::Error,
+            message: Some(msg.to_string()),
+            evidence: vec![],
+            nodes: vec![],
+            edge_count: 1,
+            cycles_sampled: 0,
+            sampling: None,
+            suggested_cuts: vec![],
+        };
+        let register = ReviewRegister {
+            version: 1,
+            decisions: vec![ReviewDecision {
+                id: "d-1".into(),
+                finding_ref: "fitness:old:111".into(),
+                decision: DecisionKind::AcceptRisk,
+                adr_link: Some("docs/adr/0032.md".into()),
+                note: "accepted".into(),
+                author: "alice".into(),
+                ts: "2026-12-08T00:00:00Z".into(),
+                ..Default::default()
+            }],
+        };
+        append_fitness_section(
+            &mut md,
+            &[make("fitness:fixed:aaa", "old")],
+            &[make("fitness:new:bbb", "domain -> infra")],
+            &register,
+        );
+        assert!(md.contains("### Fitness-Functions"), "{md}");
+        assert!(md.contains("Neue Verstöße: 1"), "{md}");
+        assert!(md.contains("Behobene Verstöße: 1"), "{md}");
+        assert!(md.contains("[ADR](docs/adr/0032.md)"), "{md}");
     }
 }

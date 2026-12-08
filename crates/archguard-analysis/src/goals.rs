@@ -31,6 +31,8 @@ pub fn finding_attribute(kind: FindingKind) -> QualityAttribute {
         // Search-quality findings appear only in `check`/review output; goals
         // read them per rule through the `search_definitions` source (ADR 0003).
         FindingKind::SearchQuality => QualityAttribute::Maintainability,
+        // Declarative fitness rules encode maintainability/structural policies (ADR 0032).
+        FindingKind::FitnessRule => QualityAttribute::Maintainability,
     }
 }
 

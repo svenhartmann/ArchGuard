@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "root": "/fixture/fitness-02",
+  "nodes": [
+    { "id": 0, "name": "domain/order.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 1, "name": "domain/money.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 2, "name": "domain/legacy/bridge.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 3, "name": "infra/db.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 4, "name": "modules/billing/index.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 5, "name": "modules/billing/internal/ledger.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 6, "name": "modules/orders/service.ts", "kind": "file", "parent": null, "lang": "ts" },
+    { "id": 7, "name": "modules_extra/a.ts", "kind": "file", "parent": null, "lang": "ts" }
+  ],
+  "edges": [
+    {
+      "from": 0,
+      "to": 1,
+      "refs": [{ "file": "src/domain/order.ts", "line": 1, "raw": "import { Money } from './money';" }],
+      "count": 1
+    },
+    {
+      "from": 0,
+      "to": 3,
+      "refs": [{ "file": "src/domain/order.ts", "line": 2, "raw": "import { db } from '../infra/db';" }],
+      "count": 1
+    },
+    {
+      "from": 2,
+      "to": 3,
+      "refs": [{ "file": "src/domain/legacy/bridge.ts", "line": 3, "raw": "import { db } from '../../infra/db';" }],
+      "count": 1
+    },
+    {
+      "from": 6,
+      "to": 4,
+      "refs": [{ "file": "src/modules/orders/service.ts", "line": 1, "raw": "import { bill } from '../billing';" }],
+      "count": 1
+    },
+    {
+      "from": 6,
+      "to": 5,
+      "refs": [{ "file": "src/modules/orders/service.ts", "line": 2, "raw": "import { ledger } from '../billing/internal/ledger';" }],
+      "count": 1
+    },
+    {
+      "from": 4,
+      "to": 5,
+      "refs": [{ "file": "src/modules/billing/index.ts", "line": 1, "raw": "export { ledger } from './internal/ledger';" }],
+      "count": 1
+    }
+  ]
+}
