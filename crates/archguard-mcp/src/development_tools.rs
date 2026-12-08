@@ -77,7 +77,8 @@ fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<
         ]),
         "dsm" => json!([
             {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"cuts","path":p},"requires":["id"]},
-            {"name":"simulate","project_scope":"server_root_only","requires":["ops"]}
+            {"name":"simulate","project_scope":"selected_project","arguments":{"path":p},"requires_one_of":["ops","cycle_id"]},
+            {"name":"verify_brief","project_scope":"selected_project","arguments":{"path":p},"requires_one_of":["brief_path","target_invariants"]}
         ]),
         "calls" => json!([
             {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"semantic","semantic_kind":"classes","path":p}},
@@ -162,7 +163,8 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
             "workflow": [
                 {"step":"understand constraints","tool":"inspect","arguments":{"kind":"context"}},
                 {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
-                {"step":"simulate virtual refactorings","tool":"simulate","requires":["ops"]},
+                {"step":"simulate virtual refactorings or build a brief","tool":"simulate","requires_one_of":["ops","cycle_id"]},
+                {"step":"verify brief invariants after editing","tool":"verify_brief","requires_one_of":["brief_path","target_invariants"]},
                 {"step":"check after editing and running project tests","tool":"check"},
                 {"step":"compare the result","tool":"compare","requires":["base"]}
             ],

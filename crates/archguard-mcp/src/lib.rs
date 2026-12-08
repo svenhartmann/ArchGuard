@@ -31,6 +31,8 @@ use rmcp::{ServiceExt, schemars, tool, tool_router, transport::stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod brief_tools;
+pub use brief_tools::{SimulateParams, VerifyBriefParams};
 mod development_tools;
 pub use development_tools::{ArchitectureAtlasParams, DevelopmentGuideParams};
 mod inspect_tools;
@@ -54,7 +56,7 @@ mod evaluation_tools;
 pub use evaluation_tools::EvaluationParams;
 mod pattern_tools;
 mod staged_tools;
-pub use staged_tools::StagedDiffParams;
+pub use staged_tools::{CompareParams, StagedDiffParams};
 mod access_layers_tools;
 mod domain_model_tools;
 #[cfg(test)]
@@ -200,16 +202,7 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<StagedDiffParams>,
     ) -> Result<String, ErrorData> {
-        engineering_tools::validate(&params.page)?;
-        let root = tools::resolve_root(&self.root, params.page.path.as_deref())?;
-        let base = params.base.as_deref().unwrap_or("HEAD");
-        if base.len() > 512 || base.contains('\0') {
-            return Err(tools::invalid_params(
-                "base must be a Git commit reference of at most 512 bytes",
-            ));
-        }
-        let diff = archguard_engine::compare_staged(&root, base, None).map_err(insight_error)?;
-        staged_tools::value(&diff, &params).map(|v| v.to_string())
+        staged_tools::run_staged(&self.root, &params)
     }
 
     /// Count nodes, edges, languages, SCCs and warnings (Kap. 10.2 `scan`).
@@ -766,12 +759,28 @@ impl ArchguardTools {
     }
 
     #[tool(
-        description = "Compare with a Git commit/ref. With target, compares the exact tips of base and target without using the current checkout or index; both use target policy. Without target, compares the working tree with base under current policy. Returns new/resolved findings, summaries and ACD delta; branch comparisons also report changed dependency counts and pinned commit IDs. Read-only: no checkout or edits."
+        description = "Compare with a Git commit/ref. With staged=true, compares base against the staged Git index (mutually exclusive with target; paginated 4 KiB pages). With target, compares exact tips of base and target without checkout. Otherwise compares the working tree with base under current policy. Read-only: no checkout or edits."
     )]
     async fn compare(
         &self,
         Parameters(params): Parameters<CompareParams>,
     ) -> Result<String, ErrorData> {
+        if params.staged == Some(true) {
+            if params.target.is_some() {
+                return Err(tools::invalid_params("`staged` excludes `target`"));
+            }
+            let staged_params = StagedDiffParams {
+                page: EngineeringParams {
+                    path: params.path,
+                    query: params.query,
+                    offset: params.offset,
+                    limit: params.limit,
+                },
+                base: Some(params.base),
+                expected_revision: params.expected_revision,
+            };
+            return staged_tools::run_staged(&self.root, &staged_params);
+        }
         if let Some(target) = params.target.as_deref() {
             let root = tools::resolve_root(&self.root, params.path.as_deref())?;
             let diff = archguard_engine::compare_branches(&root, &params.base, target, None)
@@ -985,18 +994,28 @@ impl ArchguardTools {
     }
 
     /// Virtual refactorings without touching the graph (T40, Kap. 10.2
-    /// `simulate`; the frozen T37 `SimDelta`).
+    /// `simulate`; ADR 0031 optional `brief: true` & `cycle_id`).
     #[tool(
-        description = "Apply virtual refactoring ops to a copy of the graph and return the SimDelta (resolved/introduced finding ids, ACD and SCC counts before/after). Ops use the frozen T37 shape, e.g. [{\"cut_edge\":{\"from\":\"a\",\"to\":\"b\"}}, {\"merge\":{\"survivor\":\"a\",\"absorbed\":\"b\"}}, {\"move_node\":{\"node\":\"x\",\"new_parent\":\"p\"}}]. The graph on disk is never changed."
+        description = "Apply virtual refactoring ops (or a cycle repair plan via cycle_id/plan_index) to a copy of the graph. Without brief=true, returns the frozen T37 SimDelta. With brief=true, returns a paginated 4 KiB executable Refactoring Brief (brief_format json or md) with target_invariants on page 0. Read-only; files on disk are never changed."
     )]
     async fn simulate(
         &self,
         Parameters(params): Parameters<SimulateParams>,
     ) -> Result<String, ErrorData> {
-        let run = tools::analyze_run(&self.root, None)?;
-        let ops: Vec<_> = params.ops.iter().map(tools::SimOpWire::to_sim_op).collect();
-        let value = tools::simulate_value(&run.file_graph, &run.loaded, &ops)?;
-        Ok(tools::guarded(&value).to_string())
+        brief_tools::run_simulate(
+            &self.root,
+            &brief_tools::BriefSimRequest {
+                path: params.path.as_deref(),
+                ops: &params.ops,
+                cycle_id: params.cycle_id.as_deref(),
+                plan_index: params.plan_index,
+                brief: params.brief.unwrap_or(false),
+                brief_format: params.brief_format.as_deref(),
+                offset: params.offset,
+                limit: params.limit,
+                expected_revision: params.expected_revision.as_deref(),
+            },
+        )
     }
 
     /// Snapshot history as a time series (T41, Kap. 9/10.2 `trend`).
@@ -1097,14 +1116,6 @@ pub struct ServiceTopologyParams {
     pub paths: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-pub struct CompareParams {
-    pub path: Option<String>,
-    pub base: String,
-    /// Optional right-hand branch/tag/commit; otherwise uses the working tree.
-    pub target: Option<String>,
-}
-
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CoChangeParams {
@@ -1197,15 +1208,6 @@ pub struct DsmParams {
     /// Show exactly the direct children of this module instead of the
     /// effective view.
     pub within: Option<String>,
-}
-
-/// Input of the `simulate` tool (T40: `{ ops }`) — the frozen T37
-/// SimOps array, e.g. `[{"cut_edge":{"from":"a","to":"b"}}]`.
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SimulateParams {
-    /// The virtual refactoring ops, applied in order.
-    pub ops: Vec<tools::SimOpWire>,
 }
 
 /// Input of the `trend` tool (T41: `{ last? }`) — the history read
@@ -3140,9 +3142,13 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 54 } else { 53 };
+        let expected = if cfg!(feature = "db") { 55 } else { 54 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
         assert!(names.contains(&"inspect"), "inspect tool is missing");
+        assert!(
+            names.contains(&"verify_brief"),
+            "verify_brief tool is missing"
+        );
         assert_eq!(names.contains(&"graph_query"), cfg!(feature = "db"));
         for name in [
             "evaluation",

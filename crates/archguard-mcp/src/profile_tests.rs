@@ -8,10 +8,12 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ErrorCode, ListToolsResult};
 use serde_json::Value;
 
+use crate::brief_tools::{SimulateParams, VerifyBriefParams};
 use crate::development_tools::DevelopmentGuideParams;
 use crate::inspect_tools::InspectParams;
 use crate::profile::{COMPACT_TOOL_NAMES, McpProfile};
 use crate::server::ArchguardTools;
+use crate::staged_tools::CompareParams;
 use crate::tools;
 
 fn cyclic_fixture() -> tempfile::TempDir {
@@ -51,6 +53,13 @@ fn compact_profile_reduces_tool_schema_bytes() {
     let compact_list = ListToolsResult::with_all_items(ArchguardTools::compact_router().list_all());
     let full_bytes = serde_json::to_vec(&full_list).unwrap().len();
     let compact_bytes = serde_json::to_vec(&compact_list).unwrap().len();
+    let reduction = 100.0 * (1.0 - (compact_bytes as f64 / full_bytes as f64));
+    eprintln!(
+        "MCP schema bytes: compact={compact_bytes} B ({} tools) vs full={full_bytes} B ({} tools), reduction={reduction:.1}%",
+        compact_list.tools.len(),
+        full_list.tools.len()
+    );
+    assert_eq!(compact_list.tools.len(), 8);
     assert!(
         compact_bytes <= 10 * 1024,
         "compact ListToolsResult must be <= 10 KiB, got {compact_bytes} bytes"
@@ -281,4 +290,306 @@ async fn inspect_dispatches_context_semantic_and_services_kinds() {
     .await
     .unwrap();
     assert!(svc["totals"]["services"].is_number());
+}
+
+#[tokio::test]
+async fn simulate_keeps_simdelta_compat_and_paginates_json_brief() {
+    let dir = cyclic_fixture();
+    let handler = ArchguardTools::new(dir.path().to_path_buf());
+    let cut = tools::SimOpWire::CutEdge {
+        from: "lib".into(),
+        to: "app".into(),
+    };
+    let delta: Value = serde_json::from_str(
+        &handler
+            .simulate(Parameters(SimulateParams {
+                ops: vec![cut],
+                ..Default::default()
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(delta["scc_count_before"], 1);
+    assert_eq!(delta["scc_count_after"], 0);
+
+    let (mut offset, mut rev, mut seen) = (0usize, String::new(), 0usize);
+    loop {
+        let p = SimulateParams {
+            cycle_id: Some("scc-1".into()),
+            brief: Some(true),
+            brief_format: Some("json".into()),
+            offset: Some(offset),
+            limit: Some(2),
+            expected_revision: (offset > 0).then(|| rev.clone()),
+            ..Default::default()
+        };
+        let reply = handler.simulate(Parameters(p)).await.unwrap();
+        assert!(reply.len() <= tools::MAX_RESPONSE_BYTES);
+        let page: Value = serde_json::from_str(&reply).unwrap();
+        if offset == 0 {
+            rev = page["revision"].as_str().unwrap().into();
+            assert!(
+                !page["target_invariants"]["resolved_cycles"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        seen += page["returned"].as_u64().unwrap() as usize;
+        match page["next_offset"].as_u64() {
+            Some(next) => offset = next as usize,
+            None => {
+                assert_eq!(seen, page["total"].as_u64().unwrap() as usize);
+                break;
+            }
+        }
+    }
+    let err = handler
+        .simulate(Parameters(SimulateParams {
+            cycle_id: Some("scc-1".into()),
+            brief: Some(true),
+            offset: Some(1),
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn simulate_paginates_markdown_brief_losslessly() {
+    let dir = cyclic_fixture();
+    let handler = ArchguardTools::new(dir.path().to_path_buf());
+    let (mut offset, mut rev, mut combined) = (0usize, String::new(), String::new());
+    loop {
+        let p = SimulateParams {
+            cycle_id: Some("scc-1".into()),
+            brief: Some(true),
+            brief_format: Some("md".into()),
+            offset: Some(offset),
+            limit: Some(180),
+            expected_revision: (offset > 0).then(|| rev.clone()),
+            ..Default::default()
+        };
+        let reply = handler.simulate(Parameters(p)).await.unwrap();
+        assert!(reply.len() <= tools::MAX_RESPONSE_BYTES);
+        let page: Value = serde_json::from_str(&reply).unwrap();
+        if offset == 0 {
+            rev = page["revision"].as_str().unwrap().into();
+            assert!(page["target_invariants"].is_object());
+        }
+        combined.push_str(page["markdown"].as_str().unwrap());
+        match page["next_offset"].as_u64() {
+            Some(next) => offset = next as usize,
+            None => break,
+        }
+    }
+    assert!(combined.contains("# Refactoring Brief:"));
+    assert!(combined.contains("archguard verify-brief"));
+}
+
+#[tokio::test]
+async fn verify_brief_rejects_invalid_args_and_f02_escapes() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, outside) = (base.path().join("root"), base.path().join("outside"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.json"), "{}").unwrap();
+    let handler = ArchguardTools::with_profile(root.clone(), McpProfile::Compact);
+
+    let neither = handler
+        .verify_brief(Parameters(VerifyBriefParams::default()))
+        .await
+        .unwrap_err();
+    assert_eq!(neither.code, ErrorCode::INVALID_PARAMS);
+    let both = handler
+        .verify_brief(Parameters(VerifyBriefParams {
+            brief_path: Some("brief.json".into()),
+            target_invariants: Some(serde_json::json!({})),
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(both.code, ErrorCode::INVALID_PARAMS);
+    let esc = handler
+        .verify_brief(Parameters(VerifyBriefParams {
+            brief_path: Some("../outside/secret.json".into()),
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(esc.code, ErrorCode::INVALID_PARAMS);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("secret.json"), root.join("link.json")).unwrap();
+        let sym = handler
+            .verify_brief(Parameters(VerifyBriefParams {
+                brief_path: Some("link.json".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(sym.code, ErrorCode::INVALID_PARAMS);
+    }
+}
+
+#[tokio::test]
+async fn verify_brief_verifies_brief_path_and_inline_invariants() {
+    let dir = cyclic_fixture();
+    let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+    let cut = tools::SimOpWire::CutEdge {
+        from: "lib".into(),
+        to: "app".into(),
+    };
+    let sim: Value = serde_json::from_str(
+        &handler
+            .simulate(Parameters(SimulateParams {
+                ops: vec![cut],
+                brief: Some(true),
+                ..Default::default()
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let inv = sim["target_invariants"].clone();
+
+    let run = tools::analyze_run(dir.path(), None).unwrap();
+    let brief = archguard_engine::build_project_brief(
+        &run.root,
+        &run.loaded,
+        &run.file_graph,
+        &[archguard_engine::analysis::SimOp::CutEdge {
+            from: "lib".into(),
+            to: "app".into(),
+        }],
+        None,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("brief.json"),
+        serde_json::to_string(&brief).unwrap(),
+    )
+    .unwrap();
+
+    let before: Value = serde_json::from_str(
+        &handler
+            .verify_brief(Parameters(VerifyBriefParams {
+                target_invariants: Some(inv.clone()),
+                view_depth: Some(0),
+                ..Default::default()
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(before["status"], "fail");
+
+    std::fs::write(
+        dir.path().join("src/lib/two.ts"),
+        "export const two = () => 2;\n",
+    )
+    .unwrap();
+    let after_file_text = handler
+        .verify_brief(Parameters(VerifyBriefParams {
+            brief_path: Some("brief.json".into()),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    assert!(after_file_text.len() <= tools::MAX_RESPONSE_BYTES);
+    assert_eq!(
+        serde_json::from_str::<Value>(&after_file_text).unwrap()["status"],
+        "pass"
+    );
+    let after_inline_text = handler
+        .verify_brief(Parameters(VerifyBriefParams {
+            target_invariants: Some(inv),
+            view_depth: Some(0),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    assert!(after_inline_text.len() <= tools::MAX_RESPONSE_BYTES);
+    assert_eq!(
+        serde_json::from_str::<Value>(&after_inline_text).unwrap()["status"],
+        "pass"
+    );
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}");
+}
+
+#[tokio::test]
+async fn compare_supports_staged_index_and_rejects_target_with_staged() {
+    let dir = cyclic_fixture();
+    std::fs::write(
+        dir.path().join("src/lib/two.ts"),
+        "export const two = () => 2;\n",
+    )
+    .unwrap();
+    git_in(dir.path(), &["init", "--quiet", "--template="]);
+    git_in(dir.path(), &["add", "src", "archguard.toml"]);
+    git_in(dir.path(), &["commit", "--quiet", "-m", "clean base"]);
+    std::fs::write(
+        dir.path().join("src/lib/two.ts"),
+        "import { one } from '../app/one';\nexport const two = () => one();\n",
+    )
+    .unwrap();
+    git_in(dir.path(), &["add", "src/lib/two.ts"]);
+
+    let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+    let base_params = CompareParams {
+        path: None,
+        base: "HEAD".into(),
+        target: Some("HEAD".into()),
+        staged: Some(true),
+        query: None,
+        offset: None,
+        limit: None,
+        expected_revision: None,
+    };
+    let conflict = handler
+        .compare(Parameters(base_params.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::INVALID_PARAMS);
+
+    let text = handler
+        .compare(Parameters(CompareParams {
+            target: None,
+            ..base_params
+        }))
+        .await
+        .unwrap();
+    assert!(text.len() <= tools::MAX_RESPONSE_BYTES);
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["metadata"]["target"], "index");
+    assert!(value["metadata"]["new_findings"].as_u64().unwrap() >= 1);
+    assert!(
+        value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "new_finding" && row["finding_kind"] == "cycle"),
+        "{value}"
+    );
 }

@@ -22,6 +22,7 @@ impl ArchguardTools {
     pub(crate) fn full_router() -> ToolRouter<Self> {
         let mut router = Self::base_router();
         router.merge(Self::inspect_router());
+        router.merge(Self::brief_router());
         router.merge(Self::review_kpi_router());
         router.merge(Self::review_decision_router());
         router.merge(Self::pr_comment_router());
@@ -40,6 +41,7 @@ impl ArchguardTools {
     pub(crate) fn compact_router() -> ToolRouter<Self> {
         let mut router = Self::base_router();
         router.merge(Self::inspect_router());
+        router.merge(Self::brief_router());
         profile::filter_compact_router(router)
     }
 
