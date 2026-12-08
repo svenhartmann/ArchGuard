@@ -91,6 +91,7 @@ pub fn table_rows(
             .any(|k| k.eq_ignore_ascii_case(&c.name));
         out.push(Line {
             flags: i32::from(pk) | (i32::from(c.nullable) << 1),
+            key: format!("{}.{}", table.name, c.name),
             ..line(7, &c.name, &c.data_type)
         });
     }

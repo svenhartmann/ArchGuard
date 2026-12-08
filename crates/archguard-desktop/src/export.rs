@@ -35,6 +35,7 @@ mod cells;
 mod file;
 mod graph;
 mod image;
+mod impact;
 mod markdown;
 mod quality;
 mod security;
@@ -47,6 +48,7 @@ pub use calls::{CallCycle, CallEdge, CallRank, CallsInput, calls_snapshot};
 pub use file::write;
 pub use graph::{GraphEdge, GraphFilters, GraphInput, GraphNode, graph_snapshot};
 pub use image::{Rect, png};
+pub use impact::{impact_json, impact_markdown};
 pub use quality::{QualityFilters, QualityInput, quality_snapshot};
 pub use security::{SecurityFilters, security_snapshot};
 pub use services::{ServiceFilters, services_snapshot};
@@ -81,6 +83,7 @@ pub enum View {
     Quality,
     Architecture,
     Calls,
+    Impact,
 }
 
 impl View {
@@ -93,6 +96,7 @@ impl View {
             View::Quality => "quality",
             View::Architecture => "architecture",
             View::Calls => "calls",
+            View::Impact => "impact",
         }
     }
 }

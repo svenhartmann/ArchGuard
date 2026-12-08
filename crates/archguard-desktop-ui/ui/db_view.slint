@@ -5,6 +5,7 @@ import { Theme } from "theme.slint";
 import { Tab, EmptyState, Button, Icon, Icons, FocusRing } from "widgets.slint";
 import { Fmt } from "format.slint";
 import { EsClassView } from "es_class.slint";
+import { ImpactData } from "impact_view.slint";
 import { Mono } from "services_sections.slint";
 
 export struct DbEngine {
@@ -178,6 +179,20 @@ component RelLine inherits HorizontalLayout {
             enabled: r.clickable;
             mouse-cursor: r.clickable ? pointer : default;
             clicked => { DatabaseData.open(r.open-file, r.line); }
+        }
+    }
+    if r.kind == 2 || r.kind == 11 || (r.kind == 7 && r.key != ""): Rectangle {
+        width: impact-lbl.preferred-width + 8px;
+        height: impact-lbl.preferred-height;
+        impact-lbl := Text {
+            x: 4px;
+            text: @tr("Impact");
+            color: Theme.accent;
+            font-size: Theme.font-caption;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { ImpactData.analyze-target(r.kind == 7 ? "column:" + r.key : "table:" + r.text); }
         }
     }
 }

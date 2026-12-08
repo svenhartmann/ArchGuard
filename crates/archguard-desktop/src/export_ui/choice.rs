@@ -61,6 +61,7 @@ pub fn view(kind: &str) -> Option<View> {
         "quality" => View::Quality,
         "architecture" => View::Architecture,
         "calls" => View::Calls,
+        "impact" => View::Impact,
         _ => return None,
     })
 }
@@ -103,6 +104,7 @@ mod tests {
             "quality",
             "architecture",
             "calls",
+            "impact",
         ] {
             assert_eq!(check(kind, 0, Choice::Markdown), Ok(()), "{kind}");
             assert_eq!(check(kind, 0, Choice::Json), Ok(()), "{kind}");

@@ -3,7 +3,8 @@
 // case. Data in DomainData (domain_data.slint).
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { SectionHeading, Badge, Disclosure } from "widgets.slint";
+import { SectionHeading, Badge, Disclosure, Button } from "widgets.slint";
+import { ImpactData } from "impact_view.slint";
 import { Fmt } from "format.slint";
 import { Para, Heading } from "flow_parts.slint";
 import { StateDiagram, DomainKinds } from "domain_canvas.slint";
@@ -124,6 +125,10 @@ export component EntityFocus inherits ScrollView {
             line: m.line;
         }
         HorizontalLayout {
+            alignment: start;
+            Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-target("symbol:" + m.title); } }
+        }
+        HorizontalLayout {
             spacing: 28px;
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -236,6 +241,10 @@ export component EventFocus inherits VerticalLayout {
                 text: m.note.badge != "" ? @tr("Edit note for agent…") : @tr("Note for agent…");
                 clicked => { DomainData.open-note(m.note.id, m.note.text); }
             }
+            SmallLink {
+                text: @tr("Analyze impact");
+                clicked => { ImpactData.analyze-target("event:" + m.title); }
+            }
         }
     }
     FlowCanvas {
@@ -264,6 +273,10 @@ export component UseCaseFocus inherits ScrollView {
             location: m.location;
             file: m.file;
             line: m.line;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-target("symbol:" + m.title); } }
         }
         SectionHeading { label: @tr("What it does"); }
         if m.items.length == 0: Para { text: @tr("No request and no entity method read."); muted: true; }

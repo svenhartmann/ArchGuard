@@ -6,6 +6,7 @@ import { Button, TipArea, SectionHeading, Badge } from "widgets.slint";
 import { LineEdit, TextEdit } from "fields.slint";
 import { Para, LinkLine, PanelTitle, Fact } from "flow_parts.slint";
 import { Fmt } from "format.slint";
+import { ImpactData } from "impact_view.slint";
 
 // An action of the screen and what the backend says to it.
 export struct FlowAction {
@@ -188,6 +189,7 @@ component ActionBox inherits VerticalLayout {
         show-line(f, l) => { root.show-line(f, l); }
     }
     LinkLine { text: @tr("Follow into the backend and services ›"); clicked => { root.drill(item.index); } }
+    SmallLink { text: @tr("Analyze impact"); clicked => { ImpactData.analyze-target("endpoint:" + item.call); } }
 }
 
 export component ScreensInspector inherits Rectangle {
@@ -261,6 +263,10 @@ export component ScreensInspector inherits Rectangle {
             }
             if data.mode == 1: VerticalLayout {
                 spacing: 8px;
+                HorizontalLayout {
+                    alignment: start;
+                    Button { text: @tr("Analyze impact"); compact: true; clicked => { ImpactData.analyze-target("screen:" + data.title); } }
+                }
                 if data.route != "": Fact { label: @tr("Route"); value: data.route; mono: true; }
                 VerticalLayout {
                     spacing: 1px;

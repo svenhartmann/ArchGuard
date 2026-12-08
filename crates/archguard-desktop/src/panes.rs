@@ -46,6 +46,10 @@ pub const SETTINGS: &str = "settings";
 /// the view bar.
 pub const COMPARE: &str = "compare";
 
+/// View → Impact analysis… and context actions from views, open once per
+/// document on demand; not in the view bar.
+pub const IMPACT: &str = "impact";
+
 /// The order in which a pane that needs a view takes one not open yet.
 const FREE_ORDER: [&str; 13] = [
     "dsm",
@@ -131,7 +135,7 @@ impl Default for Layout {
 
 /// A view kind this version knows.
 pub fn known(kind: &str) -> bool {
-    VIEWS.contains(&kind) || kind == FILE || kind == SETTINGS || kind == COMPARE
+    VIEWS.contains(&kind) || kind == FILE || kind == SETTINGS || kind == COMPARE || kind == IMPACT
 }
 
 /// Kinds of which a document can show several instances, each with its
@@ -807,5 +811,16 @@ mod tests {
         l.navigate("elasticsearch");
         assert_eq!(l.focused(), "database");
         assert!(VIEWS.contains(&"database") && !VIEWS.contains(&"elasticsearch"));
+    }
+
+    #[test]
+    fn impact_is_an_on_demand_tab_not_a_14th_view_bar_tab() {
+        assert_eq!(VIEWS.len(), 13);
+        assert!(!VIEWS.contains(&IMPACT));
+        assert!(known(IMPACT));
+        let mut l = Layout::single("graph");
+        assert!(l.split_right(Some(IMPACT), None).is_some());
+        assert_eq!(l.panes.len(), 2);
+        assert_eq!(l.focused(), IMPACT);
     }
 }
