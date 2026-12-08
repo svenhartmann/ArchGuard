@@ -17,6 +17,10 @@ mod change_context;
 mod change_context_data;
 mod change_context_graph;
 mod check_gate;
+mod clustering;
+mod clustering_signals;
+#[cfg(test)]
+mod clustering_tests;
 mod knowledge_metrics;
 mod measurement_runs;
 pub use archguard_semantic::code_metrics::{
@@ -152,6 +156,7 @@ pub use check_gate::{
     gate_fails, note_value, note_word, noted_gaps, noted_gaps_value, read_baseline,
     read_repo_baseline, review_gate_findings, view_notes,
 };
+pub use clustering::{DecomposeOptions, analyze_bounded_contexts};
 pub use co_change::{CoChangeFile, CoChangeOptions, CoChangePair, CoChangeReport, co_change};
 pub use cohesion::{
     CohesionBoundary, CohesionGroup, CohesionPackage, CohesionReport, analyze_cohesion,
