@@ -269,6 +269,60 @@ pub(crate) enum Command {
         #[arg(long)]
         classes: bool,
     },
+    /// Propose bounded-context hypotheses from static imports, Git co-change,
+    /// SQL tables and CODEOWNERS, with validated simulation ops (ADR 0034).
+    Decompose {
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+        /// Louvain modularity resolution in [0.25, 4.0] (higher = finer contexts).
+        #[arg(long, default_value_t = 1.0)]
+        resolution: f64,
+        /// Git history window for co-change evidence (e.g. 180.days).
+        #[arg(long, value_name = "WINDOW")]
+        since: Option<String>,
+        /// Minimum shared commits for a co-change pair.
+        #[arg(long, value_name = "N", default_value_t = 3)]
+        min_shared: u32,
+        /// Restrict clustering to one module subtree.
+        #[arg(long, value_name = "MODUL")]
+        within: Option<String>,
+        /// Override module tree depth (default: config modules.depth).
+        #[arg(long, value_name = "N")]
+        depth: Option<usize>,
+        /// Clustering granularity: module (default) or file.
+        #[arg(long, value_enum, default_value = "module")]
+        level: LevelArg,
+        /// Weight for static code dependencies (default 0.50).
+        #[arg(long, default_value_t = 0.50)]
+        weight_static: f64,
+        /// Weight for Git co-change coupling (default 0.25).
+        #[arg(long, default_value_t = 0.25)]
+        weight_cochange: f64,
+        /// Weight for shared SQL tables (default 0.25).
+        #[arg(long, default_value_t = 0.25)]
+        weight_tables: f64,
+        /// Optional weight for CODEOWNERS team overlap (default 0.0; Conway evaluation only).
+        #[arg(long, default_value_t = 0.0)]
+        weight_ownership: f64,
+        /// Disable Git co-change collection.
+        #[arg(long)]
+        no_git: bool,
+        /// Disable SQL table collection.
+        #[arg(long)]
+        no_tables: bool,
+        /// Disable CODEOWNERS ownership collection and Conway evaluation.
+        #[arg(long)]
+        no_ownership: bool,
+        /// Focus output and `--emit-ops` on a single cluster id (e.g. bc-1).
+        #[arg(long, value_name = "ID")]
+        cluster: Option<String>,
+        /// Write frozen `Vec<SimOp>` JSON for `archguard simulate --ops`.
+        #[arg(long, value_name = "DATEI")]
+        emit_ops: Option<PathBuf>,
+        /// Which simulation plan `--emit-ops` exports: boundary-cuts (default) or rehome.
+        #[arg(long, value_enum, default_value = "boundary-cuts")]
+        ops_mode: DecomposeOpsMode,
+    },
     /// Read quality history, or explicitly record current per-package measurements.
     QualityHistory {
         #[arg(value_name = "PFAD")]
@@ -805,6 +859,7 @@ impl Command {
             | Command::Performance { path, .. }
             | Command::Calls { path, .. }
             | Command::Cohesion { path, .. }
+            | Command::Decompose { path, .. }
             | Command::QualityHistory { path, .. }
             | Command::TestEvidence { path, .. }
             | Command::Mutations { path, .. }
@@ -871,7 +926,8 @@ impl Command {
         match self {
             Command::Scan { level, .. }
             | Command::Cycles { level, .. }
-            | Command::Hotspots { level, .. } => level.to_engine(),
+            | Command::Hotspots { level, .. }
+            | Command::Decompose { level, .. } => level.to_engine(),
             _ => Level::Module,
         }
     }
@@ -927,4 +983,11 @@ pub(crate) enum AccessFrom {
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(crate) enum AccessOnly {
     ServiceGuarded,
+}
+
+/// `decompose --ops-mode`: boundary-cut ops or validated re-homing moves.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum DecomposeOpsMode {
+    BoundaryCuts,
+    Rehome,
 }

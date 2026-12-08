@@ -43,6 +43,7 @@ mod check_cmd;
 mod coverage_cmd;
 mod cycle_view;
 mod db;
+mod decompose_cmd;
 mod diagram_cmd;
 mod doctor_cmd;
 mod domain_cmd;
@@ -192,9 +193,6 @@ fn run(cli: &Cli) -> i32 {
     }
     if let Some(code) = standalone(cli, &root) {
         return code;
-    }
-    if let Command::QualityHistory { record: false, .. } = &cli.command {
-        return engineering_cmd::history(cli, &root);
     }
     if let Some(code) = review_command(cli, &root) {
         return code;
@@ -396,6 +394,7 @@ fn run(cli: &Cli) -> i32 {
         | Command::Doctor
         | Command::Update { .. }
         | Command::Evaluate { .. }
+        | Command::Decompose { .. }
         | Command::ReviewDecision { .. } => unreachable!("handled before the analysis"),
     }
 }
@@ -423,6 +422,8 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
         } => evaluate_cmd::run(cli, root, assessment.as_deref(), *init),
         // The register needs no analysis; run before the analysis path.
         Command::ReviewDecision { action } => review_session_cmd::run(cli, root, action),
+        Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
+        Command::Decompose { .. } => decompose_cmd::run_project(cli, root),
         _ => return None,
     })
 }

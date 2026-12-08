@@ -52,6 +52,9 @@ msgstr "Compilerbasierte Klassen, Methoden, Aufrufe sowie Analyseabdeckung und D
 msgid "Inspect cohesion of package members and candidates for splitting a package."
 msgstr "Zusammenhalt der Paketmitglieder und Kandidaten für eine Paketaufteilung untersuchen."
 
+msgid "Propose bounded-context hypotheses from static imports, Git co-change, SQL tables and CODEOWNERS, with simulation ops."
+msgstr "Bounded-Context-Hypothesen aus statischen Importen, Git-Co-Change, SQL-Tabellen und CODEOWNERS samt Simulations-Ops vorschlagen."
+
 msgid "Assess architecture pattern candidates from evidence. These are hypotheses, not a configured target architecture."
 msgstr "Architekturmuster-Kandidaten aus Belegen bewerten. Das sind Hypothesen, keine konfigurierte Zielarchitektur."
 
