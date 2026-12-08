@@ -89,6 +89,8 @@ mod tree_order;
 #[cfg(test)]
 mod tree_width_check;
 mod ui;
+#[cfg(test)]
+mod ui_live_check;
 mod update_ui;
 mod view_export;
 mod web;
