@@ -3,30 +3,82 @@
 //! ([`plan_cycle_repairs`], the desktop explorer's "Repair plans"). Each
 //! plan's `ops` are SimOp cuts that `archguard simulate --ops` replays.
 
+use std::path::Path;
+
+use archguard_engine::LoadedConfig;
 use archguard_engine::analysis::{
-    DEFAULT_MAX_EXAMINED, RepairPlans, RepairStats, SimOp, plan_cycle_repairs,
+    DEFAULT_MAX_EXAMINED, MAX_PLANS, RepairPlans, RepairStats, SimOp, plan_cycle_repairs,
 };
+use archguard_engine::build_repair_plan_brief;
 use archguard_engine::core::{Finding, FindingKind, Graph, Report};
 use serde_json::{Value, json};
 
 use crate::args::{Cli, Command, Format};
+use crate::brief_cmd;
 use crate::output::{EXIT_OK, analysis_error, emit, to_pretty_json, usage};
 
 /// `suggest`: the plans with `--plans`, else the findings' single cuts.
-pub(crate) fn run(cli: &Cli, graph: &Graph, report: &Report) -> i32 {
+pub(crate) fn run(
+    cli: &Cli,
+    root: &Path,
+    loaded: &LoadedConfig,
+    graph: &Graph,
+    report: &Report,
+) -> i32 {
     let Command::Suggest {
         cycle,
         max,
         plans: with_plans,
+        brief,
         ..
     } = &cli.command
     else {
         unreachable!("dispatched for suggest only");
     };
+    if *brief {
+        return brief_from_plan(cli, root, loaded, graph, report);
+    }
     if *with_plans {
         plans(cli, cycle.as_deref(), graph, report)
     } else {
         single_cuts(cli, cycle.as_deref(), *max, report)
+    }
+}
+
+fn brief_from_plan(
+    cli: &Cli,
+    root: &Path,
+    loaded: &LoadedConfig,
+    graph: &Graph,
+    report: &Report,
+) -> i32 {
+    let Command::Suggest {
+        cycle, plan, out, ..
+    } = &cli.command
+    else {
+        unreachable!("dispatched for suggest only");
+    };
+    let cycle_id = cycle.as_deref().unwrap_or("");
+    let plan_index = *plan;
+    if let Err(code) = brief_cmd::resolve_brief_format(cli, cli.format) {
+        return code;
+    }
+    if !(1..=MAX_PLANS).contains(&plan_index) {
+        return usage(format!(
+            "invalid --plan {plan_index}: expected 1..={MAX_PLANS}"
+        ));
+    }
+    if !report
+        .findings
+        .iter()
+        .any(|f| f.kind == FindingKind::Cycle && f.id == cycle_id)
+    {
+        return usage(format!("unknown cycle '{cycle_id}'"));
+    }
+    match build_repair_plan_brief(root, loaded, graph, report, cycle_id, plan_index) {
+        Ok(brief) => brief_cmd::emit_brief(cli, &brief, cli.format, out.as_deref()),
+        Err(err) if err.to_string().contains("out of range") => usage(err),
+        Err(err) => analysis_error(err),
     }
 }
 

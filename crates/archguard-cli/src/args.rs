@@ -40,6 +40,9 @@ pub(crate) struct Cli {
     /// Extra diagnostics on stdout.
     #[arg(long, short = 'v', global = true)]
     pub(crate) verbose: bool,
+    /// Set by `main` when `--format` was explicitly passed on the command line.
+    #[arg(skip)]
+    pub(crate) format_explicit: bool,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -74,7 +77,8 @@ pub(crate) enum Format {
     Asciidoc,
     /// Word document of `doc --arc42`, e.g. for a Confluence import.
     Docx,
-    /// Markdown assessment of `review`, as the desktop exports it.
+    /// Markdown output (accepts `--format md` or `--format markdown`).
+    #[value(alias = "md")]
     Markdown,
 }
 
@@ -602,6 +606,24 @@ pub(crate) enum Command {
         /// Applied after operations supplied as command-line flags.
         #[arg(long, value_name = "DATEI")]
         ops: Option<PathBuf>,
+        /// Output format (default: text; with `--brief`: md).
+        #[arg(long, value_enum, default_value = "text")]
+        format: Format,
+        /// Generate an executable Refactoring Brief instead of a SimDelta.
+        #[arg(long)]
+        brief: bool,
+        /// With `--brief`: write the brief to this file instead of stdout.
+        #[arg(long, requires = "brief", value_name = "DATEI")]
+        out: Option<PathBuf>,
+    },
+    /// Verify an executable Refactoring Brief JSON against the current repository.
+    VerifyBrief {
+        /// Path to the Refactoring Brief JSON file.
+        #[arg(value_name = "BRIEF")]
+        brief: PathBuf,
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
         /// Output format (default: text).
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
@@ -620,6 +642,15 @@ pub(crate) enum Command {
         /// Up to three repair plans (sets of dependencies to remove) per cycle instead.
         #[arg(long, conflicts_with = "max")]
         plans: bool,
+        /// Generate an executable Refactoring Brief for one repair plan (requires `--plans` and `--cycle`).
+        #[arg(long, requires_all = ["plans", "cycle"])]
+        brief: bool,
+        /// 1-based repair plan index for `--brief` (1..=3, default: 1).
+        #[arg(long, requires = "brief", default_value_t = 1, value_name = "N")]
+        plan: usize,
+        /// With `--brief`: write the brief to this file instead of stdout.
+        #[arg(long, requires = "brief", value_name = "DATEI")]
+        out: Option<PathBuf>,
     },
     /// Baseline ratchet: accept existing cycles, block new ones.
     Baseline {
@@ -827,6 +858,7 @@ impl Command {
             | Command::Suggest { path, .. }
             | Command::Dsm { path, .. }
             | Command::Simulate { path, .. }
+            | Command::VerifyBrief { path, .. }
             | Command::Snapshot { path, .. }
             | Command::Trend { path, .. }
             | Command::Init { path, .. }

@@ -39,6 +39,7 @@ use output::{EXIT_FOUND, EXIT_OK, EXIT_USAGE, analysis_error, emit, to_pretty_js
 mod access_layers_cmd;
 mod architecture_cmd;
 mod assessment_cmd;
+mod brief_cmd;
 mod check_cmd;
 mod coverage_cmd;
 mod cycle_view;
@@ -74,7 +75,15 @@ mod workspace_cmd;
 /// named `archguard <command>`; under `mcp` each tool call is one.
 fn main() -> ExitCode {
     let matches = Cli::command().get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let sub_explicit = matches.subcommand().and_then(|(_, sub)| {
+        sub.try_contains_id("format")
+            .ok()
+            .filter(|&ok| ok)
+            .and_then(|_| sub.value_source("format"))
+    }) == Some(clap::parser::ValueSource::CommandLine);
+    cli.format_explicit = sub_explicit
+        || matches.value_source("format") == Some(clap::parser::ValueSource::CommandLine);
     let probe_root = match &cli.command {
         Command::Mcp { root, .. } => resolve_root(Some(root)),
         command => resolve_root(command.path()),
@@ -353,24 +362,8 @@ fn run(cli: &Cli) -> i32 {
             format,
             ..
         } => dsm_cmd::run(cli, *format, expand, within.as_deref(), &loaded, &graph),
-        Command::Simulate {
-            cut,
-            move_node,
-            merge,
-            ops,
-            format,
-            ..
-        } => simulate_cmd::run(
-            cli,
-            *format,
-            cut,
-            move_node,
-            merge,
-            ops.as_deref(),
-            &loaded,
-            &graph,
-        ),
-        Command::Suggest { .. } => suggest_cmd::run(cli, &graph, &report),
+        Command::Simulate { .. } => simulate_cmd::run(cli, &root, &loaded, &graph),
+        Command::Suggest { .. } => suggest_cmd::run(cli, &root, &loaded, &graph, &report),
         Command::Baseline { action } => baseline(cli, &root, &loaded, action, &report),
         Command::Config { .. } => config(cli, &report, &loaded),
         Command::Snapshot { tag, .. } => {
@@ -396,6 +389,7 @@ fn run(cli: &Cli) -> i32 {
         | Command::Doctor
         | Command::Update { .. }
         | Command::Evaluate { .. }
+        | Command::VerifyBrief { .. }
         | Command::ReviewDecision { .. } => unreachable!("handled before the analysis"),
     }
 }
@@ -496,6 +490,7 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
         ),
         Command::Sbom { .. } => sbom_cmd::run(cli, root),
         Command::Report { out, .. } => report_cmd::run(cli, root, out.as_deref()),
+        Command::VerifyBrief { brief, format, .. } => brief_cmd::verify(cli, root, brief, *format),
         Command::Workspace {
             sources, target, ..
         } => workspace_cmd::run(cli, root, *sources, target),

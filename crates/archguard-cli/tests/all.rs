@@ -4,6 +4,7 @@
 mod access_layers_cli;
 mod arc42_file_cli;
 mod branch_diff_cli;
+mod brief_cli;
 mod check_baseline_cli;
 mod check_conventions_baseline_cli;
 mod check_false_green_cli;
