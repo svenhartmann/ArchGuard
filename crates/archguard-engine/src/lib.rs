@@ -47,6 +47,12 @@ mod evaluation;
 mod fitness_metrics;
 #[cfg(test)]
 mod fitness_metrics_tests;
+mod fitness_ownership;
+#[cfg(test)]
+mod fitness_ownership_tests;
+mod fitness_services;
+#[cfg(test)]
+mod fitness_services_tests;
 mod fitness_validate;
 #[cfg(test)]
 mod fitness_validate_tests;
@@ -175,6 +181,12 @@ pub use effective::{
     derive_project_hints, effective_config_string,
 };
 pub use fitness_metrics::{MetricEvalContext, evaluate_metric_rules, evaluate_metric_rules_with};
+pub use fitness_ownership::{
+    OwnershipEvalContext, evaluate_ownership_rules, evaluate_ownership_rules_with,
+};
+pub use fitness_services::{
+    ServiceEvalContext, evaluate_service_rules, evaluate_service_rules_with,
+};
 pub use fitness_validate::validate_fitness_rules;
 pub use kpi_payload::ReviewKpis;
 pub use mutation_report::{

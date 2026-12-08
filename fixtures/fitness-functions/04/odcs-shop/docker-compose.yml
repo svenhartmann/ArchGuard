@@ -1,0 +1,11 @@
+services:
+  postgres:
+    image: postgres:16
+  billing:
+    build: ./services/billing
+    environment:
+      DATABASE_URL: postgres://postgres:5432/shop
+  reporting:
+    build: ./services/reporting
+    environment:
+      DATABASE_URL: postgres://postgres:5432/shop
