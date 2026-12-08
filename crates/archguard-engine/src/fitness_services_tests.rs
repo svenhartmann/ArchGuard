@@ -431,3 +431,71 @@ fn service_topology_loader_is_strictly_lazy() {
     .unwrap();
     assert_eq!(calls, 1);
 }
+
+#[test]
+fn forbid_direct_table_access_treats_bare_globs_strictly_as_paths_not_service_names() {
+    let mut attrs = empty_attrs();
+    attrs.nodes.insert(
+        NodeId(1),
+        archguard_analysis::NodeMeta {
+            path: "repositories/order_repo.ts".into(),
+            layer: None,
+            owners: vec![],
+            service: Some("controllers".into()),
+        },
+    );
+    let mut paths = BTreeMap::new();
+    paths.insert(
+        "repositories/order_repo.ts".into(),
+        "repositories/order_repo.ts".into(),
+    );
+    let ctx = ServiceEvalContext {
+        root: Path::new("."),
+        attrs: &attrs,
+        source_paths: &paths,
+    };
+
+    let mut topo = ServiceTopology::default();
+    topo.datastores.accesses.push(TableAccess {
+        service: "controllers".into(),
+        table: "orders".into(),
+        schema: Some("public".into()),
+        mode: AccessMode::Read,
+        evidence: vec![ServiceEvidence {
+            file: "repositories/order_repo.ts".into(),
+            pointer: String::new(),
+            line: Some(12),
+            description: "SELECT * FROM orders".into(),
+        }],
+    });
+
+    // Bare glob "controllers" is strictly a path selector (ADR 0032 §2): must NOT match
+    // repositories/order_repo.ts just because its service is named "controllers".
+    let bare_rule = CustomRule {
+        id: "bare-path-only".into(),
+        kind: Some(FitnessRuleKind::ForbidDirectTableAccess),
+        scope: Some(StringOrList::from("controllers")),
+        severity: FitnessSeverity::Error,
+        ..CustomRule::default()
+    };
+    let bare_findings =
+        evaluate_service_rules_with(&ctx, &[bare_rule], || Ok(topo.clone())).unwrap();
+    assert!(
+        bare_findings
+            .iter()
+            .all(|f| !f.id.starts_with("fitness:bare-path-only:")),
+        "bare glob must not match service name: {bare_findings:?}"
+    );
+
+    // Explicit `service:controllers` DOES match.
+    let svc_rule = CustomRule {
+        id: "explicit-service".into(),
+        kind: Some(FitnessRuleKind::ForbidDirectTableAccess),
+        scope: Some(StringOrList::from("service:controllers")),
+        severity: FitnessSeverity::Error,
+        ..CustomRule::default()
+    };
+    let svc_findings = evaluate_service_rules_with(&ctx, &[svc_rule], || Ok(topo)).unwrap();
+    assert_eq!(svc_findings.len(), 1, "{svc_findings:?}");
+    assert!(svc_findings[0].id.starts_with("fitness:explicit-service:"));
+}

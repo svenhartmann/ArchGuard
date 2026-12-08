@@ -59,9 +59,11 @@ fn run_list(cli: &Cli, config: &Config) -> i32 {
     EXIT_OK
 }
 
-fn render_list_json(enabled: &BTreeSet<&str>, active_rules: &[CustomRule]) -> String {
-    let packs: Vec<Value> = builtin_packs()
-        .iter()
+pub(crate) fn render_list_json(enabled: &BTreeSet<&str>, active_rules: &[CustomRule]) -> String {
+    let mut sorted: Vec<_> = builtin_packs().iter().collect();
+    sorted.sort_by_key(|pack| pack.name);
+    let packs: Vec<Value> = sorted
+        .into_iter()
         .map(|pack| {
             json!({
                 "name": pack.name,
@@ -78,9 +80,11 @@ fn render_list_json(enabled: &BTreeSet<&str>, active_rules: &[CustomRule]) -> St
     to_pretty_json(&json!({ "packs": packs, "active_rules": active }))
 }
 
-fn render_list_text(enabled: &BTreeSet<&str>, active_rules: &[CustomRule]) -> String {
+pub(crate) fn render_list_text(enabled: &BTreeSet<&str>, active_rules: &[CustomRule]) -> String {
+    let mut sorted: Vec<_> = builtin_packs().iter().collect();
+    sorted.sort_by_key(|pack| pack.name);
     let mut out = String::from("Built-in rule packs:\n");
-    for pack in builtin_packs() {
+    for pack in sorted {
         let mark = if enabled.contains(pack.name) {
             " [enabled]"
         } else {

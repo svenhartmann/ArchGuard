@@ -49,7 +49,22 @@ fn rules_list_and_explain_work_without_scan_and_reject_unknown_with_exit_2() {
         String::from_utf8_lossy(&out.stderr)
     );
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(json["packs"].as_array().unwrap().len(), 5);
+    let pack_names: Vec<&str> = json["packs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        pack_names,
+        [
+            "clean-architecture",
+            "ddd-boundaries",
+            "hexagonal",
+            "microservice-autonomy",
+            "modular-monolith"
+        ]
+    );
 
     let explain = bin()
         .args(["rules", "explain", "microservice-autonomy"])

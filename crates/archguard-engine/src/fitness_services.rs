@@ -73,15 +73,19 @@ where
         return Ok(Vec::new());
     }
     let topology = load_topology()?;
+    let by_path: HashMap<&str, NodeId> = ctx
+        .attrs
+        .nodes
+        .iter()
+        .map(|(&id, meta)| (meta.path.as_str(), id))
+        .collect();
     let rev_paths: HashMap<&str, NodeId> = ctx
         .source_paths
         .iter()
         .filter_map(|(node_name, rel)| {
-            ctx.attrs
-                .nodes
-                .iter()
-                .find(|(_, m)| m.path == *node_name)
-                .map(|(&id, _)| (rel.as_str(), id))
+            by_path
+                .get(node_name.as_str())
+                .map(|&id| (rel.as_str(), id))
         })
         .collect();
 
@@ -116,7 +120,7 @@ fn evaluate_shared_table_rule(
     let mode = rule.access_mode.unwrap_or_default();
     let unless_contracted = rule.unless_contracted.unwrap_or(false);
     let scope_filter = match &rule.scope {
-        Some(list) => Some(CompiledFilter::compile(list.as_slice())?),
+        Some(list) => Some(CompiledFilter::compile(list.as_slice(), true)?),
         None => None,
     };
     let exceptions = compile_shared_table_unless(rule.unless.as_ref())?;
@@ -352,8 +356,14 @@ fn evaluate_direct_table_access_rule(
     out: &mut Vec<Finding>,
 ) -> Result<(), ArchguardError> {
     let mode = rule.access_mode.unwrap_or_default();
-    let scope = CompiledFilter::compile(rule.scope.as_ref().map_or(&[], StringOrList::as_slice))?;
-    let unless = CompiledFilter::compile(rule.unless.as_ref().map_or(&[], StringOrList::as_slice))?;
+    let scope = CompiledFilter::compile(
+        rule.scope.as_ref().map_or(&[], StringOrList::as_slice),
+        false,
+    )?;
+    let unless = CompiledFilter::compile(
+        rule.unless.as_ref().map_or(&[], StringOrList::as_slice),
+        false,
+    )?;
 
     let mut grouped: BTreeMap<(String, String), Vec<Ref>> = BTreeMap::new();
     for access in &topology.datastores.accesses {
@@ -450,7 +460,7 @@ fn evaluate_sync_from_event_rule(
     out: &mut Vec<Finding>,
 ) -> Result<(), ArchguardError> {
     let scope = match &rule.scope {
-        Some(list) => Some(CompiledFilter::compile(list.as_slice())?),
+        Some(list) => Some(CompiledFilter::compile(list.as_slice(), true)?),
         None => None,
     };
     let unless_pairs = compile_event_unless(rule.unless.as_ref())?;
@@ -530,7 +540,7 @@ fn evaluate_sync_from_event_rule(
 }
 
 impl CompiledFilter {
-    fn compile(patterns: &[String]) -> Result<Self, ArchguardError> {
+    fn compile(patterns: &[String], bare_matches_service: bool) -> Result<Self, ArchguardError> {
         let node = CompiledSelector::compile(patterns)?;
         let mut table_b = GlobSetBuilder::new();
         let mut svc_b = GlobSetBuilder::new();
@@ -543,7 +553,7 @@ impl CompiledFilter {
             } else if let Some(rest) = trimmed.strip_prefix("service:") {
                 svc_b.add(compile_glob(rest)?);
                 has_svc = true;
-            } else if !trimmed.contains(':') {
+            } else if bare_matches_service && !trimmed.contains(':') {
                 svc_b.add(compile_glob(trimmed)?);
                 has_svc = true;
             }
@@ -643,8 +653,8 @@ fn compile_event_unless(
             ArchguardError::Config(format!("edge exception {raw:?} requires '->'"))
         })?;
         out.push((
-            CompiledFilter::compile(&[left.trim().to_string()])?,
-            CompiledFilter::compile(&[right.trim().to_string()])?,
+            CompiledFilter::compile(&[left.trim().to_string()], true)?,
+            CompiledFilter::compile(&[right.trim().to_string()], true)?,
         ));
     }
     Ok(out)
