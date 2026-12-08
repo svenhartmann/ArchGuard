@@ -62,19 +62,45 @@ pub fn render_payload(payload: &HtmlReportPayload) -> String {
     let escaped_json = escape_json_for_script(&raw_json);
     let script = script_bundle();
     let csp = build_csp(&script);
+    let lang = escape_html_text(&payload.meta.initial_lang);
     let title = escape_html_text(&format!("ArchGuard Report — {}", payload.meta.project));
     let noscript = noscript_summary(payload);
-    TEMPLATE_HTML
-        .replace(
-            "{{LANG}}",
-            escape_html_text(&payload.meta.initial_lang).as_str(),
-        )
-        .replace("{{CSP}}", &csp)
-        .replace("{{TITLE}}", &title)
-        .replace("{{CSS}}", REPORT_CSS)
-        .replace("{{NOSCRIPT_SUMMARY}}", &noscript)
-        .replace("{{DATA_JSON}}", &escaped_json)
-        .replace("{{SCRIPT}}", &script)
+    assemble_template(
+        TEMPLATE_HTML,
+        &[
+            ("{{LANG}}", &lang),
+            ("{{CSP}}", &csp),
+            ("{{TITLE}}", &title),
+            ("{{CSS}}", REPORT_CSS),
+            ("{{NOSCRIPT_SUMMARY}}", &noscript),
+            ("{{DATA_JSON}}", &escaped_json),
+            ("{{SCRIPT}}", &script),
+        ],
+    )
+}
+
+/// Single-pass placeholder substitution over `template` only: values written
+/// for earlier slots are never re-scanned for later placeholder tokens.
+fn assemble_template(template: &str, slots: &[(&str, &str)]) -> String {
+    let extra: usize = slots.iter().map(|(_, v)| v.len()).sum();
+    let mut out = String::with_capacity(template.len() + extra);
+    let mut rest = template;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 2..];
+        let Some(close) = after_open.find("}}") else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let token = &rest[open..open + 2 + close + 2];
+        match slots.iter().find(|(k, _)| *k == token) {
+            Some((_, value)) => out.push_str(value),
+            None => out.push_str(token),
+        }
+        rest = &after_open[close + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Concatenated static JS bundle whose exact bytes are hashed into the CSP header.

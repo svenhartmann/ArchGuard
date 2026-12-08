@@ -627,3 +627,63 @@ fn graph_explorer_bundle_includes_deterministic_layout_filters_and_cuts() {
         assert!(bundle.contains(symbol), "missing UI symbol `{symbol}`");
     }
 }
+
+#[test]
+fn placeholder_tokens_in_untrusted_inputs_are_never_expanded() {
+    let mut view = sample_view();
+    view.edges[0].refs[0].raw =
+        "const tpl = '{{SCRIPT}} {{DATA_JSON}} {{CSS}} {{CSP}}';".to_string();
+    let mut report = sample_report();
+    report.findings[1].message =
+        Some("layer violation mentioning {{SCRIPT}} and {{DATA_JSON}}".to_string());
+    let evil_project = "demo-{{SCRIPT}}-{{DATA_JSON}}-{{CSS}}";
+    let input = HtmlReportInput {
+        project: evil_project,
+        revision: Some("abc1234"),
+        commit_date: Some("2026-12-08T08:00:00Z"),
+        scope: "depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &[NodeId(0), NodeId(1), NodeId(2)],
+        cyclic_edges: &BTreeSet::new(),
+        sccs: &[],
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+    };
+    let html = render_html_report(&input);
+    // Single-pass assembly must not amplify the bundle size by re-expanding {{SCRIPT}}/{{CSS}}.
+    let baseline = script_bundle().len() + CSS_SOURCE.len();
+    assert!(
+        html.len() < baseline + 32 * 1024,
+        "template placeholder expansion amplified HTML to {} bytes (baseline {})",
+        html.len(),
+        baseline
+    );
+    // JSON island must remain valid and preserve the exact literal placeholder tokens.
+    let parsed: HtmlReportPayload =
+        serde_json::from_str(extract_data_json(&html)).expect("valid JSON island");
+    assert_eq!(parsed.meta.project, evil_project);
+    assert_eq!(
+        parsed.findings[0].message.as_deref(),
+        Some("layer violation mentioning {{SCRIPT}} and {{DATA_JSON}}")
+    );
+    assert!(parsed.graph.edges.iter().any(|e| {
+        e.refs
+            .iter()
+            .any(|r| r.raw.contains("{{SCRIPT}} {{DATA_JSON}} {{CSS}}"))
+    }));
+    // <title> and <noscript> must keep the literal tokens without unescaped JS/CSS expansion.
+    let title_start = html.find("<title>").expect("title") + "<title>".len();
+    let title_end = html[title_start..].find("</title>").expect("title end") + title_start;
+    let title = &html[title_start..title_end];
+    assert_eq!(title, format!("ArchGuard Report — {evil_project}"));
+    let ns_start = html.find("<noscript>").expect("noscript") + "<noscript>".len();
+    let ns_end = html[ns_start..].find("</noscript>").expect("ns end") + ns_start;
+    let noscript = &html[ns_start..ns_end];
+    assert!(noscript.contains(evil_project));
+    assert!(!noscript.contains("window.AG_CORE"));
+}
