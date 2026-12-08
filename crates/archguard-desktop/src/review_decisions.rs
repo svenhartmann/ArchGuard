@@ -81,6 +81,30 @@ impl Session {
         }
     }
 
+    /// Validate `form` for finding `i` before adding a draft (ADR 0032:
+    /// `accept-risk` on `fitness:*` requires a non-empty `adr_link`, and
+    /// unmeasured/empty-scope fitness diagnostics cannot be accepted as risk).
+    pub fn validate_form(&self, i: usize, form: &Form) -> Result<(), String> {
+        let Some(f) = self.report.findings.get(i) else {
+            return Ok(());
+        };
+        if form.kind == DecisionKind::AcceptRisk {
+            if f.id.starts_with("fitness-unmeasured:") || f.id.starts_with("fitness-empty-scope:") {
+                return Err(
+                    "Unmeasured or empty-scope fitness diagnostics cannot be suppressed with accept-risk."
+                        .into(),
+                );
+            }
+            if f.id.starts_with("fitness:") && form.adr.trim().is_empty() {
+                return Err(
+                    "Accepting risk on a fitness rule requires a non-empty ADR link (adr_link)."
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Keep `form` as the draft of finding `i`, replacing an earlier one.
     /// The import validates it (author, note, expiry for accepted risks).
     pub fn add(&mut self, i: usize, form: &Form) {
@@ -258,5 +282,50 @@ mod tests {
         let md = std::fs::read_to_string(&path).expect("written");
         assert!(md.starts_with("# Architecture review\n"));
         assert!(md.contains(&s.report.findings[0].title.replace('|', "&#124;")));
+    }
+
+    #[test]
+    fn accept_risk_on_fitness_finding_requires_non_empty_adr_link() {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(root.path().join("src/domain")).unwrap();
+        std::fs::create_dir_all(root.path().join("src/adapters")).unwrap();
+        std::fs::write(
+            root.path().join("src/domain/order.ts"),
+            "import '../adapters/db';\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("src/adapters/db.ts"),
+            "export const db = 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("archguard.toml"),
+            "derive_layers=false\n[project]\nsource_roots=['src']\nlanguages=['ts']\nexclude=[]\n[rules]\npacks=['clean-architecture']\n[review]\nadr_required_on_accept_risk=false\n",
+        )
+        .unwrap();
+        let mut s = Session::generate(root.path(), NOW).expect("review");
+        let idx = s
+            .report
+            .findings
+            .iter()
+            .position(|f| f.category == "fitness_rule")
+            .expect("fitness finding");
+        let mut f = Form {
+            kind: DecisionKind::AcceptRisk,
+            note: "Temporary exception".into(),
+            adr: String::new(),
+            expires_on: "2027-01-01".into(),
+            author: "Reviewer".into(),
+        };
+        assert!(s.validate_form(idx, &f).is_err());
+        s.add(idx, &f);
+        let err = s.record(NOW).expect_err("engine also rejects empty adr");
+        assert!(err.contains("adr_link"), "{err}");
+
+        f.adr = "docs/adr/0032.md".into();
+        assert!(s.validate_form(idx, &f).is_ok());
+        s.add(idx, &f);
+        assert_eq!(s.record(NOW), Ok(1));
     }
 }

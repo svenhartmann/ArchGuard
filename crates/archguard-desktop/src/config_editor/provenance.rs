@@ -183,10 +183,20 @@ fn row(
     item: Option<&Item>,
     provenance: Provenance,
 ) -> FieldState {
-    let value = item.and_then(|i| FieldValue::from_item(field.kind, i));
+    let value = item.and_then(|i| {
+        FieldValue::from_item(field.kind, i).or_else(|| {
+            (field.kind == Kind::List && field.path.starts_with("rules.custom[]."))
+                .then(|| {
+                    i.as_value()?
+                        .as_str()
+                        .map(|s| FieldValue::List(vec![s.into()]))
+                })
+                .flatten()
+        })
+    });
     let text = match (&value, item) {
         (Some(v), _) => v.to_string(),
-        (None, Some(item)) if field.kind != Kind::Map => raw(item),
+        (None, Some(item)) if !matches!(field.kind, Kind::Map | Kind::StringListMap) => raw(item),
         _ => String::new(),
     };
     FieldState {

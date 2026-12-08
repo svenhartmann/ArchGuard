@@ -5,13 +5,20 @@
 // src/review_decisions_ui.rs (model: src/review_findings.rs).
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, StatCard } from "widgets.slint";
+import { Button, Badge, StatCard } from "widgets.slint";
 import { Fmt } from "format.slint";
 
 // An affected node of the selected finding; `found`: in the Graph's tree.
 export struct NodeLink {
     name: string,
     found: bool,
+}
+
+// A project-relative `file:line` source reference attached to a finding.
+export struct SourceRef {
+    file: string,
+    line: int,
+    label: string,
 }
 
 export struct GapItem {
@@ -72,21 +79,53 @@ export component SummaryCards inherits HorizontalLayout {
 export component FindingDetail inherits ScrollView {
     in property <string> title;
     in property <string> meta;
+    in property <string> badge;
+    in property <bool> unmeasured;
     in property <string> source;
     in property <string> evidence;
     in property <string> decision;
     in property <[NodeLink]> nodes;
+    in property <[SourceRef]> locations;
     in-out property <bool> evidence-open;
     callback reveal(string);
+    callback open-source(string, int);
     content-width: self.visible-width;
     VerticalLayout {
         width: root.visible-width;
         alignment: start;
         padding-right: 14px;
         spacing: 6px;
-        Heading { text: root.title; }
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: root.title; horizontal-stretch: 1; }
+            if root.badge != "": Badge { text: root.badge; variant: "accent"; }
+        }
         Line { text: root.meta; }
+        if root.unmeasured: Rectangle {
+            background: Theme.warning.with-alpha(0.12);
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.warning;
+            HorizontalLayout {
+                padding: 8px;
+                Text {
+                    text: @tr("Unmeasured fitness rule: required analyzer or CODEOWNERS evidence was unavailable. Missing evidence is never treated as 0 and cannot be suppressed via baseline or accept-risk.");
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
         Line { text: @tr("Source status: {}", root.source); }
+        for loc in root.locations: HorizontalLayout {
+            spacing: 8px;
+            Text { text: loc.label; color: Theme.text; font-size: Theme.font-mono; font-family: Theme.mono-family; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+            Button {
+                text: @tr("Open file");
+                compact: true;
+                clicked => { root.open-source(loc.file, loc.line); }
+            }
+        }
         for n in root.nodes: HorizontalLayout {
             spacing: 8px;
             Text { text: n.name; color: Theme.text; font-size: Theme.font-small; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }

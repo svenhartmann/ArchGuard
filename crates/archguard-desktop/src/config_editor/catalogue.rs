@@ -77,6 +77,8 @@ pub enum Kind {
     List,
     /// A table of name → number (`review.health_weights`).
     Map,
+    /// A table of slot → globs (`rules.pack_mapping`), including optional `pack.slot` keys.
+    StringListMap,
     /// A section header such as `[rules]`; its fields are listed separately.
     Table,
     /// A `[[…]]` table array; its entry fields are listed as `path[].field`.
@@ -107,17 +109,24 @@ pub struct Field {
 /// in `archguard.toml` only (ADR 0021, decision 7). `search_quality` is
 /// file-only for now: no editor is needed yet (es-quality ticket 00).
 #[cfg(test)]
-pub const FILE_ONLY: &[&str] = &[
-    "views.access",
-    "views.run",
-    "search_quality",
-    "rules.packs",
-    "rules.pack_mapping",
-    "rules.pack_overrides",
-    "rules.custom",
-];
+pub const FILE_ONLY: &[&str] = &["views.access", "views.run", "search_quality"];
 
 pub const SEVERITIES: &[&str] = &["error", "warning", "info"];
+pub const FITNESS_SEVERITIES: &[&str] = &["error", "warn"];
+pub const FITNESS_RULE_KINDS: &[&str] = &[
+    "forbid_dependency",
+    "allow_only_dependencies",
+    "metric",
+    "forbid_shared_table",
+    "forbid_direct_table_access",
+    "forbid_sync_call_from_event_handler",
+    "require_owner",
+    "only_depend_on_public_api",
+    "naming_convention",
+];
+pub const METRIC_LEVELS: &[&str] = &["module", "file"];
+pub const ON_UNMEASURED: &[&str] = &["report", "fail"];
+pub const TABLE_RULE_MODES: &[&str] = &["any", "write"];
 pub const DENY_CYCLES: &[&str] = &["module", "file", "off"];
 pub const ORPHANS: &[&str] = &["off", "info", "warning", "error"];
 /// Spellings of `archguard_core::QualityAttribute` (ISO/IEC 25010).
@@ -325,6 +334,180 @@ pub const FIELDS: &[Field] = &[
         K::Float,
         G::Rules,
         "Gate for the instability (0 to 1) of bottom-layer modules; 0 disables it.",
+    ),
+    opt(
+        "rules.packs",
+        K::List,
+        G::Rules,
+        "Built-in fitness rule packs to enable, e.g. clean-architecture, hexagonal, modular-monolith, microservice-autonomy or ddd-boundaries.",
+    ),
+    opt(
+        "rules.pack_mapping",
+        K::StringListMap,
+        G::Rules,
+        "Slot-to-glob overrides for built-in packs (slot = glob1, glob2 or pack.slot = glob1, glob2).",
+    ),
+    f(
+        "rules.pack_overrides",
+        K::Table,
+        G::Rules,
+        "Disable or reclassify individual built-in pack rules.",
+    ),
+    opt(
+        "rules.pack_overrides.disabled",
+        K::List,
+        G::Rules,
+        "Built-in pack rule ids to disable.",
+    ),
+    opt(
+        "rules.pack_overrides.warn",
+        K::List,
+        G::Rules,
+        "Built-in pack rule ids downgraded to warnings.",
+    ),
+    opt(
+        "rules.pack_overrides.error",
+        K::List,
+        G::Rules,
+        "Built-in pack rule ids upgraded to errors.",
+    ),
+    f(
+        "rules.custom",
+        K::TableArray,
+        G::Rules,
+        "Project-specific declarative fitness rules.",
+    ),
+    f(
+        "rules.custom[].id",
+        K::Text,
+        G::Rules,
+        "Unique fitness rule id (lowercase letters, digits, hyphen, underscore).",
+    ),
+    opt(
+        "rules.custom[].kind",
+        K::Enum(FITNESS_RULE_KINDS),
+        G::Rules,
+        "Kind of fitness check this rule performs.",
+    ),
+    f(
+        "rules.custom[].severity",
+        K::Enum(FITNESS_SEVERITIES),
+        G::Rules,
+        "Severity of a fitness violation; error fails the check.",
+    ),
+    opt(
+        "rules.custom[].message",
+        K::Text,
+        G::Rules,
+        "Custom message reported with each fitness violation.",
+    ),
+    opt(
+        "rules.custom[].from",
+        K::List,
+        G::Rules,
+        "Source selectors (path, layer, owner or service) the rule applies to.",
+    ),
+    opt(
+        "rules.custom[].to",
+        K::List,
+        G::Rules,
+        "Target selectors for dependency rules.",
+    ),
+    opt(
+        "rules.custom[].scope",
+        K::List,
+        G::Rules,
+        "Scope selectors for metric, naming, ownership or table rules.",
+    ),
+    opt(
+        "rules.custom[].unless",
+        K::List,
+        G::Rules,
+        "Exceptions: \"from -> to\" for edge rules, or matching selectors.",
+    ),
+    opt(
+        "rules.custom[].modules",
+        K::List,
+        G::Rules,
+        "Module root globs for public-API encapsulation rules.",
+    ),
+    opt(
+        "rules.custom[].public_api",
+        K::List,
+        G::Rules,
+        "Globs relative to each module root that form its public API.",
+    ),
+    opt(
+        "rules.custom[].must_match",
+        K::List,
+        G::Rules,
+        "Globs that every file in scope must match.",
+    ),
+    opt(
+        "rules.custom[].must_not_match",
+        K::List,
+        G::Rules,
+        "Globs that no file in scope may match.",
+    ),
+    opt(
+        "rules.custom[].level",
+        K::Enum(METRIC_LEVELS),
+        G::Rules,
+        "Evaluation granularity for fan-in and fan-out rules (module or file).",
+    ),
+    opt(
+        "rules.custom[].max_lcom4",
+        K::Int,
+        G::Rules,
+        "Maximum allowed LCOM4 cohesion value per class.",
+    ),
+    opt(
+        "rules.custom[].max_cbo",
+        K::Int,
+        G::Rules,
+        "Maximum allowed coupling between objects (CBO) per class.",
+    ),
+    opt(
+        "rules.custom[].max_wmc",
+        K::Int,
+        G::Rules,
+        "Maximum allowed weighted methods per class (WMC).",
+    ),
+    opt(
+        "rules.custom[].max_fan_in",
+        K::Int,
+        G::Rules,
+        "Maximum allowed incoming dependencies per module or file.",
+    ),
+    opt(
+        "rules.custom[].max_fan_out",
+        K::Int,
+        G::Rules,
+        "Maximum allowed outgoing dependencies per module or file.",
+    ),
+    opt(
+        "rules.custom[].max_file_lines",
+        K::Int,
+        G::Rules,
+        "Maximum allowed line count per file in scope.",
+    ),
+    opt(
+        "rules.custom[].on_unmeasured",
+        K::Enum(ON_UNMEASURED),
+        G::Rules,
+        "How to handle unavailable compiler or CODEOWNERS evidence: report or fail.",
+    ),
+    opt(
+        "rules.custom[].access_mode",
+        K::Enum(TABLE_RULE_MODES),
+        G::Rules,
+        "Table access mode checked by table rules: any or write.",
+    ),
+    opt(
+        "rules.custom[].unless_contracted",
+        K::Bool,
+        G::Rules,
+        "Exempt shared tables covered by an active ODCS data contract.",
     ),
     f(
         "licenses",

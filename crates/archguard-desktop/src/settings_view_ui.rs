@@ -97,6 +97,7 @@ fn wire_fields(ui: &AppWindow, a: &Actions<SettingsState>) {
     }));
     e.on_set_option(move |p, i| f((p, i)));
     e.on_reset(flushed(a.on(|s, _, p: SharedString| s.reset(&p))));
+    e.on_toggle_pack(flushed(a.on(|s, _, p: SharedString| s.toggle_pack(&p))));
     e.on_add_entry(flushed(a.on(|s, _, p: SharedString| s.add_entry(&p))));
     let f = flushed(a.on(|s, _, (p, i): (SharedString, i32)| {
         if let Some(i) = index(i) {

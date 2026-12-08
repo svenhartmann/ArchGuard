@@ -796,3 +796,182 @@ msgstr "Ansicht Zugriffsschichten"
 msgctxt "Settings"
 msgid "Show unguarded layers"
 msgstr "Ungeschützte Schichten zeigen"
+
+msgid "Built-in fitness rule packs to enable, e.g. clean-architecture, hexagonal, modular-monolith, microservice-autonomy or ddd-boundaries."
+msgstr "Eingebaute Fitness-Regelpakete zum Aktivieren, z. B. clean-architecture, hexagonal, modular-monolith, microservice-autonomy oder ddd-boundaries."
+
+msgid "Slot-to-glob overrides for built-in packs (slot = glob1, glob2 or pack.slot = glob1, glob2)."
+msgstr "Slot-zu-Glob-Überschreibungen für eingebaute Pakete (slot = glob1, glob2 oder paket.slot = glob1, glob2)."
+
+msgid "Disable or reclassify individual built-in pack rules."
+msgstr "Einzelne Regeln eingebauter Pakete deaktivieren oder umstufen."
+
+msgid "Built-in pack rule ids to disable."
+msgstr "IDs einzelner Paketregeln, die deaktiviert werden."
+
+msgid "Built-in pack rule ids downgraded to warnings."
+msgstr "IDs einzelner Paketregeln, die als Warnung herabgestuft werden."
+
+msgid "Built-in pack rule ids upgraded to errors."
+msgstr "IDs einzelner Paketregeln, die als Fehler hochgestuft werden."
+
+msgid "Project-specific declarative fitness rules."
+msgstr "Projektspezifische deklarative Fitness-Regeln."
+
+msgid "Unique fitness rule id (lowercase letters, digits, hyphen, underscore)."
+msgstr "Eindeutige ID der Fitness-Regel (Kleinbuchstaben, Ziffern, Bindestrich, Unterstrich)."
+
+msgid "Kind of fitness check this rule performs."
+msgstr "Art der Fitness-Prüfung, die diese Regel ausführt."
+
+msgid "Severity of a fitness violation; error fails the check."
+msgstr "Schweregrad einer Fitness-Verletzung; error lässt die Prüfung fehlschlagen."
+
+msgid "Custom message reported with each fitness violation."
+msgstr "Eigene Meldung für jede Verletzung dieser Fitness-Regel."
+
+msgid "Source selectors (path, layer, owner or service) the rule applies to."
+msgstr "Quell-Selektoren (path, layer, owner oder service), für die die Regel gilt."
+
+msgid "Target selectors for dependency rules."
+msgstr "Ziel-Selektoren für Abhängigkeitsregeln."
+
+msgid "Scope selectors for metric, naming, ownership or table rules."
+msgstr "Geltungsbereichs-Selektoren für Metrik-, Namens-, Zuständigkeits- oder Tabellenregeln."
+
+msgid "Exceptions: \"from -> to\" for edge rules, or matching selectors."
+msgstr "Ausnahmen: \"from -> to\" für Kantenregeln oder passende Selektoren."
+
+msgid "Module root globs for public-API encapsulation rules."
+msgstr "Modulwurzel-Globs für Kapselungsregeln der öffentlichen API."
+
+msgid "Globs relative to each module root that form its public API."
+msgstr "Globs relativ zu jeder Modulwurzel, die deren öffentliche API bilden."
+
+msgid "Globs that every file in scope must match."
+msgstr "Globs, denen jede Datei im Geltungsbereich entsprechen muss."
+
+msgid "Globs that no file in scope may match."
+msgstr "Globs, denen keine Datei im Geltungsbereich entsprechen darf."
+
+msgid "Evaluation granularity for fan-in and fan-out rules (module or file)."
+msgstr "Auswertungsgranularität für Fan-In- und Fan-Out-Regeln (module oder file)."
+
+msgid "Maximum allowed LCOM4 cohesion value per class."
+msgstr "Höchster zulässiger LCOM4-Kohäsionswert je Klasse."
+
+msgid "Maximum allowed coupling between objects (CBO) per class."
+msgstr "Höchste zulässige Kopplung zwischen Objekten (CBO) je Klasse."
+
+msgid "Maximum allowed weighted methods per class (WMC)."
+msgstr "Höchste zulässige gewichtete Methodenkomplexität (WMC) je Klasse."
+
+msgid "Maximum allowed incoming dependencies per module or file."
+msgstr "Höchstzahl eingehender Abhängigkeiten je Modul oder Datei."
+
+msgid "Maximum allowed outgoing dependencies per module or file."
+msgstr "Höchstzahl ausgehender Abhängigkeiten je Modul oder Datei."
+
+msgid "Maximum allowed line count per file in scope."
+msgstr "Höchste zulässige Zeilenzahl je Datei im Geltungsbereich."
+
+msgid "How to handle unavailable compiler or CODEOWNERS evidence: report or fail."
+msgstr "Umgang mit fehlenden Compiler- oder CODEOWNERS-Belegen: report oder fail."
+
+msgid "Table access mode checked by table rules: any or write."
+msgstr "Tabellenzugriffsmodus für Tabellenregeln: any oder write."
+
+msgid "Exempt shared tables covered by an active ODCS data contract."
+msgstr "Geteilte Tabellen mit aktivem ODCS-Datenvertrag ausnehmen."
+
+msgctxt "Settings"
+msgid "Fitness rule packs"
+msgstr "Fitness-Regelpakete"
+
+msgctxt "Settings"
+msgid "Pack slot mapping"
+msgstr "Paket-Slot-Zuordnung"
+
+msgctxt "Settings"
+msgid "Pack rule overrides"
+msgstr "Überschreibungen für Paketregeln"
+
+msgctxt "Settings"
+msgid "Disabled pack rules"
+msgstr "Deaktivierte Paketregeln"
+
+msgctxt "Settings"
+msgid "Downgraded to warning"
+msgstr "Als Warnung eingestuft"
+
+msgctxt "Settings"
+msgid "Upgraded to error"
+msgstr "Als Fehler eingestuft"
+
+msgctxt "Settings"
+msgid "Custom fitness rules"
+msgstr "Eigene Fitness-Regeln"
+
+msgctxt "Settings"
+msgid "Rule kind"
+msgstr "Regelart"
+
+msgctxt "Settings"
+msgid "Exceptions"
+msgstr "Ausnahmen"
+
+msgctxt "Settings"
+msgid "Module roots"
+msgstr "Modulwurzeln"
+
+msgctxt "Settings"
+msgid "Public API globs"
+msgstr "Öffentliche API-Globs"
+
+msgctxt "Settings"
+msgid "Must match"
+msgstr "Muss passen"
+
+msgctxt "Settings"
+msgid "Must not match"
+msgstr "Darf nicht passen"
+
+msgctxt "Settings"
+msgid "Metric level"
+msgstr "Metrik-Ebene"
+
+msgctxt "Settings"
+msgid "Maximum LCOM4"
+msgstr "Höchster LCOM4"
+
+msgctxt "Settings"
+msgid "Maximum CBO"
+msgstr "Höchster CBO"
+
+msgctxt "Settings"
+msgid "Maximum WMC"
+msgstr "Höchster WMC"
+
+msgctxt "Settings"
+msgid "Maximum fan-in"
+msgstr "Höchster Fan-In"
+
+msgctxt "Settings"
+msgid "Maximum fan-out"
+msgstr "Höchster Fan-Out"
+
+msgctxt "Settings"
+msgid "Maximum file lines"
+msgstr "Höchste Dateizeilen"
+
+msgctxt "Settings"
+msgid "On unmeasured evidence"
+msgstr "Bei ungemessenen Belegen"
+
+msgctxt "Settings"
+msgid "Table access mode"
+msgstr "Tabellenzugriffsmodus"
+
+msgctxt "Settings"
+msgid "Exempt ODCS contracts"
+msgstr "ODCS-Verträge ausnehmen"

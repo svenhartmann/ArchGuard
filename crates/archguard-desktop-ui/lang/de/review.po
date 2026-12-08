@@ -300,3 +300,18 @@ msgstr "{} von {} Befunden angezeigt; Filter ändern weder Gesamtzahlen noch Exp
 
 msgid "Export Markdown…"
 msgstr "Markdown exportieren…"
+
+msgid "Fitness rules"
+msgstr "Fitness-Regeln"
+
+msgid "Open file"
+msgstr "Datei öffnen"
+
+msgid "ADR link (required)"
+msgstr "ADR-Verweis (Pflicht)"
+
+msgid "required to accept a fitness rule risk"
+msgstr "erforderlich, um ein Fitness-Regel-Risiko zu akzeptieren"
+
+msgid "Unmeasured fitness rule: required analyzer or CODEOWNERS evidence was unavailable. Missing evidence is never treated as 0 and cannot be suppressed via baseline or accept-risk."
+msgstr "Ungemessene Fitness-Regel: Erforderliche Analyzer- oder CODEOWNERS-Belege waren nicht verfügbar. Fehlende Belege werden niemals als 0 gewertet und können nicht per Baseline oder Risikoakzeptanz unterdrückt werden."

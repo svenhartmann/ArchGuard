@@ -13,7 +13,7 @@ use crate::config_editor::{
     Provenance, catalogue,
 };
 use crate::tab_support::{Texts, model};
-use crate::ui::{SettingsGroupItem, SettingsItem};
+use crate::ui::{PackToggle, SettingsGroupItem, SettingsItem};
 
 use super::session::SettingsState;
 
@@ -99,10 +99,19 @@ impl SettingsState {
     /// One field row, showing what the user typed when that is pending.
     fn field_item(&self, s: &FieldState, nested: bool) -> SettingsItem {
         let draft = self.drafts.get(&s.path);
-        let widget = widget(s.field.kind);
+        let widget = if s.path == "rules.packs" {
+            7
+        } else {
+            widget(s.field.kind)
+        };
         let typed = draft.filter(|_| widget == 1 || widget == 2 || widget >= 4);
         let read_only = s.provenance == Provenance::Derived;
         let (options, option) = choices(s);
+        let packs = if widget == 7 {
+            pack_toggles(s)
+        } else {
+            ModelRc::default()
+        };
         let text = typed.map_or(s.text.as_str(), |d| d.raw.as_str());
         SettingsItem {
             kind: FIELD,
@@ -116,6 +125,7 @@ impl SettingsState {
             checked: s.value == Some(FieldValue::Bool(true)),
             options,
             option,
+            packs,
             provenance: provenance(s.provenance),
             read_only,
             can_reset: s.provenance == Provenance::File,
@@ -304,8 +314,26 @@ fn widget(kind: Kind) -> i32 {
         Kind::Enum(_) => 3,
         Kind::Text | Kind::Table | Kind::TableArray => 4,
         Kind::List => 5,
-        Kind::Map => 6,
+        Kind::Map | Kind::StringListMap => 6,
     }
+}
+
+fn pack_toggles(s: &FieldState) -> ModelRc<PackToggle> {
+    let active: Vec<&str> = match &s.value {
+        Some(FieldValue::List(items)) => items
+            .iter()
+            .map(|p| p.split_once('@').map_or(p.as_str(), |(n, _)| n))
+            .collect(),
+        _ => Vec::new(),
+    };
+    model(
+        archguard_engine::core::BUILTIN_PACKS
+            .iter()
+            .map(|p| PackToggle {
+                id: p.name.into(),
+                active: active.contains(&p.name),
+            }),
+    )
 }
 
 /// The choices of an enum field and the selected one.

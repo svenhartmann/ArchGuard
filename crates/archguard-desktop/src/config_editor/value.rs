@@ -16,6 +16,8 @@ pub enum FieldValue {
     List(Vec<String>),
     /// Name → number, in file order.
     Map(Vec<(String, f64)>),
+    /// Slot (or `pack.slot`) → glob list, in file order.
+    StringListMap(Vec<(String, Vec<String>)>),
 }
 
 impl FieldValue {
@@ -25,6 +27,9 @@ impl FieldValue {
         if kind == Kind::Map {
             return numbers(item.as_table_like()?).map(FieldValue::Map);
         }
+        if kind == Kind::StringListMap {
+            return string_list_map(item.as_table_like()?).map(FieldValue::StringListMap);
+        }
         let value = item.as_value()?;
         match kind {
             Kind::Bool => value.as_bool().map(FieldValue::Bool),
@@ -32,7 +37,7 @@ impl FieldValue {
             Kind::Float => number(value).map(FieldValue::Float),
             Kind::Text | Kind::Enum(_) => value.as_str().map(|s| FieldValue::Text(s.into())),
             Kind::List => strings(value.as_array()?).map(FieldValue::List),
-            Kind::Map | Kind::Table | Kind::TableArray => None,
+            Kind::Map | Kind::StringListMap | Kind::Table | Kind::TableArray => None,
         }
     }
 
@@ -51,6 +56,7 @@ impl FieldValue {
                 }
                 Value::InlineTable(table)
             }
+            FieldValue::StringListMap(pairs) => Value::InlineTable(inline_string_list_map(pairs)),
         }
     }
 
@@ -64,6 +70,9 @@ impl FieldValue {
         }
         if let (FieldValue::Map(pairs), Some(table)) = (self, item.as_table_like_mut()) {
             return update_map(table, pairs);
+        }
+        if let (FieldValue::StringListMap(pairs), Some(table)) = (self, item.as_table_like_mut()) {
+            return update_string_list_map(table, pairs);
         }
         let mut new = self.to_value();
         if let Some(old) = item.as_value() {
@@ -81,7 +90,8 @@ impl FieldValue {
             | (FieldValue::Float(_), Kind::Float)
             | (FieldValue::Text(_), Kind::Text)
             | (FieldValue::List(_), Kind::List)
-            | (FieldValue::Map(_), Kind::Map) => true,
+            | (FieldValue::Map(_), Kind::Map)
+            | (FieldValue::StringListMap(_), Kind::StringListMap) => true,
             _ => false,
         }
     }
@@ -90,38 +100,32 @@ impl FieldValue {
     /// lists one entry per line, maps one `name = number` per line (the
     /// inverse of [`fmt::Display`]).
     pub fn parse(kind: Kind, input: &str) -> Result<FieldValue, String> {
-        let input = input.trim();
-        let value = match kind {
-            Kind::Bool => match input {
-                "true" => FieldValue::Bool(true),
-                "false" => FieldValue::Bool(false),
-                _ => return Err("expected true or false".into()),
-            },
-            Kind::Int => FieldValue::Int(
-                input
-                    .parse::<u32>()
-                    .map_err(|_| "expected a whole number of at least 0".to_string())?
-                    .into(),
-            ),
-            Kind::Float => FieldValue::Float(
-                input
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|x| x.is_finite())
-                    .ok_or("expected a number")?,
-            ),
-            Kind::Text | Kind::Enum(_) => FieldValue::Text(input.into()),
-            Kind::List => FieldValue::List(lines(input).map(String::from).collect()),
-            Kind::Map => FieldValue::Map(lines(input).map(map_line).collect::<Result<_, _>>()?),
-            Kind::Table | Kind::TableArray => return Err("a section has no value".into()),
-        };
+        let value = Self::parse_raw(kind, input.trim())?;
         if value.fits(kind) {
-            Ok(value)
-        } else {
-            Err(match kind {
-                Kind::Enum(allowed) => format!("expected one of {}", allowed.join(", ")),
-                _ => "value does not fit the field".into(),
-            })
+            return Ok(value);
+        }
+        Err(match kind {
+            Kind::Enum(allowed) => format!("expected one of {}", allowed.join(", ")),
+            _ => "value does not fit the field".into(),
+        })
+    }
+
+    fn parse_raw(kind: Kind, input: &str) -> Result<FieldValue, String> {
+        match kind {
+            Kind::Bool => parse_bool(input),
+            Kind::Int => parse_int(input),
+            Kind::Float => parse_float(input),
+            Kind::Text | Kind::Enum(_) => Ok(FieldValue::Text(input.into())),
+            Kind::List => Ok(FieldValue::List(lines(input).map(String::from).collect())),
+            Kind::Map => Ok(FieldValue::Map(
+                lines(input).map(map_line).collect::<Result<_, _>>()?,
+            )),
+            Kind::StringListMap => Ok(FieldValue::StringListMap(
+                lines(input)
+                    .map(string_list_map_line)
+                    .collect::<Result<_, _>>()?,
+            )),
+            Kind::Table | Kind::TableArray => Err("a section has no value".into()),
         }
     }
 }
@@ -136,6 +140,13 @@ impl fmt::Display for FieldValue {
             FieldValue::List(items) => f.write_str(&items.join("\n")),
             FieldValue::Map(pairs) => {
                 let lines: Vec<String> = pairs.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                f.write_str(&lines.join("\n"))
+            }
+            FieldValue::StringListMap(pairs) => {
+                let lines: Vec<String> = pairs
+                    .iter()
+                    .map(|(k, vals)| format!("{k} = {}", vals.join(", ")))
+                    .collect();
                 f.write_str(&lines.join("\n"))
             }
         }
@@ -276,6 +287,33 @@ fn update_map(table: &mut dyn TableLike, pairs: &[(String, f64)]) {
     }
 }
 
+fn parse_bool(input: &str) -> Result<FieldValue, String> {
+    match input {
+        "true" => Ok(FieldValue::Bool(true)),
+        "false" => Ok(FieldValue::Bool(false)),
+        _ => Err("expected true or false".into()),
+    }
+}
+
+fn parse_int(input: &str) -> Result<FieldValue, String> {
+    Ok(FieldValue::Int(
+        input
+            .parse::<u32>()
+            .map_err(|_| "expected a whole number of at least 0".to_string())?
+            .into(),
+    ))
+}
+
+fn parse_float(input: &str) -> Result<FieldValue, String> {
+    Ok(FieldValue::Float(
+        input
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite())
+            .ok_or("expected a number")?,
+    ))
+}
+
 fn lines(input: &str) -> impl Iterator<Item = &str> {
     input.lines().map(str::trim).filter(|l| !l.is_empty())
 }
@@ -289,4 +327,84 @@ fn map_line(line: &str) -> Result<(String, f64), String> {
         .parse::<f64>()
         .map_err(|_| format!("{line:?}: expected a number after ="))?;
     Ok((name.trim().to_string(), number))
+}
+
+fn string_or_list(item: &Item) -> Option<Vec<String>> {
+    let value = item.as_value()?;
+    if let Some(s) = value.as_str() {
+        return Some(vec![s.to_string()]);
+    }
+    strings(value.as_array()?)
+}
+
+fn string_list_map(table: &dyn TableLike) -> Option<Vec<(String, Vec<String>)>> {
+    let mut out = Vec::new();
+    for (k, item) in table.iter() {
+        if let Some(sub) = item.as_table_like() {
+            for (slot, val) in sub.iter() {
+                out.push((format!("{k}.{slot}"), string_or_list(val)?));
+            }
+        } else {
+            out.push((k.to_string(), string_or_list(item)?));
+        }
+    }
+    Some(out)
+}
+
+fn inline_string_list_map(pairs: &[(String, Vec<String>)]) -> InlineTable {
+    let mut table = InlineTable::new();
+    for (key, vals) in pairs {
+        let arr = Value::Array(vals.iter().map(String::as_str).collect());
+        if let Some((pack, slot)) = key.split_once('.') {
+            if !table.contains_key(pack) {
+                table.insert(pack, Value::InlineTable(InlineTable::new()));
+            }
+            if let Some(sub) = table.get_mut(pack).and_then(Value::as_inline_table_mut) {
+                sub.insert(slot, arr);
+            }
+        } else {
+            table.insert(key, arr);
+        }
+    }
+    table
+}
+
+fn update_string_list_map(table: &mut dyn TableLike, pairs: &[(String, Vec<String>)]) {
+    let keys: Vec<String> = table.iter().map(|(k, _)| k.to_string()).collect();
+    for key in keys {
+        table.remove(&key);
+    }
+    for (key, vals) in pairs {
+        let arr = Item::Value(Value::Array(vals.iter().map(String::as_str).collect()));
+        if let Some((pack, slot)) = key.split_once('.') {
+            if table.get(pack).is_none() {
+                table.insert(pack, Item::Value(Value::InlineTable(InlineTable::new())));
+            }
+            if let Some(sub) = table.get_mut(pack).and_then(Item::as_table_like_mut) {
+                sub.insert(slot, arr);
+            }
+        } else {
+            table.insert(key, arr);
+        }
+    }
+}
+
+fn string_list_map_line(line: &str) -> Result<(String, Vec<String>), String> {
+    let (key, rhs) = line
+        .split_once('=')
+        .ok_or_else(|| format!("{line:?}: expected slot = glob1, glob2"))?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(format!("{line:?}: expected a slot name before ="));
+    }
+    let vals: Vec<String> = rhs
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    if vals.is_empty() {
+        return Err(format!("{line:?}: expected at least one pattern after ="));
+    }
+    Ok((key.to_string(), vals))
 }

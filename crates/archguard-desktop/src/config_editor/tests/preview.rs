@@ -52,3 +52,37 @@ fn an_invalid_edit_is_an_error_not_a_preview() {
     let err = run(&editor.preview_request()).unwrap_err();
     assert_eq!(err.path, "performance.min_barrel_ratio");
 }
+
+#[test]
+fn enabling_a_fitness_pack_shows_its_findings_in_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(src.join("domain")).unwrap();
+    std::fs::create_dir_all(src.join("adapters")).unwrap();
+    std::fs::write(src.join("domain/order.ts"), "import '../adapters/db';\n").unwrap();
+    std::fs::write(src.join("adapters/db.ts"), "export const db = 1;\n").unwrap();
+    std::fs::write(
+        dir.path().join("archguard.toml"),
+        "derive_layers = false\n[project]\nsource_roots = [\"src\"]\nlanguages = [\"ts\"]\nexclude = []\n",
+    )
+    .unwrap();
+    let mut editor = ConfigEditor::load(dir.path()).unwrap();
+    editor
+        .set(
+            "rules.packs",
+            FieldValue::List(vec!["clean-architecture".into()]),
+        )
+        .unwrap();
+    let preview = run(&editor.preview_request()).unwrap();
+    assert!(preview.changed());
+    assert!(preview.before.as_ref().unwrap().pass);
+    assert!(!preview.after.pass);
+    assert!(
+        preview
+            .added
+            .iter()
+            .any(|f| f.kind == FindingKind::FitnessRule),
+        "{:?}",
+        preview.added
+    );
+}

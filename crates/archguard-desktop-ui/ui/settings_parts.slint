@@ -8,6 +8,12 @@ import { Theme } from "theme.slint";
 import { Fmt } from "format.slint";
 import { Button, Badge, Icons, SectionHeading, HelpTip } from "widgets.slint";
 
+// One built-in fitness pack toggle for `rules.packs`.
+export struct PackToggle {
+    id: string,
+    active: bool,
+}
+
 // One item of the form, flat: headings, field rows, table arrays and
 // their entries follow each other.
 export struct SettingsItem {
@@ -21,7 +27,8 @@ export struct SettingsItem {
     // English description from the field catalogue.
     description: string,
     // 0 switch, 1 whole number, 2 number, 3 choice, 4 text,
-    // 5 list (one entry per line), 6 map (name = number per line).
+    // 5 list (one entry per line), 6 map (name = value per line),
+    // 7 built-in pack toggles + list.
     widget: int,
     text: string,
     // Lines of `text`, at least 1: the height of a list or map value.
@@ -29,6 +36,7 @@ export struct SettingsItem {
     checked: bool,
     options: [string],
     option: int,
+    packs: [PackToggle],
     // 0 none, 1 file, 2 default, 3 derived.
     provenance: int,
     read-only: bool,
@@ -83,6 +91,7 @@ export global SettingsEdit {
     callback set-text(string, string);
     callback set-option(string, int);
     callback reset(string);
+    callback toggle-pack(string);
     callback add-entry(string);
     callback remove-entry(string, int);
     callback move-entry(string, int, int);
@@ -113,6 +122,29 @@ export global FieldLabels {
         if key == "baseline" { return @tr("Settings" => "Baseline file"); }
         if key == "max_acd" { return @tr("Settings" => "Maximum ACD"); }
         if key == "max_instability_core" { return @tr("Settings" => "Maximum instability of the bottom layer"); }
+        if key == "packs" { return @tr("Settings" => "Fitness rule packs"); }
+        if key == "pack_mapping" { return @tr("Settings" => "Pack slot mapping"); }
+        if key == "rules.pack_overrides" { return @tr("Settings" => "Pack rule overrides"); }
+        if key == "disabled" { return @tr("Settings" => "Disabled pack rules"); }
+        if key == "warn" { return @tr("Settings" => "Downgraded to warning"); }
+        if key == "error" { return @tr("Settings" => "Upgraded to error"); }
+        if key == "custom" { return @tr("Settings" => "Custom fitness rules"); }
+        if key == "kind" { return @tr("Settings" => "Rule kind"); }
+        if key == "unless" { return @tr("Settings" => "Exceptions"); }
+        if key == "modules" { return @tr("Settings" => "Module roots"); }
+        if key == "public_api" { return @tr("Settings" => "Public API globs"); }
+        if key == "must_match" { return @tr("Settings" => "Must match"); }
+        if key == "must_not_match" { return @tr("Settings" => "Must not match"); }
+        if key == "level" { return @tr("Settings" => "Metric level"); }
+        if key == "max_lcom4" { return @tr("Settings" => "Maximum LCOM4"); }
+        if key == "max_cbo" { return @tr("Settings" => "Maximum CBO"); }
+        if key == "max_wmc" { return @tr("Settings" => "Maximum WMC"); }
+        if key == "max_fan_in" { return @tr("Settings" => "Maximum fan-in"); }
+        if key == "max_fan_out" { return @tr("Settings" => "Maximum fan-out"); }
+        if key == "max_file_lines" { return @tr("Settings" => "Maximum file lines"); }
+        if key == "on_unmeasured" { return @tr("Settings" => "On unmeasured evidence"); }
+        if key == "access_mode" { return @tr("Settings" => "Table access mode"); }
+        if key == "unless_contracted" { return @tr("Settings" => "Exempt ODCS contracts"); }
         if key == "conventions" { return @tr("Settings" => "View conventions"); }
         if key == "views.access_layers" { return @tr("Settings" => "Access layers view"); }
         if key == "show_unguarded" { return @tr("Settings" => "Show unguarded layers"); }
@@ -259,6 +291,24 @@ component ValueWidget inherits VerticalLayout {
         value: item.text;
         lines: item.lines;
         path: item.path;
+    }
+    if !item.read-only && item.widget == 7: VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            for p in item.packs: Button {
+                text: p.id;
+                compact: true;
+                pressed-state: p.active;
+                clicked => { SettingsEdit.toggle-pack(p.id); }
+            }
+        }
+        LinesValue {
+            value: item.text;
+            lines: item.lines;
+            path: item.path;
+        }
     }
 }
 

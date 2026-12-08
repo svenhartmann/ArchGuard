@@ -56,6 +56,14 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     d.on_reveal(move |name| with(&w, |ui| view::reveal(ui, &name)));
     let w = ui.as_weak();
+    d.on_open_source(move |file, line| {
+        with(&w, |ui| {
+            if let Err(e) = view::open_source(&file, line.max(1) as u32) {
+                set_state(ui, FAILED, &e);
+            }
+        });
+    });
+    let w = ui.as_weak();
     d.on_export_markdown(move || with(&w, export_markdown));
 }
 
@@ -166,6 +174,7 @@ fn push(ui: &AppWindow) {
                     index: i as i32,
                     title: f.title.as_str().into(),
                     meta: format!("{} · {}", f.severity, f.category).into(),
+                    badge: review_findings::fitness_badge(f).into(),
                     disposition: f.disposition.as_str().into(),
                     kind: decision.map_or(-1, |d| index(d.decision)),
                     author: decision.map_or("", |d| &d.author).into(),
@@ -209,13 +218,23 @@ fn add(ui: &AppWindow) {
         author: d.get_author().into(),
     };
     let i = d.get_selected();
-    SESSION.with_borrow_mut(|s| {
-        if let (Some(s), Ok(i)) = (s, usize::try_from(i)) {
-            s.add(i, &form);
+    let error = SESSION.with_borrow_mut(|s| {
+        let (Some(s), Ok(i)) = (s, usize::try_from(i)) else {
+            return None;
+        };
+        if let Err(err) = s.validate_form(i, &form) {
+            return Some(err);
         }
+        s.add(i, &form);
+        None
     });
-    set_state(ui, 0, "");
-    push(ui);
+    match error {
+        Some(err) => set_state(ui, FAILED, &err),
+        None => {
+            set_state(ui, 0, "");
+            push(ui);
+        }
+    }
 }
 
 /// Import the drafts on a worker thread; the import validates them.

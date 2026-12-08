@@ -7,24 +7,107 @@ use archguard_engine::{ReviewFinding, ReviewReport};
 use serde_json::Value;
 
 /// The status filter's entries, in the dialog's order.
-pub const FILTERS: [&str; 4] = ["all", "open", "new", "accepted_risk"];
+pub const FILTERS: [&str; 5] = ["all", "open", "new", "accepted_risk", "fitness_rule"];
 
-/// Whether finding `f` matches `query` (finding, nodes, owner, source;
+/// One project-relative source reference (`file:line`) attached to a finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceLocation {
+    pub file: String,
+    pub line: u32,
+}
+
+/// Rule/pack badge for a `fitness_rule` finding (empty for other categories).
+pub fn fitness_badge(f: &ReviewFinding) -> String {
+    if f.category != "fitness_rule" {
+        return String::new();
+    }
+    let rule_id = f
+        .evidence
+        .get("rule_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            f.id.strip_prefix("fitness:")
+                .or_else(|| f.id.strip_prefix("fitness-unmeasured:"))
+                .or_else(|| f.id.strip_prefix("fitness-empty-scope:"))
+                .and_then(|rest| rest.split(':').next())
+        })
+        .unwrap_or("");
+    if rule_id.is_empty() {
+        "fitness".into()
+    } else if rule_id.contains('/') {
+        rule_id.to_string()
+    } else {
+        format!("custom/{rule_id}")
+    }
+}
+
+/// Whether `f` is an unmeasured fitness-rule diagnostic (`fitness-unmeasured:*`).
+pub fn is_unmeasured(f: &ReviewFinding) -> bool {
+    f.id.starts_with("fitness-unmeasured:")
+}
+
+/// Whether accepting risk on `f` requires a non-empty ADR link (ADR 0032).
+pub fn requires_adr_on_accept_risk(f: &ReviewFinding) -> bool {
+    f.id.starts_with("fitness:")
+}
+
+/// Deduplicated `(file, line)` source references from a finding's evidence.
+pub fn source_locations(f: &ReviewFinding) -> Vec<SourceLocation> {
+    let mut out = Vec::new();
+    let Some(items) = f.evidence.get("evidence").and_then(Value::as_array) else {
+        return out;
+    };
+    for item in items {
+        let Some(file) = item
+            .get("file")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let line = item
+            .get("line")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(1)
+            .max(1);
+        let loc = SourceLocation {
+            file: file.to_string(),
+            line,
+        };
+        if !out.contains(&loc) {
+            out.push(loc);
+        }
+    }
+    out
+}
+
+/// Whether finding `f` matches `query` (finding, nodes, owner, source, rule/pack badge;
 /// case-insensitive) and filter `filter` (index into [`FILTERS`]).
 pub fn keeps(f: &ReviewFinding, query: &str, filter: usize) -> bool {
     let q = query.trim().to_lowercase();
     let owner = f.decision.as_ref().map_or("", |d| d.author.as_str());
-    let text = [f.title.as_str(), &f.category, &f.source_status, owner]
-        .into_iter()
-        .chain(f.nodes.iter().map(String::as_str))
-        .chain(f.suggested_owners.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let badge = fitness_badge(f);
+    let text = [
+        f.title.as_str(),
+        &f.category,
+        &f.source_status,
+        &f.id,
+        &badge,
+        owner,
+    ]
+    .into_iter()
+    .chain(f.nodes.iter().map(String::as_str))
+    .chain(f.suggested_owners.iter().map(String::as_str))
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_lowercase();
     let status = match FILTERS.get(filter).copied().unwrap_or("all") {
         "open" => !matches!(f.disposition.as_str(), "accepted_risk" | "not_observed"),
         "new" => f.change == "new",
         "accepted_risk" => f.disposition == "accepted_risk",
+        "fitness_rule" => f.category == "fitness_rule",
         _ => true,
     };
     status && (q.is_empty() || text.contains(&q))
@@ -188,5 +271,60 @@ mod tests {
         assert!(keep(&fresh, "src/app", "all"), "source node");
         assert!(!keep(&fresh, "billing", "all"));
         assert!(evidence(&fresh).contains("\"members\""));
+    }
+
+    #[test]
+    fn fitness_findings_expose_badge_source_locations_unmeasured_and_filter() {
+        let pack_finding = ReviewFinding {
+            id: "fitness:clean-architecture/no-domain-to-infra:abc123".into(),
+            fingerprint: "fp1".into(),
+            category: "fitness_rule".into(),
+            severity: "error".into(),
+            title: "Domain must not import adapters".into(),
+            nodes: vec!["src/domain/order.ts".into()],
+            change: "new".into(),
+            source_status: "analyzed".into(),
+            evidence: serde_json::json!({
+                "rule_id": "clean-architecture/no-domain-to-infra",
+                "pack": "clean-architecture",
+                "evidence": [
+                    { "file": "src/domain/order.ts", "line": 4, "raw": "import '../adapters/db'" },
+                    { "file": "src/domain/order.ts", "line": 4, "raw": "dup" }
+                ]
+            }),
+            suggested_owners: vec![],
+            disposition: "open".into(),
+            decision: None,
+        };
+        let unmeasured = ReviewFinding {
+            id: "fitness-unmeasured:max-wmc:ts".into(),
+            category: "fitness_rule".into(),
+            evidence: serde_json::json!({"rule_id": "max-wmc", "unmeasured": true}),
+            ..pack_finding.clone()
+        };
+        let cycle = finding("Cycle", "existing", "open");
+
+        let fitness_idx = FILTERS.iter().position(|f| *f == "fitness_rule").unwrap();
+        assert!(keeps(&pack_finding, "", fitness_idx));
+        assert!(keeps(&pack_finding, "clean-architecture", fitness_idx));
+        assert!(!keeps(&cycle, "", fitness_idx));
+
+        assert_eq!(
+            fitness_badge(&pack_finding),
+            "clean-architecture/no-domain-to-infra"
+        );
+        assert_eq!(fitness_badge(&unmeasured), "custom/max-wmc");
+        assert_eq!(fitness_badge(&cycle), "");
+        assert!(!is_unmeasured(&pack_finding));
+        assert!(is_unmeasured(&unmeasured));
+        assert!(requires_adr_on_accept_risk(&pack_finding));
+        assert!(!requires_adr_on_accept_risk(&unmeasured));
+        assert_eq!(
+            source_locations(&pack_finding),
+            vec![SourceLocation {
+                file: "src/domain/order.ts".into(),
+                line: 4,
+            }]
+        );
     }
 }

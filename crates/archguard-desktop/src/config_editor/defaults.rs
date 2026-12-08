@@ -4,7 +4,7 @@
 use archguard_engine::core::{
     ArchitectureConstraint, ArchitectureDecision, ArchitectureGoal, TargetArchitectureConfig,
 };
-use archguard_engine::core::{Config, DependencyRule, LayerConfig, OwnershipRule};
+use archguard_engine::core::{Config, CustomRule, DependencyRule, LayerConfig, OwnershipRule};
 use serde::Serialize;
 use toml_edit::{DocumentMut, Table};
 
@@ -43,6 +43,7 @@ fn scope_defaults(scope: &str) -> Option<Table> {
         "layers[]" => table(&LayerConfig::default()),
         "dependency_rules[]" => table(&DependencyRule::default()),
         "ownership_rules[]" => table(&OwnershipRule::default()),
+        "rules.custom[]" => table(&CustomRule::default()),
         "architecture.goals[]" => table(&ArchitectureGoal::default()),
         "architecture.constraints[]" => table(&ArchitectureConstraint::default()),
         "architecture.decisions[]" => table(&ArchitectureDecision::default()),
