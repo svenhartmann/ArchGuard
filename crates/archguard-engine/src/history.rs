@@ -134,6 +134,7 @@ pub struct ArchitectureHistoryReport {
     pub computed_points: usize,
     pub skipped_points: usize,
     pub points: Vec<HistoryPoint>,
+    #[serde(rename = "git")]
     pub evidence: GitHistoryEvidence,
     pub limitations: Vec<String>,
 }

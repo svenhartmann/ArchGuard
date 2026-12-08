@@ -39,6 +39,7 @@ use output::{EXIT_FOUND, EXIT_OK, EXIT_USAGE, analysis_error, emit, to_pretty_js
 mod access_layers_cmd;
 mod architecture_cmd;
 mod assessment_cmd;
+mod blame_cmd;
 mod check_cmd;
 mod coverage_cmd;
 mod cycle_view;
@@ -50,6 +51,7 @@ mod dsm_cmd;
 mod engineering_cmd;
 mod evaluate_cmd;
 mod export_cmd;
+mod history_cmd;
 mod insights_cmd;
 mod project_files;
 mod quality_cmd;
@@ -209,10 +211,10 @@ fn run(cli: &Cli) -> i32 {
     if let Command::Init { defaults, .. } = &cli.command {
         return init(cli, &root, *defaults);
     }
-    // `trend` only reads `.archguard/history/` — no analysis, no config
-    // load (T41); `snapshot` needs the analysis and runs below.
-    if let Command::Trend { last, format, .. } = &cli.command {
-        return trend_cmd::trend(cli, &root, *last, *format);
+    // `trend`, `history`, `blame-cycle`, and `blame-finding` need no live
+    // semantic analysis; `snapshot` needs the analysis and runs below.
+    if let Some(code) = history_cmd::dispatch(cli, &root) {
+        return code;
     }
     let loaded = match load_config(cli.config.as_deref(), &root) {
         Ok(loaded) => loaded,
@@ -377,26 +379,7 @@ fn run(cli: &Cli) -> i32 {
             trend_cmd::snapshot(cli, &root, tag.as_deref(), &report, &loaded)
         }
         // Dispatched before the analysis above; reaching them is a bug.
-        Command::Init { .. }
-        | Command::Review { .. }
-        | Command::Mcp { .. }
-        | Command::Db { .. }
-        | Command::Trend { .. }
-        | Command::Services { .. }
-        | Command::Runtime { .. }
-        | Command::UiFlow { .. }
-        | Command::AccessLayers { .. }
-        | Command::Domain { .. }
-        | Command::Workspace { .. }
-        | Command::Contracts { .. }
-        | Command::Security { .. }
-        | Command::Sbom { .. }
-        | Command::Report { .. }
-        | Command::Diff { .. }
-        | Command::Doctor
-        | Command::Update { .. }
-        | Command::Evaluate { .. }
-        | Command::ReviewDecision { .. } => unreachable!("handled before the analysis"),
+        _ => unreachable!("handled before the analysis"),
     }
 }
 

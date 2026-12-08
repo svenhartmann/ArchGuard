@@ -662,6 +662,13 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "table")]
         format: Format,
     },
+    /// Sample retroactive architecture history across Git commits without
+    /// mutating the working tree (ADR 0029).
+    History(HistoryArgs),
+    /// Bisect Git history to find which commit introduced a cyclic SCC or cycle edge.
+    BlameCycle(BlameCycleArgs),
+    /// Bisect Git history to find which commit introduced a cycle, layer violation, or shared table.
+    BlameFinding(BlameFindingArgs),
     /// Store the analysis in a graph database and query it with openCypher.
     /// Requires an ArchGuard installation with database support.
     Db {
@@ -840,13 +847,23 @@ impl Command {
             Command::UiFlow { path, action, .. } => action
                 .as_ref()
                 .map_or(path.as_deref(), |action| action.path()),
-            Command::Mcp { .. } => None,
-            // `diagram building-blocks`: one argument that is no folder is the id.
             Command::Diagram { path, id, .. } => {
                 path.as_deref().filter(|p| id.is_some() || p.is_dir())
             }
-            Command::Doctor | Command::Update { .. } => None,
-            Command::ReviewDecision { .. } => None,
+            other => other.extra_path(),
+        }
+    }
+
+    fn extra_path(&self) -> Option<&Path> {
+        match self {
+            Command::History(args) => args.path.as_deref(),
+            Command::BlameCycle(args) => args.path.as_deref(),
+            Command::BlameFinding(args) => args.path.as_deref(),
+            Command::Mcp { .. }
+            | Command::Doctor
+            | Command::Update { .. }
+            | Command::ReviewDecision { .. } => None,
+            _ => None,
         }
     }
 
@@ -924,4 +941,109 @@ pub(crate) enum AccessFrom {
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(crate) enum AccessOnly {
     ServiceGuarded,
+}
+
+/// Arguments for `archguard history` (ADR 0029).
+#[derive(clap::Args)]
+pub(crate) struct HistoryArgs {
+    /// Project root (default: current directory).
+    #[arg(value_name = "PFAD")]
+    pub(crate) path: Option<PathBuf>,
+    /// History window: YYYY-MM-DD or positive relative duration (default: 12.months).
+    #[arg(long, value_name = "FENSTER", default_value = "12.months")]
+    pub(crate) since: String,
+    /// Sampling granularity: month, week, tag, or commit (default: month).
+    #[arg(long, value_name = "STEP", default_value = "month")]
+    pub(crate) step: String,
+    /// Maximum number of sampled points (default: 24, max: 200).
+    #[arg(long, value_name = "N", default_value_t = 24)]
+    pub(crate) max_points: usize,
+    /// Tip Git ref to sample backward from (default: HEAD).
+    #[arg(long = "ref", value_name = "REF", default_value = "HEAD")]
+    pub(crate) git_ref: String,
+    /// Also run static service topology & shared-table detection per commit.
+    #[arg(long)]
+    pub(crate) include_services: bool,
+    /// Ignore existing `.archguard/history/` cache entries during sampling.
+    #[arg(long)]
+    pub(crate) no_cache: bool,
+    /// Output format: table (default) or json.
+    #[arg(long, value_enum, default_value = "table")]
+    pub(crate) format: Format,
+}
+
+/// Arguments for `archguard blame-cycle` (ADR 0029).
+#[derive(clap::Args)]
+pub(crate) struct BlameCycleArgs {
+    /// Project root (default: current directory).
+    #[arg(value_name = "PFAD")]
+    pub(crate) path: Option<PathBuf>,
+    /// Cycle finding ID (e.g. `scc-1`) or stable `cycle_hash`.
+    #[arg(long, value_name = "ID|HASH")]
+    pub(crate) cycle: Option<String>,
+    /// Directed edge `FROM->TO` inside a cyclic SCC.
+    #[arg(long, value_name = "VON->BIS")]
+    pub(crate) edge: Option<String>,
+    /// Cycle matching semantics: exact (default), edge, or overlap.
+    #[arg(long = "match", value_name = "MODE", default_value = "exact")]
+    pub(crate) match_mode: String,
+    /// History window (YYYY-MM-DD or relative duration) when `--from` is omitted.
+    #[arg(long, value_name = "FENSTER")]
+    pub(crate) since: Option<String>,
+    /// Start commit/ref of the bisect window.
+    #[arg(long, value_name = "REF")]
+    pub(crate) from: Option<String>,
+    /// End commit/ref of the bisect window (default: HEAD).
+    #[arg(long, value_name = "REF", default_value = "HEAD")]
+    pub(crate) to: String,
+    /// Bisect mode: binary (default) or linear.
+    #[arg(long, value_name = "MODE", default_value = "binary")]
+    pub(crate) mode: String,
+    /// Maximum Git probe evaluations (default: 30, max: 100).
+    #[arg(long, value_name = "N", default_value_t = 30)]
+    pub(crate) max_probes: usize,
+    /// Output format: text (default) or json.
+    #[arg(long, value_enum, default_value = "text")]
+    pub(crate) format: Format,
+}
+
+/// Arguments for `archguard blame-finding` (ADR 0029).
+#[derive(clap::Args)]
+pub(crate) struct BlameFindingArgs {
+    /// Project root (default: current directory).
+    #[arg(value_name = "PFAD")]
+    pub(crate) path: Option<PathBuf>,
+    /// Cycle finding ID (e.g. `scc-1`) or stable `cycle_hash`.
+    #[arg(long, value_name = "ID|HASH")]
+    pub(crate) cycle: Option<String>,
+    /// Directed edge `FROM->TO` inside a cyclic SCC.
+    #[arg(long, value_name = "VON->BIS")]
+    pub(crate) edge: Option<String>,
+    /// Directed layer violation `FROM->TO`.
+    #[arg(long, value_name = "VON->BIS")]
+    pub(crate) layer_violation: Option<String>,
+    /// Shared database table `[schema.]table`.
+    #[arg(long, value_name = "TABELLE")]
+    pub(crate) shared_table: Option<String>,
+    /// Cycle matching semantics: exact (default), edge, or overlap.
+    #[arg(long = "match", value_name = "MODE", default_value = "exact")]
+    pub(crate) match_mode: String,
+    /// History window (YYYY-MM-DD or relative duration) when `--from` is omitted.
+    #[arg(long, value_name = "FENSTER")]
+    pub(crate) since: Option<String>,
+    /// Start commit/ref of the bisect window.
+    #[arg(long, value_name = "REF")]
+    pub(crate) from: Option<String>,
+    /// End commit/ref of the bisect window (default: HEAD).
+    #[arg(long, value_name = "REF", default_value = "HEAD")]
+    pub(crate) to: String,
+    /// Bisect mode: binary (default) or linear.
+    #[arg(long, value_name = "MODE", default_value = "binary")]
+    pub(crate) mode: String,
+    /// Maximum Git probe evaluations (default: 30, max: 100).
+    #[arg(long, value_name = "N", default_value_t = 30)]
+    pub(crate) max_probes: usize,
+    /// Output format: text (default) or json.
+    #[arg(long, value_enum, default_value = "text")]
+    pub(crate) format: Format,
 }

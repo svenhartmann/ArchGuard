@@ -108,7 +108,7 @@ pub enum BlameStatus {
     Found,
     UncommittedOrAbsentAtHead,
     PreExisting,
-    Inconclusive,
+    Uncertain,
 }
 
 /// Epistemic confidence of the reported culprit commit.
@@ -209,6 +209,7 @@ pub struct BlameReport {
     pub uncertain_commits: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<String>,
+    #[serde(rename = "git")]
     pub evidence: GitHistoryEvidence,
     pub limitations: Vec<String>,
 }

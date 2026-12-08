@@ -23,6 +23,7 @@ mod evaluate_cli;
 mod export_cli;
 mod goldens;
 mod graphql_cli;
+mod history_blame_tests;
 mod insights_cli;
 mod metrics_cli;
 mod metrics_kpi_cli;
