@@ -17,8 +17,7 @@ use archguard_core::{ArchguardError, CanonicalPath};
 use serde::{Deserialize, Serialize};
 
 use crate::comparison::{
-    MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_FILES, MAX_TREE_BYTES, bounded_git, context_paths, git,
-    is_dot_archguard, is_dot_git,
+    MAX_TREE_BYTES, bounded_git, context_paths, git, is_dot_archguard, is_dot_git,
 };
 use crate::config::{DEFAULT_CONFIG_PATH, validate_review_since};
 
@@ -206,7 +205,6 @@ impl RepoContext {
         })
     }
 
-    #[allow(dead_code)]
     pub(crate) fn list_first_parent(
         &self,
         from_ref: Option<&str>,
@@ -271,7 +269,6 @@ impl RepoContext {
         Ok((commits, evidence))
     }
 
-    #[allow(dead_code)]
     pub(crate) fn list_side_branch(
         &self,
         first_parent: &str,
@@ -290,7 +287,6 @@ impl RepoContext {
         Ok(commits)
     }
 
-    #[allow(dead_code)]
     pub(crate) fn diff_tree_files(
         &self,
         parent: Option<&str>,
@@ -516,9 +512,13 @@ pub(crate) struct TreeMaterializer {
 }
 
 impl TreeMaterializer {
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn new(repo: &RepoContext) -> Result<Self, ArchguardError> {
-        Self::new_with_limits(repo, MAX_SNAPSHOT_FILES, MAX_SNAPSHOT_BYTES)
+        Self::new_with_limits(
+            repo,
+            crate::comparison::MAX_SNAPSHOT_FILES,
+            crate::comparison::MAX_SNAPSHOT_BYTES,
+        )
     }
 
     pub(crate) fn new_with_limits(

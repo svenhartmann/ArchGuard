@@ -4,8 +4,19 @@
 //! Synchronous by design: async lives only in `archguard-mcp`.
 
 mod atlas;
+mod blame;
+mod blame_eval;
+#[cfg(test)]
+mod blame_tests;
 mod world;
 pub use atlas::{ArchitectureAtlas, AtlasArea, AtlasConnection, architecture_atlas};
+pub use blame::{
+    BlameCommitInfo, BlameConfidence, BlameEdgeEvidence, BlameMode, BlameMonotonicity,
+    BlameOptions, BlameReport, BlameStatus, BlameTarget, BlameTransition, CycleMatchMode,
+    DEFAULT_BLAME_MAX_PROBES, HARD_BLAME_MAX_PROBES, IntroductionKind, MAX_BISECT_COMMITS,
+    MCP_BLAME_MAX_PROBES, PredecessorCycle, TransitionKind, blame_cycle, blame_finding,
+    blame_finding_cancellable,
+};
 pub use world::{ArchitectureWorld, WorldCoverage, WorldEntity, architecture_world};
 mod api_contracts;
 mod arc42;
