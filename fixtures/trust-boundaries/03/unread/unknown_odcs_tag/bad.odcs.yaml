@@ -1,0 +1,11 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: urn:odcs:bad:tag
+name: bad
+version: 1.0.0
+status: active
+schema:
+  - name: bad_table
+    properties:
+      - name: col_a
+        classification: magic_unknown_tier

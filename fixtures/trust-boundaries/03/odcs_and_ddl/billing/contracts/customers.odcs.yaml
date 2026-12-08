@@ -1,0 +1,16 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: urn:odcs:billing:customers
+name: customers
+version: 1.0.0
+status: active
+schema:
+  - name: customers
+    physicalName: customers
+    properties:
+      - name: id
+        logicalType: integer
+        primaryKey: true
+      - name: email
+        logicalType: string
+        classification: pii

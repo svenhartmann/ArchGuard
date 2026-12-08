@@ -19,6 +19,10 @@ pub struct SecurityFindingsParams {
     pub limit: Option<usize>,
     /// First matching configuration finding. Follow configuration_next_offset.
     pub configuration_offset: Option<usize>,
+    /// First matching trust-boundary finding. Follow boundary_next_offset.
+    pub boundary_offset: Option<usize>,
+    /// Optional trust-boundary evidence tier filter: `declared` or `heuristic_candidate`.
+    pub evidence_level: Option<String>,
 }
 
 pub fn validate(params: &SecurityFindingsParams) -> Result<(), ErrorData> {
@@ -27,6 +31,15 @@ pub fn validate(params: &SecurityFindingsParams) -> Result<(), ErrorData> {
     }) {
         return Err(crate::tools::invalid_params(
             "severity must be critical, high, medium, low or unknown",
+        ));
+    }
+    if params
+        .evidence_level
+        .as_deref()
+        .is_some_and(|level| !matches!(level, "declared" | "heuristic_candidate"))
+    {
+        return Err(crate::tools::invalid_params(
+            "evidence_level must be declared or heuristic_candidate",
         ));
     }
     if !(1..=200).contains(&params.limit.unwrap_or(crate::server::DEFAULT_LIMIT)) {
@@ -149,9 +162,42 @@ pub fn security_value(
         (params.severity.as_deref(), &query),
         (params.configuration_offset, limit),
     );
+    crate::security_tools_boundaries::add(
+        &mut reply,
+        report,
+        (
+            params.severity.as_deref(),
+            params.evidence_level.as_deref(),
+            &query,
+        ),
+        (params.boundary_offset, limit),
+    );
+    let (returned, omitted_finding) = append_advisory_page(&mut reply, &rows, offset, limit);
+    let next = offset.saturating_add(returned);
+    reply["returned"] = returned.into();
+    reply["next_offset"] = if next < total {
+        next.into()
+    } else {
+        Value::Null
+    };
+    let more = (next < total || omitted || omitted_finding)
+        || reply["configuration_next_offset"].is_number()
+        || reply["boundary_next_offset"].is_number()
+        || reply["truncated"].as_bool().unwrap_or(false);
+    reply["truncated"] = more.into();
+    Ok(reply)
+}
+
+fn append_advisory_page(
+    reply: &mut Value,
+    rows: &[&archguard_engine::SecurityFinding],
+    offset: usize,
+    limit: usize,
+) -> (usize, bool) {
+    let total = rows.len();
     let mut returned = 0;
     let mut omitted_finding = false;
-    for (index, row) in rows.into_iter().enumerate().skip(offset).take(limit) {
+    for (index, row) in rows.iter().enumerate().skip(offset).take(limit) {
         reply["findings"]
             .as_array_mut()
             .unwrap()
@@ -162,30 +208,22 @@ pub fn security_value(
         } else {
             Value::Null
         };
-        if size(&reply) > crate::tools::MAX_RESPONSE_BYTES {
+        if size(reply) > crate::tools::MAX_RESPONSE_BYTES {
             reply["findings"].as_array_mut().unwrap().pop();
             if returned > 0 {
                 break;
             }
             reply["findings"].as_array_mut().unwrap().push(json!({
-                "index":index,"omitted":true,"reason":"finding_exceeds_response_limit",
-                "hint":"Read .archguard/security.json in the analyzed project for complete source evidence."
+                "index": index,
+                "omitted": true,
+                "reason": "finding_exceeds_response_limit",
+                "hint": "Read .archguard/security.json in the analyzed project for complete source evidence."
             }));
             omitted_finding = true;
         }
         returned += 1;
     }
-    let next = offset.saturating_add(returned);
-    reply["returned"] = returned.into();
-    reply["next_offset"] = if next < total {
-        next.into()
-    } else {
-        Value::Null
-    };
-    let more = (next < total || omitted || omitted_finding)
-        || reply["configuration_next_offset"].is_number();
-    reply["truncated"] = more.into();
-    Ok(reply)
+    (returned, omitted_finding)
 }
 
 #[cfg(test)]
@@ -661,8 +699,107 @@ mod tests {
         let description = tool.description.as_deref().unwrap();
         assert!(description.contains("archguard security <path>"));
         assert!(description.contains("never runs a scanner or network request"));
-        for parameter in ["path", "severity", "query", "offset", "limit"] {
+        for parameter in [
+            "path",
+            "severity",
+            "query",
+            "offset",
+            "limit",
+            "boundary_offset",
+            "evidence_level",
+        ] {
             assert!(tool.input_schema["properties"].get(parameter).is_some());
         }
+    }
+
+    fn boundary_rows(count: usize) -> Value {
+        (0..count)
+            .map(|i| {
+                let tier = if i % 2 == 0 {
+                    "declared"
+                } else {
+                    "heuristic_candidate"
+                };
+                json!({
+                    "id": format!("trust-boundary:public_datastore_exposure:db-{i}"),
+                    "rule": "public_datastore_exposure",
+                    "severity": "high",
+                    "evidence_level": tier,
+                    "subject": format!("db-{i}"),
+                    "message": format!("Datastore db-{i} is publicly exposed."),
+                    "services": [format!("db-{i}")]
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn security_boundary_findings_filter_paginate_and_omit_oversized() {
+        let invalid = security_value(
+            &serde_json::from_value(fixture()).unwrap(),
+            &SecurityFindingsParams {
+                evidence_level: Some("guessed".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+
+        let mut source = fixture();
+        source["findings"] = json!([]);
+        source["boundary_findings"] = boundary_rows(30);
+        let declared_only = reply(
+            source.clone(),
+            SecurityFindingsParams {
+                evidence_level: Some("declared".into()),
+                limit: Some(50),
+                ..Default::default()
+            },
+        );
+        assert!(declared_only.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+        assert_eq!(declared_only["boundary_total"], 30);
+        assert_eq!(declared_only["boundary_matching"], 15);
+        assert!(
+            declared_only["boundary_findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["evidence_level"] == "declared")
+        );
+
+        let mut oversized = fixture();
+        oversized["findings"] = json!([]);
+        oversized["boundary_findings"] = boundary_rows(3);
+        oversized["boundary_findings"][1]["message"] = "X".repeat(5000).into();
+        let mut offset = 0;
+        let mut seen = Vec::new();
+        for _ in 0..10 {
+            let page = reply(
+                oversized.clone(),
+                SecurityFindingsParams {
+                    boundary_offset: Some(offset),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            );
+            assert!(page.to_string().len() <= crate::tools::MAX_RESPONSE_BYTES);
+            seen.extend(
+                page["boundary_findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .cloned(),
+            );
+            match page["boundary_next_offset"].as_u64() {
+                Some(next) => {
+                    assert!(next as usize > offset);
+                    offset = next as usize;
+                }
+                None => break,
+            }
+        }
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[1]["omitted"], true);
+        assert_eq!(seen[1]["reason"], "finding_exceeds_response_limit");
     }
 }

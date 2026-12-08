@@ -165,3 +165,19 @@ msgstr "Dieser Tab liest .archguard/security.json im Projektordner; die Datei gi
 msgctxt "Security"
 msgid "Show scan command"
 msgstr "Scanbefehl anzeigen"
+
+msgctxt "Security"
+msgid "Trust boundaries and PII findings ({})"
+msgstr "Vertrauensgrenzen und PII-Befunde ({})"
+
+msgctxt "Security"
+msgid "Declared"
+msgstr "Deklariert"
+
+msgctxt "Security"
+msgid "Heuristic candidate"
+msgstr "Heuristischer Kandidat"
+
+msgctxt "Security"
+msgid "Lineage: {}"
+msgstr "Datenfluss: {}"

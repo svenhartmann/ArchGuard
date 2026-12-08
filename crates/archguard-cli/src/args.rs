@@ -236,6 +236,9 @@ pub(crate) enum Command {
         /// Exit 1 for advisories or configuration findings; exit 3 if the scan is missing, stale or incomplete.
         #[arg(long)]
         fail_on_found: bool,
+        /// Include static trust-boundary and PII findings when evaluating --fail-on-found.
+        #[arg(long)]
+        include_boundaries: bool,
     },
     /// Third-party dependencies from the lockfiles (offline) as CycloneDX
     /// 1.6 (`--format cyclonedx`), JSON or text summary with licence states.

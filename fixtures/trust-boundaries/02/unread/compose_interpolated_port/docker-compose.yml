@@ -1,0 +1,5 @@
+services:
+  dyn-port:
+    image: myorg/app:1.0
+    ports:
+      - "${HOST_PORT}:8080"

@@ -447,8 +447,9 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
 /// Commands that need neither an import graph nor archguard.toml
 /// (Compose-only repositories, recorded runtime traces, manifests).
 fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
-    if let Some(code) =
-        export_cmd::standalone(cli, root).or_else(|| rules_cmd::standalone(cli, root))
+    if let Some(code) = export_cmd::standalone(cli, root)
+        .or_else(|| rules_cmd::standalone(cli, root))
+        .or_else(|| security_cmd::standalone(cli, root))
     {
         return Some(code);
     }
@@ -494,22 +495,6 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
             report.as_deref(),
             service.as_deref(),
             usage.as_deref(),
-        ),
-        Command::Security {
-            cached,
-            offline,
-            cache_dir,
-            fail_on_found,
-            ..
-        } => security_cmd::run(
-            cli,
-            root,
-            *cached,
-            *fail_on_found,
-            &archguard_engine::SecurityScanOptions {
-                offline: *offline,
-                cache_dir: cache_dir.clone(),
-            },
         ),
         Command::Sbom { .. } => sbom_cmd::run(cli, root),
         Command::Report { out, .. } => report_cmd::run(cli, root, out.as_deref()),

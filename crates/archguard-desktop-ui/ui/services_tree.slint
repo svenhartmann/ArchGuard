@@ -23,6 +23,12 @@ export struct SvcRow {
     in-cycle: bool,
     incoming: int,
     outgoing: int,
+    // Trust & PII overlay (populated only when overlay is toggled on).
+    trust-zone: string,
+    // 0 none, 1 public, 2 edge_dmz, 3 internal, 4 store, 5 unknown.
+    trust-tier: int,
+    pii-badge: string,
+    pii-heuristic: bool,
 }
 
 // color: 0 neutral, 1 incoming, 2 outgoing, 3 cyclic.
@@ -38,6 +44,8 @@ export struct SvcEdge {
     // Vertical extent of the arc on the canvas (its two rows).
     top: float,
     bottom: float,
+    // 0 none, 1 declared PII lineage, 2 heuristic PII lineage (overlay only).
+    pii-lineage: int,
 }
 
 global SvcIcons {
@@ -94,6 +102,50 @@ component SvcRowView inherits Rectangle {
         font-weight: Theme.weight-medium;
         overflow: elide;
         vertical-alignment: center;
+    }
+    if data.service >= 0 && data.trust-zone != "": HorizontalLayout {
+        x: (data.indent + 28 + data.label-width) * scale * 1px;
+        y: (data.h / 2 - 9) * scale * 1px;
+        height: 18px * scale;
+        spacing: 4px * scale;
+        Rectangle {
+            border-radius: 3px * scale;
+            background: (data.trust-tier == 1 ? Theme.danger
+                : data.trust-tier == 2 ? Theme.warning
+                : data.trust-tier == 3 ? Theme.accent
+                : data.trust-tier == 4 ? Theme.analysis
+                : Theme.muted).with-alpha(0.18);
+            HorizontalLayout {
+                padding-left: 5px * scale;
+                padding-right: 5px * scale;
+                Text {
+                    text: data.trust-zone;
+                    color: data.trust-tier == 1 ? Theme.danger
+                        : data.trust-tier == 2 ? Theme.warning
+                        : data.trust-tier == 3 ? Theme.accent
+                        : data.trust-tier == 4 ? Theme.analysis
+                        : Theme.muted;
+                    font-size: 10px * scale;
+                    font-weight: Theme.weight-strong;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if data.pii-badge != "": Rectangle {
+            border-radius: 3px * scale;
+            background: (data.pii-heuristic ? Theme.warning : Theme.danger).with-alpha(0.2);
+            HorizontalLayout {
+                padding-left: 4px * scale;
+                padding-right: 4px * scale;
+                Text {
+                    text: data.pii-badge;
+                    color: data.pii-heuristic ? Theme.warning : Theme.danger;
+                    font-size: 10px * scale;
+                    font-weight: Theme.weight-strong;
+                    vertical-alignment: center;
+                }
+            }
+        }
     }
     // In a narrow pane the counts keep only their colors (incoming blue,
     // outgoing violet, as the arcs).
@@ -190,7 +242,12 @@ export component ServicesTree inherits Rectangle {
         // others are empty placeholders.
         for e in root.edges: Rectangle {
             if root.shown(e.top, e.bottom): Rectangle {
-                property <color> tint: e.color == 1 ? Theme.incoming : e.color == 2 ? Theme.outgoing : e.color == 3 ? Theme.cycle : Theme.edge;
+                property <color> tint: e.pii-lineage == 1 ? Theme.danger
+                    : e.pii-lineage == 2 ? Theme.warning
+                    : e.color == 1 ? Theme.incoming
+                    : e.color == 2 ? Theme.outgoing
+                    : e.color == 3 ? Theme.cycle
+                    : Theme.edge;
                 Path {
                     x: 0;
                     y: 0;

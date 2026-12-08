@@ -1,0 +1,22 @@
+services:
+  edge-gateway:
+    build: ./edge-gateway
+    ports:
+      - "0.0.0.0:8080:8080"
+    networks: [pub, priv]
+    environment:
+      BILLING_URL: http://billing-service:8081
+  billing-service:
+    build: ./billing-service
+    expose:
+      - "8081"
+    networks: [priv]
+    environment:
+      DATABASE_URL: postgresql://db:5432/billing
+  db:
+    image: postgres:16-alpine
+    networks: [priv]
+networks:
+  pub: {}
+  priv:
+    internal: true

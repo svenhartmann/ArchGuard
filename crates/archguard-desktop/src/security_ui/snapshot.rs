@@ -169,6 +169,8 @@ pub(crate) mod tests {
             findings,
             diagnostics: Vec::new(),
             configuration: Vec::new(),
+            boundary_findings: Vec::new(),
+            trust_summary: None,
         }
     }
 

@@ -3,6 +3,7 @@
 use crate::data_contracts::{DataContractReport, SharedTableContract};
 use crate::semantic_models::SemanticModelReport;
 pub use crate::service_evidence::{ServiceDiagnostic, ServiceEvidence};
+use crate::trust_boundaries::TrustBoundaryModel;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -47,6 +48,9 @@ pub struct ServiceTopology {
     /// Semantic models (Apache Ossie / OSI) discovered from the repo (ADR 0027).
     #[serde(default, skip_serializing_if = "SemanticModelReport::is_empty")]
     pub semantic_models: SemanticModelReport,
+    /// Static trust boundaries, data classification and PII lineage overlay (ADR 0033).
+    #[serde(default, skip_serializing_if = "TrustBoundaryModel::is_empty")]
+    pub trust_boundaries: TrustBoundaryModel,
 }
 
 /// Static Elasticsearch view: declared artifacts, which services use which

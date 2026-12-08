@@ -161,6 +161,7 @@ pub fn build(s: &ServicesState, unmapped: &str) -> ServicesModel {
         return m;
     }
     m.state = 1;
+    m.trust = s.trust.section_model();
     tree(&mut m, &scope, s, unmapped);
     m.inspector = inspector(&scope, s);
     m
@@ -172,6 +173,8 @@ fn controls(s: &ServicesState, scope: Option<&Scope>) -> ServicesModel {
         mode: s.mode as i32,
         routing: i32::from(s.in_out),
         cycles_only: s.cycles_only,
+        has_trust_boundaries: s.trust.has_data(),
+        show_trust_overlay: s.show_trust_overlay && s.trust.has_data(),
         has_selection: s.selected.is_some(),
         reference: scope
             .and_then(|sc| sc.selected.map(|id| sc.name(id).to_string()))
@@ -356,45 +359,11 @@ pub(crate) fn shorten(text: &str, label_width: f32) -> String {
 fn tree(m: &mut ServicesModel, sc: &Scope, s: &ServicesState, unmapped: &str) {
     let placed = place(sc, s, unmapped);
     let (lay, nodes, items) = (&placed.lay, &placed.nodes, &placed.items);
-    let in_cycle = |id: &str| sc.cycles.iter().any(|c| c.nodes.iter().any(|n| n == id));
-    let count = |f: &dyn Fn(&ServiceDependency) -> bool| {
-        sc.all.iter().filter(|&&d| f(&sc.t.dependencies[d])).count() as i32
-    };
-    m.rows = model(lay.rows.iter().map(|r| {
-        let id = nodes[r.node].id.as_str();
-        let service = match items[r.node] {
-            Item::Service(i) => i as i32,
-            Item::Group => -1,
-        };
-        // Icon and padding, plus the In/Out column (bare counts when compact).
-        let counts = if lay.compact { 90.0 } else { 145.0 };
-        let label_width = lay.w - r.indent - if service >= 0 { counts } else { 36.0 };
-        SvcRow {
-            name: shorten(&nodes[r.node].name, label_width).into(),
-            context: service < 0,
-            service,
-            left: r.x - lay.w / 2.0,
-            y: r.y,
-            w: lay.w,
-            h: lay.h,
-            indent: r.indent,
-            label_width,
-            relation_x: lay.relation_x,
-            compact: lay.compact,
-            selected: service >= 0 && sc.selected == Some(id),
-            in_cycle: in_cycle(id),
-            incoming: if service >= 0 {
-                count(&|e| e.to == id)
-            } else {
-                0
-            },
-            outgoing: if service >= 0 {
-                count(&|e| e.from == id)
-            } else {
-                0
-            },
-        }
-    }));
+    m.rows = model(
+        lay.rows
+            .iter()
+            .map(|r| tree_row(r, lay, &nodes[r.node], items[r.node], sc, s)),
+    );
     m.hierarchy = lay
         .hierarchy
         .iter()
@@ -405,6 +374,64 @@ fn tree(m: &mut ServicesModel, sc: &Scope, s: &ServicesState, unmapped: &str) {
     m.edges = model(edges(sc, s, lay, &placed.deps));
     m.width = lay.width;
     m.height = lay.height;
+}
+
+fn tree_row(
+    r: &layout::Row,
+    lay: &layout::Layout,
+    node: &Node,
+    item: Item,
+    sc: &Scope,
+    s: &ServicesState,
+) -> SvcRow {
+    let id = node.id.as_str();
+    let service = match item {
+        Item::Service(i) => i as i32,
+        Item::Group => -1,
+    };
+    let overlay = s.show_trust_overlay && service >= 0;
+    let counts = if lay.compact { 90.0 } else { 145.0 } + if overlay { 96.0 } else { 0.0 };
+    let label_width = (lay.w - r.indent - if service >= 0 { counts } else { 36.0 }).max(40.0);
+    let (trust_zone, trust_tier, pii_badge, pii_heuristic) = if overlay {
+        s.trust.row_overlay(id)
+    } else {
+        (String::new(), 0, String::new(), false)
+    };
+    let (incoming, outgoing) = if service >= 0 {
+        (
+            sc.all
+                .iter()
+                .filter(|&&d| sc.t.dependencies[d].to == id)
+                .count() as i32,
+            sc.all
+                .iter()
+                .filter(|&&d| sc.t.dependencies[d].from == id)
+                .count() as i32,
+        )
+    } else {
+        (0, 0)
+    };
+    SvcRow {
+        name: shorten(&node.name, label_width).into(),
+        context: service < 0,
+        service,
+        left: r.x - lay.w / 2.0,
+        y: r.y,
+        w: lay.w,
+        h: lay.h,
+        indent: r.indent,
+        label_width,
+        relation_x: lay.relation_x,
+        compact: lay.compact,
+        selected: service >= 0 && sc.selected == Some(id),
+        in_cycle: sc.cycles.iter().any(|c| c.nodes.iter().any(|n| n == id)),
+        incoming,
+        outgoing,
+        trust_zone: trust_zone.into(),
+        trust_tier,
+        pii_badge: pii_badge.into(),
+        pii_heuristic,
+    }
 }
 
 /// The drawn relations (`shown`), coloured as `serviceColor`.
@@ -442,6 +469,11 @@ fn edges(sc: &Scope, s: &ServicesState, lay: &layout::Layout, deps: &[usize]) ->
             tip_y: p[5].y,
             top: p[0].y.min(p[5].y),
             bottom: p[0].y.max(p[5].y),
+            pii_lineage: if s.show_trust_overlay {
+                s.trust.edge_lineage(&e.from, &e.to)
+            } else {
+                0
+            },
         });
     }
     out
@@ -500,7 +532,7 @@ fn inspector(sc: &Scope, s: &ServicesState) -> SvcInspector {
     }
     match s.selected {
         None => deployments(&mut out, sc, project),
-        Some(i) => deployment(&mut out, sc, i),
+        Some(i) => deployment(&mut out, sc, s, i),
     }
     out
 }
@@ -523,7 +555,7 @@ fn deployments(out: &mut SvcInspector, sc: &Scope, project: Option<usize>) {
 }
 
 /// A deployment: Compose facts and its relations of the chosen kind.
-fn deployment(out: &mut SvcInspector, sc: &Scope, i: usize) {
+fn deployment(out: &mut SvcInspector, sc: &Scope, s: &ServicesState, i: usize) {
     let x = &sc.t.services[i];
     out.mode = 3;
     if !out.has_project {
@@ -533,6 +565,7 @@ fn deployment(out: &mut SvcInspector, sc: &Scope, i: usize) {
     out.build_context = x.build_context.as_deref().unwrap_or_default().into();
     out.networks = x.networks.join(", ").into();
     out.profiles = x.profiles.join(", ").into();
+    s.trust.fill_inspector(out, &x.id);
     out.links = model(
         sc.all
             .iter()

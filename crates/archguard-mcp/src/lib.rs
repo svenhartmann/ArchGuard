@@ -81,6 +81,7 @@ mod run_cache;
 mod runtime_tools;
 mod sbom_tools;
 mod security_tools;
+mod security_tools_boundaries;
 mod security_tools_config;
 mod semantic_tools;
 #[cfg(test)]
@@ -478,7 +479,11 @@ impl ArchguardTools {
         let topology = match params.paths {
             None => {
                 let root = tools::resolve_root(&self.root, params.path.as_deref())?;
-                run_cache::cached_services(&root)
+                let config = tools::load_config_at(&root)
+                    .map(|l| l.config)
+                    .unwrap_or_default();
+                archguard_engine::analyze_services_with_trust(&root, &config)
+                    .map(std::sync::Arc::new)
             }
             Some(paths) => {
                 if params.path.is_some() || !(2..=16).contains(&paths.len()) {

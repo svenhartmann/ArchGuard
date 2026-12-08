@@ -3,6 +3,9 @@
 use super::manifest_render::{self as render, Tools};
 use super::service_datastore_settings::{self as datastores, Settings};
 use super::service_datastore_unread as unread;
+use super::service_trust_boundaries::{
+    ComposeFileIndex, DeploymentExposure, ExposureSignal, K8sDoc, K8sExposureIndex,
+};
 use archguard_core::CanonicalPath;
 use archguard_core::yaml_limit::too_many_flow_bytes;
 use archguard_core::{
@@ -34,6 +37,10 @@ pub(super) struct Deployment {
     pub store: Option<(Option<&'static str>, ServiceEvidence)>,
     /// Datastores referenced by resource address (Terraform): datastore id and evidence.
     pub store_links: Vec<(String, ServiceEvidence)>,
+    /// Static trust-boundary and exposure signals from Compose/K8s/Terraform (ADR 0033).
+    pub exposure: Vec<ExposureSignal>,
+    /// True when this deployment came from an explicit static deployment manifest.
+    pub has_deployment_manifest: bool,
 }
 pub(super) fn read(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
@@ -370,6 +377,14 @@ pub(super) fn push_document(documents: &mut Vec<Manifest>, file: &str, bundle: &
     }
 }
 impl Deployment {
+    pub(super) fn exposure_view(&self) -> DeploymentExposure<'_> {
+        DeploymentExposure {
+            id: &self.id,
+            file: &self.file,
+            has_deployment_manifest: self.has_deployment_manifest,
+            exposure: &self.exposure,
+        }
+    }
     /// Pointer to the environment entry that declares `key`.
     pub(super) fn pointer(&self, key: &str) -> String {
         if self.scope.starts_with(KUBERNETES) {
@@ -496,11 +511,13 @@ impl Deployments<'_> {
     fn compose_file(&mut self, file: &str) {
         let base = self.root.join(file).parent().unwrap().to_path_buf();
         let vars = defaults(self.root, &base);
+        let raw_text = read(self.root, &self.root.join(file)).unwrap_or_default();
         for mut doc in yaml(self.root, file, self.report) {
             let _ = doc.apply_merge();
+            let index = ComposeFileIndex::build(&raw_text, &doc);
             for (key, value) in doc["services"].as_mapping().into_iter().flatten() {
                 if let Some(name) = key.as_str() {
-                    self.compose_service(file, name, value, &vars);
+                    self.compose_service(file, name, value, &vars, &index);
                 }
             }
         }
@@ -511,17 +528,18 @@ impl Deployments<'_> {
         name: &str,
         value: &Value,
         vars: &BTreeMap<String, String>,
+        index: &ComposeFileIndex,
     ) {
         let id = format!("{file}::{name}");
-        let Some(index) = self.report.services.iter().position(|s| s.id == id) else {
+        let Some(index_pos) = self.report.services.iter().position(|s| s.id == id) else {
             return;
         };
-        if let Some(project) = self.dockerfile_project(index, value, vars) {
-            self.report.services[index].project = Some(project);
+        if let Some(project) = self.dockerfile_project(index_pos, value, vars) {
+            self.report.services[index_pos].project = Some(project);
         }
-        let service = &self.report.services[index];
+        let service = &self.report.services[index_pos];
         if service.project.is_none() && service.build_context.is_none() {
-            self.infer_project_by_name(index, file, name);
+            self.infer_project_by_name(index_pos, file, name);
         }
         let images = value["image"]
             .as_str()
@@ -531,6 +549,7 @@ impl Deployments<'_> {
             })
             .into_iter()
             .collect();
+        let exposure = index.signals(file, name, value, self.report);
         self.out.push(Deployment {
             id,
             scope: file.to_owned(),
@@ -540,6 +559,8 @@ impl Deployments<'_> {
             aliases: BTreeSet::from([name.to_ascii_lowercase()]),
             images,
             datastore_env: compose_datastore_env(&value["environment"], vars),
+            exposure,
+            has_deployment_manifest: true,
             ..Default::default()
         });
     }
@@ -637,10 +658,25 @@ impl Deployments<'_> {
         documents
     }
     fn workloads(&mut self, documents: &[Manifest]) {
+        let k8s_docs: Vec<K8sDoc<'_>> = documents
+            .iter()
+            .map(|m| K8sDoc {
+                file: &m.file,
+                bundle: &m.bundle,
+                doc: &m.doc,
+            })
+            .collect();
+        let k8s_exposure = K8sExposureIndex::build(k8s_docs, self.report);
         let mut seen = BTreeMap::new();
         for manifest in documents {
             if let Some(workload) = Workload::parse(manifest) {
-                self.workload(&workload, &manifest.doc, documents, &mut seen);
+                self.workload(
+                    &workload,
+                    &manifest.doc,
+                    documents,
+                    &k8s_exposure,
+                    &mut seen,
+                );
             }
         }
     }
@@ -649,6 +685,7 @@ impl Deployments<'_> {
         workload: &Workload,
         doc: &Value,
         documents: &[Manifest],
+        k8s_exposure: &K8sExposureIndex<'_>,
         seen: &mut BTreeMap<String, Value>,
     ) {
         // Repeated manifests may be variants: only identical declarations are merged.
@@ -671,7 +708,7 @@ impl Deployments<'_> {
             .unwrap_or_default();
         self.register(workload, &containers);
         let env = self.workload_env(workload, &containers, documents);
-        let images = containers
+        let images: Vec<(String, String)> = containers
             .iter()
             .filter_map(|c| c["image"].as_str())
             .map(|image| {
@@ -681,6 +718,14 @@ impl Deployments<'_> {
                 )
             })
             .collect();
+        let pod_labels = labels(&workload.pod["metadata"]["labels"]);
+        let exposure = k8s_exposure.signals(
+            workload.bundle,
+            workload.namespace,
+            &pod_labels,
+            &images,
+            self.report,
+        );
         self.out.push(Deployment {
             id: workload.id.clone(),
             scope: workload.scope.clone(),
@@ -690,6 +735,8 @@ impl Deployments<'_> {
             aliases: workload.aliases(documents),
             images,
             datastore_env: env.datastore,
+            exposure,
+            has_deployment_manifest: true,
             ..Default::default()
         });
     }

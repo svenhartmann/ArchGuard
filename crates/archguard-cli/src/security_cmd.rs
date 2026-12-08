@@ -1,13 +1,47 @@
 //! Explicit dependency-advisory scans; cached reads never invoke the scanner.
 use std::path::Path;
 
+use archguard_engine::core::ClassificationEvidenceLevel;
 use archguard_engine::core::display::one_line;
 use archguard_engine::{
     SecurityReport, SecurityScanOptions, load_config, read_security, scan_security,
 };
 
-use crate::args::{Cli, Format};
+use crate::args::{Cli, Command, Format};
 use crate::output::{EXIT_ERROR, EXIT_FOUND, EXIT_OK, analysis_error, emit, usage};
+
+pub(crate) struct SecurityFlags {
+    pub cached: bool,
+    pub fail_on_found: bool,
+    pub include_boundaries: bool,
+}
+
+pub(crate) fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
+    let Command::Security {
+        cached,
+        offline,
+        cache_dir,
+        fail_on_found,
+        include_boundaries,
+        ..
+    } = &cli.command
+    else {
+        return None;
+    };
+    Some(run(
+        cli,
+        root,
+        SecurityFlags {
+            cached: *cached,
+            fail_on_found: *fail_on_found,
+            include_boundaries: *include_boundaries,
+        },
+        &SecurityScanOptions {
+            offline: *offline,
+            cache_dir: cache_dir.clone(),
+        },
+    ))
+}
 
 /// A line of text output; the whole line, repository share included, passes `one_line`.
 macro_rules! line {
@@ -19,8 +53,7 @@ macro_rules! line {
 pub(crate) fn run(
     cli: &Cli,
     root: &Path,
-    cached: bool,
-    fail_on_found: bool,
+    flags: SecurityFlags,
     options: &SecurityScanOptions,
 ) -> i32 {
     if !matches!(cli.format, Format::Text | Format::Json) {
@@ -30,7 +63,7 @@ pub(crate) fn run(
         Ok(loaded) => loaded,
         Err(error) => return analysis_error(error),
     };
-    let report = if cached {
+    let report = if flags.cached {
         read_security(root, &loaded.config)
     } else {
         let report = match scan_security(root, &loaded.config, options) {
@@ -49,12 +82,34 @@ pub(crate) fn run(
             print_report(&report);
         }
     }
-    exit_code(&report, fail_on_found)
+    let include_boundaries =
+        flags.include_boundaries || loaded.config.security.trust_boundaries.check;
+    let include_heuristic = loaded
+        .config
+        .security
+        .trust_boundaries
+        .include_heuristic_in_gate;
+    exit_code(
+        &report,
+        flags.fail_on_found,
+        include_boundaries,
+        include_heuristic,
+    )
 }
 
-/// Advisories and configuration findings both fail the gate; unready evidence is an error.
-fn exit_code(report: &SecurityReport, fail_on_found: bool) -> i32 {
-    let found = !(report.findings.is_empty() && report.configuration.is_empty());
+/// Advisories and configuration findings both fail the gate; boundary findings
+/// fail only when `--include-boundaries` or `[security.trust_boundaries] check = true` is active.
+fn exit_code(
+    report: &SecurityReport,
+    fail_on_found: bool,
+    include_boundaries: bool,
+    include_heuristic: bool,
+) -> i32 {
+    let boundary_found = include_boundaries
+        && report.boundary_findings.iter().any(|f| {
+            include_heuristic || f.evidence_level == ClassificationEvidenceLevel::Declared
+        });
+    let found = !(report.findings.is_empty() && report.configuration.is_empty()) || boundary_found;
     if matches!(report.status.as_str(), "not_scanned" | "error")
         || (fail_on_found && report.status != "ready")
     {
@@ -140,10 +195,49 @@ fn print_report(report: &SecurityReport) {
                 .map_or(String::new(), |engine| format!(" [{}]", one_line(engine)))
         );
     }
+    print_boundary_findings(report);
     for diagnostic in &report.diagnostics {
         line!("Note: {diagnostic}");
     }
     line!(
         "Known dependency advisories at the recorded database date; runtime exploitability and application code are not assessed."
     );
+}
+
+fn print_boundary_findings(report: &SecurityReport) {
+    if report.boundary_findings.is_empty() {
+        return;
+    }
+    let declared = report
+        .boundary_findings
+        .iter()
+        .filter(|f| f.evidence_level == ClassificationEvidenceLevel::Declared)
+        .count();
+    let heuristic = report.boundary_findings.len() - declared;
+    line!(
+        "Trust boundary & PII findings: {} (declared: {} · heuristic_candidate: {})",
+        report.boundary_findings.len(),
+        declared,
+        heuristic
+    );
+    for f in &report.boundary_findings {
+        let tier = match f.evidence_level {
+            ClassificationEvidenceLevel::Declared => "declared",
+            ClassificationEvidenceLevel::HeuristicCandidate => "heuristic_candidate",
+        };
+        line!(
+            "  {} [{}] {} · {} — {}",
+            f.severity.to_uppercase(),
+            tier,
+            f.rule,
+            f.subject,
+            f.message
+        );
+        if !f.lineage.is_empty() {
+            line!("    lineage: {}", f.lineage.join(" -> "));
+        }
+        if let Some(caveat) = &f.caveat {
+            line!("    note: {caveat}");
+        }
+    }
 }

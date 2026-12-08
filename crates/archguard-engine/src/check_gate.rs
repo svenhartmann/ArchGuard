@@ -273,6 +273,9 @@ pub fn check_gate_findings_in(
             }),
         }
     }
+    if config.security.trust_boundaries.check {
+        findings.extend(crate::security_boundaries::gate_findings(root, config));
+    }
     findings
 }
 

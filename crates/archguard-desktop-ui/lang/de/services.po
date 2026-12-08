@@ -423,3 +423,36 @@ msgstr "Lücken ({})"
 
 msgid "Show more Elasticsearch entries"
 msgstr "Weitere Elasticsearch-Einträge"
+
+msgid "Trust & PII overlay"
+msgstr "Vertrauens- & PII-Overlay"
+
+msgid "Trust boundaries & PII lineage"
+msgstr "Vertrauensgrenzen & PII-Datenfluss"
+
+msgid "Trust boundaries & PII"
+msgstr "Vertrauensgrenzen & PII"
+
+msgid "Trust zone: {}"
+msgstr "Vertrauenszone: {}"
+
+msgid "Endpoint authentication (static)"
+msgstr "Endpunkt-Authentifizierung (statisch)"
+
+msgid "Classified data lineage"
+msgstr "Klassifizierter Datenfluss"
+
+msgid "Trust zones"
+msgstr "Vertrauenszonen"
+
+msgid "Declared classifications"
+msgstr "Deklarierte Klassifikationen"
+
+msgid "Heuristic PII candidates (unverified)"
+msgstr "Heuristische PII-Kandidaten (ungeprüft)"
+
+msgid "Static PII lineage paths"
+msgstr "Statische PII-Datenflusspfade"
+
+msgid "Boundary findings"
+msgstr "Grenzbefunde"

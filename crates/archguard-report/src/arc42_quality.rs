@@ -19,6 +19,7 @@ pub(crate) fn requirements(input: &Arc42Inputs<'_>, md: &mut String, q: &mut Vec
     imported_reports(input, md);
     run_measurements(input, md);
     crate::arc42_data::chapter10_data_slas(input, md);
+    crate::arc42_security::chapter10_security_boundaries(input, md);
     q.push(
         t(
             "Set measurable quality scenarios with context, trigger, response and acceptance limit. Do not derive runtime goals from static metrics.",

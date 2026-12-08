@@ -314,24 +314,7 @@ pub(crate) fn service_topology_value(topology: &ServiceTopology) -> Value {
     drop_es_detail(&mut value);
     topology_counts(topology, &mut value);
     value["truncated"] = json!(false);
-    while value.to_string().len() > tools::MAX_RESPONSE_BYTES {
-        value["truncated"] = json!(true);
-        value["sample_notice"] = json!(
-            "Lists are partial samples; use totals for counts and the CLI services --format json for the full topology."
-        );
-        let largest = TOPOLOGY_LISTS
-            .iter()
-            .filter_map(|(_, ptr)| {
-                let items = value.pointer(ptr)?.as_array()?;
-                (!items.is_empty()).then(|| (*ptr, Value::from(items.clone()).to_string().len()))
-            })
-            .max_by_key(|(_, size)| *size);
-        let Some((pointer, _)) = largest else { break };
-        let items = value
-            .pointer_mut(pointer)
-            .and_then(Value::as_array_mut)
-            .expect("topology lists");
-        items.truncate(items.len() / 2);
-    }
+    crate::security_tools_boundaries::enrich_topology(&mut value, topology);
+    crate::security_tools_boundaries::shrink_topology(&mut value, TOPOLOGY_LISTS);
     tools::guarded(&value)
 }

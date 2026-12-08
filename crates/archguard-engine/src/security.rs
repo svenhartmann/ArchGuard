@@ -1,5 +1,5 @@
 //! Explicit Trivy dependency scans and offline, project-local result snapshots.
-use archguard_core::{ArchguardError, Config};
+use archguard_core::{ArchguardError, BoundaryFinding, Config, TrustBoundarySummary};
 use archguard_flow_common::project_files::read_repo_file;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -48,6 +48,12 @@ pub struct SecurityReport {
     /// Computed statically at every read; never stored in the snapshot.
     #[serde(default)]
     pub configuration: Vec<ConfigurationFinding>,
+    /// Static trust-boundary & PII lineage findings; never stored in the snapshot (ADR 0033).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boundary_findings: Vec<BoundaryFinding>,
+    /// Static trust-boundary summary; never stored in the snapshot (ADR 0033).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_summary: Option<TrustBoundarySummary>,
 }
 
 impl SecurityReport {
@@ -65,6 +71,8 @@ impl SecurityReport {
             findings: Vec::new(),
             diagnostics: Vec::new(),
             configuration: Vec::new(),
+            boundary_findings: Vec::new(),
+            trust_summary: None,
         }
     }
 }
@@ -275,13 +283,17 @@ pub fn security_fingerprint(root: &Path, config: &Config) -> Result<String, Arch
 /// Read only the last explicit scan. This function never starts Trivy or network work.
 #[tracing::instrument(skip_all)]
 pub fn read_security(root: &Path, config: &Config) -> SecurityReport {
-    with_configuration(root, read_snapshot(root, config))
+    with_configuration(root, config, read_snapshot(root, config))
 }
 
-fn with_configuration(root: &Path, mut report: SecurityReport) -> SecurityReport {
+fn with_configuration(root: &Path, config: &Config, mut report: SecurityReport) -> SecurityReport {
     let (findings, diagnostics) = crate::security_config::scan(root);
     report.configuration = findings;
     report.diagnostics.extend(diagnostics);
+    let (boundary_findings, trust_summary) =
+        crate::security_boundaries::evaluate_repo(root, config);
+    report.boundary_findings = boundary_findings;
+    report.trust_summary = trust_summary;
     report
 }
 
@@ -411,6 +423,8 @@ pub(crate) fn scan_security_with(
             .push("Vulnerability database update time is unknown.".into());
     }
     report.configuration.clear();
+    report.boundary_findings.clear();
+    report.trust_summary = None;
     let json = serde_json::to_vec_pretty(&report).map_err(error)?;
     archguard_flow_common::project_files::write_project_file(
         root,
@@ -418,7 +432,7 @@ pub(crate) fn scan_security_with(
         &json,
         true,
     )?;
-    Ok(with_configuration(root, report))
+    Ok(with_configuration(root, config, report))
 }
 
 pub(crate) fn clear_trivy_environment(command: &mut std::process::Command) {

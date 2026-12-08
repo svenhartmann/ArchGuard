@@ -1,0 +1,12 @@
+{
+  "mappings": {
+    "properties": {
+      "customer": {
+        "properties": {
+          "email": { "type": "keyword" },
+          "email_template_id": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

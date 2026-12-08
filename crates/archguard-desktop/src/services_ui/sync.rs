@@ -14,6 +14,17 @@ pub fn keep(old: &ServicesModel, new: &mut ServicesModel) {
     new.cycles = sync_rows(&old.cycles, new.cycles.iter());
     new.rows = sync_rows(&old.rows, new.rows.iter());
     new.edges = sync_rows(&old.edges, new.edges.iter());
+    new.trust.zones = sync_rows(&old.trust.zones, new.trust.zones.iter());
+    new.trust.declared_classifications = sync_rows(
+        &old.trust.declared_classifications,
+        new.trust.declared_classifications.iter(),
+    );
+    new.trust.heuristic_classifications = sync_rows(
+        &old.trust.heuristic_classifications,
+        new.trust.heuristic_classifications.iter(),
+    );
+    new.trust.lineage = sync_rows(&old.trust.lineage, new.trust.lineage.iter());
+    new.trust.findings = sync_rows(&old.trust.findings, new.trust.findings.iter());
     keep_inspector(&old.inspector, &mut new.inspector);
 }
 
@@ -21,6 +32,9 @@ fn keep_inspector(old: &SvcInspector, new: &mut SvcInspector) {
     new.project_evidence = sync_rows(&old.project_evidence, new.project_evidence.iter());
     new.evidence = sync_rows(&old.evidence, new.evidence.iter());
     new.links = sync_rows(&old.links, new.links.iter());
+    new.trust_evidence = sync_rows(&old.trust_evidence, new.trust_evidence.iter());
+    new.trust_endpoints = sync_rows(&old.trust_endpoints, new.trust_endpoints.iter());
+    new.trust_lineage = sync_rows(&old.trust_lineage, new.trust_lineage.iter());
 }
 
 #[cfg(test)]

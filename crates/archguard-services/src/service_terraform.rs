@@ -3,6 +3,8 @@
 //! outputs and data sources are never evaluated, and secret resources are never read.
 use super::service_datastore_settings as datastores;
 use super::service_deployments::{Deployment, Env, add, endpoint_key, project_for, read};
+use super::service_trust_boundaries::ExposureSignal;
+use super::service_trust_boundaries_tf::collect_terraform_exposure;
 use archguard_core::{Service, ServiceDependencyKind as Kind, ServiceEvidence, ServiceTopology};
 use archguard_flow_common::support::{Discovery, diagnostic};
 use archguard_terraform as terraform;
@@ -237,6 +239,7 @@ fn module_instance(
     out: &mut Vec<Deployment>,
 ) {
     let mut targets = Targets::new();
+    let start_idx = out.len();
     for (r, engine) in resources.iter().filter_map(|r| Some((r, store_engine(r)?))) {
         let id = format!("{scope}:{}", r.address);
         targets.insert(r.address.clone(), (id.clone(), true));
@@ -245,6 +248,7 @@ fn module_instance(
             scope: scope.into(),
             file: r.file.path.clone(),
             store: Some((engine, r.evidence(r.line(), "", STORE))),
+            has_deployment_manifest: true,
             ..Default::default()
         });
     }
@@ -267,8 +271,19 @@ fn module_instance(
         workloads.push(w);
     }
     kubernetes_services(resources, &mut workloads, &mut targets);
+    let images_by_id: BTreeMap<String, Vec<String>> = workloads
+        .iter()
+        .map(|w| (w.id.clone(), w.images.clone()))
+        .collect();
+    let mut exposures = collect_terraform_exposure(report, resources, &targets, &images_by_id);
+    for dep in &mut out[start_idx..] {
+        if let Some(sigs) = exposures.remove(&dep.id) {
+            dep.exposure = sigs;
+        }
+    }
     for w in workloads {
-        workload(report, scope, w, &targets, out);
+        let sigs = exposures.remove(&w.id).unwrap_or_default();
+        workload(report, scope, w, &targets, sigs, out);
     }
 }
 
@@ -419,6 +434,7 @@ fn workload(
     scope: &str,
     w: Workload,
     targets: &Targets,
+    exposure: Vec<ExposureSignal>,
     out: &mut Vec<Deployment>,
 ) {
     register(report, scope, &w);
@@ -456,6 +472,8 @@ fn workload(
         images,
         datastore_env: env.datastore,
         store_links,
+        exposure,
+        has_deployment_manifest: true,
         ..Default::default()
     });
 }

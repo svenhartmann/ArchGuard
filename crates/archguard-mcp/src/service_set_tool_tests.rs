@@ -126,3 +126,56 @@ async fn empty_duplicate_and_file_entries_are_invalid() {
         assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{paths}");
     }
 }
+
+#[tokio::test]
+async fn service_topology_surfaces_trust_boundaries_and_respects_budget() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/trust-boundaries/05");
+    let tools = ArchguardTools::new(root);
+    let value = topology(&tools, json!({"path": "exposed_stack"}))
+        .await
+        .unwrap();
+    assert!(value.to_string().len() <= MAX_RESPONSE_BYTES);
+    assert!(value["trust_totals"]["trust_zones"].as_u64().unwrap_or(0) >= 3);
+    assert!(
+        value["trust_totals"]["boundary_findings"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 2
+    );
+    assert!(value["trust_zone_counts"].is_object());
+    assert!(
+        value["data_classification_counts"]["declared"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+    assert!(
+        value["data_classification_counts"]["heuristic_candidate"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+}
+
+#[tokio::test]
+async fn empty_trust_boundaries_omits_trust_totals_from_service_topology() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools = ArchguardTools::new(dir.path().into());
+    let value = topology(&tools, json!({})).await.unwrap();
+    let totals = value["totals"].as_object().expect("totals object");
+    for key in [
+        "trust_zones",
+        "trust_endpoints",
+        "data_classifications",
+        "pii_lineage_paths",
+        "boundary_findings",
+    ] {
+        assert!(
+            !totals.contains_key(key),
+            "empty trust_boundaries must not inject `{key}` into totals: {totals:?}"
+        );
+    }
+    assert!(value.get("trust_totals").is_none());
+    assert!(value.get("trust_zone_counts").is_none());
+    assert!(value.get("data_classification_counts").is_none());
+}

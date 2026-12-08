@@ -14,6 +14,7 @@ use crate::rules::{DependencyRule, OwnershipRule};
 use crate::runtime::RuntimeConfig;
 use crate::search_quality::SearchQualityConfig;
 use crate::settings::{LayerConfig, ModulesConfig, ProjectConfig, RulesConfig, StoreConfig};
+use crate::trust_boundaries::SecurityConfig;
 
 // ------------------------------------------------------- configuration (Kap. 11)
 
@@ -52,6 +53,9 @@ pub struct Config {
     /// `[search_quality]`: Elasticsearch definition checks; absent = defaults, not serialized.
     #[serde(skip_serializing_if = "is_default_search_quality")]
     pub search_quality: SearchQualityConfig,
+    /// `[security]`: trust-boundary gate and data-classification declarations (ADR 0033).
+    #[serde(default, skip_serializing_if = "SecurityConfig::is_default")]
+    pub security: SecurityConfig,
 }
 
 fn is_default_search_quality(value: &SearchQualityConfig) -> bool {
@@ -78,6 +82,7 @@ impl Default for Config {
             licenses: LicensesConfig::default(),
             views: ViewsConfig::default(),
             search_quality: SearchQualityConfig::default(),
+            security: SecurityConfig::default(),
         }
     }
 }

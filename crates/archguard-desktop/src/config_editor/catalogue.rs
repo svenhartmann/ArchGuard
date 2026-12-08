@@ -109,7 +109,7 @@ pub struct Field {
 /// in `archguard.toml` only (ADR 0021, decision 7). `search_quality` is
 /// file-only for now: no editor is needed yet (es-quality ticket 00).
 #[cfg(test)]
-pub const FILE_ONLY: &[&str] = &["views.access", "views.run", "search_quality"];
+pub const FILE_ONLY: &[&str] = &["views.access", "views.run", "search_quality", "security"];
 
 pub const SEVERITIES: &[&str] = &["error", "warning", "info"];
 pub const FITNESS_SEVERITIES: &[&str] = &["error", "warn"];
