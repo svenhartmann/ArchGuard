@@ -52,6 +52,7 @@ pub use evaluation::{
     parse_assessment,
 };
 mod evidence_import;
+pub mod impact;
 mod kpi_payload;
 mod mutation_report;
 mod ownership;
