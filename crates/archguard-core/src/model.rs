@@ -197,6 +197,9 @@ pub enum FindingKind {
     /// An Elasticsearch/OpenSearch definition-quality rule (es-quality); its id
     /// `es-<rule>:<scope>:<name>` is what a baseline accepts.
     SearchQuality,
+    /// A declarative fitness function or built-in rule pack finding (ADR 0032);
+    /// its id `fitness:<rule_id>:<sha256>` is what a baseline accepts.
+    FitnessRule,
 }
 
 /// A recommendation to break a cycle: cutting the dependency `from` → `to`
@@ -379,6 +382,14 @@ mod tests {
         assert_eq!(json, "\"search_quality\"");
         let back: FindingKind = serde_json::from_str(&json).unwrap();
         assert_eq!(back, FindingKind::SearchQuality);
+    }
+
+    #[test]
+    fn fitness_rule_kind_serializes_as_fitness_rule() {
+        let json = serde_json::to_string(&FindingKind::FitnessRule).unwrap();
+        assert_eq!(json, "\"fitness_rule\"");
+        let back: FindingKind = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, FindingKind::FitnessRule);
     }
 
     #[test]

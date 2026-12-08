@@ -133,6 +133,18 @@ fn rule_id(finding: &Finding) -> String {
                 rule.split(':').next().unwrap_or(rule)
             );
         }
+        FindingKind::FitnessRule => {
+            let rest = finding
+                .id
+                .strip_prefix("fitness:")
+                .or_else(|| finding.id.strip_prefix("fitness-unmeasured:"))
+                .or_else(|| finding.id.strip_prefix("fitness-empty-scope:"))
+                .unwrap_or(&finding.id);
+            return format!(
+                "archguard/fitness/{}",
+                rest.split(':').next().unwrap_or(rest)
+            );
+        }
     };
     id.to_string()
 }

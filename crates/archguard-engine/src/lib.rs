@@ -44,6 +44,9 @@ mod dep_inventory;
 mod duplicates;
 mod effective;
 mod evaluation;
+mod fitness_validate;
+#[cfg(test)]
+mod fitness_validate_tests;
 mod lockfiles;
 mod sbom;
 pub use evaluation::{
@@ -168,6 +171,7 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
+pub use fitness_validate::validate_fitness_rules;
 pub use kpi_payload::ReviewKpis;
 pub use mutation_report::{
     MutationFile, MutationLocation, MutationPosition, MutationRecord, MutationReport,

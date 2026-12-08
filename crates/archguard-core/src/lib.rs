@@ -25,6 +25,7 @@ pub use diagrams::{
 };
 mod evaluation;
 mod excludes;
+mod fitness_packs;
 mod licenses;
 mod process;
 pub use evaluation::{
@@ -129,6 +130,10 @@ pub use datastore_engines::{
     ENGINES_WITHOUT_TABLES, Sharing, TableUse, engine_has_tables, relational_usages, schemas_match,
     table_uses,
 };
+pub use fitness_packs::{
+    BUILTIN_PACKS, DEFAULT_PUBLIC_API_GLOBS, PackDef, PackRuleTemplate, PackSlot, builtin_packs,
+    find_pack, parse_pack_spec, resolve_pack,
+};
 pub use graph::GraphBuilder;
 pub use model::{
     ArchguardError, ConfigSource, CycleSampling, Edge, Finding, FindingKind, Graph, ModuleMetrics,
@@ -152,7 +157,10 @@ pub use review_kpi::{
     RiskCoverageGap, SdpViolation, Tangledness, Visibility, ZoneStats,
 };
 pub use review_session::{DecisionKind, FindingRef, ReviewDecision, ReviewRegister};
-pub use rules::{DependencyRule, OwnershipRule};
+pub use rules::{
+    CustomRule, DependencyRule, FitnessRuleKind, FitnessSeverity, MetricLevel, OnUnmeasured,
+    OwnershipRule, PackMappingConfig, PackOverridesConfig, StringOrList, TableRuleMode,
+};
 pub use semantic_models::{
     SemanticDataset, SemanticField, SemanticJoinKey, SemanticMetric, SemanticModel,
     SemanticModelFinding, SemanticModelReport, SemanticRelationship,

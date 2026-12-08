@@ -360,8 +360,7 @@ pub fn validate_config(config: &Config) -> Result<(), ArchguardError> {
     archguard_analysis::validate_dependency_rules(&config.dependency_rules)?;
     crate::target_architecture::validate(config)?;
     validate_review_since(&config.review.git_since)?;
-    validate_performance(&config.performance)?;
-    validate_runtime(&config.runtime).and(validate_search_quality(&config.search_quality))?;
+    validate_policies(config)?;
     let mut owner_directions = BTreeSet::new();
     for (index, rule) in config.ownership_rules.iter().enumerate() {
         if rule.from.trim().is_empty() || rule.to.trim().is_empty() {
@@ -491,6 +490,14 @@ fn config_error(path: &Path, err: &dyn std::fmt::Display) -> ArchguardError {
 
 /// Deliberately narrow date values: calendar dates or positive relative units.
 /// Dates are always passed as one `--since=...` argument, never as revisions.
+/// Validate performance, runtime, search-quality, and fitness policies.
+fn validate_policies(config: &Config) -> Result<(), ArchguardError> {
+    validate_performance(&config.performance)?;
+    validate_runtime(&config.runtime)?;
+    validate_search_quality(&config.search_quality)?;
+    crate::fitness_validate::validate_fitness_rules(&config.rules)
+}
+
 /// `[performance]`: positive barrel thresholds and nonempty module prefixes.
 fn validate_performance(
     performance: &archguard_core::PerformanceConfig,
