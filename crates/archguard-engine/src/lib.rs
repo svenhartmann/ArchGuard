@@ -31,12 +31,15 @@ mod cohesion;
 pub use archguard_semantic::class_cohesion;
 mod comparison;
 mod git_cmd;
+mod history;
 mod history_cache;
 #[cfg(test)]
 mod history_cache_tests;
 mod history_git;
 #[cfg(test)]
 mod history_git_tests;
+#[cfg(test)]
+mod history_tests;
 mod staged;
 pub use staged::{
     CANCELLED, GitBranch, GitBranches, compare_branches, compare_branches_cancellable,
@@ -172,6 +175,10 @@ pub use duplicates::{
 pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
+};
+pub use history::{
+    ArchitectureHistoryReport, HistoryOptions, HistoryPoint, HistoryPointStatus, HistoryProgress,
+    sample_architecture_history, sample_architecture_history_cancellable,
 };
 pub use history_cache::{
     FRAMES_DIR, HISTORY_FRAME_SCHEMA_VERSION, HISTORY_ORIGIN_GIT, HISTORY_ORIGIN_MANUAL,

@@ -134,7 +134,6 @@ pub fn sample_git_commits(
 /// Resolved repository paths and shallow status for read-only Git queries.
 #[derive(Debug, Clone)]
 pub(crate) struct RepoContext {
-    #[allow(dead_code)]
     pub root: PathBuf,
     pub repo: PathBuf,
     pub relative: PathBuf,
@@ -433,14 +432,12 @@ impl RepoContext {
 }
 
 /// Persistent `git cat-file --batch` reader cleaned up on drop.
-#[allow(dead_code)]
 struct CatFileBatch {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
 
-#[allow(dead_code)]
 impl CatFileBatch {
     fn spawn(repo: &Path) -> Result<Self, ArchguardError> {
         let mut child = crate::git_cmd::git(repo)
@@ -497,7 +494,6 @@ impl Drop for CatFileBatch {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MaterializedEntry {
     mode: String,
@@ -507,7 +503,6 @@ struct MaterializedEntry {
 
 /// Reuses one private temporary directory and one persistent `cat-file --batch`
 /// process to materialize historical commits incrementally by blob diff.
-#[allow(dead_code)]
 pub(crate) struct TreeMaterializer {
     repo: PathBuf,
     relative: PathBuf,
@@ -520,8 +515,8 @@ pub(crate) struct TreeMaterializer {
     max_bytes: usize,
 }
 
-#[allow(dead_code)]
 impl TreeMaterializer {
+    #[allow(dead_code)]
     pub(crate) fn new(repo: &RepoContext) -> Result<Self, ArchguardError> {
         Self::new_with_limits(repo, MAX_SNAPSHOT_FILES, MAX_SNAPSHOT_BYTES)
     }
@@ -757,7 +752,6 @@ pub(crate) fn sanitize_subject(raw: &str) -> String {
         .collect()
 }
 
-#[allow(dead_code)]
 pub(crate) fn validate_tree_path(path: &Path) -> Result<(), ArchguardError> {
     if path
         .components()
@@ -964,7 +958,6 @@ fn since_cutoff_unix(since: &str, now_secs: u64) -> Result<u64, ArchguardError> 
     Ok(now_secs.saturating_sub(seconds))
 }
 
-#[allow(dead_code)]
 fn prune_empty_parents(path: &Path, stop_at: &Path) {
     let mut current = path.parent();
     while let Some(dir) = current {

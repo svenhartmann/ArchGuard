@@ -193,6 +193,66 @@ pub(crate) fn compute_review_kpis_with_view(
     })
 }
 
+/// Compute deterministic static-only KPIs for a historical commit snapshot (ADR 0029).
+///
+/// Omits nested Git churn, imported coverage, dependency inventories, and compiler
+/// abstractness (`zones = None`, `risk_gaps = []`, `dependencies = None`) so
+/// `HealthIndex` depends purely on static structural metrics (tangledness, hub Gini, SDP).
+pub(crate) fn compute_review_kpis_historical(
+    config: &Config,
+    full: &Graph,
+    scans: FileScans,
+    view: &Graph,
+    sccs: &[Scc],
+) -> ReviewKpis {
+    let FileScans {
+        visibility,
+        markers,
+        loc,
+    } = scans;
+    let tangled = tangledness_with_sccs(view, sccs);
+    let hubs = hub_gini(view);
+    let sdp = sdp_violations(view);
+    let pc = propagation_cost_with_sccs(view, sccs);
+    let declared: Vec<LayerConfig> = config
+        .layers
+        .iter()
+        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
+        .cloned()
+        .collect();
+    let drift = (!declared.is_empty())
+        .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
+    let weights = config
+        .review
+        .health_weights
+        .as_ref()
+        .map(|weights| HealthWeights {
+            weights: weights.clone(),
+        })
+        .unwrap_or_default();
+    let health = health_parts(
+        &tangled.quote,
+        &hubs.gini,
+        &sdp_violation_share(view, &sdp),
+        &[],
+        &weights,
+    );
+    ReviewKpis {
+        propagation_cost: pc,
+        sdp_violations: sdp,
+        zones: None,
+        tangledness: Some(tangled),
+        hub_gini: Some(hubs),
+        layer_drift: drift,
+        debt: Some(debt_density(&markers, loc)),
+        api_surface: api_surfaces(&visibility),
+        leaks: leaky_encapsulation(full, &visibility),
+        risk_gaps: Vec::new(),
+        dependencies: None,
+        health: Some(health),
+    }
+}
+
 /// Debt density over everything the scan covered.
 fn debt_density(markers: &[DebtMarker], loc: usize) -> DebtDensity {
     let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
