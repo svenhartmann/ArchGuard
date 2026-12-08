@@ -323,6 +323,7 @@ impl ArchguardTools {
         let gates = archguard_engine::check_gate_findings_in(
             &run.root,
             &run.loaded.config,
+            &run.file_graph,
             &run.report,
             Some(&server_root),
         );

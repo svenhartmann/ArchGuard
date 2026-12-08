@@ -59,6 +59,10 @@ pub fn accepted_by_baseline(baseline: Option<&Baseline>, finding: &Finding) -> b
             baseline.hashes.contains(&cycle_hash(&finding.nodes))
         }
         (Some(baseline), FindingKind::Convention) => baseline.conventions.contains(&finding.id),
+        (Some(baseline), FindingKind::FitnessRule) => {
+            !crate::fitness::is_non_suppressible_fitness(&finding.id)
+                && baseline.fitness_rules.contains(&finding.id)
+        }
         _ => false,
     }
 }
@@ -71,6 +75,44 @@ pub fn baseline_convention_ids(findings: &[Finding]) -> BTreeSet<String> {
         .filter(|f| f.kind == FindingKind::Convention && !f.id.starts_with("view-conventions:"))
         .map(|f| f.id.clone())
         .collect()
+}
+
+/// The fitness rule ids `baseline write` records: every `fitness:*` finding
+/// except non-suppressible diagnostics (`fitness-unmeasured:*`, `fitness-empty-scope:*`).
+pub fn baseline_fitness_ids(findings: &[Finding]) -> BTreeSet<String> {
+    findings
+        .iter()
+        .filter(|f| {
+            f.kind == FindingKind::FitnessRule
+                && !crate::fitness::is_non_suppressible_fitness(&f.id)
+        })
+        .map(|f| f.id.clone())
+        .collect()
+}
+
+/// Baseline for fitness rules in `check`: suppresses baselined `fitness:*`
+/// findings (never `fitness-unmeasured:*` / `fitness-empty-scope:*`) and
+/// emits a `Severity::Info` note for each resolved baselined finding.
+pub fn apply_fitness_baseline(findings: &mut Vec<Finding>, baseline: Option<&Baseline>) {
+    let Some(baseline) = baseline else { return };
+    let current: BTreeSet<String> = baseline_fitness_ids(findings);
+    findings
+        .retain(|f| f.kind != FindingKind::FitnessRule || !accepted_by_baseline(Some(baseline), f));
+    findings.extend(
+        baseline
+            .fitness_rules
+            .difference(&current)
+            .map(|id| Finding {
+                kind: FindingKind::FitnessRule,
+                severity: Severity::Info,
+                ..gate_finding(
+                    id.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                    format!("Fixed: `{id}` no longer occurs; remove it from the baseline."),
+                )
+            }),
+    );
 }
 
 /// Baseline for conventions in `check`: accepted convention findings leave
@@ -107,29 +149,48 @@ pub fn gate_fails(findings: &[Finding], baseline: Option<&Baseline>, notes: &Vie
 /// decisions whose finding is a `view-…` id, by that id.
 pub type ViewNotes = BTreeMap<String, ReviewDecision>;
 
-/// The notes `check` shows; empty, and the register unread, while
-/// `[views] conventions` is empty. A corrupt register is an error.
+/// The notes `check` shows; empty, and the register unread, while neither
+/// `[views] conventions` nor fitness rules/packs are configured. A corrupt
+/// register is an error.
 pub fn view_notes(root: &Path, config: &Config) -> Result<ViewNotes, String> {
-    if config.views.conventions.is_empty() {
+    let want_views = !config.views.conventions.is_empty();
+    let want_fitness = config.rules.has_fitness_rules();
+    if !want_views && !want_fitness {
         return Ok(ViewNotes::new());
     }
     let register = crate::review_register::load_register(root).map_err(|e| e.to_string())?;
-    let views = (register.decisions.into_iter()).filter(|d| d.finding_ref.starts_with("view-"));
-    Ok(views.map(|d| (d.finding_ref.clone(), d)).collect())
+    let relevant = register.decisions.into_iter().filter(|d| {
+        (want_views && d.finding_ref.starts_with("view-"))
+            || (want_fitness && d.finding_ref.starts_with("fitness:"))
+    });
+    Ok(relevant.map(|d| (d.finding_ref.clone(), d)).collect())
 }
 
-/// Whether an intentional (accept-risk) note accepts the convention
-/// `finding`: like a baseline entry it no longer fails `check`, but it
-/// stays in the output with its note. An `expires_on` in the past ends it.
+/// Whether an intentional (accept-risk) note accepts the finding: like a
+/// baseline entry it no longer fails `check`, while staying in output with
+/// its note. Fitness findings (`fitness:*`) additionally require a non-empty
+/// `adr_link` (ADR 0032); `fitness-unmeasured:*` / `fitness-empty-scope:*`
+/// are never suppressible. An `expires_on` in the past ends acceptance.
 pub fn accepted_by_note(notes: &ViewNotes, finding: &Finding) -> bool {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let today =
         || crate::review_register::iso_from_unix(now.map_or(0, |d| d.as_secs()))[..10].to_string();
-    finding.kind == FindingKind::Convention
-        && notes.get(&finding.id).is_some_and(|d| {
+    match finding.kind {
+        FindingKind::Convention => notes.get(&finding.id).is_some_and(|d| {
             d.decision == DecisionKind::AcceptRisk
                 && d.expires_on.as_ref().is_none_or(|last| *last >= today())
-        })
+        }),
+        FindingKind::FitnessRule if !crate::fitness::is_non_suppressible_fitness(&finding.id) => {
+            notes.get(&finding.id).is_some_and(|d| {
+                d.decision == DecisionKind::AcceptRisk
+                    && d.adr_link
+                        .as_deref()
+                        .is_some_and(|link| !link.trim().is_empty())
+                    && d.expires_on.as_ref().is_none_or(|last| *last >= today())
+            })
+        }
+        _ => false,
+    }
 }
 
 /// The desktop's word for a note's decision: fix, intentional, later.
@@ -164,8 +225,13 @@ pub fn noted_gaps_value(notes: &ViewNotes) -> Value {
 /// the lockfiles under `root` (ADR 0016). Both speak about the current
 /// state, so they apply even when a comparison replaced the finding list;
 /// an unconfigured `[licenses]` section reads no lockfile.
-pub fn check_gate_findings(root: &Path, config: &Config, report: &Report) -> Vec<Finding> {
-    check_gate_findings_in(root, config, report, None)
+pub fn check_gate_findings(
+    root: &Path,
+    config: &Config,
+    file_graph: &Graph,
+    report: &Report,
+) -> Vec<Finding> {
+    check_gate_findings_in(root, config, file_graph, report, None)
 }
 
 /// [`check_gate_findings`]; with `allowed_root` (the MCP server root) a
@@ -173,6 +239,7 @@ pub fn check_gate_findings(root: &Path, config: &Config, report: &Report) -> Vec
 pub fn check_gate_findings_in(
     root: &Path,
     config: &Config,
+    file_graph: &Graph,
     report: &Report,
     allowed_root: Option<&Path>,
 ) -> Vec<Finding> {
@@ -191,6 +258,20 @@ pub fn check_gate_findings_in(
     ));
     if config.search_quality.check {
         findings.extend(crate::search_quality::search_quality_findings(root, config));
+    }
+    if config.rules.has_fitness_rules() {
+        match crate::fitness::evaluate_fitness_rules(root, config, file_graph, report) {
+            Ok(fitness) => findings.extend(fitness),
+            Err(err) => findings.push(Finding {
+                kind: FindingKind::FitnessRule,
+                ..gate_finding(
+                    "fitness-unmeasured:engine:evaluation-error".into(),
+                    Vec::new(),
+                    Vec::new(),
+                    format!("Fitness rule evaluation failed: {err}"),
+                )
+            }),
+        }
     }
     findings
 }
@@ -454,12 +535,24 @@ mod tests {
         assert!(review_gate_findings(&config, &report(Some(kpis()))).is_empty());
     }
 
+    fn empty_graph() -> Graph {
+        Graph {
+            schema_version: 1,
+            root: String::new(),
+            nodes: vec![],
+            edges: vec![],
+            semantic: None,
+            review_kpis: None,
+        }
+    }
+
     #[test]
     fn check_gate_findings_fail_the_gate_on_a_breach() {
         let mut config = Config::default();
         config.review.max_tangledness = Some(0.4);
         let dir = tempfile::tempdir().unwrap();
-        let findings = check_gate_findings(dir.path(), &config, &report(Some(kpis())));
+        let findings =
+            check_gate_findings(dir.path(), &config, &empty_graph(), &report(Some(kpis())));
         assert_eq!(findings[0].id, "metric-max-tangledness");
         assert!(gate_fails(&findings, None, &ViewNotes::new()));
     }
@@ -474,7 +567,7 @@ mod tests {
         .unwrap();
         let mut config = Config::default();
         config.licenses.deny = vec!["GPL-3.0-only".into()];
-        let findings = check_gate_findings(dir.path(), &config, &report(None));
+        let findings = check_gate_findings(dir.path(), &config, &empty_graph(), &report(None));
         let kinds: Vec<FindingKind> = findings.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, [FindingKind::License], "{findings:?}");
         assert!(gate_fails(&findings, None, &ViewNotes::new()));
@@ -491,7 +584,7 @@ mod tests {
         .unwrap();
         let config: Config =
             toml::from_str("[views]\nconventions = [\"navigation_literal\"]").unwrap();
-        let findings = check_gate_findings(dir.path(), &config, &report(None));
+        let findings = check_gate_findings(dir.path(), &config, &empty_graph(), &report(None));
         let ids: Vec<&str> = findings.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(ids, ["view-navigation_literal:A.razor:url"]);
         assert!(gate_fails(&findings, None, &ViewNotes::new()));

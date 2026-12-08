@@ -56,6 +56,10 @@ pub struct Baseline {
     /// convention findings, sorted. Absent in older files and when empty.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub conventions: BTreeSet<String>,
+    /// Ids (`fitness:<rule_id>:<sha256>`) of accepted fitness rule findings,
+    /// sorted. Absent in older files and when empty.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub fitness_rules: BTreeSet<String>,
 }
 
 /// The delta between the current SCCs and a [`Baseline`], as produced

@@ -44,15 +44,21 @@ mod dep_inventory;
 mod duplicates;
 mod effective;
 mod evaluation;
+mod fitness;
 mod fitness_metrics;
 #[cfg(test)]
 mod fitness_metrics_tests;
 mod fitness_ownership;
 #[cfg(test)]
 mod fitness_ownership_tests;
+mod fitness_packs;
+#[cfg(test)]
+mod fitness_packs_tests;
 mod fitness_services;
 #[cfg(test)]
 mod fitness_services_tests;
+#[cfg(test)]
+mod fitness_tests;
 mod fitness_validate;
 #[cfg(test)]
 mod fitness_validate_tests;
@@ -160,9 +166,9 @@ pub use cache::{
 pub use change_context::{ChangeContext, ChangeContextOptions, build_change_context};
 pub use check_gate::{
     ViewNotes, accepted_by_baseline, accepted_by_note, apply_convention_baseline,
-    baseline_convention_ids, check_gate_findings, check_gate_findings_in, empty_analysis_error,
-    gate_fails, note_value, note_word, noted_gaps, noted_gaps_value, read_baseline,
-    read_repo_baseline, review_gate_findings, view_notes,
+    apply_fitness_baseline, baseline_convention_ids, baseline_fitness_ids, check_gate_findings,
+    check_gate_findings_in, empty_analysis_error, gate_fails, note_value, note_word, noted_gaps,
+    noted_gaps_value, read_baseline, read_repo_baseline, review_gate_findings, view_notes,
 };
 pub use co_change::{CoChangeFile, CoChangeOptions, CoChangePair, CoChangeReport, co_change};
 pub use cohesion::{
@@ -180,10 +186,12 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
+pub use fitness::{evaluate_fitness_rules, is_non_suppressible_fitness};
 pub use fitness_metrics::{MetricEvalContext, evaluate_metric_rules, evaluate_metric_rules_with};
 pub use fitness_ownership::{
     OwnershipEvalContext, evaluate_ownership_rules, evaluate_ownership_rules_with,
 };
+pub use fitness_packs::{effective_rules, effective_slot_globs, expand_packs};
 pub use fitness_services::{
     ServiceEvalContext, evaluate_service_rules, evaluate_service_rules_with,
 };

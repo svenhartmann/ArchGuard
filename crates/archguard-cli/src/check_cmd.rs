@@ -75,7 +75,7 @@ pub(crate) fn run(
     // they are evaluated even when a comparison replaced the list.
     checked
         .findings
-        .extend(check_gate_findings(root, &loaded.config, report));
+        .extend(check_gate_findings(root, &loaded.config, graph, report));
     let (paths, notes) = match output_inputs(cli, root, loaded) {
         Ok(inputs) => inputs,
         Err(error) => return analysis_error(error),

@@ -248,8 +248,23 @@ fn open_lock_file(root: &Path) -> std::io::Result<std::fs::File> {
 /// accepted risk without an ADR link is refused. The one rule for every
 /// way a decision is recorded: CLI, MCP, the import and the desktop.
 pub fn check_adr_gate(root: &Path, decisions: &[ReviewDecision]) -> Result<(), ArchguardError> {
+    let fitness_missing = decisions.iter().any(|d| {
+        d.decision == DecisionKind::AcceptRisk
+            && d.finding_ref.starts_with("fitness:")
+            && d.adr_link
+                .as_deref()
+                .is_none_or(|link| link.trim().is_empty())
+    });
+    if fitness_missing {
+        return Err(ArchguardError::Analysis(
+            "accept-risk on a fitness rule finding (fitness:*) requires a non-empty adr_link (ADR 0032)".into(),
+        ));
+    }
     let missing = decisions.iter().any(|d| {
-        d.decision == DecisionKind::AcceptRisk && d.adr_link.as_deref().is_none_or(str::is_empty)
+        d.decision == DecisionKind::AcceptRisk
+            && d.adr_link
+                .as_deref()
+                .is_none_or(|link| link.trim().is_empty())
     });
     if missing
         && crate::config::load_config(None, root)?
