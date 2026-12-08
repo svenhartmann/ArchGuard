@@ -67,6 +67,9 @@ mod service_evidence;
 mod services;
 mod staged;
 pub mod trace_sequences;
+mod trust_boundaries;
+#[cfg(test)]
+mod trust_boundaries_tests;
 pub use staged::{
     ArchitectureDiffDetails, ArchitectureEdgeChange, BranchArchitectureDiff, StagedArchitectureDiff,
 };
@@ -168,6 +171,14 @@ pub use services::{
 };
 pub use settings::{
     DenyCycles, LayerConfig, LayerOrigin, ModulesConfig, ProjectConfig, RulesConfig, StoreConfig,
+};
+pub use trust_boundaries::{
+    BOUNDARY_RULES, BoundaryFinding, BoundaryRule, ClassificationEvidenceLevel,
+    ClassificationSource, DataClassification, DataClassificationConfig, DataLineagePath,
+    DataSensitivity, DatastoreExposure, EndpointAuthState, EndpointAuthSummary,
+    IndexClassificationRule, LineageHop, LineageHopKind, NO_STATIC_AUTH_CAVEAT,
+    SearchIndexingPolicy, SecurityConfig, ServiceTrustZone, TableClassificationRule,
+    TrustBoundariesConfig, TrustBoundaryModel, TrustBoundarySummary, TrustZone, boundary_rule,
 };
 pub use view::{Cut, aggregate};
 pub use workspace::{WorkspaceDependency, WorkspaceReport, WorkspaceUnresolved};
