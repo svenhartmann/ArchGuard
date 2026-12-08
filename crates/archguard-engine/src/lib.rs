@@ -44,6 +44,9 @@ mod dep_inventory;
 mod duplicates;
 mod effective;
 mod evaluation;
+mod fitness_metrics;
+#[cfg(test)]
+mod fitness_metrics_tests;
 mod fitness_validate;
 #[cfg(test)]
 mod fitness_validate_tests;
@@ -171,6 +174,7 @@ pub use effective::{
     AnalysisRun, analyze, analyze_cached, analyze_effective, analyze_run, analyze_run_quiet,
     derive_project_hints, effective_config_string,
 };
+pub use fitness_metrics::{MetricEvalContext, evaluate_metric_rules, evaluate_metric_rules_with};
 pub use fitness_validate::validate_fitness_rules;
 pub use kpi_payload::ReviewKpis;
 pub use mutation_report::{
