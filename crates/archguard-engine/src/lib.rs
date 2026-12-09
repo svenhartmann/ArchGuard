@@ -157,6 +157,8 @@ mod security_config_tests;
 mod security_tests;
 mod semantic_crates;
 mod semantic_graph;
+#[cfg(test)]
+mod service_coupling_tests;
 mod share_report;
 mod share_report_html;
 #[cfg(test)]

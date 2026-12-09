@@ -3,15 +3,19 @@ use std::path::{Path, PathBuf};
 
 use archguard_analysis::NodeAttributes;
 use archguard_core::{
-    AccessMode, CustomRule, DataContract, DataContractFinding, DataContractObject, FindingKind,
-    FitnessRuleKind, FitnessSeverity, Graph, Node, NodeId, NodeKind, RouteStep, ServiceEvidence,
-    ServiceRoute, ServiceTable, ServiceTopology, SharedDatastore, SharedDatastoreScope,
+    AccessMode, Config, CustomRule, DataContract, DataContractFinding, DataContractObject,
+    FindingKind, FitnessRuleKind, FitnessSeverity, Graph, Node, NodeId, NodeKind, RouteStep,
+    Service, ServiceDependencyKind, ServiceEvidence, ServiceRoute, ServiceSelfCall, ServiceTable,
+    ServiceTopology, ServicesConfig, Severity, SharedDatastore, SharedDatastoreScope,
     SharedTableWriters, StringOrList, TableAccess, TableRuleMode,
 };
 
+use crate::effective::analyze_run_quiet;
+use crate::fitness::evaluate_fitness_rules;
 use crate::fitness_services::{
     ServiceEvalContext, evaluate_service_rules, evaluate_service_rules_with,
 };
+use crate::pipeline::Level;
 
 fn empty_attrs() -> NodeAttributes {
     NodeAttributes::default()
@@ -498,4 +502,270 @@ fn forbid_direct_table_access_treats_bare_globs_strictly_as_paths_not_service_na
     let svc_findings = evaluate_service_rules_with(&ctx, &[svc_rule], || Ok(topo)).unwrap();
     assert_eq!(svc_findings.len(), 1, "{svc_findings:?}");
     assert!(svc_findings[0].id.starts_with("fitness:explicit-service:"));
+}
+
+fn service_coupling_fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/deep-analysis/service-coupling")
+        .join(name)
+}
+
+#[test]
+fn forbid_service_self_call_triggers_on_direct_self_call_fixture() {
+    let root = service_coupling_fixture("direct-self-call");
+    let loaded = crate::config::load_config(None, &root).expect("load default config");
+    let run = analyze_run_quiet(&root, &loaded, Level::Module).expect("analyze fixture");
+
+    let mut cfg = Config::default();
+    cfg.rules.custom.push(CustomRule {
+        id: "no-self-calls".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        severity: FitnessSeverity::Error,
+        message: "Services must not call themselves over HTTP or gRPC.".into(),
+        ..CustomRule::default()
+    });
+
+    let findings = evaluate_fitness_rules(&root, &cfg, &run.graph, &run.report)
+        .expect("evaluate forbid_service_self_call");
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    for finding in &findings {
+        assert_eq!(finding.kind, FindingKind::FitnessRule);
+        assert_eq!(finding.severity, Severity::Error);
+        assert!(
+            finding.id.starts_with("fitness:no-self-calls:"),
+            "unexpected id: {}",
+            finding.id
+        );
+        let suffix = finding.id.strip_prefix("fitness:no-self-calls:").unwrap();
+        assert_eq!(
+            suffix.len(),
+            64,
+            "expected sha256 fingerprint: {}",
+            finding.id
+        );
+        assert_eq!(finding.nodes, vec!["compose.yaml::orders"]);
+    }
+    assert_ne!(
+        findings[0].id, findings[1].id,
+        "HTTP and gRPC self-calls must produce distinct stable fingerprints"
+    );
+    let lines: Vec<u32> = findings
+        .iter()
+        .flat_map(|f| {
+            f.evidence
+                .iter()
+                .filter(|e| e.file == "orders/main.go")
+                .map(|e| e.line)
+        })
+        .collect();
+    assert!(
+        lines.contains(&10),
+        "missing HTTP self-call line 10: {findings:?}"
+    );
+    assert!(
+        lines.contains(&21),
+        "missing gRPC self-call line 21: {findings:?}"
+    );
+
+    // Deterministic repeat run.
+    let repeat = evaluate_fitness_rules(&root, &cfg, &run.graph, &run.report).unwrap();
+    assert_eq!(findings, repeat);
+}
+
+#[test]
+fn forbid_service_self_call_honors_scope_unless_and_emits_empty_scope() {
+    let attrs = empty_attrs();
+    let paths = BTreeMap::new();
+    let ctx = ServiceEvalContext {
+        root: Path::new("."),
+        attrs: &attrs,
+        source_paths: &paths,
+    };
+
+    let mut topo = ServiceTopology::default();
+    topo.services.push(Service {
+        id: "compose.yaml::orders".into(),
+        name: "orders".into(),
+        compose_file: "compose.yaml".into(),
+        build_context: Some("./orders".into()),
+        networks: vec![],
+        profiles: vec![],
+        project: None,
+    });
+    topo.services.push(Service {
+        id: "compose.yaml::billing".into(),
+        name: "billing".into(),
+        compose_file: "compose.yaml".into(),
+        build_context: Some("./billing".into()),
+        networks: vec![],
+        profiles: vec![],
+        project: None,
+    });
+    topo.self_calls.push(ServiceSelfCall {
+        service: "compose.yaml::orders".into(),
+        kind: ServiceDependencyKind::HttpCall,
+        evidence: vec![ServiceEvidence {
+            file: "orders/main.go".into(),
+            pointer: "http.NewRequest".into(),
+            line: Some(10),
+            description: "GET http://orders:8080/health".into(),
+        }],
+    });
+    topo.self_calls.push(ServiceSelfCall {
+        service: "compose.yaml::orders".into(),
+        kind: ServiceDependencyKind::GrpcCall,
+        evidence: vec![ServiceEvidence {
+            file: "orders/main.go".into(),
+            pointer: "grpc.NewClient".into(),
+            line: Some(21),
+            description: "orders:5000".into(),
+        }],
+    });
+    topo.self_calls.push(ServiceSelfCall {
+        service: "compose.yaml::billing".into(),
+        kind: ServiceDependencyKind::HttpCall,
+        evidence: vec![ServiceEvidence {
+            file: "billing/main.go".into(),
+            pointer: "http.NewRequest".into(),
+            line: Some(14),
+            description: "GET http://billing:8080/ping".into(),
+        }],
+    });
+
+    // 1. scope = "service:orders" selects only orders (2 findings).
+    let scoped_prefix = CustomRule {
+        id: "orders-only".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        scope: Some(StringOrList::from("service:orders")),
+        ..CustomRule::default()
+    };
+    let scoped_res =
+        evaluate_service_rules_with(&ctx, &[scoped_prefix], || Ok(topo.clone())).unwrap();
+    assert_eq!(scoped_res.len(), 2, "{scoped_res:?}");
+    assert!(
+        scoped_res
+            .iter()
+            .all(|f| f.nodes == vec!["compose.yaml::orders"])
+    );
+
+    // 2. Plain glob scope = "billing" selects only billing (1 finding).
+    let scoped_plain = CustomRule {
+        id: "billing-only".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        scope: Some(StringOrList::from("billing")),
+        ..CustomRule::default()
+    };
+    let billing_res =
+        evaluate_service_rules_with(&ctx, &[scoped_plain], || Ok(topo.clone())).unwrap();
+    assert_eq!(billing_res.len(), 1, "{billing_res:?}");
+    assert_eq!(billing_res[0].nodes, vec!["compose.yaml::billing"]);
+
+    // 3. scope matching zero known services emits `fitness-empty-scope:<rule_id>`.
+    let empty_scope = CustomRule {
+        id: "ghost-scope".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        scope: Some(StringOrList::from("service:nonexistent")),
+        ..CustomRule::default()
+    };
+    let empty_res = evaluate_service_rules_with(&ctx, &[empty_scope], || Ok(topo.clone())).unwrap();
+    assert_eq!(empty_res.len(), 1, "{empty_res:?}");
+    assert_eq!(empty_res[0].id, "fitness-empty-scope:ghost-scope");
+    assert_eq!(empty_res[0].severity, Severity::Info);
+
+    // 4. Lookalike scope "order" (missing trailing 's') does NOT match "orders" -> empty scope.
+    let lookalike_scope = CustomRule {
+        id: "lookalike-scope".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        scope: Some(StringOrList::from("service:order")),
+        ..CustomRule::default()
+    };
+    let lookalike_res =
+        evaluate_service_rules_with(&ctx, &[lookalike_scope], || Ok(topo.clone())).unwrap();
+    assert_eq!(lookalike_res.len(), 1, "{lookalike_res:?}");
+    assert_eq!(lookalike_res[0].id, "fitness-empty-scope:lookalike-scope");
+
+    // 5. unless = "service:orders" exempts orders and keeps only billing.
+    let unless_svc = CustomRule {
+        id: "no-self-except-orders".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        unless: Some(StringOrList::from("service:orders")),
+        ..CustomRule::default()
+    };
+    let unless_res = evaluate_service_rules_with(&ctx, &[unless_svc], || Ok(topo.clone())).unwrap();
+    assert_eq!(unless_res.len(), 1, "{unless_res:?}");
+    assert_eq!(unless_res[0].nodes, vec!["compose.yaml::billing"]);
+
+    // 6. unless = "path:orders/main.go" exempts orders' evidence and keeps only billing.
+    let unless_path = CustomRule {
+        id: "no-self-except-path".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        unless: Some(StringOrList::from("path:orders/main.go")),
+        ..CustomRule::default()
+    };
+    let path_res = evaluate_service_rules_with(&ctx, &[unless_path], || Ok(topo)).unwrap();
+    assert_eq!(path_res.len(), 1, "{path_res:?}");
+    assert_eq!(path_res[0].nodes, vec!["compose.yaml::billing"]);
+}
+
+#[test]
+fn forbid_service_self_call_honors_shared_libraries_without_false_positives() {
+    // 1. shared-library fixture: calls in `libs/shared-*` must never trigger self-call findings.
+    let shared_root = service_coupling_fixture("shared-library");
+    let loaded = crate::config::load_config(None, &shared_root).expect("load config");
+    let run = analyze_run_quiet(&shared_root, &loaded, Level::Module).expect("analyze fixture");
+    let mut cfg = Config {
+        services: ServicesConfig {
+            shared_libraries: vec!["libs/shared-*".into()],
+            module_mappings: BTreeMap::new(),
+        },
+        ..Config::default()
+    };
+    cfg.rules.custom.push(CustomRule {
+        id: "no-self-calls".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        severity: FitnessSeverity::Error,
+        ..CustomRule::default()
+    });
+    let shared_findings =
+        evaluate_fitness_rules(&shared_root, &cfg, &run.graph, &run.report).unwrap();
+    assert!(
+        shared_findings.is_empty(),
+        "configured shared_libraries must prevent false self-call findings: {shared_findings:?}"
+    );
+
+    // 2. module-mappings fixture: CoreSdk is a shared library (no false gRPC self-call),
+    //    while direct HTTP self-call in src/Orders/Program.cs:1 IS reported.
+    let mapped_root = service_coupling_fixture("module-mappings");
+    let mapped_loaded = crate::config::load_config(None, &mapped_root).expect("load config");
+    let mapped_run =
+        analyze_run_quiet(&mapped_root, &mapped_loaded, Level::Module).expect("analyze fixture");
+    let mut mapped_cfg = Config {
+        services: ServicesConfig {
+            shared_libraries: vec!["CoreSdk".into()],
+            module_mappings: BTreeMap::from([("*.Shared".into(), "orders".into())]),
+        },
+        ..Config::default()
+    };
+    mapped_cfg.rules.custom.push(CustomRule {
+        id: "no-self-calls".into(),
+        kind: Some(FitnessRuleKind::ForbidServiceSelfCall),
+        severity: FitnessSeverity::Error,
+        ..CustomRule::default()
+    });
+    let mapped_findings = evaluate_fitness_rules(
+        &mapped_root,
+        &mapped_cfg,
+        &mapped_run.graph,
+        &mapped_run.report,
+    )
+    .unwrap();
+    assert_eq!(mapped_findings.len(), 1, "{mapped_findings:?}");
+    assert!(
+        mapped_findings[0]
+            .evidence
+            .iter()
+            .any(|e| e.file == "src/Orders/Program.cs" && e.line == 1),
+        "expected direct orders HTTP self-call evidence: {:?}",
+        mapped_findings[0].evidence
+    );
 }
