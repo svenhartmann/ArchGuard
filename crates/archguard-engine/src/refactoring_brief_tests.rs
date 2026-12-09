@@ -136,3 +136,140 @@ fn read_brief_file_rejects_missing_corrupt_and_wrong_schema() {
     let err = read_brief_file(&bad_ver).unwrap_err();
     assert!(err.to_string().contains("schema_version"));
 }
+
+fn write_acyclic_layered_repo(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir.join("src/app")).unwrap();
+    std::fs::create_dir_all(dir.join("src/lib")).unwrap();
+    std::fs::write(
+        dir.join("src/app/one.ts"),
+        "import { two } from '../lib/two';\nexport const one = () => two();\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/lib/two.ts"), "export const two = () => 2;\n").unwrap();
+    std::fs::write(
+        dir.join("archguard.toml"),
+        concat!(
+            "derive_layers = false\n",
+            "[project]\n",
+            "source_roots = ['src']\n",
+            "languages = ['ts']\n",
+            "[modules]\n",
+            "depth = 0\n",
+            "[[layers]]\n",
+            "name = 'app'\n",
+            "contains = ['app', 'app/**']\n",
+            "may_depend_on = ['lib']\n",
+            "[[layers]]\n",
+            "name = 'lib'\n",
+            "contains = ['lib', 'lib/**']\n",
+            "may_depend_on = []\n",
+        ),
+    )
+    .unwrap();
+}
+
+fn planned_svc_ops() -> Vec<SimOp> {
+    vec![
+        SimOp::AddNode {
+            node: "app/new_svc.ts".into(),
+            kind: None,
+        },
+        SimOp::AddEdge {
+            from: "app/new_svc.ts".into(),
+            to: "lib/two.ts".into(),
+        },
+    ]
+}
+
+#[test]
+fn additive_project_brief_renders_markdown_and_round_trips_json() {
+    let dir = tempfile::tempdir().unwrap();
+    write_acyclic_layered_repo(dir.path());
+    let loaded = load_config(None, dir.path()).unwrap();
+    let run = analyze_run(dir.path(), &loaded, Level::Module).unwrap();
+    let brief = build_project_brief(
+        dir.path(),
+        &run.effective_config(),
+        &run.graph,
+        &planned_svc_ops(),
+        Some("Plan `svc`\x1b[31m feature".into()),
+    )
+    .unwrap();
+    let brief_path = dir.path().join("additive-brief.json");
+    std::fs::write(&brief_path, serde_json::to_string_pretty(&brief).unwrap()).unwrap();
+    let reread = read_brief_file(&brief_path).unwrap();
+    assert_eq!(reread, brief);
+
+    let md = render_brief_markdown(&reread);
+    assert!(md.contains("- Add file `app/new_svc.ts`"), "{md}");
+    assert!(
+        md.contains("- Add edge `app/new_svc.ts` -> `lib/two.ts`"),
+        "{md}"
+    );
+    assert!(md.contains("Add file app/new_svc.ts"), "{md}");
+    assert!(
+        md.contains("Add dependency app/new_svc.ts -> lib/two.ts"),
+        "{md}"
+    );
+    assert!(md.contains("archguard verify-brief"), "{md}");
+    assert!(md.contains("Untrusted Data Notice"), "{md}");
+    assert!(md.contains("\\`svc\\`"), "{md}");
+    assert!(!md.contains('\x1b'));
+}
+
+#[test]
+fn additive_project_brief_verifies_real_source_files_and_regressions() {
+    let dir = tempfile::tempdir().unwrap();
+    write_acyclic_layered_repo(dir.path());
+    let loaded = load_config(None, dir.path()).unwrap();
+    let run = analyze_run(dir.path(), &loaded, Level::Module).unwrap();
+    let effective = run.effective_config();
+    let brief =
+        build_project_brief(dir.path(), &effective, &run.graph, &planned_svc_ops(), None).unwrap();
+
+    // Before creating the file: Fail.
+    assert_eq!(
+        verify_project_brief(&brief, &effective, &run.graph)
+            .unwrap()
+            .status,
+        BriefCheckStatus::Fail
+    );
+
+    // Create file without planned import: Fail on added_edge.
+    std::fs::write(
+        dir.path().join("src/app/new_svc.ts"),
+        "export const svc = () => 1;\n",
+    )
+    .unwrap();
+    let r1 = analyze_run(dir.path(), &loaded, Level::Module).unwrap();
+    assert_eq!(
+        verify_project_brief(&brief, &r1.effective_config(), &r1.graph)
+            .unwrap()
+            .status,
+        BriefCheckStatus::Fail
+    );
+
+    // Add planned import: Pass.
+    std::fs::write(
+        dir.path().join("src/app/new_svc.ts"),
+        "import { two } from '../lib/two';\nexport const svc = () => two();\n",
+    )
+    .unwrap();
+    let r2 = analyze_run(dir.path(), &loaded, Level::Module).unwrap();
+    let ok = verify_project_brief(&brief, &r2.effective_config(), &r2.graph).unwrap();
+    assert_eq!(ok.status, BriefCheckStatus::Pass, "{ok:?}");
+
+    // Introduce forbidden back-edge causing cycle + layer violation: Fail.
+    std::fs::write(
+        dir.path().join("src/lib/two.ts"),
+        "import { svc } from '../app/new_svc';\nexport const two = () => svc();\n",
+    )
+    .unwrap();
+    let r3 = analyze_run(dir.path(), &loaded, Level::Module).unwrap();
+    assert_eq!(
+        verify_project_brief(&brief, &r3.effective_config(), &r3.graph)
+            .unwrap()
+            .status,
+        BriefCheckStatus::Fail
+    );
+}

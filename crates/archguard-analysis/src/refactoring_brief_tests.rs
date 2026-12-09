@@ -389,3 +389,371 @@ fn empty_ops_unknown_schema_and_evidence_cap_are_enforced() {
     let err = verify_refactoring_brief(&brief, &g, &cut, &[], &[]).unwrap_err();
     assert!(err.to_string().contains("schema_version"));
 }
+
+fn acyclic_layered_graph() -> Graph {
+    build(
+        &[
+            ("app", NodeKind::Module, None),
+            ("app/one.ts", NodeKind::File, Some("app")),
+            ("lib", NodeKind::Module, None),
+            ("lib/two.ts", NodeKind::File, Some("lib")),
+        ],
+        &[("app/one.ts", "lib/two.ts")],
+    )
+}
+
+fn extended_declared_layers() -> Vec<LayerConfig> {
+    vec![
+        LayerConfig {
+            name: "app".into(),
+            contains: vec!["app".into(), "app/**".into()],
+            may_depend_on: vec!["lib".into(), "infra".into()],
+            origin: LayerOrigin::Declared,
+        },
+        LayerConfig {
+            name: "lib".into(),
+            contains: vec!["lib".into(), "lib/**".into()],
+            may_depend_on: vec![],
+            origin: LayerOrigin::Declared,
+        },
+        LayerConfig {
+            name: "infra".into(),
+            contains: vec!["infra".into(), "infra/**".into()],
+            may_depend_on: vec![],
+            origin: LayerOrigin::Declared,
+        },
+    ]
+}
+
+fn additive_ops() -> Vec<SimOp> {
+    vec![
+        SimOp::AddNode {
+            node: "app/new_svc.ts".into(),
+            kind: None,
+        },
+        SimOp::AddNode {
+            node: "infra/db".into(),
+            kind: None,
+        },
+        SimOp::AddNode {
+            node: "infra/db/repo.ts".into(),
+            kind: None,
+        },
+        SimOp::AddEdge {
+            from: "app/new_svc.ts".into(),
+            to: "infra/db/repo.ts".into(),
+        },
+    ]
+}
+
+#[test]
+fn add_node_and_add_edge_brief_records_operations_and_boundaries() {
+    let g = acyclic_layered_graph();
+    let layers = extended_declared_layers();
+    let cut = Cut::at_depth(&g, 0);
+    let ops = additive_ops();
+    let meta = BriefMeta {
+        view_depth: 0,
+        ..Default::default()
+    };
+    let brief = build_refactoring_brief(&g, &cut, &ops, &layers, &[], meta.clone()).unwrap();
+    let brief2 = build_refactoring_brief(&g, &cut, &ops, &layers, &[], meta).unwrap();
+    assert_eq!(brief, brief2);
+    assert_eq!(brief.brief_id.len(), 16);
+    assert_eq!(brief.operations.len(), 4);
+    assert_eq!(brief.operations[0].affected_files, vec!["app/new_svc.ts"]);
+    assert_eq!(brief.operations[0].reference_count, 0);
+    assert!(brief.operations[0].evidence.is_empty());
+    assert!(brief.operations[1].affected_files.is_empty());
+    assert_eq!(brief.operations[2].affected_files, vec!["infra/db/repo.ts"]);
+    assert_eq!(brief.operations[3].affected_files, vec!["app/new_svc.ts"]);
+    assert_eq!(brief.operations[3].reference_count, 0);
+    assert!(brief.operations[3].evidence.is_empty());
+    for m in ["app", "infra", "infra/db"] {
+        assert!(brief.boundaries.affected_modules.contains(&m.into()), "{m}");
+    }
+    assert!(
+        brief
+            .boundaries
+            .allowed_dependencies
+            .contains(&"app -> infra".into()),
+        "{:?}",
+        brief.boundaries.allowed_dependencies
+    );
+    assert!(
+        brief
+            .boundaries
+            .forbidden_dependencies
+            .contains(&"layer infra -> app (declared layer)".into()),
+        "{:?}",
+        brief.boundaries.forbidden_dependencies
+    );
+}
+
+#[test]
+fn add_node_and_add_edge_verification_catches_missing_node_and_wrong_kind() {
+    let g = acyclic_layered_graph();
+    let layers = extended_declared_layers();
+    let cut = Cut::at_depth(&g, 0);
+    let ops = additive_ops();
+    let meta = BriefMeta {
+        view_depth: 0,
+        ..Default::default()
+    };
+    let brief = build_refactoring_brief(&g, &cut, &ops, &layers, &[], meta).unwrap();
+
+    // Before edits: fails on both added_node and added_edge.
+    let before = verify_refactoring_brief(&brief, &g, &cut, &layers, &[]).unwrap();
+    assert_eq!(before.status, BriefCheckStatus::Fail);
+    assert!(
+        before
+            .checks
+            .iter()
+            .any(|c| c.check == "added_node" && c.status == BriefCheckStatus::Fail)
+    );
+    assert!(
+        before
+            .checks
+            .iter()
+            .any(|c| c.check == "added_edge" && c.status == BriefCheckStatus::Fail)
+    );
+
+    // Wrong NodeKind for an added node: fails on added_node.
+    let mut wrong_kind = apply_ops(&g, &ops).unwrap();
+    wrong_kind
+        .nodes
+        .iter_mut()
+        .find(|n| n.name == "app/new_svc.ts")
+        .unwrap()
+        .kind = NodeKind::Module;
+    let kind_fail = verify_refactoring_brief(
+        &brief,
+        &wrong_kind,
+        &Cut::at_depth(&wrong_kind, 0),
+        &layers,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(kind_fail.status, BriefCheckStatus::Fail);
+    assert!(
+        kind_fail
+            .checks
+            .iter()
+            .any(|c| c.check == "added_node" && c.status == BriefCheckStatus::Fail)
+    );
+}
+
+#[test]
+fn add_node_and_add_edge_verification_catches_missing_edge_and_passes_when_done() {
+    let g = acyclic_layered_graph();
+    let layers = extended_declared_layers();
+    let cut = Cut::at_depth(&g, 0);
+    let ops = additive_ops();
+    let meta = BriefMeta {
+        view_depth: 0,
+        ..Default::default()
+    };
+    let brief = build_refactoring_brief(&g, &cut, &ops, &layers, &[], meta).unwrap();
+
+    // Only nodes created, edge still missing: fails on added_edge.
+    let nodes_only = apply_ops(&g, &ops[..3]).unwrap();
+    let no_edge = verify_refactoring_brief(
+        &brief,
+        &nodes_only,
+        &Cut::at_depth(&nodes_only, 0),
+        &layers,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(no_edge.status, BriefCheckStatus::Fail);
+    assert!(
+        no_edge
+            .checks
+            .iter()
+            .filter(|c| c.check == "added_node")
+            .all(|c| c.status == BriefCheckStatus::Pass)
+    );
+    assert!(
+        no_edge
+            .checks
+            .iter()
+            .any(|c| c.check == "added_edge" && c.status == BriefCheckStatus::Fail)
+    );
+
+    // All planned nodes and edge implemented: passes.
+    let done = apply_ops(&g, &ops).unwrap();
+    let pass =
+        verify_refactoring_brief(&brief, &done, &Cut::at_depth(&done, 0), &layers, &[]).unwrap();
+    assert_eq!(pass.status, BriefCheckStatus::Pass, "{pass:?}");
+}
+
+#[test]
+fn add_edge_verification_uses_subtree_semantics_for_module_endpoints() {
+    let g = acyclic_layered_graph();
+    let layers = extended_declared_layers();
+    let cut = Cut::at_depth(&g, 0);
+    let ops = vec![
+        SimOp::AddNode {
+            node: "infra".into(),
+            kind: None,
+        },
+        SimOp::AddEdge {
+            from: "app".into(),
+            to: "infra".into(),
+        },
+    ];
+    let brief = build_refactoring_brief(
+        &g,
+        &cut,
+        &ops,
+        &layers,
+        &[],
+        BriefMeta {
+            view_depth: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Real implementation adds file under infra and file-to-file edge app/one.ts -> infra/repo.ts.
+    let realized = build(
+        &[
+            ("app", NodeKind::Module, None),
+            ("app/one.ts", NodeKind::File, Some("app")),
+            ("lib", NodeKind::Module, None),
+            ("lib/two.ts", NodeKind::File, Some("lib")),
+            ("infra", NodeKind::Module, None),
+            ("infra/repo.ts", NodeKind::File, Some("infra")),
+        ],
+        &[
+            ("app/one.ts", "lib/two.ts"),
+            ("app/one.ts", "infra/repo.ts"),
+        ],
+    );
+    let pass = verify_refactoring_brief(
+        &brief,
+        &realized,
+        &Cut::at_depth(&realized, 0),
+        &layers,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(pass.status, BriefCheckStatus::Pass, "{pass:?}");
+}
+
+#[test]
+fn add_node_and_add_edge_verification_rejects_new_cycle_and_layer_violation() {
+    let g = acyclic_layered_graph();
+    let layers = declared_layers();
+    let rules = vec![DependencyRule {
+        name: "no-lib-to-app".into(),
+        from: vec!["lib/**".into()],
+        to: vec!["app/**".into()],
+        ..Default::default()
+    }];
+    let cut = Cut::at_depth(&g, 0);
+    let ops = vec![
+        SimOp::AddNode {
+            node: "app/new_svc.ts".into(),
+            kind: None,
+        },
+        SimOp::AddEdge {
+            from: "app/new_svc.ts".into(),
+            to: "lib/two.ts".into(),
+        },
+    ];
+    let brief = build_refactoring_brief(
+        &g,
+        &cut,
+        &ops,
+        &layers,
+        &rules,
+        BriefMeta {
+            view_depth: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Implementation adds planned node & edge, but also adds lib/two.ts -> app/new_svc.ts.
+    let regressed = build(
+        &[
+            ("app", NodeKind::Module, None),
+            ("app/one.ts", NodeKind::File, Some("app")),
+            ("app/new_svc.ts", NodeKind::File, Some("app")),
+            ("lib", NodeKind::Module, None),
+            ("lib/two.ts", NodeKind::File, Some("lib")),
+        ],
+        &[
+            ("app/one.ts", "lib/two.ts"),
+            ("app/new_svc.ts", "lib/two.ts"),
+            ("lib/two.ts", "app/new_svc.ts"),
+        ],
+    );
+    let res = verify_refactoring_brief(
+        &brief,
+        &regressed,
+        &Cut::at_depth(&regressed, 0),
+        &layers,
+        &rules,
+    )
+    .unwrap();
+    assert_eq!(res.status, BriefCheckStatus::Fail);
+    assert!(
+        res.checks
+            .iter()
+            .any(|c| c.check == "no_new_cycles" && c.status == BriefCheckStatus::Fail)
+    );
+    assert!(
+        res.checks
+            .iter()
+            .any(|c| c.check == "no_new_layer_violations" && c.status == BriefCheckStatus::Fail)
+    );
+    assert!(
+        res.checks.iter().any(
+            |c| c.check == "no_new_dependency_violations" && c.status == BriefCheckStatus::Fail
+        )
+    );
+}
+
+#[test]
+fn schema_v1_brief_without_additive_fields_deserializes_and_verifies() {
+    let g = cycle_graph();
+    let cut = Cut::at_depth(&g, 0);
+    let ops = vec![SimOp::CutEdge {
+        from: "lib".into(),
+        to: "app".into(),
+    }];
+    let brief = build_refactoring_brief(
+        &g,
+        &cut,
+        &ops,
+        &declared_layers(),
+        &[],
+        BriefMeta {
+            view_depth: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut value = serde_json::to_value(&brief).unwrap();
+    let inv = value["target_invariants"].as_object_mut().unwrap();
+    inv.remove("added_nodes");
+    inv.remove("added_edges");
+    let legacy_json = serde_json::to_string(&value).unwrap();
+    assert!(!legacy_json.contains("added_nodes"));
+    assert!(!legacy_json.contains("added_edges"));
+
+    let parsed: crate::refactoring_brief::RefactoringBrief =
+        serde_json::from_str(&legacy_json).unwrap();
+    let fixed = apply_ops(&g, &ops).unwrap();
+    let res = verify_refactoring_brief(
+        &parsed,
+        &fixed,
+        &Cut::at_depth(&fixed, 0),
+        &declared_layers(),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(res.status, BriefCheckStatus::Pass, "{res:?}");
+}
