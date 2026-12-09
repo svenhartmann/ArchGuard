@@ -14,6 +14,8 @@ mod csharp_context;
 mod go_calls;
 pub mod go_sources;
 pub mod java_calls;
+#[cfg(test)]
+mod loop_extract_tests;
 pub mod performance;
 mod php_calls;
 mod python_calls;
