@@ -26,7 +26,9 @@ use crate::output::{EXIT_OK, analysis_error, emit, usage};
 #[cfg(feature = "db")]
 use archguard_engine::store::{LadybugStore, QueryResult, sanitize_query};
 #[cfg(feature = "db")]
-use archguard_engine::{analyze_run, load_config, snapshot_record};
+use archguard_engine::{
+    AnalysisRun, analyze_run, build_rich_graph_payload_from_named, load_config, snapshot_record,
+};
 #[cfg(feature = "db")]
 use serde_json::{Value, json};
 
@@ -41,7 +43,7 @@ pub(crate) fn dispatch(action: &DbAction, cli: &crate::args::Cli, root: &Path) -
     }
     #[cfg(feature = "db")]
     match action {
-        DbAction::Sync { db, .. } => sync(cli, root, db),
+        DbAction::Sync { db, rich, .. } => sync(cli, root, db, *rich),
         DbAction::Query {
             cypher,
             db,
@@ -52,9 +54,10 @@ pub(crate) fn dispatch(action: &DbAction, cli: &crate::args::Cli, root: &Path) -
 }
 
 /// `db sync`: the same effective pipeline as the other commands (see
-/// `run`), then an idempotent [`LadybugStore::sync`] into `--db`.
+/// `run`), then an idempotent [`LadybugStore::sync`] (or [`LadybugStore::sync_rich`]
+/// when `--rich` or `[store] rich_sync = true` is set) into `--db`.
 #[cfg(feature = "db")]
-fn sync(cli: &crate::args::Cli, root: &Path, db_path: &Path) -> i32 {
+fn sync(cli: &crate::args::Cli, root: &Path, db_path: &Path, rich: bool) -> i32 {
     if let Err(err) = refuse_redirected_default_db(Path::new(""), db_path) {
         return analysis_error(err);
     }
@@ -66,7 +69,6 @@ fn sync(cli: &crate::args::Cli, root: &Path, db_path: &Path) -> i32 {
         Ok(run) => run,
         Err(err) => return analysis_error(err),
     };
-    let (graph, report) = (run.graph, run.report);
     // `.archguard/graph.db` under a fresh root: the parent must exist.
     if let Some(parent) = db_path
         .parent()
@@ -79,21 +81,75 @@ fn sync(cli: &crate::args::Cli, root: &Path, db_path: &Path) -> i32 {
         Ok(store) => store,
         Err(err) => return analysis_error(err),
     };
-    if let Err(err) = store.sync(&graph, &report) {
+    let use_rich = rich || run.config.store.rich_sync;
+    if use_rich {
+        sync_rich_store(cli, root, db_path, &mut store, &run)
+    } else {
+        sync_plain_store(cli, root, db_path, &mut store, &run)
+    }
+}
+
+#[cfg(feature = "db")]
+fn sync_plain_store(
+    cli: &crate::args::Cli,
+    root: &Path,
+    db_path: &Path,
+    store: &mut LadybugStore,
+    run: &AnalysisRun,
+) -> i32 {
+    if let Err(err) = store.sync(&run.graph, &run.report) {
         return analysis_error(err);
     }
     // T41: the mirrored analysis also becomes one row of the Cypher-
     // queryable time series. `sync` never deletes the `snapshot` table,
     // so every sync appends; the id `<ts>-<sha>` upserts (replaces) on
     // collision. A DB failure is an analysis error (exit 3).
-    if let Err(err) = store.record_snapshot(&snapshot_record(root, &report, None)) {
+    if let Err(err) = store.record_snapshot(&snapshot_record(root, &run.report, None)) {
         return analysis_error(err);
     }
     if !cli.quiet {
         outln!(
             "synced {} modules and {} edges to {}",
-            graph.nodes.len(),
-            graph.edges.len(),
+            run.graph.nodes.len(),
+            run.graph.edges.len(),
+            db_path.display()
+        );
+    }
+    EXIT_OK
+}
+
+#[cfg(feature = "db")]
+fn sync_rich_store(
+    cli: &crate::args::Cli,
+    root: &Path,
+    db_path: &Path,
+    store: &mut LadybugStore,
+    run: &AnalysisRun,
+) -> i32 {
+    let payload = match build_rich_graph_payload_from_named(
+        root,
+        &run.config,
+        (&run.graph, &run.source_names),
+    ) {
+        Ok(payload) => payload,
+        Err(err) => return analysis_error(err),
+    };
+    if let Err(err) = store.sync_rich(&run.view, &run.report, &payload) {
+        return analysis_error(err);
+    }
+    if let Err(err) = store.record_snapshot(&snapshot_record(root, &run.report, None)) {
+        return analysis_error(err);
+    }
+    if !cli.quiet {
+        outln!(
+            "synced {} modules, {} edges, {} files, {} types, {} methods, {} services, {} tables to {}",
+            run.view.nodes.len(),
+            run.view.edges.len(),
+            payload.files.len(),
+            payload.types.len(),
+            payload.methods.len(),
+            payload.services.len(),
+            payload.db_tables.len(),
             db_path.display()
         );
     }

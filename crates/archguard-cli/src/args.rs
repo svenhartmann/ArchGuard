@@ -886,6 +886,9 @@ pub(crate) enum DbAction {
         /// Path of the graph database.
         #[arg(long, value_name = "PFAD", default_value = DEFAULT_DB_PATH)]
         db: PathBuf,
+        /// Also sync multi-layer rich graph tables (files, types, methods, services, db_tables).
+        #[arg(long)]
+        rich: bool,
     },
     /// Run a read-only openCypher statement against the DB.
     Query {

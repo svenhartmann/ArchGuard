@@ -171,6 +171,7 @@ mod share_report_html;
 #[cfg(test)]
 mod share_report_html_tests;
 mod snapshot;
+pub mod store_rich;
 mod structurizr;
 mod target_architecture;
 mod test_coverage;
@@ -260,8 +261,7 @@ pub use effective::{
 };
 pub use fitness::{evaluate_fitness_rules, is_non_suppressible_fitness};
 pub use fitness_cypher::{
-    CYPHER_RULE_ROW_LIMIT, build_rich_graph_payload, cypher_finding_id, evaluate_cypher_rules,
-    findings_from_query_result,
+    CYPHER_RULE_ROW_LIMIT, cypher_finding_id, evaluate_cypher_rules, findings_from_query_result,
 };
 pub use fitness_metrics::{MetricEvalContext, evaluate_metric_rules, evaluate_metric_rules_with};
 pub use fitness_ownership::{
@@ -358,6 +358,7 @@ pub use snapshot::{
     snapshot_record, write_snapshot,
 };
 pub use snapshot::{snapshot_scope, write_snapshot_with_scope};
+pub use store_rich::{build_rich_graph_payload, build_rich_graph_payload_from_named};
 pub use structurizr::{c4_service, structurizr_workspace};
 pub use target_architecture::analyze_target_architecture;
 pub use test_coverage::{
