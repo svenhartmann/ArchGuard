@@ -59,6 +59,7 @@ mod history_git;
 mod history_git_tests;
 #[cfg(test)]
 mod history_tests;
+mod hotspot_profiles;
 #[cfg(test)]
 mod hotspot_profiles_tests;
 mod staged;
@@ -273,6 +274,7 @@ pub use history_git::{
     CommitSamplingResult, DEFAULT_HISTORY_MAX_POINTS, GitHistoryEvidence, HARD_HISTORY_MAX_POINTS,
     HistoryStep, MAX_HISTORY_SCAN_COMMITS, SampledCommit, sample_git_commits,
 };
+pub use hotspot_profiles::{analyze_hotspot_profiles, analyze_hotspot_profiles_with_graph};
 pub use impact::{
     ImpactOptions, analyze_impact, analyze_impact_set, analyze_impact_set_file,
     build_change_context_with_impact,
