@@ -103,6 +103,8 @@ mod incremental_check;
 mod incremental_check_tests;
 mod incremental_patch;
 mod lockfiles;
+#[cfg(test)]
+mod loop_depth_tests;
 mod sbom;
 pub use evaluation::{
     DEFAULT_ASSESSMENT_PATH, EvaluatedFinding, Evaluation, MatchedExpectation, MissedExpectation,

@@ -18,6 +18,8 @@ mod go_calls;
 pub mod go_sources;
 pub mod java_calls;
 #[cfg(test)]
+mod loop_depth_tests;
+#[cfg(test)]
 mod loop_extract_tests;
 mod loop_normalize;
 pub mod performance;
