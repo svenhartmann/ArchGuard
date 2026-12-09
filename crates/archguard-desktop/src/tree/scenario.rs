@@ -159,7 +159,12 @@ pub fn validate(s: &Scenario) -> Result<(), String> {
     if s.ops.len() > MAX_OPS {
         return Err(format!("a scenario holds at most {MAX_OPS} changes"));
     }
-    if s.ops.iter().any(|op| matches!(op, SimOp::Merge { .. })) {
+    if s.ops.iter().any(|op| {
+        matches!(
+            op,
+            SimOp::Merge { .. } | SimOp::AddNode { .. } | SimOp::AddEdge { .. }
+        )
+    }) {
         return Err("scenarios hold only cut_edge and move_node changes".into());
     }
     let fp = s.source.fingerprint.strip_prefix("sha256:").unwrap_or("");
@@ -451,6 +456,32 @@ mod tests {
         assert!(
             serde_json::from_str::<Scenario>(extra).is_err(),
             "unknown field"
+        );
+        assert!(
+            snapshot(
+                "x",
+                "",
+                &g,
+                &[SimOp::AddNode {
+                    node: "app/new.rs".into(),
+                    kind: None,
+                }]
+            )
+            .is_err(),
+            "add_node refused in scenario"
+        );
+        assert!(
+            snapshot(
+                "x",
+                "",
+                &g,
+                &[SimOp::AddEdge {
+                    from: "app/a.rs".into(),
+                    to: "core/b.rs".into(),
+                }]
+            )
+            .is_err(),
+            "add_edge refused in scenario"
         );
     }
 

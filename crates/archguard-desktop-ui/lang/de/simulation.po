@@ -7,6 +7,15 @@ msgstr "{} unter {} verschieben"
 msgid "Merge {} into {}"
 msgstr "{} in {} zusammenführen"
 
+msgid "Add {}"
+msgstr "{} hinzufügen"
+
+msgid "Add {} ({})"
+msgstr "{} ({}) hinzufügen"
+
+msgid "Add edge {} → {}"
+msgstr "Kante {} → {} hinzufügen"
+
 msgid "Manual simulation"
 msgstr "Manuelle Simulation"
 

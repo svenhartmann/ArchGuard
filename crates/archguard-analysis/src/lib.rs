@@ -60,6 +60,7 @@ mod rules;
 mod scc;
 mod sdp;
 mod simulate;
+mod simulate_add;
 mod tangles;
 #[cfg(test)]
 pub(crate) mod tests_helpers;
@@ -116,6 +117,6 @@ pub use review::{analyze_review, match_review_entry_points};
 pub use rules::{check_dependency_rules, check_orphans, validate_dependency_rules};
 pub use scc::{Scc, find_sccs, index_sccs};
 pub use sdp::sdp_violations;
-pub use simulate::{SimDelta, SimOp, apply_ops, simulate, simulate_applied};
+pub use simulate::{SimDelta, SimNodeKind, SimOp, apply_ops, simulate, simulate_applied};
 pub use tangles::{hub_gini, tangledness, tangledness_with_sccs};
 pub use zones::zone_stats;

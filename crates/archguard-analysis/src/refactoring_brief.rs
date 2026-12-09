@@ -18,7 +18,7 @@ use crate::lakos::lakos_metrics_with_sccs;
 use crate::layers::{assign_layers, compile_layers};
 use crate::rules::dependency_rule_violations;
 use crate::scc::{Scc, find_sccs};
-use crate::simulate::{SimOp, apply_ops, subtree, translate_cut};
+use crate::simulate::{SimNodeKind, SimOp, apply_ops, subtree, translate_cut};
 
 /// Current canonical schema version of [`RefactoringBrief`].
 pub const BRIEF_SCHEMA_VERSION: u32 = 1;
@@ -326,6 +326,13 @@ fn compute_brief_id(fingerprint: &str, ops: &[SimOp], view_depth: u32) -> String
             SimOp::CutEdge { from, to } => feed(&mut hasher, "cut:", from, to),
             SimOp::MoveNode { node, new_parent } => feed(&mut hasher, "move:", node, new_parent),
             SimOp::Merge { survivor, absorbed } => feed(&mut hasher, "merge:", survivor, absorbed),
+            SimOp::AddNode { node, kind } => feed(
+                &mut hasher,
+                "add_node:",
+                node,
+                kind.map_or("", SimNodeKind::as_str),
+            ),
+            SimOp::AddEdge { from, to } => feed(&mut hasher, "add_edge:", from, to),
         }
     }
     let hex = format!("{:x}", hasher.finalize());
@@ -388,6 +395,10 @@ fn describe_op(g: &Graph, op: &SimOp) -> Result<BriefOperation, ArchguardError> 
                 &edges,
             ))
         }
+        SimOp::AddNode { .. } | SimOp::AddEdge { .. } => Err(ArchguardError::Analysis(
+            "brief: add_node and add_edge operations are not yet supported in refactoring briefs"
+                .into(),
+        )),
     }
 }
 
@@ -628,6 +639,7 @@ fn op_invariants(
                     absorbed: absorbed.clone(),
                 });
             }
+            SimOp::AddNode { .. } | SimOp::AddEdge { .. } => {}
         }
     }
     (
@@ -677,18 +689,20 @@ fn collect_boundaries(
     for op in ops {
         match op {
             SimOp::CutEdge { from, to } => {
-                affected.insert(from.clone());
-                affected.insert(to.clone());
+                affected.extend([from.clone(), to.clone()]);
                 forbidden.insert(format!("{from} -> {to} (cut target)"));
             }
-            SimOp::MoveNode { node, new_parent } => {
-                affected.insert(node.clone());
-                affected.insert(new_parent.clone());
+            SimOp::MoveNode {
+                node: a,
+                new_parent: b,
             }
-            SimOp::Merge { survivor, absorbed } => {
-                affected.insert(survivor.clone());
-                affected.insert(absorbed.clone());
+            | SimOp::Merge {
+                survivor: a,
+                absorbed: b,
+            } => {
+                affected.extend([a.clone(), b.clone()]);
             }
+            SimOp::AddNode { .. } | SimOp::AddEdge { .. } => {}
         }
     }
     let compiled = compile_layers(layers)?;
