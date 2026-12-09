@@ -1,8 +1,8 @@
-use crate::service_coupling::ServiceMapper;
+use crate::service_coupling::{ServiceMapper, safe_resolve_relative};
 use crate::services::{analyze_services, analyze_services_with_config};
 use archguard_core::{
-    ArchguardError, Edge, Graph, Node, NodeId, NodeKind, Ref, ServiceDependencyKind as Kind,
-    ServicesConfig,
+    ArchguardError, CanonicalPath, Edge, Graph, Node, NodeId, NodeKind, Ref,
+    ServiceDependencyKind as Kind, ServicesConfig,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -481,4 +481,250 @@ fn deployed_service_in_shared_libraries_is_attributed_to_consumers() {
             && d.to == "compose.yaml::orders"
             && d.kind == Kind::HttpCall
     }));
+}
+
+#[test]
+fn shared_library_inside_service_directory_attributes_consumers_without_false_self_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("orders/shared")).unwrap();
+    fs::create_dir_all(root.join("billing")).unwrap();
+    fs::write(
+        root.join("compose.yaml"),
+        "services:\n  orders:\n    build: ./orders\n    environment:\n      ORDERS_URL: http://orders:8080\n  billing:\n    build: ./billing\n",
+    )
+    .unwrap();
+    fs::write(root.join("orders/go.mod"), "module example.com/orders\n").unwrap();
+    fs::write(
+        root.join("orders/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("orders/shared/client.go"),
+        "package shared\nimport (\"net/http\"; \"os\")\nfunc Fetch(c *http.Client) {\n\treq, _ := http.NewRequest(\"GET\", os.Getenv(\"ORDERS_URL\")+\"/items\", nil)\n\tc.Do(req)\n}\n",
+    )
+    .unwrap();
+    fs::write(root.join("billing/go.mod"), "module example.com/billing\n").unwrap();
+    fs::write(
+        root.join("billing/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+
+    let graph = graph_with_edges(
+        root,
+        &[
+            "billing/main.go",
+            "orders/main.go",
+            "orders/shared/client.go",
+        ],
+        &[(0, 2), (1, 2)],
+    );
+    let config = ServicesConfig {
+        shared_libraries: vec!["orders/shared".into()],
+        module_mappings: BTreeMap::new(),
+    };
+    let report = analyze_services_with_config(root, &config, Some(&graph)).unwrap();
+
+    assert!(
+        report.self_calls.is_empty(),
+        "nested shared library must not leave a false self-call with unlined proof: {:?}",
+        report.self_calls
+    );
+    let edge = report
+        .dependencies
+        .iter()
+        .find(|d| {
+            d.from == "compose.yaml::billing"
+                && d.to == "compose.yaml::orders"
+                && d.kind == Kind::HttpCall
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected billing -> orders attributed from orders/shared: {:?}",
+                report.dependencies
+            )
+        });
+    assert!(
+        edge.evidence
+            .iter()
+            .any(|e| e.file == "orders/shared/client.go" && e.line == Some(4)),
+        "{:?}",
+        edge.evidence
+    );
+}
+
+#[test]
+fn module_mappings_to_undeployed_logical_service_emits_logical_dependency() {
+    let root = fixture_dir("module-mappings");
+    let config = ServicesConfig {
+        shared_libraries: Vec::new(),
+        module_mappings: BTreeMap::from([("*.Shared".into(), "platform".into())]),
+    };
+    let report = analyze_services_with_config(&root, &config, None).unwrap();
+    assert!(
+        report.dependencies.iter().any(|d| {
+            d.from == "platform"
+                && d.to == "aspire:src/Host/AppHost.cs::billing"
+                && d.kind == Kind::HttpCall
+                && d.evidence
+                    .iter()
+                    .any(|e| e.file == "src/Orders.Shared/BillingClient.cs" && e.line == Some(1))
+        }),
+        "expected platform -> billing from *.Shared mapping: {:?}",
+        report.dependencies
+    );
+
+    // Also verify Go helper project mapped to a logical service not present in Compose.
+    let dir = tempfile::tempdir().unwrap();
+    let go_root = dir.path();
+    fs::create_dir_all(go_root.join("billing")).unwrap();
+    fs::create_dir_all(go_root.join("platform-shared")).unwrap();
+    fs::write(
+        go_root.join("compose.yaml"),
+        "services:\n  billing:\n    build: ./billing\n",
+    )
+    .unwrap();
+    fs::write(go_root.join("billing/go.mod"), "module billing\n").unwrap();
+    fs::write(
+        go_root.join("billing/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        go_root.join("platform-shared/go.mod"),
+        "module Orders.Shared\n",
+    )
+    .unwrap();
+    fs::write(
+        go_root.join("platform-shared/client.go"),
+        "package shared\nimport \"net/http\"\nfunc Call(c *http.Client) {\n\treq, _ := http.NewRequest(\"GET\", \"http://billing:8080/pay\", nil)\n\tc.Do(req)\n}\n",
+    )
+    .unwrap();
+
+    let go_report = analyze_services_with_config(go_root, &config, None).unwrap();
+    assert!(
+        go_report.dependencies.iter().any(|d| {
+            d.from == "platform" && d.to == "compose.yaml::billing" && d.kind == Kind::HttpCall
+        }),
+        "expected platform -> billing from Go helper mapping: {:?}",
+        go_report.dependencies
+    );
+}
+
+#[test]
+fn commented_out_go_mod_replace_is_not_treated_as_shared_library_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("billing")).unwrap();
+    fs::create_dir_all(root.join("orders")).unwrap();
+    fs::create_dir_all(root.join("libs/shared-client")).unwrap();
+    fs::write(
+        root.join("compose.yaml"),
+        "services:\n  billing:\n    build: ./billing\n  orders:\n    build: ./orders\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("billing/go.mod"),
+        "module example.com/billing\n// replace example.com/shared-client => ../libs/shared-client\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("billing/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    fs::write(root.join("orders/go.mod"), "module example.com/orders\n").unwrap();
+    fs::write(
+        root.join("orders/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("libs/shared-client/go.mod"),
+        "module example.com/shared-client\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("libs/shared-client/client.go"),
+        "package sharedclient\nimport \"net/http\"\nfunc Fetch(c *http.Client) {\n\treq, _ := http.NewRequest(\"GET\", \"http://orders:8080/orders\", nil)\n\tc.Do(req)\n}\n",
+    )
+    .unwrap();
+
+    let config = ServicesConfig {
+        shared_libraries: vec!["libs/shared-*".into()],
+        module_mappings: BTreeMap::new(),
+    };
+    let report = analyze_services_with_config(root, &config, None).unwrap();
+    assert!(
+        report
+            .dependencies
+            .iter()
+            .all(|d| !matches!(d.kind, Kind::HttpCall | Kind::GrpcCall)),
+        "commented-out replace must not attribute billing -> orders: {:?}",
+        report.dependencies
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("unattributed")),
+        "{:?}",
+        report.diagnostics
+    );
+
+    // Uncommenting the replace with an inline comment attributes billing -> orders.
+    fs::write(
+        root.join("billing/go.mod"),
+        "module example.com/billing\nreplace example.com/shared-client => ../libs/shared-client // active\n",
+    )
+    .unwrap();
+    let active = analyze_services_with_config(root, &config, None).unwrap();
+    assert!(active.dependencies.iter().any(|d| {
+        d.from == "compose.yaml::billing"
+            && d.to == "compose.yaml::orders"
+            && d.kind == Kind::HttpCall
+    }));
+}
+
+#[test]
+fn safe_resolve_relative_rejects_rooted_and_escaping_paths_and_mapper_rejects_blank_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonical().unwrap();
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::create_dir_all(root.join("inside")).unwrap();
+    fs::write(root.join("inside/lib.csproj"), "<Project/>").unwrap();
+
+    assert_eq!(
+        safe_resolve_relative(&root, Path::new("sub"), "/etc/passwd"),
+        None
+    );
+    assert_eq!(
+        safe_resolve_relative(&root, Path::new("sub"), "\\etc\\passwd"),
+        None
+    );
+    assert_eq!(
+        safe_resolve_relative(&root, Path::new("sub"), "../../outside/secret"),
+        None
+    );
+    assert_eq!(
+        safe_resolve_relative(&root, Path::new("sub"), "../inside/lib.csproj"),
+        Some("inside/lib.csproj".to_string())
+    );
+
+    let topo = archguard_core::ServiceTopology::default();
+    for blank in ["", "   ", "\t\n"] {
+        let cfg = ServicesConfig {
+            shared_libraries: Vec::new(),
+            module_mappings: BTreeMap::from([("*.Shared".into(), blank.into())]),
+        };
+        assert!(
+            matches!(
+                ServiceMapper::new(&topo, &cfg),
+                Err(ArchguardError::Config(_))
+            ),
+            "blank target {blank:?} must fail with ArchguardError::Config"
+        );
+    }
 }

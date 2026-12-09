@@ -70,11 +70,17 @@ impl ServiceMapper {
         }
         let mut module_mappings = Vec::with_capacity(config.module_mappings.len());
         for (pattern, target) in &config.module_mappings {
+            let trimmed = target.trim();
+            if trimmed.is_empty() {
+                return Err(ArchguardError::Config(format!(
+                    "services.module_mappings[{pattern}] target must be non-empty"
+                )));
+            }
             let (wildcards, literal_len) = glob_specificity(pattern);
             module_mappings.push(MappingRule {
                 pattern: pattern.clone(),
                 matcher: compile_pattern(pattern)?,
-                target: target.trim().to_string(),
+                target: trimmed.to_string(),
                 wildcards,
                 literal_len,
             });
@@ -625,7 +631,8 @@ impl ConsumerIndex {
             .unwrap_or(Path::new(""));
         source
             .lines()
-            .filter_map(|line| line.trim().split_once("=>").map(|(_, rhs)| rhs))
+            .map(|line| line.split("//").next().unwrap_or("").trim())
+            .filter_map(|line| line.split_once("=>").map(|(_, rhs)| rhs))
             .filter_map(|rhs| rhs.split_whitespace().next())
             .filter(|t| t.starts_with("./") || t.starts_with("../"))
             .filter_map(|t| safe_resolve_relative(root, base_dir, t))
@@ -665,28 +672,39 @@ impl<'a> CouplingPass<'a> {
         mapper: &'a ServiceMapper,
         consumers: &'a ConsumerIndex,
     ) {
-        let self_calls = std::mem::take(&mut report.self_calls);
+        let initial_self_calls = std::mem::take(&mut report.self_calls);
         let original_deps = std::mem::take(&mut report.dependencies);
         let mut pass = Self {
             report,
             mapper,
             consumers,
             dep_map: BTreeMap::new(),
-            self_calls,
+            self_calls: Vec::new(),
         };
         for dep in original_deps {
             pass.process_dependency(dep);
         }
+        for sc in initial_self_calls {
+            pass.process_self_call(sc);
+        }
         pass.finish();
     }
 
-    fn process_dependency(&mut self, dep: ServiceDependency) {
+    fn process_dependency(&mut self, mut dep: ServiceDependency) {
         let to = self.mapper.resolve_service_id(&dep.to);
-        if is_call_kind(dep.kind)
-            && let Some(lib_key) = self.resolve_lib_key(&dep.from, &dep.evidence)
-        {
-            self.attribute_shared_call(&lib_key, &to, dep.kind, dep.evidence);
-            return;
+        if is_call_kind(dep.kind) {
+            if let Some(lib_key) = self.mapper.shared_lib_key(&dep.from) {
+                self.attribute_shared_call(&lib_key, &to, dep.kind, dep.evidence);
+                return;
+            }
+            let (shared, kept, had_call_site) = self.partition_evidence(dep.evidence);
+            for (lib_key, shared_ev) in shared {
+                self.attribute_shared_call(&lib_key, &to, dep.kind, shared_ev);
+            }
+            if !has_remaining_evidence(&kept, had_call_site) {
+                return;
+            }
+            dep.evidence = kept;
         }
         if dep.from.starts_with(SHARED_LIB_PREFIX) {
             return;
@@ -708,6 +726,50 @@ impl<'a> CouplingPass<'a> {
             .extend(dep.evidence);
     }
 
+    fn process_self_call(&mut self, sc: ServiceSelfCall) {
+        let target = self.mapper.resolve_service_id(&sc.service);
+        if let Some(lib_key) = self.mapper.shared_lib_key(&sc.service) {
+            self.attribute_shared_call(&lib_key, &target, sc.kind, sc.evidence);
+            return;
+        }
+        let (shared, kept, had_call_site) = self.partition_evidence(sc.evidence);
+        for (lib_key, shared_ev) in shared {
+            self.attribute_shared_call(&lib_key, &target, sc.kind, shared_ev);
+        }
+        if !has_remaining_evidence(&kept, had_call_site) {
+            return;
+        }
+        self.self_calls.push(ServiceSelfCall {
+            service: target,
+            kind: sc.kind,
+            evidence: kept,
+        });
+    }
+
+    fn partition_evidence(
+        &self,
+        evidence: Vec<ServiceEvidence>,
+    ) -> (
+        BTreeMap<String, Vec<ServiceEvidence>>,
+        Vec<ServiceEvidence>,
+        bool,
+    ) {
+        let mut shared: BTreeMap<String, Vec<ServiceEvidence>> = BTreeMap::new();
+        let mut kept = Vec::new();
+        let mut had_call_site = false;
+        for e in evidence {
+            if !is_supporting_deployment_proof(&e) {
+                had_call_site = true;
+            }
+            if let Some(lib_key) = self.mapper.shared_lib_key(&e.file) {
+                shared.entry(lib_key).or_default().push(e);
+            } else {
+                kept.push(e);
+            }
+        }
+        (shared, kept, had_call_site)
+    }
+
     fn finish(self) {
         self.report.dependencies = self
             .dep_map
@@ -722,25 +784,8 @@ impl<'a> CouplingPass<'a> {
                 }
             })
             .collect();
-        self.report.self_calls = Self::remap_self_calls(self.self_calls, self.mapper);
+        self.report.self_calls = self.self_calls;
         normalize_self_calls(&mut self.report.self_calls);
-    }
-
-    fn resolve_lib_key(&self, from: &str, evidence: &[ServiceEvidence]) -> Option<String> {
-        if let Some(key) = self.mapper.shared_lib_key(from) {
-            return Some(key);
-        }
-        let lined: Vec<&ServiceEvidence> = evidence.iter().filter(|e| e.line.is_some()).collect();
-        let check = if lined.is_empty() {
-            evidence.iter().collect::<Vec<_>>()
-        } else {
-            lined
-        };
-        let first = self.mapper.shared_lib_key(&check.first()?.file)?;
-        check
-            .iter()
-            .all(|e| self.mapper.is_shared_library(&e.file))
-            .then_some(first)
     }
 
     fn attribute_shared_call(
@@ -772,25 +817,6 @@ impl<'a> CouplingPass<'a> {
                 .or_default()
                 .extend(evidence.clone());
         }
-    }
-
-    fn remap_self_calls(
-        self_calls: Vec<ServiceSelfCall>,
-        mapper: &ServiceMapper,
-    ) -> Vec<ServiceSelfCall> {
-        let mut out = Vec::new();
-        for mut sc in self_calls {
-            if sc.service.starts_with(SHARED_LIB_PREFIX) || mapper.is_shared_library(&sc.service) {
-                continue;
-            }
-            sc.evidence.retain(|e| !mapper.is_shared_library(&e.file));
-            if sc.evidence.is_empty() {
-                continue;
-            }
-            sc.service = mapper.resolve_service_id(&sc.service);
-            out.push(sc);
-        }
-        out
     }
 }
 
@@ -966,11 +992,33 @@ fn sort_evidence(evidence: &mut Vec<ServiceEvidence>) {
     evidence.dedup();
 }
 
-fn safe_resolve_relative(root: &Path, base_dir: &Path, raw_ref: &str) -> Option<String> {
+fn is_supporting_deployment_proof(e: &ServiceEvidence) -> bool {
+    e.line.is_none()
+        || e.pointer == "/environment"
+        || e.description.contains("Aspire registration")
+        || e.description.contains("Aspire resource registration")
+}
+
+fn has_remaining_evidence(kept: &[ServiceEvidence], had_call_site: bool) -> bool {
+    if kept.is_empty() {
+        return false;
+    }
+    !had_call_site || kept.iter().any(|e| !is_supporting_deployment_proof(e))
+}
+
+pub(crate) fn safe_resolve_relative(root: &Path, base_dir: &Path, raw_ref: &str) -> Option<String> {
     if raw_ref.contains('$') || raw_ref.contains("://") {
         return None;
     }
-    let joined = root.join(base_dir).join(raw_ref.replace('\\', "/"));
+    let normalized_ref = raw_ref.replace('\\', "/");
+    let ref_path = Path::new(&normalized_ref);
+    if ref_path
+        .components()
+        .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+    {
+        return None;
+    }
+    let joined = root.join(base_dir).join(ref_path);
     let mut clean = PathBuf::new();
     for c in joined.components() {
         match c {
@@ -980,6 +1028,9 @@ fn safe_resolve_relative(root: &Path, base_dir: &Path, raw_ref: &str) -> Option<
             Component::CurDir => {}
             other => clean.push(other.as_os_str()),
         }
+    }
+    if !clean.starts_with(root) {
+        return None;
     }
     let canonical = clean.canonical().ok()?;
     let rel = canonical.strip_prefix(root).ok()?;

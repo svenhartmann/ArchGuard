@@ -964,29 +964,55 @@ impl Flows<'_> {
                 continue;
             }
             if mapper.is_shared_library_project(project) {
-                for host in &hosts {
-                    let synth = Deployment {
-                        id: crate::service_coupling::shared_lib_marker(&project.path),
-                        project: project.id.clone(),
-                        host: host.clone(),
-                        name: project.name.clone(),
-                        parent: None,
-                        refs: Vec::new(),
-                        waits: Vec::new(),
-                        proof: ServiceEvidence {
-                            file: project.manifest.clone(),
-                            pointer: String::new(),
-                            line: None,
-                            description: "Configured shared library project.".into(),
-                        },
-                    };
-                    self.scan_clients(&synth, &sources, &empty);
+                let id = crate::service_coupling::shared_lib_marker(&project.path);
+                self.scan_synthetic(
+                    &id,
+                    project,
+                    &hosts,
+                    &sources,
+                    "Configured shared library project.",
+                );
+            } else if let Some(mapped_id) = mapper.map_project(project) {
+                if let Some(target_dep) = self.deployments.iter().find(|d| d.id == mapped_id) {
+                    self.scan_clients(target_dep, &sources, &empty);
+                } else {
+                    self.scan_synthetic(
+                        &mapped_id,
+                        project,
+                        &hosts,
+                        &sources,
+                        "Mapped logical service project.",
+                    );
                 }
-            } else if let Some(mapped_id) = mapper.map_project(project)
-                && let Some(target_dep) = self.deployments.iter().find(|d| d.id == mapped_id)
-            {
-                self.scan_clients(target_dep, &sources, &empty);
             }
+        }
+    }
+    fn scan_synthetic(
+        &mut self,
+        id: &str,
+        project: &ServiceProject,
+        hosts: &BTreeSet<String>,
+        sources: &[&Source],
+        description: &str,
+    ) {
+        let empty = BTreeSet::new();
+        for host in hosts {
+            let synth = Deployment {
+                id: id.to_string(),
+                project: project.id.clone(),
+                host: host.clone(),
+                name: project.name.clone(),
+                parent: None,
+                refs: Vec::new(),
+                waits: Vec::new(),
+                proof: ServiceEvidence {
+                    file: project.manifest.clone(),
+                    pointer: String::new(),
+                    line: None,
+                    description: description.into(),
+                },
+            };
+            self.scan_clients(&synth, sources, &empty);
         }
     }
     fn scan_clients(&mut self, d: &Deployment, sources: &[&Source], shared: &BTreeSet<String>) {

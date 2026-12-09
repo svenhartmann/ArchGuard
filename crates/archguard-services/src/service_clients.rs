@@ -521,11 +521,11 @@ impl<'a> ExtraGoScanner<'a> {
         if packages.is_empty() {
             return;
         }
-        if !extra.is_shared_library {
-            if let Some(d) = self.deployments.iter().find(|d| d.id == extra.owner_id) {
-                for sources in packages.values() {
-                    scan_package(report, d, self.deployments, sources);
-                }
+        if !extra.is_shared_library
+            && let Some(d) = self.deployments.iter().find(|d| d.id == extra.owner_id)
+        {
+            for sources in packages.values() {
+                scan_package(report, d, self.deployments, sources);
             }
             return;
         }
