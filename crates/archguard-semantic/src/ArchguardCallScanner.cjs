@@ -80,6 +80,7 @@ else {
 }
 const typeUses = new Map(), classStates = new Map();
 const sourceMetrics = new Map(), inheritance = new Map();
+const methodLoops = new Map(), callLoops = new Map();
 const classes = new Map(), methods = new Map(), calls = new Map(), covered = new Set();
 const methodSites = new Map();
 function bounded(map, key, value) { if (!map.has(key) && map.size >= MAX_RECORDS) throw Error('TypeScript declaration/call budget exceeded'); map.set(key, value); }
@@ -121,6 +122,37 @@ function metrics(node, errors) {
   }
   visit(node.body, 0);
   return {cyclomatic, max_nesting, definition: 'ast-decisions-v1'};
+}
+function maxLoopDepth(node) {
+  if (!node.body) return 0;
+  let max = 0;
+  function visit(current, depth) {
+    if (!current || (current !== node.body && (functionNode(current) || typeNode(current)))) return;
+    if (ts.isForStatement(current)) {
+      max = Math.max(max, depth + 1);
+      if (current.initializer) visit(current.initializer, depth);
+      if (current.condition) visit(current.condition, depth + 1);
+      if (current.incrementor) visit(current.incrementor, depth + 1);
+      visit(current.statement, depth + 1);
+      return;
+    }
+    if (ts.isForInStatement(current) || ts.isForOfStatement(current)) {
+      max = Math.max(max, depth + 1);
+      if (current.initializer) visit(current.initializer, depth);
+      if (current.expression) visit(current.expression, depth);
+      if (current.statement) visit(current.statement, depth + 1);
+      return;
+    }
+    if (ts.isWhileStatement(current) || ts.isDoStatement(current)) {
+      max = Math.max(max, depth + 1);
+      if (current.expression) visit(current.expression, depth + 1);
+      if (current.statement) visit(current.statement, depth + 1);
+      return;
+    }
+    ts.forEachChild(current, child => visit(child, depth));
+  }
+  visit(node.body, 0);
+  return max;
 }
 function sourceMeasurement(node, id) {
   const operators=new Set(),operands=new Set(),lines=new Set();let n1=0,n2=0,cognitive=0;
@@ -212,7 +244,7 @@ for (const projectContext of projects) {
       methodSites.set(id, site);
       const entry = {id, class_id: owner, name, signature, file: source.file, line: location(node).line, end_line: location(node).end_line,
         is_static: classes.get(owner).kind === 'module' || has(node, ts.SyntaxKind.StaticKeyword)};
-      const complexity = metrics(node, syntaxErrors.get(node.getSourceFile()) || []); if (complexity) { entry.complexity = complexity; bounded(sourceMetrics,id,sourceMeasurement(node,id)); }
+      const complexity = metrics(node, syntaxErrors.get(node.getSourceFile()) || []); if (complexity) { entry.complexity = complexity; bounded(sourceMetrics,id,sourceMeasurement(node,id)); bounded(methodLoops,id,{method_id:id,max_loop_depth:maxLoopDepth(node)}); }
       bounded(methods, id, entry); nodeMethods.set(node, id);
       const symbol = node.name && unalias(checker.getSymbolAtLocation(node.name));
       if (symbol) { if (!symbolMethods.has(symbol)) symbolMethods.set(symbol, []); symbolMethods.get(symbol).push(node); }
@@ -388,9 +420,9 @@ for (const projectContext of projects) {
     if(state.accesses.length>=MAX_RECORDS){state.status='partial';return;}
     state.accesses.push({method,field,file:sourceOf(node).file,line:location(node).line});
   }
-  function collect(node, owner, method) {
-    if (nodeClasses.has(node)) { owner = nodeClasses.get(node); method = null; }
-    if (nodeMethods.has(node)) { method = nodeMethods.get(node); owner = methods.get(method).class_id; }
+  function collect(node, owner, method, loopDepth) {
+    if (nodeClasses.has(node)) { owner = nodeClasses.get(node); method = null; loopDepth = 0; }
+    if (nodeMethods.has(node)) { method = nodeMethods.get(node); owner = methods.get(method).class_id; loopDepth = 0; }
     access(node, owner, method);
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const source = sourceOf(node); owner ||= moduleOwner(node.getSourceFile());
@@ -402,17 +434,44 @@ for (const projectContext of projects) {
         target = {to_class: null, to_method: null, target_label: node.expression.getText().slice(0, 500), dispatch: 'unknown', resolution: 'unresolved'}; }
       const at = location(node), entry = {from_class: owner, from_method: method, ...target, file: source.file, line: at.line, column: at.column,
         code: node.getText().slice(0, 1000)};
-      bounded(calls, source.file + ':' + node.getStart(sf), entry);
+      const siteKey = source.file + ':' + node.getStart(sf);
+      bounded(calls, siteKey, entry);
+      if (loopDepth > 0 && method) {
+        bounded(callLoops, siteKey, {from_method: method, to_method: entry.to_method, file: source.file, line: at.line, loop_depth: loopDepth});
+      }
     }
-    ts.forEachChild(node, child => collect(child, owner, method));
+    if (ts.isForStatement(node)) {
+      if (node.initializer) collect(node.initializer, owner, method, loopDepth);
+      if (node.condition) collect(node.condition, owner, method, loopDepth + 1);
+      if (node.incrementor) collect(node.incrementor, owner, method, loopDepth + 1);
+      if (node.statement) collect(node.statement, owner, method, loopDepth + 1);
+      return;
+    }
+    if (ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+      if (node.initializer) collect(node.initializer, owner, method, loopDepth);
+      if (node.expression) collect(node.expression, owner, method, loopDepth);
+      if (node.statement) collect(node.statement, owner, method, loopDepth + 1);
+      return;
+    }
+    if (ts.isWhileStatement(node) || ts.isDoStatement(node)) {
+      if (node.expression) collect(node.expression, owner, method, loopDepth + 1);
+      if (node.statement) collect(node.statement, owner, method, loopDepth + 1);
+      return;
+    }
+    ts.forEachChild(node, child => collect(child, owner, method, loopDepth));
   }
-  for (const sf of included) collect(sf, null, null);
+  for (const sf of included) collect(sf, null, null, 0);
 }
 for (const [file, source] of sources) if (!covered.has(file)) note(`Source not analyzed by the selected TypeScript project/allowJs settings: ${source.file}`);
 const status = !covered.size ? 'unavailable' : partial ? 'partial' : 'ready';
 const analyzers = [...new Set(input.sources.map(source => source.language))].sort().map(language => ({language, backend: 'typescript', status,
   files: input.sources.filter(source => source.language === language).length, version: ts.version,
   project: input.project || (visited.size ? [...visited].map(file => path.relative(root, file)).join(', ') : null), diagnostics: [...diagnostics]}));
-const analysis = {details:{enumeration_complete:true,definition:"source-types-state/v1",type_uses:[...typeUses.values()],class_states:[...classStates.values()],method_metrics:[...sourceMetrics.values()],inheritance:[...inheritance.values()]},status, java_release: 0, files: sources.size, classes: [...classes.values()], methods: [...methods.values()],
+const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const sortedMethodLoops = [...methodLoops.values()].sort((a, b) => cmpStr(a.method_id, b.method_id));
+const sortedCallLoops = [...callLoops.values()].sort((a, b) =>
+  cmpStr(a.file, b.file) || a.line - b.line || cmpStr(a.from_method, b.from_method)
+  || cmpStr(a.to_method || '', b.to_method || '') || a.loop_depth - b.loop_depth);
+const analysis = {details:{enumeration_complete:true,definition:"source-types-state/v1",type_uses:[...typeUses.values()],class_states:[...classStates.values()],method_metrics:[...sourceMetrics.values()],inheritance:[...inheritance.values()],method_loops:sortedMethodLoops,call_loops:sortedCallLoops},status, java_release: 0, files: sources.size, classes: [...classes.values()], methods: [...methods.values()],
   calls: [...calls.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column), analyzers, diagnostics};
 process.stdout.write(JSON.stringify({analysis, inputs: [...dependencies].map(([file, sha256]) => ({file, sha256}))}));

@@ -404,8 +404,9 @@ fn run_helper(input: &Input) -> Result<HelperResult, String> {
                 .collect::<String>()
         ));
     }
-    let result: HelperResult = serde_json::from_slice(&bounded(&output, LIMIT)?)
+    let mut result: HelperResult = serde_json::from_slice(&bounded(&output, LIMIT)?)
         .map_err(|e| format!("Invalid TypeScript analysis: {e}"))?;
+    result.analysis = crate::loop_normalize::normalize_report_loops(result.analysis);
     if result.analysis.files != input.files
         || !matches!(
             result.analysis.status.as_str(),

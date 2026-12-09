@@ -1,5 +1,5 @@
 //! Shared call model and coverage across independent language backends.
-use archguard_core::{CallAnalysis, CallAnalyzer, Config};
+use archguard_core::{CallAnalysis, CallAnalyzer, Config, SemanticDetails};
 use archguard_extract::Lang;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -264,6 +264,24 @@ fn identity<'a>(language: &'a str, java_ids: &'a HashSet<String>) -> impl Fn(&st
     }
 }
 
+fn absorb_details(
+    result: &mut CallAnalysis,
+    mut details: SemanticDetails,
+    identity: &dyn Fn(&str) -> String,
+) {
+    crate::loop_normalize::reidentify_loops(&mut details, identity);
+    let combined = result.details.get_or_insert_with(Default::default);
+    combined.enumeration_complete = Some(
+        combined.enumeration_complete.unwrap_or(true) && details.enumeration_complete == Some(true),
+    );
+    combined.method_metrics.extend(details.method_metrics);
+    combined.inheritance.extend(details.inheritance);
+    combined.type_uses.extend(details.type_uses);
+    combined.class_states.extend(details.class_states);
+    combined.method_loops.extend(details.method_loops);
+    combined.call_loops.extend(details.call_loops);
+}
+
 fn combine(reports: Vec<(&str, CallAnalysis)>) -> CallAnalysis {
     let mut result = CallAnalysis {
         java_release: 0,
@@ -306,15 +324,7 @@ fn combine(reports: Vec<(&str, CallAnalysis)>) -> CallAnalysis {
         }
         report.reidentify(&identity);
         if let Some(details) = report.details {
-            let combined = result.details.get_or_insert_with(Default::default);
-            combined.enumeration_complete = Some(
-                combined.enumeration_complete.unwrap_or(true)
-                    && details.enumeration_complete == Some(true),
-            );
-            combined.method_metrics.extend(details.method_metrics);
-            combined.inheritance.extend(details.inheritance);
-            combined.type_uses.extend(details.type_uses);
-            combined.class_states.extend(details.class_states);
+            absorb_details(&mut result, details, &identity);
         }
         result.analyzers.extend(report.analyzers);
         result.classes.extend(report.classes);
@@ -340,6 +350,7 @@ fn combine(reports: Vec<(&str, CallAnalysis)>) -> CallAnalysis {
     let cohesion = crate::class_cohesion(&result);
     if let Some(details) = &mut result.details {
         details.cohesion = cohesion;
+        crate::loop_normalize::normalize_loops(details);
     }
     result
 }

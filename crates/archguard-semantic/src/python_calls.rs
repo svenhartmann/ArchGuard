@@ -9,8 +9,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use archguard_core::{
-    CallAnalysis, CallAnalyzer, CallClass, CallMethod, Config, MethodCall, SemanticDetails,
-    SourceMethodMetrics,
+    CallAnalysis, CallAnalyzer, CallClass, CallLoopSite, CallMethod, Config, MethodCall,
+    MethodLoopDepth, SemanticDetails, SourceMethodMetrics,
 };
 use archguard_extract::{Lang, strip_root};
 use serde::Deserialize;
@@ -29,6 +29,10 @@ struct HelperOutput {
     classes: Vec<CallClass>,
     methods: Vec<CallMethod>,
     metrics: Vec<SourceMethodMetrics>,
+    #[serde(default)]
+    method_loops: Vec<MethodLoopDepth>,
+    #[serde(default)]
+    call_loops: Vec<CallLoopSite>,
     calls: Vec<MethodCall>,
     diagnostics: Vec<String>,
 }
@@ -88,12 +92,16 @@ fn analyze_with(root: &Path, config: &Config, python: &OsStr) -> CallAnalysis {
     diagnostics.extend(output.diagnostics);
     diagnostics.push(coverage(&output.calls));
     diagnostics.push(LIMITATION.into());
+    let mut details = SemanticDetails {
+        enumeration_complete: Some(false),
+        method_metrics: output.metrics,
+        method_loops: output.method_loops,
+        call_loops: output.call_loops,
+        ..Default::default()
+    };
+    crate::loop_normalize::normalize_loops(&mut details);
     CallAnalysis {
-        details: Some(SemanticDetails {
-            enumeration_complete: Some(false),
-            method_metrics: output.metrics,
-            ..Default::default()
-        }),
+        details: Some(details),
         status: "partial".into(),
         java_release: 0,
         analyzers: vec![CallAnalyzer {

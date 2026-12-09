@@ -9,13 +9,13 @@
 //! - closures belong to their function one nesting level deeper; nested `fn` items
 //!   and `#[cfg(test)]`/`#[test]` code are not measured.
 //! - macro arguments count when they parse as expressions; other bodies stay opaque.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::path::Path;
 
 use archguard_core::{
-    CallAnalysis, CallAnalyzer, CallClass, CallMethod, Config, MethodComplexity, SemanticDetails,
-    SourceMethodMetrics,
+    CallAnalysis, CallAnalyzer, CallClass, CallLoopSite, CallMethod, Config, MethodComplexity,
+    MethodLoopDepth, SemanticDetails, SourceMethodMetrics,
 };
 use archguard_extract::{Lang, strip_root};
 use quote::ToTokens;
@@ -43,7 +43,9 @@ struct Measure {
     operator_count: u32,
     operand_count: u32,
     lines: BTreeSet<usize>,
-    calls: Vec<CallSite>,
+    calls: Vec<(CallSite, u32)>,
+    loop_depth: u32,
+    max_loop_depth: u32,
 }
 
 impl Measure {
@@ -62,6 +64,82 @@ impl Measure {
         self.max_nesting = self.max_nesting.max(self.depth);
         body(self);
         self.depth -= 1;
+    }
+    fn in_loop(&mut self, body: impl FnOnce(&mut Self)) {
+        self.loop_depth += 1;
+        self.max_loop_depth = self.max_loop_depth.max(self.loop_depth);
+        body(self);
+        self.loop_depth -= 1;
+    }
+    fn visit_loop_expr(&mut self, node: &Expr) {
+        self.cyclomatic += 1;
+        self.cognitive += 1 + self.depth;
+        match node {
+            Expr::ForLoop(for_loop) => self.nested(|m| {
+                for attr in &for_loop.attrs {
+                    m.visit_attribute(attr);
+                }
+                if let Some(label) = &for_loop.label {
+                    m.visit_label(label);
+                }
+                m.visit_pat(&for_loop.pat);
+                m.visit_expr(&for_loop.expr);
+                m.in_loop(|m| m.visit_block(&for_loop.body));
+            }),
+            Expr::While(while_loop) => self.nested(|m| {
+                for attr in &while_loop.attrs {
+                    m.visit_attribute(attr);
+                }
+                if let Some(label) = &while_loop.label {
+                    m.visit_label(label);
+                }
+                m.in_loop(|m| {
+                    m.visit_expr(&while_loop.cond);
+                    m.visit_block(&while_loop.body);
+                });
+            }),
+            _ => self.nested(|m| m.in_loop(|m| visit::visit_expr(m, node))),
+        }
+    }
+    fn record_call(&mut self, node: &Expr) {
+        match node {
+            Expr::Call(call) => {
+                if let Expr::Path(path) = call.func.as_ref()
+                    && let Some(last) = path.path.segments.last()
+                {
+                    let start = last.ident.span().start();
+                    let label = path
+                        .path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    self.calls.push((
+                        CallSite {
+                            line: start.line as u32,
+                            column: start.column as u32,
+                            label,
+                            method_call: false,
+                        },
+                        self.loop_depth,
+                    ));
+                }
+            }
+            Expr::MethodCall(call) => {
+                let start = call.method.span().start();
+                self.calls.push((
+                    CallSite {
+                        line: start.line as u32,
+                        column: start.column as u32,
+                        label: call.method.to_string(),
+                        method_call: true,
+                    },
+                    self.loop_depth,
+                ));
+            }
+            _ => {}
+        }
     }
     fn branch(&mut self, node: &syn::ExprIf, ladder: bool) {
         self.operator("if", node.if_token.span().start().line);
@@ -144,38 +222,7 @@ fn expression_kind(node: &Expr) -> &'static str {
 impl<'ast> Visit<'ast> for Measure {
     fn visit_expr(&mut self, node: &'ast Expr) {
         let line = node.span().start().line;
-        match node {
-            Expr::Call(call) => {
-                if let Expr::Path(path) = call.func.as_ref()
-                    && let Some(last) = path.path.segments.last()
-                {
-                    let start = last.ident.span().start();
-                    let label = path
-                        .path
-                        .segments
-                        .iter()
-                        .map(|segment| segment.ident.to_string())
-                        .collect::<Vec<_>>()
-                        .join("::");
-                    self.calls.push(CallSite {
-                        line: start.line as u32,
-                        column: start.column as u32,
-                        label,
-                        method_call: false,
-                    });
-                }
-            }
-            Expr::MethodCall(call) => {
-                let start = call.method.span().start();
-                self.calls.push(CallSite {
-                    line: start.line as u32,
-                    column: start.column as u32,
-                    label: call.method.to_string(),
-                    method_call: true,
-                });
-            }
-            _ => {}
-        }
+        self.record_call(node);
         match node {
             Expr::If(branch) => return self.branch(branch, false),
             Expr::Paren(inner) => return self.visit_expr(&inner.expr),
@@ -194,11 +241,7 @@ impl<'ast> Visit<'ast> for Measure {
             _ => self.operator(expression_kind(node), line),
         }
         match node {
-            Expr::ForLoop(_) | Expr::While(_) | Expr::Loop(_) => {
-                self.cyclomatic += 1;
-                self.cognitive += 1 + self.depth;
-                self.nested(|m| visit::visit_expr(m, node));
-            }
+            Expr::ForLoop(_) | Expr::While(_) | Expr::Loop(_) => self.visit_loop_expr(node),
             Expr::Match(choice) => {
                 self.cognitive += 1 + self.depth;
                 self.visit_expr(&choice.expr);
@@ -272,8 +315,18 @@ struct Collector<'a> {
     package: &'a str,
     report: &'a mut CallAnalysis,
     metrics: &'a mut Vec<SourceMethodMetrics>,
+    method_loops: &'a mut Vec<MethodLoopDepth>,
+    site_loops: &'a mut Vec<RustLoopSite>,
     sites: &'a mut Vec<(String, String, CallSite)>,
     types: &'a mut TypeSites,
+}
+
+pub(crate) struct RustLoopSite {
+    pub(crate) from_method: String,
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) column: u32,
+    pub(crate) loop_depth: u32,
 }
 
 /// A measured declaration. `unknown` marks a file whose types syntax cannot
@@ -364,7 +417,20 @@ impl Collector<'_> {
             ..Default::default()
         };
         measure.visit_block(block);
-        for site in std::mem::take(&mut measure.calls) {
+        self.method_loops.push(MethodLoopDepth {
+            method_id: id.clone(),
+            max_loop_depth: measure.max_loop_depth,
+        });
+        for (site, loop_depth) in std::mem::take(&mut measure.calls) {
+            if loop_depth > 0 {
+                self.site_loops.push(RustLoopSite {
+                    from_method: id.clone(),
+                    file: self.file.into(),
+                    line: site.line,
+                    column: site.column + 1,
+                    loop_depth,
+                });
+            }
             self.sites.push((class_id.into(), id.clone(), site));
         }
         if typed {
@@ -531,6 +597,8 @@ pub(crate) fn analyze_rust_calls(root: &Path, config: &Config) -> CallAnalysis {
 #[derive(Default)]
 struct Collected {
     metrics: Vec<SourceMethodMetrics>,
+    method_loops: Vec<MethodLoopDepth>,
+    site_loops: Vec<RustLoopSite>,
     sites: Vec<(String, String, CallSite)>,
     sources: Vec<crate::rust_scip::Source>,
     types: TypeSites,
@@ -579,6 +647,8 @@ fn collect(
             package: &package,
             report,
             metrics: &mut collected.metrics,
+            method_loops: &mut collected.method_loops,
+            site_loops: &mut collected.site_loops,
             sites: &mut collected.sites,
             types: &mut collected.types,
         }
@@ -597,6 +667,43 @@ fn collect(
         });
     }
     collected
+}
+
+pub(crate) fn build_call_loops(
+    site_loops: Vec<RustLoopSite>,
+    calls: &[archguard_core::MethodCall],
+) -> Vec<CallLoopSite> {
+    let resolved: HashMap<(&str, &str, u32, u32), Option<String>> = calls
+        .iter()
+        .filter_map(|call| {
+            let from = call.from_method.as_deref()?;
+            Some((
+                (from, call.file.as_str(), call.line, call.column),
+                call.to_method.clone(),
+            ))
+        })
+        .collect();
+    site_loops
+        .into_iter()
+        .map(|site| {
+            let to_method = resolved
+                .get(&(
+                    site.from_method.as_str(),
+                    site.file.as_str(),
+                    site.line,
+                    site.column,
+                ))
+                .cloned()
+                .flatten();
+            CallLoopSite {
+                from_method: site.from_method,
+                to_method,
+                file: site.file,
+                line: site.line,
+                loop_depth: site.loop_depth,
+            }
+        })
+        .collect()
 }
 
 /// `analyzer` is the rust-analyzer executable once the repository is trusted.
@@ -660,12 +767,16 @@ pub(crate) fn analyze_with(root: &Path, config: &Config, analyzer: Option<&OsStr
         project: None,
         diagnostics: notes,
     });
-    report.details = Some(SemanticDetails {
+    let mut details = SemanticDetails {
         enumeration_complete: Some(false),
         method_metrics: collected.metrics,
         type_uses,
+        method_loops: collected.method_loops,
+        call_loops: build_call_loops(collected.site_loops, &report.calls),
         ..Default::default()
-    });
+    };
+    crate::loop_normalize::normalize_loops(&mut details);
+    report.details = Some(details);
     report
 }
 

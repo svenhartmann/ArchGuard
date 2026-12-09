@@ -736,3 +736,110 @@ fn uninstrumented_languages_leave_loop_lists_empty() {
         }
     }
 }
+
+#[test]
+fn java_and_csharp_iterable_header_calls_stay_outside_loop() {
+    let java_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        java_dir.path().join("Header.java"),
+        r#"
+class Header {
+    int[] fetch() { return new int[]{1}; }
+    void work(int x) {}
+    void run() {
+        for (int x : fetch()) {
+            work(x);
+        }
+        int n = 1;
+        do {
+            work(n--);
+        } while (n > 0);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let java = crate::java_calls::analyze_java_calls(java_dir.path(), &Config::default());
+    assert_sorted_loops(&java);
+    let java_loops = call_loops_from(&java, "run");
+    assert_eq!(
+        java_loops.len(),
+        2,
+        "fetch() must not be in call_loops: {java_loops:?}"
+    );
+    assert!(
+        java_loops
+            .iter()
+            .all(|s| s.to_method.as_deref() == Some("Header#work(int)") && s.loop_depth == 1)
+    );
+
+    let cs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        cs_dir.path().join("Header.cs"),
+        r#"
+public class Header
+{
+    int[] Fetch() => new[] { 1 };
+    void Work(int x) {}
+    public void Run()
+    {
+        foreach (var x in Fetch())
+        {
+            Work(x);
+        }
+        int n = 1;
+        while (n > 0)
+        {
+            Work(n--);
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let cs = crate::csharp_calls::analyze_csharp_calls(cs_dir.path(), &Config::default());
+    assert_sorted_loops(&cs);
+    let cs_loops = call_loops_from(&cs, "Run");
+    assert_eq!(
+        cs_loops.len(),
+        2,
+        "Fetch() must not be in call_loops: {cs_loops:?}"
+    );
+    assert!(cs_loops.iter().all(|s| {
+        s.to_method
+            .as_deref()
+            .is_some_and(|t| t.ends_with("#Work(int)"))
+            && s.loop_depth == 1
+    }));
+}
+
+#[test]
+fn rust_call_loops_attach_scip_resolved_targets() {
+    let sites = vec![crate::rust_calls::RustLoopSite {
+        from_method: "a.rs::(module)#run@1".into(),
+        file: "a.rs".into(),
+        line: 3,
+        column: 9,
+        loop_depth: 2,
+    }];
+    let calls = vec![archguard_core::MethodCall {
+        from_class: "a.rs::(module)".into(),
+        from_method: Some("a.rs::(module)#run@1".into()),
+        to_class: Some("a.rs::(module)".into()),
+        to_method: Some("a.rs::(module)#leaf@10".into()),
+        target_label: "leaf".into(),
+        dispatch: "static".into(),
+        resolution: "project".into(),
+        file: "a.rs".into(),
+        line: 3,
+        column: 9,
+        code: "leaf()".into(),
+    }];
+    let built = crate::rust_calls::build_call_loops(sites, &calls);
+    assert_eq!(built.len(), 1);
+    assert_eq!(
+        built[0].to_method.as_deref(),
+        Some("a.rs::(module)#leaf@10")
+    );
+    assert_eq!(built[0].loop_depth, 2);
+}

@@ -16,6 +16,7 @@ pub mod go_sources;
 pub mod java_calls;
 #[cfg(test)]
 mod loop_extract_tests;
+mod loop_normalize;
 pub mod performance;
 mod php_calls;
 mod python_calls;
