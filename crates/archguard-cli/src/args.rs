@@ -284,6 +284,12 @@ pub(crate) enum Command {
         /// Git history window, e.g. 180.days or 6.months.
         #[arg(long)]
         since: Option<String>,
+        /// Classify correlated 5D hotspot archetypes (bus_factor_risk, chronic_hotspot, unstable_module).
+        #[arg(long)]
+        profiles: bool,
+        /// With --profiles: include compiler/AST complexity analysis (enabled by default with --profiles).
+        #[arg(long, requires = "profiles")]
+        with_complexity: bool,
     },
     /// Find repeatedly co-changing source pairs without static import edges.
     CoChange {
@@ -312,6 +318,21 @@ pub(crate) enum Command {
     Calls {
         #[arg(value_name = "PFAD")]
         path: Option<PathBuf>,
+    },
+    /// Interprocedural loop nesting hotspots and static N+1 candidates.
+    Loops {
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+    },
+    /// Call-graph dead-code screening for statically unreferenced symbols.
+    DeadCode {
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+        /// Also include exported/public unreferenced symbols.
+        #[arg(long)]
+        include_exported: bool,
     },
     /// Structural cohesion of immediate package members and split-review candidates.
     Cohesion {
@@ -521,6 +542,9 @@ pub(crate) enum Command {
         /// Exit 1 for configured HTTP cycles; startup cycles are reported separately.
         #[arg(long)]
         fail_on_found: bool,
+        /// Report service self-calls, shared-type coupling, and per-service instability.
+        #[arg(long, conflicts_with = "set")]
+        coupling: bool,
     },
     /// Access chain per endpoint: screens, endpoint check, service and data checks.
     ///
@@ -1101,6 +1125,7 @@ impl Command {
 
     fn extra_path(&self) -> Option<&Path> {
         match self {
+            Command::Loops { path } | Command::DeadCode { path, .. } => path.as_deref(),
             Command::History(args) => args.path.as_deref(),
             Command::BlameCycle(args) => args.path.as_deref(),
             Command::BlameFinding(args) => args.path.as_deref(),

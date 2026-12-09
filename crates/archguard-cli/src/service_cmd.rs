@@ -43,7 +43,10 @@ fn load(cli: &Cli, root: &Path) -> Result<ServiceTopology, ArchguardError> {
     }
 }
 
-pub(crate) fn run(cli: &Cli, root: &Path, fail_on_found: bool) -> i32 {
+pub(crate) fn run(cli: &Cli, root: &Path, fail_on_found: bool, coupling: bool) -> i32 {
+    if coupling {
+        return crate::deep_analysis_cmd::service_coupling(cli, root);
+    }
     if !matches!(cli.format, Format::Text | Format::Json) {
         return usage("services supports --format text|json");
     }

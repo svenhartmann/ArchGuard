@@ -47,6 +47,7 @@ mod coverage_cmd;
 mod cycle_view;
 mod db;
 mod decompose_cmd;
+mod deep_analysis_cmd;
 mod diagram_cmd;
 mod doctor_cmd;
 mod domain_cmd;
@@ -394,6 +395,17 @@ fn pre_analysis(cli: &Cli, root: &Path) -> Option<i32> {
     }
     Some(match &cli.command {
         Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
+        Command::Loops { .. } => deep_analysis_cmd::loops(cli, root),
+        Command::DeadCode {
+            include_exported, ..
+        } => deep_analysis_cmd::dead_code(cli, root, *include_exported),
+        Command::Hotspots {
+            profiles: true,
+            top,
+            since,
+            with_complexity,
+            ..
+        } => insights_cmd::hotspot_profiles(cli, root, *top, since.as_deref(), *with_complexity),
         Command::Db { action } => db::dispatch(action, cli, root),
         Command::Init { defaults, .. } => init(cli, root, *defaults),
         Command::Agent { action } => agent_cmd::run(cli, root, action),
@@ -454,7 +466,11 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
         return Some(code);
     }
     Some(match &cli.command {
-        Command::Services { fail_on_found, .. } => service_cmd::run(cli, root, *fail_on_found),
+        Command::Services {
+            fail_on_found,
+            coupling,
+            ..
+        } => service_cmd::run(cli, root, *fail_on_found, *coupling),
         Command::Runtime { .. } => runtime_cmd::run(cli, root),
         Command::AccessLayers { from, only, .. } => {
             access_layers_cmd::run(cli, root, *from, only.is_some())
