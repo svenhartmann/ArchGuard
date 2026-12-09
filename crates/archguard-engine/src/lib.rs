@@ -78,6 +78,7 @@ mod duplicates;
 mod effective;
 mod evaluation;
 mod fitness;
+mod fitness_cypher;
 #[cfg(test)]
 mod fitness_cypher_tests;
 mod fitness_metrics;
@@ -255,6 +256,10 @@ pub use effective::{
     derive_project_hints, effective_config_string,
 };
 pub use fitness::{evaluate_fitness_rules, is_non_suppressible_fitness};
+pub use fitness_cypher::{
+    CYPHER_RULE_ROW_LIMIT, build_rich_graph_payload, cypher_finding_id, evaluate_cypher_rules,
+    findings_from_query_result,
+};
 pub use fitness_metrics::{MetricEvalContext, evaluate_metric_rules, evaluate_metric_rules_with};
 pub use fitness_ownership::{
     OwnershipEvalContext, evaluate_ownership_rules, evaluate_ownership_rules_with,

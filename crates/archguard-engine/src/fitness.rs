@@ -81,9 +81,9 @@ fn load_lazy_inputs(
     })
 }
 
-/// Evaluate all enabled built-in packs and `[[rules.custom]]` rules over the
-/// original file `file_graph`. Strictly lazy across services, ownership, and
-/// semantic compiler analysis.
+/// Evaluate all enabled built-in packs, `[[rules.custom]]`, and `[[rules.cypher]]`
+/// rules over the original file `file_graph`. Strictly lazy across services,
+/// ownership, semantic compiler analysis, and the graph store.
 #[tracing::instrument(skip_all)]
 pub fn evaluate_fitness_rules(
     root: &Path,
@@ -95,48 +95,18 @@ pub fn evaluate_fitness_rules(
         return Ok(Vec::new());
     }
     let rules = crate::fitness_packs::effective_rules(&config.rules)?;
-    if rules.is_empty() {
+    if rules.is_empty() && config.rules.cypher.is_empty() {
         return Ok(Vec::new());
     }
-    let inputs = load_lazy_inputs(root, config, file_graph, &rules)?;
 
     let mut findings = Vec::new();
-    findings.extend(check_fitness_dependency_rules(
-        file_graph,
-        &inputs.attrs,
-        &rules,
-    )?);
-    findings.extend(check_fitness_encapsulation_rules(
-        file_graph,
-        &inputs.attrs,
-        &rules,
-    )?);
-    let metric_ctx = MetricEvalContext {
-        root,
-        graph: file_graph,
-        attrs: &inputs.attrs,
-        module_metrics: &report.metrics,
-        source_paths: &inputs.source_paths,
-        modules_depth: config.modules.depth,
-    };
-    findings.extend(evaluate_metric_rules(&metric_ctx, config, &rules)?);
-
-    if let Some(topo) = inputs.topology {
-        let svc_ctx = ServiceEvalContext {
-            root,
-            attrs: &inputs.attrs,
-            source_paths: &inputs.source_paths,
-        };
-        findings.extend(evaluate_service_rules_with(&svc_ctx, &rules, || Ok(topo))?);
+    if !rules.is_empty() {
+        evaluate_custom_rules(root, config, file_graph, report, &rules, &mut findings)?;
     }
-    if let Some(own) = inputs.ownership {
-        let own_ctx = OwnershipEvalContext {
-            root,
-            graph: file_graph,
-            attrs: &inputs.attrs,
-            source_paths: &inputs.source_paths,
-        };
-        findings.extend(evaluate_ownership_rules_with(&own_ctx, &rules, || Ok(own))?);
+    if !config.rules.cypher.is_empty() {
+        findings.extend(crate::fitness_cypher::evaluate_cypher_rules(
+            root, config, file_graph, report,
+        )?);
     }
 
     findings.sort_by(|left, right| {
@@ -146,6 +116,55 @@ pub fn evaluate_fitness_rules(
     });
     findings.dedup_by(|a, b| a.id == b.id);
     Ok(findings)
+}
+
+fn evaluate_custom_rules(
+    root: &Path,
+    config: &Config,
+    file_graph: &Graph,
+    report: &Report,
+    rules: &[CustomRule],
+    findings: &mut Vec<Finding>,
+) -> Result<(), ArchguardError> {
+    let inputs = load_lazy_inputs(root, config, file_graph, rules)?;
+    findings.extend(check_fitness_dependency_rules(
+        file_graph,
+        &inputs.attrs,
+        rules,
+    )?);
+    findings.extend(check_fitness_encapsulation_rules(
+        file_graph,
+        &inputs.attrs,
+        rules,
+    )?);
+    let metric_ctx = MetricEvalContext {
+        root,
+        graph: file_graph,
+        attrs: &inputs.attrs,
+        module_metrics: &report.metrics,
+        source_paths: &inputs.source_paths,
+        modules_depth: config.modules.depth,
+    };
+    findings.extend(evaluate_metric_rules(&metric_ctx, config, rules)?);
+
+    if let Some(topo) = inputs.topology {
+        let svc_ctx = ServiceEvalContext {
+            root,
+            attrs: &inputs.attrs,
+            source_paths: &inputs.source_paths,
+        };
+        findings.extend(evaluate_service_rules_with(&svc_ctx, rules, || Ok(topo))?);
+    }
+    if let Some(own) = inputs.ownership {
+        let own_ctx = OwnershipEvalContext {
+            root,
+            graph: file_graph,
+            attrs: &inputs.attrs,
+            source_paths: &inputs.source_paths,
+        };
+        findings.extend(evaluate_ownership_rules_with(&own_ctx, rules, || Ok(own))?);
+    }
+    Ok(())
 }
 
 fn detect_needed_domains(rules: &[CustomRule]) -> (bool, bool, bool) {
