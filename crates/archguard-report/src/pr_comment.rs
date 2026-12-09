@@ -568,4 +568,77 @@ mod tests {
         assert!(md.contains("Behobene Verstöße: 1"), "{md}");
         assert!(md.contains("[ADR](docs/adr/0032.md)"), "{md}");
     }
+
+    #[test]
+    fn fitness_section_renders_cypher_and_unmeasured_findings_deterministically() {
+        let base = ts_cyclic(&["src/a.ts"]);
+        let mut md = render_pr_comment(&base, &base, &ReviewRegister::default());
+        let sha_new = "b".repeat(64);
+        let sha_old = "c".repeat(64);
+        let make = |id: String, severity: archguard_core::Severity, msg: &str| Finding {
+            kind: FindingKind::FitnessRule,
+            id,
+            severity,
+            message: Some(msg.to_string()),
+            evidence: vec![],
+            nodes: vec![],
+            edge_count: 0,
+            cycles_sampled: 0,
+            sampling: None,
+            suggested_cuts: vec![],
+        };
+
+        let base_findings = vec![make(
+            format!("fitness:no-domain-to-infra:{sha_old}"),
+            archguard_core::Severity::Error,
+            "Domain must not depend on infra (a.name=domain, b.name=infra)",
+        )];
+        let current_findings = vec![
+            make(
+                format!("fitness:no-domain-to-infra:{sha_new}"),
+                archguard_core::Severity::Error,
+                "Domain must not depend on infra (a.name=domain, b.name=adapters)",
+            ),
+            make(
+                "fitness-unmeasured:strict-cypher".into(),
+                archguard_core::Severity::Info,
+                "Cypher rule \"strict-cypher\" requires --features db.",
+            ),
+        ];
+
+        append_fitness_section(
+            &mut md,
+            &base_findings,
+            &current_findings,
+            &ReviewRegister::default(),
+        );
+        assert!(md.contains("### Fitness-Functions\n"), "{md}");
+        assert!(md.contains("- Neue Verstöße: 2\n"), "{md}");
+        assert!(md.contains("- Behobene Verstöße: 1\n"), "{md}");
+        assert!(
+            md.contains(&format!(
+                "- Neu: `fitness:no-domain-to-infra:{sha_new}` (Error)"
+            )),
+            "{md}"
+        );
+        assert!(
+            md.contains("- Neu: `fitness-unmeasured:strict-cypher` (Info)"),
+            "{md}"
+        );
+        assert!(
+            md.contains(&format!(
+                "- Behoben: `fitness:no-domain-to-infra:{sha_old}`\n"
+            )),
+            "{md}"
+        );
+
+        let mut second = render_pr_comment(&base, &base, &ReviewRegister::default());
+        append_fitness_section(
+            &mut second,
+            &base_findings,
+            &current_findings,
+            &ReviewRegister::default(),
+        );
+        assert_eq!(md, second, "PR comment rendering must be byte-identical");
+    }
 }

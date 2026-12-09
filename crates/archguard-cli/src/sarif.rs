@@ -161,3 +161,138 @@ fn sarif_level(severity: Severity) -> &'static str {
         Severity::Info => "note",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archguard_engine::core::{Ref, Status, Summary};
+
+    fn empty_report(findings: Vec<Finding>) -> Report {
+        Report {
+            schema_version: 1,
+            summary: Summary {
+                nodes: 2,
+                edges: 1,
+                sccs: 0,
+                largest_scc: 0,
+                layer_violations: 0,
+                status: Status::Fail,
+                ccd: 1,
+                acd: 0.5,
+                nccd: 0.5,
+            },
+            config: BTreeMap::new(),
+            findings,
+            metrics: BTreeMap::new(),
+            semantic: None,
+            review_kpis: None,
+        }
+    }
+
+    fn fitness_finding(
+        id: &str,
+        severity: Severity,
+        message: &str,
+        nodes: Vec<&str>,
+        evidence: Vec<Ref>,
+    ) -> Finding {
+        Finding {
+            kind: FindingKind::FitnessRule,
+            id: id.into(),
+            severity,
+            nodes: nodes.into_iter().map(Into::into).collect(),
+            edge_count: 0,
+            cycles_sampled: 0,
+            sampling: None,
+            suggested_cuts: Vec::new(),
+            evidence,
+            message: Some(message.into()),
+        }
+    }
+
+    #[test]
+    fn sarif_renders_cypher_constraint_and_unmeasured_findings() {
+        let sha = "a".repeat(64);
+        let findings = vec![
+            fitness_finding(
+                &format!("fitness:no-domain-to-infra:{sha}"),
+                Severity::Error,
+                "Domain must not depend on infra (a.name=domain, b.name=infra)",
+                vec!["domain", "infra"],
+                vec![],
+            ),
+            fitness_finding(
+                &format!("fitness:deep-inheritance:{sha}"),
+                Severity::Warning,
+                "Inheritance depth exceeds 1 (sub.name=VipOrder)",
+                vec!["VipOrder"],
+                vec![Ref {
+                    file: "src/orders.py".into(),
+                    line: 9,
+                    raw: "sub.name=VipOrder".into(),
+                }],
+            ),
+            fitness_finding(
+                "fitness-unmeasured:strict-cypher",
+                Severity::Info,
+                "Cypher rule \"strict-cypher\" requires --features db.",
+                vec![],
+                vec![],
+            ),
+        ];
+
+        let raw = to_sarif(
+            &empty_report(findings),
+            &BTreeMap::new(),
+            None,
+            &ViewNotes::new(),
+        );
+        let doc: Value = serde_json::from_str(&raw).expect("valid sarif json");
+        let results = doc["runs"][0]["results"].as_array().expect("results");
+        assert_eq!(results.len(), 3);
+
+        // 1. Module-level Cypher finding with empty evidence uses logicalLocations.
+        assert_eq!(results[0]["ruleId"], "archguard/fitness/no-domain-to-infra");
+        assert_eq!(results[0]["level"], "error");
+        assert!(
+            results[0]["message"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Domain must not depend on infra")
+        );
+        assert_eq!(
+            results[0]["locations"][0]["logicalLocations"][0]["name"],
+            "domain"
+        );
+
+        // 2. Rich-graph Cypher finding with file:line evidence emits physicalLocation.
+        assert_eq!(results[1]["ruleId"], "archguard/fitness/deep-inheritance");
+        assert_eq!(results[1]["level"], "warning");
+        assert_eq!(
+            results[1]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/orders.py"
+        );
+        assert_eq!(
+            results[1]["locations"][0]["physicalLocation"]["region"]["startLine"],
+            9
+        );
+
+        // 3. Slim-build unmeasured finding renders cleanly with empty locations and rule id.
+        assert_eq!(results[2]["ruleId"], "archguard/fitness/strict-cypher");
+        assert_eq!(results[2]["level"], "note");
+        assert!(results[2]["locations"].as_array().unwrap().is_empty());
+
+        let rules = doc["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .expect("driver rules");
+        let rule_ids: Vec<&str> = rules.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(
+            rule_ids,
+            [
+                "archguard/fitness/no-domain-to-infra",
+                "archguard/fitness/deep-inheritance",
+                "archguard/fitness/strict-cypher",
+            ]
+        );
+    }
+}

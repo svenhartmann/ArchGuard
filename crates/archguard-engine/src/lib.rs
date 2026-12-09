@@ -78,6 +78,8 @@ mod duplicates;
 mod effective;
 mod evaluation;
 mod fitness;
+#[cfg(test)]
+mod fitness_cypher_tests;
 mod fitness_metrics;
 #[cfg(test)]
 mod fitness_metrics_tests;
