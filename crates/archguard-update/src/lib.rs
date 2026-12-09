@@ -9,9 +9,11 @@
 
 pub mod binary;
 pub mod checksum;
+pub mod companion;
 pub mod desktop;
 pub mod http;
 pub mod release;
+pub mod sync;
 pub mod version;
 
 mod appimage;

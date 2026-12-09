@@ -1,7 +1,9 @@
 //! `archguard update`: arguments and output. The lookup, checks and install
 //! live in `archguard_update::binary`.
-use archguard_update::binary::{self, Outcome};
-use archguard_update::release;
+use std::process::Command;
+
+use archguard_update::binary::Outcome;
+use archguard_update::{release, sync};
 use serde_json::json;
 
 use crate::args::{Cli, Format};
@@ -14,8 +16,16 @@ pub(crate) fn run(cli: &Cli, check: bool) -> i32 {
     if !matches!(cli.format, Format::Text | Format::Json) {
         return usage("update supports text and json");
     }
-    match binary::update(&release::api_base(), TARGET, CURRENT, check) {
+    match sync::update_cli(&release::api_base(), TARGET, CURRENT, check) {
         Ok(outcome) => {
+            if let Some((program, args)) = &outcome.desktop_installer
+                && let Err(error) = Command::new(program).args(args).spawn()
+            {
+                return analysis_error(format!(
+                    "update failed: cannot start desktop installer {}: {error}",
+                    program.to_string_lossy()
+                ));
+            }
             report(cli.format, &outcome);
             EXIT_OK
         }
@@ -31,8 +41,19 @@ fn report(format: Format, outcome: &Outcome) {
             "target": TARGET,
             "update_available": outcome.update_available,
             "updated": outcome.updated,
+            "desktop_updated": outcome.desktop_updated,
         });
         emit(&serde_json::to_string_pretty(&value).expect("update report serializes"));
+    } else if outcome.updated && outcome.desktop_installer.is_some() {
+        outln!(
+            "Updated archguard {CURRENT} → {} and started the desktop installer.",
+            outcome.latest
+        );
+    } else if outcome.updated && outcome.desktop_updated {
+        outln!(
+            "Updated archguard {CURRENT} → {} (including desktop app).",
+            outcome.latest
+        );
     } else if outcome.updated {
         outln!("Updated archguard {CURRENT} → {}.", outcome.latest);
     } else if outcome.update_available {

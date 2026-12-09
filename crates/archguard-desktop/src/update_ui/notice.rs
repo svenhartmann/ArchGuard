@@ -10,7 +10,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use archguard_update::desktop::{Installed, Update};
+use archguard_update::desktop::Installed;
+use archguard_update::sync::Bundle;
 
 /// Who started a check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,19 +34,19 @@ pub enum Phase {
     CheckFailed {
         error: String,
     },
-    Available(Update),
-    Downloading(Update),
+    Available(Bundle),
+    Downloading(Bundle),
     /// The installed app was replaced; a restart runs the new version.
     Restart {
-        update: Update,
+        update: Bundle,
         path: PathBuf,
     },
     /// The installer runs when the app quits.
-    Installer(Update),
+    Installer(Bundle),
     /// This installation cannot update itself; the release page is open.
-    Manual(Update),
+    Manual(Bundle),
     InstallFailed {
-        update: Update,
+        update: Bundle,
         error: String,
     },
 }
@@ -62,7 +63,7 @@ pub struct Launch {
 pub enum Effect {
     None,
     /// Download and install on a worker thread.
-    Download(Update),
+    Download(Bundle),
     OpenPage(String),
     /// Start this when the app quits.
     OnQuit(Launch),
@@ -88,7 +89,7 @@ impl Phase {
     }
 
     /// The update the banner is about, if any.
-    pub fn update(&self) -> Option<&Update> {
+    pub fn update(&self) -> Option<&Bundle> {
         match self {
             Phase::Available(u)
             | Phase::Downloading(u)
@@ -123,7 +124,7 @@ impl Phase {
         self,
         origin: Origin,
         current: &str,
-        result: Result<Option<Update>, String>,
+        result: Result<Option<Bundle>, String>,
     ) -> Phase {
         if !self.may_check() && self != Phase::Checking {
             return self;
@@ -201,13 +202,22 @@ pub fn restart(path: &std::path::Path, macos: bool) -> Launch {
 mod tests {
     use super::*;
 
-    fn update() -> Update {
-        Update {
-            version: "9.9.9".into(),
-            package: "ArchGuard-9.9.9-x86_64-unknown-linux-gnu.AppImage".into(),
-            url: "http://127.0.0.1/p".into(),
-            sha256: "00".into(),
-            page: "https://example.invalid/v9.9.9".into(),
+    fn update() -> Bundle {
+        Bundle {
+            desktop: archguard_update::desktop::Update {
+                version: "9.9.9".into(),
+                package: "ArchGuard-9.9.9-x86_64-unknown-linux-gnu.AppImage".into(),
+                url: "http://127.0.0.1/p".into(),
+                sha256: "00".into(),
+                page: "https://example.invalid/v9.9.9".into(),
+            },
+            cli: archguard_update::binary::Package {
+                version: "9.9.9".into(),
+                target: "x86_64-unknown-linux-musl".into(),
+                archive: "archguard-9.9.9-x86_64-unknown-linux-musl.tar.gz".into(),
+                url: "http://127.0.0.1/cli".into(),
+                sha256: "00".into(),
+            },
         }
     }
 
@@ -292,7 +302,7 @@ mod tests {
 
     #[test]
     fn manual_opens_the_release_page_and_errors_allow_a_retry() {
-        let page = update().page;
+        let page = update().desktop.page;
         let (p, effect) = downloading().installed(Ok(Installed::Manual { page: page.clone() }));
         assert_eq!((p.kind(), effect), (8, Effect::OpenPage(page)));
         let (p, effect) = downloading().installed(Err("checksum mismatch".into()));

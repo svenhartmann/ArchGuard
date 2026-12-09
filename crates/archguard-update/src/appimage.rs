@@ -1,4 +1,5 @@
-//! Linux: replaces the running AppImage file (the `APPIMAGE` path) in place.
+//! Linux: replaces the running AppImage file (the `APPIMAGE` path) in place,
+//! and shared atomic file-staging helpers used by portable and CLI updates.
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -40,4 +41,31 @@ pub(crate) fn write_executable(path: &Path, data: &[u8]) -> io::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
+}
+
+/// Moves an existing `exe` to `<exe>.old` (if present) and renames `staged`
+/// into its place, restoring `<exe>.old` if the second rename fails.
+pub(crate) fn replace_staged(exe: &Path, staged: &Path) -> io::Result<()> {
+    let old = old_path(exe);
+    let _ = std::fs::remove_file(&old);
+    let had_existing = std::fs::symlink_metadata(exe).is_ok();
+    if had_existing {
+        std::fs::rename(exe, &old)?;
+    }
+    std::fs::rename(staged, exe).inspect_err(|_| {
+        if had_existing {
+            let _ = std::fs::rename(&old, exe);
+        }
+    })
+}
+
+/// Removes the `<exe>.old` file an earlier Windows in-place update moved aside.
+pub(crate) fn remove_replaced(exe: &Path) {
+    let _ = std::fs::remove_file(old_path(exe));
+}
+
+fn old_path(exe: &Path) -> PathBuf {
+    let mut name = exe.file_name().unwrap_or_default().to_owned();
+    name.push(".old");
+    exe.with_file_name(name)
 }

@@ -34,7 +34,7 @@ pub fn wire(ui: &AppWindow) -> QuitGuard {
     let w = ui.as_weak();
     n.on_primary(move || with(&w, |ui| step(ui, PHASE.take().primary())));
     n.on_notes(|| {
-        if let Some(page) = PHASE.with_borrow(|p| p.update().map(|u| u.page.clone())) {
+        if let Some(page) = PHASE.with_borrow(|p| p.update().map(|u| u.desktop.page.clone())) {
             open_page(page);
         }
     });
@@ -110,7 +110,10 @@ fn set(ui: &AppWindow, phase: Phase) {
     n.set_kind(phase.kind());
     let version = match &phase {
         Phase::UpToDate { current } => current.clone(),
-        p => p.update().map(|u| u.version.clone()).unwrap_or_default(),
+        p => p
+            .update()
+            .map(|u| u.desktop.version.clone())
+            .unwrap_or_default(),
     };
     n.set_version(version.into());
     let error = match &phase {
@@ -143,12 +146,21 @@ fn snapshot_hook(ui: &AppWindow) {
     else {
         return;
     };
-    let update = archguard_update::desktop::Update {
-        version: "9.9.9".into(),
-        package: String::new(),
-        url: String::new(),
-        sha256: String::new(),
-        page: String::new(),
+    let update = archguard_update::sync::Bundle {
+        desktop: archguard_update::desktop::Update {
+            version: "9.9.9".into(),
+            package: String::new(),
+            url: String::new(),
+            sha256: String::new(),
+            page: String::new(),
+        },
+        cli: archguard_update::binary::Package {
+            version: "9.9.9".into(),
+            target: String::new(),
+            archive: String::new(),
+            url: String::new(),
+            sha256: String::new(),
+        },
     };
     let error = "package checksum mismatch".to_string();
     let phase = [

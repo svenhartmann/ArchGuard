@@ -54,6 +54,10 @@ windows-sys = { workspace = true, features = ["Win32_UI_Shell"] }
 
 [dev-dependencies]
 archguard-test-support = { path = "../archguard-test-support" }
+# The update worker tests build release archives like the release scripts.
+flate2.workspace = true
+tar.workspace = true
+zip.workspace = true
 # Parses exported SVG in tests.
 roxmltree.workspace = true
 # Drives the real window in `app_check.rs`: element search by accessible

@@ -339,6 +339,7 @@ dependencies = [
  "archguard-engine",
  "archguard-test-support",
  "archguard-update",
+ "flate2",
  "i-slint-backend-testing",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -350,11 +351,13 @@ dependencies = [
  "serde",
  "serde_json",
  "slint",
+ "tar",
  "tempfile",
  "toml",
  "toml_edit",
  "unicode-segmentation",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
