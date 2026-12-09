@@ -11,6 +11,7 @@ pub mod compiler_trust;
 pub mod confine;
 pub mod csharp_calls;
 mod csharp_context;
+pub mod dead_code;
 #[cfg(test)]
 mod dead_code_tests;
 mod go_calls;
@@ -40,6 +41,7 @@ pub use code_metrics::{
 };
 pub use compiler_trust::trust_project_compiler;
 pub use csharp_calls::analyze_csharp_calls;
+pub use dead_code::{DeadCodeEntryPoints, analyze_dead_code};
 pub use java_calls::{analyze_java_calls, analyze_java_workspace_calls};
 pub use performance::{analyze_performance, review_zones};
 pub use rust_scip::background::index_rust_in_background;

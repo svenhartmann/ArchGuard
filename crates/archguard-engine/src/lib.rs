@@ -67,6 +67,7 @@ pub use staged::{
 mod arc42_context;
 mod config;
 mod coverage_review;
+mod dead_code;
 #[cfg(test)]
 mod dead_code_tests;
 mod dep_inventory;
@@ -235,6 +236,7 @@ pub use cohesion::{
 pub use comparison::{Comparison, compare_to_ref};
 pub use config::{DEFAULT_CONFIG_PATH, LoadedConfig, default_config_string, load_config};
 pub use coverage_review::{CoverageReview, CoverageReviewFile, test_coverage_review};
+pub use dead_code::{analyze_dead_code, analyze_dead_code_with_calls};
 pub use dep_inventory::{DependencyInventory, ExternalDependency, dependency_inventory};
 pub use duplicates::{
     DuplicateGroup, DuplicateOccurrence, DuplicateScanOptions, DuplicationReport,

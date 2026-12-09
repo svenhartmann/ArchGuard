@@ -1,6 +1,7 @@
 use archguard_core::{
-    ArchguardError, CallAnalysis, CallAnalyzer, CallClass, CallMethod, DEEP_ANALYSIS_SCHEMA_VERSION,
-    DeadCodeReport, MethodCall, SemanticDetails, SemanticTypeUse, SymbolExposure,
+    ArchguardError, CallAnalysis, CallAnalyzer, CallClass, CallMethod,
+    DEEP_ANALYSIS_SCHEMA_VERSION, DeadCodeReport, MethodCall, SemanticDetails, SemanticTypeUse,
+    SymbolExposure,
 };
 
 use crate::dead_code::{DeadCodeEntryPoints, analyze_dead_code};
@@ -270,8 +271,13 @@ fn detects_unreferenced_internal_and_exported_symbols_separately() {
     // Deterministic sorting by (file, line, kind, name, symbol_id).
     let mut expected_sorted = report.internal_unreferenced.clone();
     expected_sorted.sort_by(|a, b| {
-        (&a.file, a.line, &a.kind, &a.name, &a.symbol_id)
-            .cmp(&(&b.file, b.line, &b.kind, &b.name, &b.symbol_id))
+        (&a.file, a.line, &a.kind, &a.name, &a.symbol_id).cmp(&(
+            &b.file,
+            b.line,
+            &b.kind,
+            &b.name,
+            &b.symbol_id,
+        ))
     });
     assert_eq!(report.internal_unreferenced, expected_sorted);
 }
@@ -630,7 +636,14 @@ fn reports_language_coverage_unresolved_calls_and_honest_limitations() {
             ),
         ],
         calls: vec![
-            make_call("p.A", Some("p.A#dead()"), None, None, "unresolved", "A.java"),
+            make_call(
+                "p.A",
+                Some("p.A#dead()"),
+                None,
+                None,
+                "unresolved",
+                "A.java",
+            ),
             make_call(
                 "python:b.py::(module)",
                 Some("python:b.py::(module)#_dead"),

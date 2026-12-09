@@ -4,7 +4,7 @@ use archguard_core::{
     ArchguardError, CallAnalysis, CallAnalyzer, CallClass, CallMethod, Config, SymbolExposure,
 };
 
-use crate::{analyze_dead_code, analyze_dead_code_with_calls};
+use crate::dead_code::{analyze_dead_code, analyze_dead_code_with_calls};
 
 fn fixture_root(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
