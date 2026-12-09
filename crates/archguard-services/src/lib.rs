@@ -21,6 +21,8 @@ mod ossie_parse;
 pub(crate) mod ossie_scan;
 #[cfg(test)]
 mod ossie_tests;
+#[cfg(test)]
+mod service_coupling_tests;
 pub mod service_data_classification;
 #[cfg(test)]
 mod service_data_classification_tests;

@@ -1,0 +1,356 @@
+use crate::service_coupling::ServiceMapper;
+use crate::services::{analyze_services, analyze_services_with_config};
+use archguard_core::{
+    ArchguardError, Edge, Graph, Node, NodeId, NodeKind, Ref, ServiceDependencyKind as Kind,
+    ServicesConfig,
+};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn fixture_dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/deep-analysis/service-coupling")
+        .join(name)
+}
+
+fn graph_with_edges(root: &Path, files: &[&str], edges: &[(usize, usize)]) -> Graph {
+    let nodes = files
+        .iter()
+        .enumerate()
+        .map(|(idx, name)| Node {
+            id: NodeId(idx as u32),
+            name: (*name).to_string(),
+            kind: NodeKind::File,
+            parent: None,
+            lang: None,
+        })
+        .collect();
+    let edges = edges
+        .iter()
+        .map(|&(from, to)| Edge {
+            from: NodeId(from as u32),
+            to: NodeId(to as u32),
+            refs: vec![Ref {
+                file: files[from].to_string(),
+                line: 1,
+                raw: format!("import {}", files[to]),
+            }],
+            count: Some(1),
+        })
+        .collect();
+    Graph {
+        schema_version: 1,
+        root: root.display().to_string(),
+        nodes,
+        edges,
+        semantic: None,
+        review_kpis: None,
+    }
+}
+
+#[test]
+fn direct_go_http_and_grpc_self_calls_recorded_without_altering_dependencies_or_cycles() {
+    let root = fixture_dir("direct-self-call");
+    let report = analyze_services(&root).expect("direct self-call fixture should analyze");
+
+    assert!(
+        report.dependencies.iter().all(|d| d.from != d.to),
+        "self-calls must never appear in dependencies: {:?}",
+        report.dependencies
+    );
+    assert!(
+        report.cycles.is_empty(),
+        "self-calls must not alter service cycles: {:?}",
+        report.cycles
+    );
+    assert!(
+        report.dependencies.iter().any(|d| {
+            d.from == "compose.yaml::orders"
+                && d.to == "compose.yaml::billing"
+                && d.kind == Kind::HttpCall
+        }),
+        "normal orders -> billing HttpCall must remain intact: {:?}",
+        report.dependencies
+    );
+
+    assert_eq!(report.self_calls.len(), 2, "{:?}", report.self_calls);
+    assert_eq!(report.self_calls[0].service, "compose.yaml::orders");
+    assert_eq!(report.self_calls[0].kind, Kind::HttpCall);
+    assert!(
+        report.self_calls[0]
+            .evidence
+            .iter()
+            .any(|e| e.file == "orders/main.go" && e.line == Some(10)),
+        "expected orders/main.go:10 HTTP self-call evidence: {:?}",
+        report.self_calls[0].evidence
+    );
+
+    assert_eq!(report.self_calls[1].service, "compose.yaml::orders");
+    assert_eq!(report.self_calls[1].kind, Kind::GrpcCall);
+    assert!(
+        report.self_calls[1]
+            .evidence
+            .iter()
+            .any(|e| e.file == "orders/main.go" && e.line == Some(21)),
+        "expected orders/main.go:21 gRPC self-call evidence: {:?}",
+        report.self_calls[1].evidence
+    );
+
+    // Deterministic repeat run.
+    assert_eq!(report, analyze_services(&root).unwrap());
+}
+
+#[test]
+fn shared_library_calls_attributed_to_consuming_services_with_zero_false_self_calls() {
+    let root = fixture_dir("shared-library");
+    let graph = graph_with_edges(
+        &root,
+        &[
+            "billing/main.go",
+            "orders/main.go",
+            "libs/shared-client/client.go",
+        ],
+        &[(0, 2), (1, 2)],
+    );
+    let config = ServicesConfig {
+        shared_libraries: vec!["libs/shared-*".into()],
+        module_mappings: BTreeMap::new(),
+    };
+
+    let report =
+        analyze_services_with_config(&root, &config, Some(&graph)).expect("shared library fixture");
+
+    assert!(
+        report.self_calls.is_empty(),
+        "calls from shared library must never produce false self-calls: {:?}",
+        report.self_calls
+    );
+    assert!(
+        report
+            .dependencies
+            .iter()
+            .all(|d| !d.from.starts_with("shared-lib:")),
+        "temporary shared-lib markers must not leak: {:?}",
+        report.dependencies
+    );
+    for kind in [Kind::HttpCall, Kind::GrpcCall] {
+        let edge = report
+            .dependencies
+            .iter()
+            .find(|d| {
+                d.from == "compose.yaml::billing"
+                    && d.to == "compose.yaml::orders"
+                    && d.kind == kind
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected billing -> orders ({kind:?}) attributed from shared library: {:?}",
+                    report.dependencies
+                )
+            });
+        assert!(
+            edge.evidence
+                .iter()
+                .any(|e| e.file == "libs/shared-client/client.go" && e.line.is_some()),
+            "expected shared-library file:line evidence: {:?}",
+            edge.evidence
+        );
+    }
+}
+
+#[test]
+fn shared_library_without_consumers_produces_zero_self_calls_and_diagnostic() {
+    let root = fixture_dir("shared-library");
+    let config = ServicesConfig {
+        shared_libraries: vec!["libs/shared-*".into()],
+        module_mappings: BTreeMap::new(),
+    };
+
+    let report = analyze_services_with_config(&root, &config, None).expect("unattributed run");
+
+    assert!(report.self_calls.is_empty(), "{:?}", report.self_calls);
+    assert!(
+        report
+            .dependencies
+            .iter()
+            .all(|d| !matches!(d.kind, Kind::HttpCall | Kind::GrpcCall)),
+        "unattributed shared library calls must not fabricate edges: {:?}",
+        report.dependencies
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("shared library") && d.message.contains("unattributed")),
+        "expected unattributed diagnostic: {:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn module_mappings_and_dotnet_project_references_attribute_calls_and_reject_lookalikes() {
+    let root = fixture_dir("module-mappings");
+    let config = ServicesConfig {
+        shared_libraries: vec!["CoreSdk".into()],
+        module_mappings: BTreeMap::from([("*.Shared".into(), "orders".into())]),
+    };
+
+    let report =
+        analyze_services_with_config(&root, &config, None).expect("module-mappings fixture");
+
+    let orders_id = "aspire:src/Host/AppHost.cs::orders";
+    let billing_id = "aspire:src/Host/AppHost.cs::billing";
+
+    // Direct self-call in src/Orders/Program.cs:1 (HttpCall only — no false GrpcCall self-call from CoreSdk).
+    assert_eq!(report.self_calls.len(), 1, "{:?}", report.self_calls);
+    assert_eq!(report.self_calls[0].service, orders_id);
+    assert_eq!(report.self_calls[0].kind, Kind::HttpCall);
+    assert!(
+        report.self_calls[0]
+            .evidence
+            .iter()
+            .any(|e| e.file == "src/Orders/Program.cs" && e.line == Some(1)),
+        "{:?}",
+        report.self_calls[0].evidence
+    );
+
+    // Orders.Shared mapped via "*.Shared" -> "orders" calls billing; SharedHelper lookalike is NOT mapped.
+    let orders_to_billing = report
+        .dependencies
+        .iter()
+        .find(|d| d.from == orders_id && d.to == billing_id && d.kind == Kind::HttpCall)
+        .unwrap_or_else(|| {
+            panic!(
+                "expected orders -> billing from Orders.Shared: {:?}",
+                report.dependencies
+            )
+        });
+    assert!(
+        orders_to_billing
+            .evidence
+            .iter()
+            .any(|e| e.file == "src/Orders.Shared/BillingClient.cs" && e.line == Some(1)),
+        "{:?}",
+        orders_to_billing.evidence
+    );
+    assert!(
+        orders_to_billing
+            .evidence
+            .iter()
+            .all(|e| !e.file.contains("SharedHelper")),
+        "lookalike SharedHelper must not match *.Shared: {:?}",
+        orders_to_billing.evidence
+    );
+
+    // CoreSdk shared library imported by Billing & Orders via ProjectReference -> billing -> orders (GrpcCall).
+    let billing_to_orders = report
+        .dependencies
+        .iter()
+        .find(|d| d.from == billing_id && d.to == orders_id && d.kind == Kind::GrpcCall)
+        .unwrap_or_else(|| {
+            panic!(
+                "expected billing -> orders GrpcCall from CoreSdk: {:?}",
+                report.dependencies
+            )
+        });
+    assert!(
+        billing_to_orders
+            .evidence
+            .iter()
+            .any(|e| e.file == "src/CoreSdk/OrdersSdkClient.cs" && e.line == Some(1)),
+        "{:?}",
+        billing_to_orders.evidence
+    );
+}
+
+#[test]
+fn module_mappings_remaps_deployed_service_and_promotes_mapped_self_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("orders")).unwrap();
+    fs::create_dir_all(root.join("orders-shared")).unwrap();
+    fs::write(
+        root.join("compose.yaml"),
+        "services:\n  orders:\n    build: ./orders\n  orders.shared:\n    build: ./orders-shared\n",
+    )
+    .unwrap();
+    fs::write(root.join("orders/go.mod"), "module orders\n").unwrap();
+    fs::write(root.join("orders/main.go"), "package main\nfunc main() {}\n").unwrap();
+    fs::write(root.join("orders-shared/go.mod"), "module orders.shared\n").unwrap();
+    fs::write(
+        root.join("orders-shared/main.go"),
+        "package main\nimport \"net/http\"\nfunc f(c *http.Client) {\n\treq, _ := http.NewRequest(\"GET\", \"http://orders:8080/ping\", nil)\n\tc.Do(req)\n}\n",
+    )
+    .unwrap();
+
+    let config = ServicesConfig {
+        shared_libraries: Vec::new(),
+        module_mappings: BTreeMap::from([("orders.shared".into(), "orders".into())]),
+    };
+    let report = analyze_services_with_config(root, &config, None).unwrap();
+
+    assert!(
+        report.dependencies.iter().all(|d| d.from != d.to),
+        "{:?}",
+        report.dependencies
+    );
+    assert_eq!(report.self_calls.len(), 1, "{:?}", report.self_calls);
+    assert_eq!(report.self_calls[0].service, "compose.yaml::orders");
+    assert_eq!(report.self_calls[0].kind, Kind::HttpCall);
+    assert!(
+        report.self_calls[0]
+            .evidence
+            .iter()
+            .any(|e| e.file == "orders-shared/main.go" && e.line == Some(4))
+    );
+}
+
+#[test]
+fn service_mapper_resolves_files_respects_specificity_and_rejects_invalid_globs() {
+    let root = fixture_dir("module-mappings");
+    let topo = analyze_services(&root).unwrap();
+    let config = ServicesConfig {
+        shared_libraries: vec!["CoreSdk".into()],
+        module_mappings: BTreeMap::from([
+            ("*".into(), "fallback".into()),
+            ("*.Shared".into(), "orders".into()),
+        ]),
+    };
+    let mapper = ServiceMapper::new(&topo, &config).unwrap();
+
+    assert!(mapper.is_shared_library("src/CoreSdk/OrdersSdkClient.cs"));
+    assert!(mapper.is_shared_library("CoreSdk"));
+    assert!(!mapper.is_shared_library("src/Orders/Program.cs"));
+    assert_eq!(
+        mapper.resolve_file_service("src/Orders.Shared/BillingClient.cs"),
+        Some("aspire:src/Host/AppHost.cs::orders".to_string())
+    );
+    assert_eq!(
+        mapper.resolve_file_service("src/CoreSdk/OrdersSdkClient.cs"),
+        None
+    );
+
+    let invalid = ServicesConfig {
+        shared_libraries: vec!["[broken".into()],
+        module_mappings: BTreeMap::new(),
+    };
+    assert!(matches!(
+        ServiceMapper::new(&topo, &invalid),
+        Err(ArchguardError::Config(_))
+    ));
+}
+
+#[test]
+fn default_analyze_services_omits_self_calls_when_none_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("compose.yaml"),
+        "services:\n  a:\n    image: a\n  b:\n    image: b\n",
+    )
+    .unwrap();
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(report.self_calls.is_empty());
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("self_calls"), "{json}");
+}
