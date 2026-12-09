@@ -157,6 +157,7 @@ mod security_config_tests;
 mod security_tests;
 mod semantic_crates;
 mod semantic_graph;
+pub mod service_coupling;
 #[cfg(test)]
 mod service_coupling_tests;
 mod share_report;
@@ -338,6 +339,7 @@ pub use security::{
     read_security, scan_security, security_fingerprint,
 };
 pub use security_boundaries::analyze_services_with_trust;
+pub use service_coupling::{analyze_service_coupling, analyze_service_coupling_with_inputs};
 pub use share_report::share_report;
 pub use share_report_html::share_report_html;
 pub use snapshot::{

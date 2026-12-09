@@ -46,7 +46,11 @@ fn load_lazy_inputs(
         BTreeMap::new()
     };
     let topology = if needs_services {
-        Some(archguard_services::analyze_services(root)?)
+        Some(archguard_services::analyze_services_with_config(
+            root,
+            &config.services,
+            Some(file_graph),
+        )?)
     } else {
         None
     };
@@ -153,7 +157,8 @@ fn detect_needed_domains(rules: &[CustomRule]) -> (bool, bool, bool) {
             Some(
                 FitnessRuleKind::ForbidSharedTable
                 | FitnessRuleKind::ForbidDirectTableAccess
-                | FitnessRuleKind::ForbidSyncCallFromEventHandler,
+                | FitnessRuleKind::ForbidSyncCallFromEventHandler
+                | FitnessRuleKind::ForbidServiceSelfCall,
             ) => {
                 needs_services = true;
                 needs_paths = true;
