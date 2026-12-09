@@ -67,6 +67,8 @@ pub use staged::{
 mod arc42_context;
 mod config;
 mod coverage_review;
+#[cfg(test)]
+mod dead_code_tests;
 mod dep_inventory;
 mod duplicates;
 mod effective;

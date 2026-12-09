@@ -1,0 +1,690 @@
+use archguard_core::{
+    ArchguardError, CallAnalysis, CallAnalyzer, CallClass, CallMethod, DEEP_ANALYSIS_SCHEMA_VERSION,
+    DeadCodeReport, MethodCall, SemanticDetails, SemanticTypeUse, SymbolExposure,
+};
+
+use crate::dead_code::{DeadCodeEntryPoints, analyze_dead_code};
+
+fn make_class(
+    language: &str,
+    id: &str,
+    file: &str,
+    kind: &str,
+    visibility: Option<&str>,
+    supertypes: &[&str],
+) -> CallClass {
+    let name = id
+        .split_once("::")
+        .map_or(id, |(_, rest)| rest)
+        .rsplit_once('/')
+        .map_or_else(|| id.split_once("::").map_or(id, |(_, r)| r), |(_, n)| n);
+    CallClass {
+        language: Some(language.into()),
+        id: id.into(),
+        name: name.into(),
+        package: file.rsplit_once('/').map_or("", |(dir, _)| dir).into(),
+        file: file.into(),
+        graph_node: file.into(),
+        line: 1,
+        kind: kind.into(),
+        is_abstract: Some(matches!(kind, "interface" | "trait")),
+        visibility: visibility.map(String::from),
+        supertypes: supertypes.iter().map(|s| (*s).to_string()).collect(),
+        supertype_sites: None,
+        declaration_files: None,
+    }
+}
+
+fn make_method(
+    id: &str,
+    class_id: &str,
+    name: &str,
+    file: &str,
+    line: u32,
+    is_static: bool,
+) -> CallMethod {
+    CallMethod {
+        id: id.into(),
+        class_id: class_id.into(),
+        name: name.into(),
+        signature: format!("{name}()"),
+        file: file.into(),
+        line,
+        end_line: Some(line + 3),
+        is_static,
+        complexity: None,
+    }
+}
+
+fn make_call(
+    from_class: &str,
+    from_method: Option<&str>,
+    to_class: Option<&str>,
+    to_method: Option<&str>,
+    resolution: &str,
+    file: &str,
+) -> MethodCall {
+    MethodCall {
+        from_class: from_class.into(),
+        from_method: from_method.map(String::from),
+        to_class: to_class.map(String::from),
+        to_method: to_method.map(String::from),
+        target_label: to_method.unwrap_or("unknown").into(),
+        dispatch: "instance".into(),
+        resolution: resolution.into(),
+        file: file.into(),
+        line: 5,
+        column: 1,
+        code: String::new(),
+    }
+}
+
+fn analyzer(language: &str, status: &str, files: usize) -> CallAnalyzer {
+    CallAnalyzer {
+        language: language.into(),
+        backend: "test".into(),
+        status: status.into(),
+        files,
+        version: None,
+        project: None,
+        diagnostics: vec![],
+    }
+}
+
+fn symbol_ids(items: &[archguard_core::UnreferencedSymbol]) -> Vec<&str> {
+    items.iter().map(|s| s.symbol_id.as_str()).collect()
+}
+
+#[test]
+fn detects_unreferenced_internal_and_exported_symbols_separately() {
+    let calls = CallAnalysis {
+        status: "ready".into(),
+        analyzers: vec![
+            analyzer("java", "ready", 1),
+            analyzer("go", "ready", 1),
+            analyzer("python", "partial", 1),
+            analyzer("rust", "ready", 1),
+            analyzer("typescript", "ready", 1),
+        ],
+        files: 5,
+        classes: vec![
+            make_class(
+                "java",
+                "com.acme.InternalHelper",
+                "src/InternalHelper.java",
+                "class",
+                Some("package"),
+                &[],
+            ),
+            make_class(
+                "java",
+                "com.acme.PublicApi",
+                "src/PublicApi.java",
+                "class",
+                Some("public"),
+                &[],
+            ),
+            make_class(
+                "go",
+                "go:pkg/@file/util.go",
+                "pkg/util.go",
+                "package",
+                Some("package"),
+                &[],
+            ),
+            make_class(
+                "python",
+                "python:svc.py::(module)",
+                "svc.py",
+                "module",
+                None,
+                &[],
+            ),
+            make_class(
+                "rust",
+                "rust:core.rs::InternalType",
+                "src/core.rs",
+                "struct",
+                Some("private"),
+                &[],
+            ),
+            make_class(
+                "rust",
+                "rust:core.rs::ExportedType",
+                "src/core.rs",
+                "struct",
+                Some("public"),
+                &[],
+            ),
+            make_class(
+                "typescript",
+                "typescript:web.ts::LocalClass",
+                "web.ts",
+                "class",
+                Some("module"),
+                &[],
+            ),
+            make_class(
+                "typescript",
+                "typescript:web.ts::ExportedClass",
+                "web.ts",
+                "class",
+                Some("public"),
+                &[],
+            ),
+        ],
+        methods: vec![
+            make_method(
+                "com.acme.InternalHelper#dead()",
+                "com.acme.InternalHelper",
+                "dead",
+                "src/InternalHelper.java",
+                5,
+                false,
+            ),
+            make_method(
+                "com.acme.PublicApi#serve()",
+                "com.acme.PublicApi",
+                "serve",
+                "src/PublicApi.java",
+                8,
+                false,
+            ),
+            make_method(
+                "go:pkg/@file/util.go#helper",
+                "go:pkg/@file/util.go",
+                "helper",
+                "pkg/util.go",
+                12,
+                true,
+            ),
+            make_method(
+                "go:pkg/@file/util.go#Exported",
+                "go:pkg/@file/util.go",
+                "Exported",
+                "pkg/util.go",
+                20,
+                true,
+            ),
+            make_method(
+                "python:svc.py::(module)#_private_fn",
+                "python:svc.py::(module)",
+                "_private_fn",
+                "svc.py",
+                4,
+                true,
+            ),
+            make_method(
+                "python:svc.py::(module)#public_fn",
+                "python:svc.py::(module)",
+                "public_fn",
+                "svc.py",
+                10,
+                true,
+            ),
+        ],
+        calls: vec![],
+        ..Default::default()
+    };
+
+    let report: DeadCodeReport =
+        analyze_dead_code(&calls, &[], &DeadCodeEntryPoints::default()).expect("dead code");
+
+    assert_eq!(report.schema_version, DEEP_ANALYSIS_SCHEMA_VERSION);
+    let internal = symbol_ids(&report.internal_unreferenced);
+    let exported = symbol_ids(&report.exported_unreferenced);
+
+    // Container classes `(module)` and `package` must never be emitted as dead types.
+    assert!(!internal.contains(&"python:svc.py::(module)"));
+    assert!(!internal.contains(&"go:pkg/@file/util.go"));
+    assert!(!exported.contains(&"python:svc.py::(module)"));
+
+    // Internal symbols.
+    assert!(internal.contains(&"com.acme.InternalHelper"));
+    assert!(internal.contains(&"com.acme.InternalHelper#dead()"));
+    assert!(internal.contains(&"go:pkg/@file/util.go#helper"));
+    assert!(internal.contains(&"python:svc.py::(module)#_private_fn"));
+    assert!(internal.contains(&"rust:core.rs::InternalType"));
+    assert!(internal.contains(&"typescript:web.ts::LocalClass"));
+    assert!(
+        report
+            .internal_unreferenced
+            .iter()
+            .all(|s| s.exposure == SymbolExposure::Internal)
+    );
+
+    // Exported symbols.
+    assert!(exported.contains(&"com.acme.PublicApi"));
+    assert!(exported.contains(&"com.acme.PublicApi#serve()"));
+    assert!(exported.contains(&"go:pkg/@file/util.go#Exported"));
+    assert!(exported.contains(&"python:svc.py::(module)#public_fn"));
+    assert!(exported.contains(&"rust:core.rs::ExportedType"));
+    assert!(exported.contains(&"typescript:web.ts::ExportedClass"));
+    assert!(
+        report
+            .exported_unreferenced
+            .iter()
+            .all(|s| s.exposure == SymbolExposure::Exported)
+    );
+
+    // Deterministic sorting by (file, line, kind, name, symbol_id).
+    let mut expected_sorted = report.internal_unreferenced.clone();
+    expected_sorted.sort_by(|a, b| {
+        (&a.file, a.line, &a.kind, &a.name, &a.symbol_id)
+            .cmp(&(&b.file, b.line, &b.kind, &b.name, &b.symbol_id))
+    });
+    assert_eq!(report.internal_unreferenced, expected_sorted);
+}
+
+#[test]
+fn incoming_calls_type_uses_and_supertypes_mark_symbols_referenced() {
+    let calls = CallAnalysis {
+        status: "ready".into(),
+        analyzers: vec![analyzer("java", "ready", 3)],
+        files: 3,
+        details: Some(SemanticDetails {
+            type_uses: vec![
+                SemanticTypeUse {
+                    from_class: "p.Caller".into(),
+                    from_method: Some("p.Caller#main()".into()),
+                    to_class: Some("p.UsedDto".into()),
+                    target_label: "UsedDto".into(),
+                    role: "parameter".into(),
+                    resolution: "project".into(),
+                    file: "src/Caller.java".into(),
+                    line: 4,
+                    code: String::new(),
+                },
+                // Self-reference must NOT keep an unreferenced type alive.
+                SemanticTypeUse {
+                    from_class: "p.SelfRefNode".into(),
+                    from_method: None,
+                    to_class: Some("p.SelfRefNode".into()),
+                    target_label: "SelfRefNode".into(),
+                    role: "field".into(),
+                    resolution: "project".into(),
+                    file: "src/SelfRefNode.java".into(),
+                    line: 2,
+                    code: String::new(),
+                },
+            ],
+            ..Default::default()
+        }),
+        classes: vec![
+            make_class(
+                "java",
+                "p.Caller",
+                "src/Caller.java",
+                "class",
+                Some("package"),
+                &[],
+            ),
+            make_class(
+                "java",
+                "p.UsedDto",
+                "src/UsedDto.java",
+                "class",
+                Some("package"),
+                &[],
+            ),
+            make_class(
+                "java",
+                "p.BasePort",
+                "src/BasePort.java",
+                "interface",
+                Some("package"),
+                &[],
+            ),
+            make_class(
+                "java",
+                "p.ChildImpl",
+                "src/ChildImpl.java",
+                "class",
+                Some("package"),
+                &["p.BasePort"],
+            ),
+            make_class(
+                "java",
+                "p.SelfRefNode",
+                "src/SelfRefNode.java",
+                "class",
+                Some("package"),
+                &[],
+            ),
+        ],
+        methods: vec![
+            make_method(
+                "p.Caller#main()",
+                "p.Caller",
+                "main",
+                "src/Caller.java",
+                3,
+                true,
+            ),
+            make_method(
+                "p.Caller#usedHelper()",
+                "p.Caller",
+                "usedHelper",
+                "src/Caller.java",
+                8,
+                false,
+            ),
+            make_method(
+                "p.Caller#selfRecursiveDead()",
+                "p.Caller",
+                "selfRecursiveDead",
+                "src/Caller.java",
+                14,
+                false,
+            ),
+            make_method(
+                "p.BasePort#run()",
+                "p.BasePort",
+                "run",
+                "src/BasePort.java",
+                2,
+                false,
+            ),
+            make_method(
+                "p.ChildImpl#run()",
+                "p.ChildImpl",
+                "run",
+                "src/ChildImpl.java",
+                3,
+                false,
+            ),
+        ],
+        calls: vec![
+            make_call(
+                "p.Caller",
+                Some("p.Caller#main()"),
+                Some("p.Caller"),
+                Some("p.Caller#usedHelper()"),
+                "project",
+                "src/Caller.java",
+            ),
+            make_call(
+                "p.Caller",
+                Some("p.Caller#main()"),
+                Some("p.BasePort"),
+                Some("p.BasePort#run()"),
+                "project",
+                "src/Caller.java",
+            ),
+            // Self-recursive call alone must not count as an external caller.
+            make_call(
+                "p.Caller",
+                Some("p.Caller#selfRecursiveDead()"),
+                Some("p.Caller"),
+                Some("p.Caller#selfRecursiveDead()"),
+                "project",
+                "src/Caller.java",
+            ),
+        ],
+        ..Default::default()
+    };
+
+    let report = analyze_dead_code(&calls, &[], &DeadCodeEntryPoints::default()).expect("ok");
+    let internal = symbol_ids(&report.internal_unreferenced);
+
+    assert!(!internal.contains(&"p.Caller#usedHelper()"));
+    assert!(!internal.contains(&"p.UsedDto"));
+    assert!(!internal.contains(&"p.BasePort"));
+    assert!(!internal.contains(&"p.BasePort#run()"));
+    assert!(!internal.contains(&"p.ChildImpl#run()"));
+    assert!(!internal.contains(&"p.Caller#main()"));
+    assert!(!internal.contains(&"p.Caller"));
+
+    assert!(internal.contains(&"p.Caller#selfRecursiveDead()"));
+    assert!(internal.contains(&"p.SelfRefNode"));
+}
+
+#[test]
+fn excludes_entry_points_main_constructors_tests_overrides_and_handlers() {
+    let calls = CallAnalysis {
+        status: "ready".into(),
+        analyzers: vec![analyzer("java", "ready", 5)],
+        files: 5,
+        classes: vec![
+            make_class(
+                "java",
+                "app.Boot",
+                "src/boot/Boot.java",
+                "class",
+                Some("package"),
+                &["java.lang.Object"],
+            ),
+            make_class(
+                "java",
+                "app.OrdersController",
+                "src/api/OrdersController.java",
+                "class",
+                Some("package"),
+                &["java.lang.Object"],
+            ),
+            make_class(
+                "java",
+                "app.OrderPaidHandler",
+                "src/events/OrderPaidHandler.java",
+                "class",
+                Some("package"),
+                &["java.lang.Object"],
+            ),
+            make_class(
+                "java",
+                "app.ExternalWorker",
+                "src/worker/ExternalWorker.java",
+                "class",
+                Some("package"),
+                &["java.lang.Object", "java.lang.Runnable"],
+            ),
+            make_class(
+                "java",
+                "app.ServiceTest",
+                "src/test/ServiceTest.java",
+                "class",
+                Some("package"),
+                &[],
+            ),
+            make_class(
+                "java",
+                "app.PlainService",
+                "src/PlainService.java",
+                "class",
+                Some("package"),
+                &["java.lang.Object"],
+            ),
+        ],
+        methods: vec![
+            make_method(
+                "app.Boot#start()",
+                "app.Boot",
+                "start",
+                "src/boot/Boot.java",
+                4,
+                true,
+            ),
+            make_method(
+                "app.OrdersController#list()",
+                "app.OrdersController",
+                "list",
+                "src/api/OrdersController.java",
+                10,
+                false,
+            ),
+            make_method(
+                "app.OrdersController#deadHelper()",
+                "app.OrdersController",
+                "deadHelper",
+                "src/api/OrdersController.java",
+                20,
+                false,
+            ),
+            make_method(
+                "app.OrderPaidHandler#handle()",
+                "app.OrderPaidHandler",
+                "handle",
+                "src/events/OrderPaidHandler.java",
+                5,
+                false,
+            ),
+            make_method(
+                "app.ExternalWorker#run()",
+                "app.ExternalWorker",
+                "run",
+                "src/worker/ExternalWorker.java",
+                4,
+                false,
+            ),
+            make_method(
+                "app.ServiceTest#testWorks()",
+                "app.ServiceTest",
+                "testWorks",
+                "src/test/ServiceTest.java",
+                4,
+                false,
+            ),
+            make_method(
+                "app.PlainService#<init>()",
+                "app.PlainService",
+                "<init>",
+                "src/PlainService.java",
+                3,
+                false,
+            ),
+            make_method(
+                "app.PlainService#unused()",
+                "app.PlainService",
+                "unused",
+                "src/PlainService.java",
+                9,
+                false,
+            ),
+        ],
+        calls: vec![],
+        ..Default::default()
+    };
+
+    let mut extra = DeadCodeEntryPoints::default();
+    extra.add_site("src/api/OrdersController.java", 10);
+    extra.add_symbol("OrdersController.list");
+    extra.add_symbol("OrderPaidHandler");
+
+    let globs = vec!["src/boot/**".to_string()];
+    let report = analyze_dead_code(&calls, &globs, &extra).expect("ok");
+    let internal = symbol_ids(&report.internal_unreferenced);
+
+    assert!(!internal.contains(&"app.Boot"));
+    assert!(!internal.contains(&"app.Boot#start()"));
+    assert!(!internal.contains(&"app.OrdersController"));
+    assert!(!internal.contains(&"app.OrdersController#list()"));
+    assert!(!internal.contains(&"app.OrderPaidHandler"));
+    assert!(!internal.contains(&"app.OrderPaidHandler#handle()"));
+    assert!(!internal.contains(&"app.ExternalWorker#run()"));
+    assert!(!internal.contains(&"app.ServiceTest"));
+    assert!(!internal.contains(&"app.ServiceTest#testWorks()"));
+    assert!(!internal.contains(&"app.PlainService#<init>()"));
+
+    // Plain class extending only java.lang.Object must NOT be treated as external override.
+    assert!(internal.contains(&"app.PlainService"));
+    assert!(internal.contains(&"app.PlainService#unused()"));
+    // Dead helper inside an HTTP controller is still caught.
+    assert!(internal.contains(&"app.OrdersController#deadHelper()"));
+    assert!(report.excluded_entry_points >= 8);
+
+    // Invalid glob must return ArchguardError::Config.
+    let err = analyze_dead_code(&calls, &["[invalid".into()], &extra).unwrap_err();
+    assert!(matches!(err, ArchguardError::Config(_)), "{err:?}");
+}
+
+#[test]
+fn reports_language_coverage_unresolved_calls_and_honest_limitations() {
+    let calls = CallAnalysis {
+        status: "partial".into(),
+        analyzers: vec![
+            analyzer("java", "ready", 1),
+            analyzer("python", "partial", 1),
+            analyzer("typescript", "unavailable", 2),
+        ],
+        files: 4,
+        classes: vec![
+            make_class("java", "p.A", "A.java", "class", Some("package"), &[]),
+            make_class(
+                "python",
+                "python:b.py::(module)",
+                "b.py",
+                "module",
+                None,
+                &[],
+            ),
+        ],
+        methods: vec![
+            make_method("p.A#dead()", "p.A", "dead", "A.java", 3, false),
+            make_method(
+                "python:b.py::(module)#_dead",
+                "python:b.py::(module)",
+                "_dead",
+                "b.py",
+                2,
+                true,
+            ),
+        ],
+        calls: vec![
+            make_call("p.A", Some("p.A#dead()"), None, None, "unresolved", "A.java"),
+            make_call(
+                "python:b.py::(module)",
+                Some("python:b.py::(module)#_dead"),
+                None,
+                None,
+                "unresolved",
+                "b.py",
+            ),
+        ],
+        ..Default::default()
+    };
+
+    let report = analyze_dead_code(&calls, &[], &DeadCodeEntryPoints::default()).expect("ok");
+    let by_lang: std::collections::BTreeMap<_, _> = report
+        .language_coverage
+        .iter()
+        .map(|c| (c.language.as_str(), c))
+        .collect();
+
+    assert_eq!(by_lang["java"].status, "ready");
+    assert!(by_lang["java"].measured);
+    assert_eq!(by_lang["java"].unresolved_calls, 1);
+    assert_eq!(by_lang["java"].unreferenced_internal, 2);
+
+    assert_eq!(by_lang["python"].status, "partial");
+    assert!(by_lang["python"].measured);
+    assert_eq!(by_lang["python"].unresolved_calls, 1);
+    assert_eq!(by_lang["python"].unreferenced_internal, 1);
+
+    assert_eq!(by_lang["typescript"].status, "unmeasured");
+    assert!(!by_lang["typescript"].measured);
+
+    let joined = report.limitations.join(" ").to_ascii_lowercase();
+    assert!(joined.contains("reflection"), "{joined}");
+    assert!(
+        joined.contains("di") || joined.contains("dependency injection"),
+        "{joined}"
+    );
+    assert!(joined.contains("dynamic dispatch"), "{joined}");
+    assert!(joined.contains("unresolved"), "{joined}");
+    assert!(joined.contains("typescript"), "{joined}");
+}
+
+#[test]
+fn empty_call_analysis_returns_honest_empty_report() {
+    let report = analyze_dead_code(
+        &CallAnalysis::default(),
+        &[],
+        &DeadCodeEntryPoints::default(),
+    )
+    .expect("empty report");
+    assert_eq!(report.schema_version, DEEP_ANALYSIS_SCHEMA_VERSION);
+    assert!(report.internal_unreferenced.is_empty());
+    assert!(report.exported_unreferenced.is_empty());
+    assert_eq!(report.excluded_entry_points, 0);
+    assert!(!report.limitations.is_empty());
+}

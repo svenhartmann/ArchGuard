@@ -11,6 +11,8 @@ pub mod compiler_trust;
 pub mod confine;
 pub mod csharp_calls;
 mod csharp_context;
+#[cfg(test)]
+mod dead_code_tests;
 mod go_calls;
 pub mod go_sources;
 pub mod java_calls;
