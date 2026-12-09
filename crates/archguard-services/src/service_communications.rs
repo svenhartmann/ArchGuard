@@ -724,7 +724,7 @@ impl Aspire<'_> {
         }
         edges
     }
-    fn finish(self, edges: Edges) {
+    fn finish(self, edges: Edges, self_calls: BTreeMap<(String, Kind), BTreeSet<ServiceEvidence>>) {
         let report = self.report;
         report
             .dependencies
@@ -738,6 +738,14 @@ impl Aspire<'_> {
                         evidence: evidence.into_iter().collect(),
                     }),
             );
+        for ((service, kind), proof) in self_calls {
+            crate::service_coupling::record_self_call(
+                report,
+                &service,
+                kind,
+                proof.into_iter().collect(),
+            );
+        }
         report.services.sort_by(|a, b| a.id.cmp(&b.id));
         report.services.dedup_by(|a, b| a.id == b.id);
         diagnostic(
@@ -760,6 +768,7 @@ struct Flows<'a> {
     projects: &'a [ServiceProject],
     brokers: &'a BTreeMap<Binding, String>,
     edges: Edges,
+    self_calls: BTreeMap<(String, Kind), BTreeSet<ServiceEvidence>>,
     publishers: Vec<Message>,
     subscribers: Vec<Message>,
 }
@@ -842,13 +851,20 @@ impl Flows<'_> {
                         .into(),
                 );
                 let target = targets[0];
-                edge(
-                    &mut self.edges,
-                    &d.id,
-                    &target.id,
-                    kind,
-                    [proof, target.proof.clone()],
-                );
+                if d.id == target.id {
+                    self.self_calls
+                        .entry((d.id.clone(), kind))
+                        .or_default()
+                        .extend([proof, target.proof.clone()]);
+                } else {
+                    edge(
+                        &mut self.edges,
+                        &d.id,
+                        &target.id,
+                        kind,
+                        [proof, target.proof.clone()],
+                    );
+                }
             }
         }
     }
@@ -922,6 +938,70 @@ impl Flows<'_> {
             }
         }
     }
+    fn extra_projects(
+        &mut self,
+        files: &[Source],
+        mapper: &crate::service_coupling::ServiceMapper,
+    ) {
+        if mapper.is_empty() {
+            return;
+        }
+        let deployed: BTreeSet<&str> = self
+            .deployments
+            .iter()
+            .filter(|d| !d.project.is_empty())
+            .map(|d| d.project.as_str())
+            .collect();
+        let hosts: BTreeSet<String> = self.deployments.iter().map(|d| d.host.clone()).collect();
+        let empty = BTreeSet::new();
+        for project in self
+            .projects
+            .iter()
+            .filter(|p| p.ecosystem == "dotnet" && !deployed.contains(p.id.as_str()))
+        {
+            let sources = self.sources(files, project);
+            if sources.is_empty() {
+                continue;
+            }
+            if mapper.is_shared_library_project(project) {
+                for host in &hosts {
+                    let synth = Deployment {
+                        id: crate::service_coupling::shared_lib_marker(&project.path),
+                        project: project.id.clone(),
+                        host: host.clone(),
+                        name: project.name.clone(),
+                        parent: None,
+                        refs: Vec::new(),
+                        waits: Vec::new(),
+                        proof: ServiceEvidence {
+                            file: project.manifest.clone(),
+                            pointer: String::new(),
+                            line: None,
+                            description: "Configured shared library project.".into(),
+                        },
+                    };
+                    self.scan_clients(&synth, &sources, &empty);
+                }
+            } else if let Some(mapped_id) = mapper.map_project(project)
+                && let Some(target_dep) = self.deployments.iter().find(|d| d.id == mapped_id)
+            {
+                self.scan_clients(target_dep, &sources, &empty);
+            }
+        }
+    }
+    fn scan_clients(&mut self, d: &Deployment, sources: &[&Source], shared: &BTreeSet<String>) {
+        for src in sources {
+            let scan = Scan {
+                deployment: d,
+                file: &src.file,
+                shared,
+            };
+            let tokens = resolve_addresses(&src.tokens);
+            for at in 0..tokens.len() {
+                self.client(&scan, &tokens, at);
+            }
+        }
+    }
     fn link_events(&mut self) {
         for (from, bus, event, proof) in &self.publishers {
             for (to, target_bus, target_event, subscription) in &self.subscribers {
@@ -939,7 +1019,11 @@ impl Flows<'_> {
     }
 }
 #[tracing::instrument(skip_all)]
-pub(super) fn augment(root: &Path, report: &mut ServiceTopology) {
+pub(super) fn augment(
+    root: &Path,
+    report: &mut ServiceTopology,
+    services_config: &archguard_core::ServicesConfig,
+) {
     if !report.projects.iter().any(|p| p.ecosystem == "dotnet") {
         return;
     }
@@ -958,18 +1042,28 @@ pub(super) fn augment(root: &Path, report: &mut ServiceTopology) {
         return;
     }
     aspire.replace_services();
+    let mapper = if services_config.is_empty() {
+        None
+    } else {
+        crate::service_coupling::ServiceMapper::new(aspire.report, services_config).ok()
+    };
     let mut flows = Flows {
         deployments: &aspire.deployments,
         projects: &aspire.report.projects,
         brokers: &aspire.brokers,
         edges: aspire.configured_edges(),
+        self_calls: BTreeMap::new(),
         publishers: Vec::new(),
         subscribers: Vec::new(),
     };
     for d in &aspire.deployments {
         flows.deployment(&files, d);
     }
+    if let Some(mapper) = &mapper {
+        flows.extra_projects(&files, mapper);
+    }
     flows.link_events();
     let edges = flows.edges;
-    aspire.finish(edges);
+    let self_calls = flows.self_calls;
+    aspire.finish(edges, self_calls);
 }

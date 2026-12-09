@@ -435,20 +435,15 @@ fn emit(
                 "Static client call linked through bounded local assignments, verified helper bodies and a declared deployment endpoint; execution and branch reachability are not proven.",
             );
             p.line = Some(line);
-            deployment::add(
-                report,
-                &d.id,
-                &targets[0].id,
-                kind,
-                vec![
-                    p,
-                    deployment::proof(
-                        &d.file,
-                        "/environment",
-                        "Endpoint binding from this deployment; values omitted.",
-                    ),
-                ],
-            );
+            let mut evidence = vec![p];
+            if !d.file.is_empty() {
+                evidence.push(deployment::proof(
+                    &d.file,
+                    "/environment",
+                    "Endpoint binding from this deployment; values omitted.",
+                ));
+            }
+            crate::service_coupling::record_call(report, &d.id, &targets[0].id, kind, evidence);
         }
     }
 }
@@ -505,15 +500,92 @@ fn request_is_sent(ts: &[Token], call: usize) -> bool {
     false
 }
 type Package = Vec<(String, Vec<Function>)>;
+struct ExtraGoScanner<'a> {
+    root: &'a Path,
+    deployments: &'a [Deployment],
+    scopes: BTreeSet<String>,
+}
+
+impl<'a> ExtraGoScanner<'a> {
+    fn new(root: &'a Path, deployments: &'a [Deployment]) -> Self {
+        let scopes = deployments.iter().map(|d| d.scope.clone()).collect();
+        Self {
+            root,
+            deployments,
+            scopes,
+        }
+    }
+
+    fn scan(&self, report: &mut ServiceTopology, extra: &crate::service_coupling::ExtraGoSource) {
+        let packages = go_packages(self.root, &extra.dir);
+        if packages.is_empty() {
+            return;
+        }
+        if !extra.is_shared_library {
+            if let Some(d) = self.deployments.iter().find(|d| d.id == extra.owner_id) {
+                for sources in packages.values() {
+                    scan_package(report, d, self.deployments, sources);
+                }
+            }
+            return;
+        }
+        for scope in &self.scopes {
+            let synth = Deployment {
+                id: extra.owner_id.clone(),
+                scope: scope.clone(),
+                env: self.scope_env(scope),
+                ..Default::default()
+            };
+            for sources in packages.values() {
+                scan_package(report, &synth, self.deployments, sources);
+            }
+        }
+    }
+
+    fn scope_env(&self, scope: &str) -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        let mut conflicts = BTreeSet::new();
+        for d in self.deployments.iter().filter(|d| d.scope == scope) {
+            for (k, v) in &d.env {
+                if env.get(k).is_some_and(|prev| prev != v) {
+                    conflicts.insert(k.clone());
+                } else {
+                    env.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        for k in conflicts {
+            env.remove(&k);
+        }
+        env
+    }
+}
+
 #[tracing::instrument(skip_all)]
-pub(super) fn augment(root: &Path, report: &mut ServiceTopology, deployments: &[Deployment]) {
+pub(super) fn augment(
+    root: &Path,
+    report: &mut ServiceTopology,
+    deployments: &[Deployment],
+    mapper: &crate::service_coupling::ServiceMapper,
+    file_graph: Option<&archguard_core::Graph>,
+) {
+    let mut scanned = BTreeSet::new();
     for d in deployments {
         let Some(path) = go_project(report, d) else {
             continue;
         };
+        scanned.insert(path.clone());
         for sources in go_packages(root, &path).values() {
             scan_package(report, d, deployments, sources);
         }
+    }
+    let extras = mapper.extra_go_sources(report, file_graph, &scanned);
+    if extras.is_empty() {
+        return;
+    }
+    let scanner = ExtraGoScanner::new(root, deployments);
+    for extra in &extras {
+        scanner.scan(report, extra);
     }
 }
 fn go_project(report: &ServiceTopology, d: &Deployment) -> Option<String> {

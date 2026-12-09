@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use archguard_core::{
     ArchguardError, Edge, Graph, Node, NodeId, NodeKind, Service, ServiceCycle, ServiceDependency,
-    ServiceDependencyKind, ServiceEvidence, ServiceTopology,
+    ServiceDependencyKind, ServiceEvidence, ServiceTopology, ServicesConfig,
 };
 use serde_yaml_ng::Value;
 
@@ -73,7 +73,21 @@ struct ParsedService {
 /// with `ARCHGUARD_RENDER_MANIFESTS=1` (see `manifest_render`).
 #[tracing::instrument(skip_all)]
 pub fn analyze_services(root: &Path) -> Result<ServiceTopology, ArchguardError> {
-    analyze_services_with(root, &manifest_render::Tools::from_env())
+    analyze_services_with_config(root, &ServicesConfig::default(), None)
+}
+/// Analyze services with `[services]` `module_mappings` and `shared_libraries` attribution (ADR 0035).
+#[tracing::instrument(skip_all)]
+pub fn analyze_services_with_config(
+    root: &Path,
+    services_config: &ServicesConfig,
+    file_graph: Option<&Graph>,
+) -> Result<ServiceTopology, ArchguardError> {
+    TopologyPipeline::run(
+        root,
+        &manifest_render::Tools::from_env(),
+        services_config,
+        file_graph,
+    )
 }
 /// Analyze several projects and merge their Elasticsearch maps and data contracts (ADR 0024/0027); one root equals `analyze_services`.
 pub fn analyze_service_set(roots: &[PathBuf]) -> Result<ServiceTopology, ArchguardError> {
@@ -82,76 +96,159 @@ pub fn analyze_service_set(roots: &[PathBuf]) -> Result<ServiceTopology, Archgua
     crate::ossie_correlate::merge_project_set(&mut report, roots);
     Ok(report)
 }
+#[cfg(test)]
 pub(crate) fn analyze_services_with(
     root: &Path,
     tools: &manifest_render::Tools,
 ) -> Result<ServiceTopology, ArchguardError> {
-    let _session = archguard_flow_common::walk_session::enter();
-    let root = root.canonical()?;
-    if !root.is_dir() {
-        return Err(ArchguardError::Config(
-            "service analysis root must be a directory".into(),
-        ));
-    }
-    let mut report = ServiceTopology {
-        schema_version: 1,
-        root: root.display().to_string(),
-        monorepo: false,
-        monorepo_reason: "No Compose files discovered; no Compose-backed monorepo evidence.".into(),
-        complete: true,
-        ..Default::default()
-    };
-    let discovery = Discovery::new(&root, &mut report)?;
-    let mut files = Vec::new();
-    discover(&root, &discovery, &mut files, &mut report)?;
-    files.sort();
-    let mut parsed = Vec::new();
-    for path in files {
-        let file = relative(&root, &path);
-        report.compose_files.push(file.clone());
-        parse_compose(&root, &path, &file, &mut parsed, &mut report)?;
-    }
-    parsed.sort_by(|a, b| a.service.id.cmp(&b.service.id));
-    compose_dependencies(parsed, &mut report);
-    crate::service_projects::augment(&root, &discovery, &mut report)?;
-    let terraform = service_terraform::deployments(&root, &discovery, &mut report);
-    let (deployments, rendered) =
-        service_deployments::augment(&root, &discovery, &mut report, tools, terraform);
-    service_communications::augment(&root, &mut report);
-    let spring_datasources = service_spring::augment(&root, &mut report);
-    service_clients::augment(&root, &mut report, &deployments);
-    service_datastores::augment(&mut report, &deployments, &spring_datasources, &root);
-    let exposure_views: Vec<_> = deployments.iter().map(|d| d.exposure_view()).collect();
-    service_trust_boundaries::augment(&mut report, &exposure_views);
-    service_tables::augment(&root, &discovery, &mut report);
-    crate::odcs_correlate::augment(&root, &discovery, &mut report);
-    crate::ossie_correlate::augment(&root, &discovery, &mut report);
-    // After the tables: no step above reads `report.elasticsearch` (checked with rg).
-    tracing::info_span!("search_analyze").in_scope(|| {
-        archguard_search::analyze(&root, &discovery, &service_deployments::read, &mut report)
-    });
-    crate::service_data_classification::augment(&root, &discovery, &mut report);
-    service_traces::augment(&root, &mut report);
-    crate::service_flows::augment(&root, &mut report);
-    crate::graphql_contracts::augment(&root, &discovery, &mut report);
-    manifest_render::mark(&mut report, &rendered);
-    if report
-        .projects
-        .iter()
-        .any(|p| matches!(p.ecosystem.as_str(), "go" | "python" | "gradle"))
-    {
-        diagnostic(
+    TopologyPipeline::run(root, tools, &ServicesConfig::default(), None)
+}
+
+struct TopologyPipeline;
+
+impl TopologyPipeline {
+    fn run(
+        root: &Path,
+        tools: &manifest_render::Tools,
+        services_config: &ServicesConfig,
+        file_graph: Option<&Graph>,
+    ) -> Result<ServiceTopology, ArchguardError> {
+        let _session = archguard_flow_common::walk_session::enter();
+        if !services_config.is_empty() {
+            crate::service_coupling::ServiceMapper::new(
+                &ServiceTopology::default(),
+                services_config,
+            )?;
+        }
+        let root = root.canonical()?;
+        if !root.is_dir() {
+            return Err(ArchguardError::Config(
+                "service analysis root must be a directory".into(),
+            ));
+        }
+        let mut report = ServiceTopology {
+            schema_version: 1,
+            root: root.display().to_string(),
+            monorepo: false,
+            monorepo_reason: "No Compose files discovered; no Compose-backed monorepo evidence."
+                .into(),
+            complete: true,
+            ..Default::default()
+        };
+        let discovery = Discovery::new(&root, &mut report)?;
+        Self::collect_compose(&root, &discovery, &mut report)?;
+        crate::service_projects::augment(&root, &discovery, &mut report)?;
+        Self::augment_layers(
+            &root,
+            &discovery,
+            tools,
+            services_config,
+            file_graph,
             &mut report,
-            ".",
-            None,
-            "Communication coverage is partial: Go calls use bounded local value flow; Python/Gradle source clients, dynamic endpoints, generated deployment templates and runtime overrides are not fully resolved. Missing edges do not establish isolation.",
+        )?;
+        Self::finalize(&root, services_config, file_graph, &mut report)?;
+        Ok(report)
+    }
+
+    fn collect_compose(
+        root: &Path,
+        discovery: &Discovery,
+        report: &mut ServiceTopology,
+    ) -> Result<(), ArchguardError> {
+        let mut files = Vec::new();
+        discover(root, discovery, &mut files, report)?;
+        files.sort();
+        let mut parsed = Vec::new();
+        for path in files {
+            let file = relative(root, &path);
+            report.compose_files.push(file.clone());
+            parse_compose(root, &path, &file, &mut parsed, report)?;
+        }
+        parsed.sort_by(|a, b| a.service.id.cmp(&b.service.id));
+        compose_dependencies(parsed, report);
+        Ok(())
+    }
+
+    fn augment_layers(
+        root: &Path,
+        discovery: &Discovery,
+        tools: &manifest_render::Tools,
+        services_config: &ServicesConfig,
+        file_graph: Option<&Graph>,
+        report: &mut ServiceTopology,
+    ) -> Result<(), ArchguardError> {
+        let terraform = service_terraform::deployments(root, discovery, report);
+        let (deployments, rendered) =
+            service_deployments::augment(root, discovery, report, tools, terraform);
+        service_communications::augment(root, report, services_config);
+        let spring_datasources = service_spring::augment(root, report);
+        let mapper = crate::service_coupling::ServiceMapper::new(report, services_config)?;
+        service_clients::augment(root, report, &deployments, &mapper, file_graph);
+        service_datastores::augment(report, &deployments, &spring_datasources, root);
+        let exposure_views: Vec<_> = deployments.iter().map(|d| d.exposure_view()).collect();
+        service_trust_boundaries::augment(report, &exposure_views);
+        service_tables::augment(root, discovery, report);
+        crate::odcs_correlate::augment(root, discovery, report);
+        crate::ossie_correlate::augment(root, discovery, report);
+        // After the tables: no step above reads `report.elasticsearch` (checked with rg).
+        tracing::info_span!("search_analyze").in_scope(|| {
+            archguard_search::analyze(root, discovery, &service_deployments::read, report)
+        });
+        crate::service_data_classification::augment(root, discovery, report);
+        service_traces::augment(root, report);
+        crate::service_flows::augment(root, report);
+        crate::graphql_contracts::augment(root, discovery, report);
+        manifest_render::mark(report, &rendered);
+        Ok(())
+    }
+
+    fn finalize(
+        root: &Path,
+        services_config: &ServicesConfig,
+        file_graph: Option<&Graph>,
+        report: &mut ServiceTopology,
+    ) -> Result<(), ArchguardError> {
+        crate::service_coupling::apply_coupling(root, report, services_config, file_graph)?;
+        if report
+            .projects
+            .iter()
+            .any(|p| matches!(p.ecosystem.as_str(), "go" | "python" | "gradle"))
+        {
+            diagnostic(
+                report,
+                ".",
+                None,
+                "Communication coverage is partial: Go calls use bounded local value flow; Python/Gradle source clients, dynamic endpoints, generated deployment templates and runtime overrides are not fully resolved. Missing edges do not establish isolation.",
+            );
+        }
+        report.cycles = service_cycles(&report.services, &report.dependencies);
+        Self::set_monorepo(report);
+        report.diagnostics.sort();
+        report.diagnostics.dedup();
+        Ok(())
+    }
+
+    /// Monorepo evidence from project roots and verified Compose build contexts.
+    fn set_monorepo(report: &mut ServiceTopology) {
+        let contexts: BTreeSet<&str> = report
+            .services
+            .iter()
+            .filter(|s| !s.compose_file.is_empty())
+            .filter_map(|s| s.build_context.as_deref())
+            .collect();
+        let project_paths: BTreeSet<_> = report
+            .projects
+            .iter()
+            .filter(|project| project.kind != "workspace")
+            .map(|project| project.path.as_str())
+            .collect();
+        report.monorepo = project_paths.len() >= 2 || contexts.len() >= 2;
+        report.monorepo_reason = format!(
+            "{} distinct manifest project roots (excluding workspace aggregators), {} verified local Compose build contexts; at least two project roots or build contexts establish monorepo evidence.",
+            project_paths.len(),
+            contexts.len()
         );
     }
-    report.cycles = service_cycles(&report.services, &report.dependencies);
-    set_monorepo(&mut report);
-    report.diagnostics.sort();
-    report.diagnostics.dedup();
-    Ok(report)
 }
 /// Startup and configured HTTP edges between the parsed Compose services.
 fn compose_dependencies(parsed: Vec<ParsedService>, report: &mut ServiceTopology) {
@@ -194,27 +291,7 @@ fn compose_dependencies(parsed: Vec<ParsedService>, report: &mut ServiceTopology
         })
         .collect();
 }
-/// Monorepo evidence from project roots and verified Compose build contexts.
-fn set_monorepo(report: &mut ServiceTopology) {
-    let contexts: BTreeSet<&str> = report
-        .services
-        .iter()
-        .filter(|s| !s.compose_file.is_empty())
-        .filter_map(|s| s.build_context.as_deref())
-        .collect();
-    let project_paths: BTreeSet<_> = report
-        .projects
-        .iter()
-        .filter(|project| project.kind != "workspace")
-        .map(|project| project.path.as_str())
-        .collect();
-    report.monorepo = project_paths.len() >= 2 || contexts.len() >= 2;
-    report.monorepo_reason = format!(
-        "{} distinct manifest project roots (excluding workspace aggregators), {} verified local Compose build contexts; at least two project roots or build contexts establish monorepo evidence.",
-        project_paths.len(),
-        contexts.len()
-    );
-}
+
 #[tracing::instrument(skip_all)]
 fn discover(
     root: &Path,
@@ -833,22 +910,32 @@ fn http_hosts(raw: &str) -> BTreeSet<String> {
     hosts
 }
 fn service_cycles(services: &[Service], dependencies: &[ServiceDependency]) -> Vec<ServiceCycle> {
-    let indices: BTreeMap<&str, NodeId> = services
+    let mut names: Vec<String> = services.iter().map(|s| s.id.clone()).collect();
+    let mut indices: BTreeMap<String, NodeId> = names
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.id.as_str(), NodeId(i as u32)))
+        .map(|(i, id)| (id.clone(), NodeId(i as u32)))
         .collect();
+    for dep in dependencies {
+        for id in [&dep.from, &dep.to] {
+            if !indices.contains_key(id.as_str()) {
+                let next = NodeId(names.len() as u32);
+                names.push(id.clone());
+                indices.insert(id.clone(), next);
+            }
+        }
+    }
     let mut graph = Graph {
         semantic: None,
         review_kpis: None,
         schema_version: 1,
         root: String::new(),
-        nodes: services
+        nodes: names
             .iter()
             .enumerate()
-            .map(|(i, s)| Node {
+            .map(|(i, id)| Node {
                 id: NodeId(i as u32),
-                name: s.id.clone(),
+                name: id.clone(),
                 kind: NodeKind::File,
                 parent: None,
                 lang: None,
@@ -881,7 +968,7 @@ fn service_cycles(services: &[Service], dependencies: &[ServiceDependency]) -> V
                 nodes: scc
                     .node_ids
                     .into_iter()
-                    .map(|id| services[id.0 as usize].id.clone())
+                    .map(|id| names[id.0 as usize].clone())
                     .collect(),
             });
         }

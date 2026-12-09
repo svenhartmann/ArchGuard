@@ -276,7 +276,11 @@ fn module_mappings_remaps_deployed_service_and_promotes_mapped_self_call() {
     )
     .unwrap();
     fs::write(root.join("orders/go.mod"), "module orders\n").unwrap();
-    fs::write(root.join("orders/main.go"), "package main\nfunc main() {}\n").unwrap();
+    fs::write(
+        root.join("orders/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
     fs::write(root.join("orders-shared/go.mod"), "module orders.shared\n").unwrap();
     fs::write(
         root.join("orders-shared/main.go"),
@@ -353,4 +357,128 @@ fn default_analyze_services_omits_self_calls_when_none_exist() {
     assert!(report.self_calls.is_empty());
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("self_calls"), "{json}");
+}
+
+#[test]
+fn self_call_evidence_is_sorted_by_file_and_line_and_configured_http_is_excluded() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("orders")).unwrap();
+    fs::write(
+        root.join("compose.yaml"),
+        "services:\n  orders:\n    build: ./orders\n    environment:\n      HEALTH: http://orders:8080/health\n",
+    )
+    .unwrap();
+    fs::write(root.join("orders/go.mod"), "module orders\n").unwrap();
+    fs::write(
+        root.join("orders/z.go"),
+        "package main\nimport \"net/http\"\nfunc z(c *http.Client) {\n\treq, _ := http.NewRequest(\"GET\", \"http://orders:8080/z\", nil)\n\tc.Do(req)\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("orders/a.go"),
+        "package main\nimport \"net/http\"\nfunc a1(c *http.Client) {\n\tr1, _ := http.NewRequest(\"GET\", \"http://orders:8080/1\", nil)\n\tc.Do(r1)\n}\nfunc a2(c *http.Client) {\n\tr2, _ := http.NewRequest(\"GET\", \"http://orders:8080/2\", nil)\n\tc.Do(r2)\n}\n",
+    )
+    .unwrap();
+
+    let report = analyze_services(root).unwrap();
+    assert_eq!(report.self_calls.len(), 1, "{:?}", report.self_calls);
+    assert_eq!(report.self_calls[0].kind, Kind::HttpCall);
+    let sites: Vec<(&str, Option<u32>)> = report.self_calls[0]
+        .evidence
+        .iter()
+        .filter(|e| e.file.ends_with(".go"))
+        .map(|e| (e.file.as_str(), e.line))
+        .collect();
+    assert_eq!(
+        sites,
+        vec![
+            ("orders/a.go", Some(4)),
+            ("orders/a.go", Some(8)),
+            ("orders/z.go", Some(4)),
+        ]
+    );
+}
+
+#[test]
+fn transitive_shared_library_imports_attribute_to_consuming_service_without_false_self_calls() {
+    let root = fixture_dir("shared-library");
+    let graph = graph_with_edges(
+        &root,
+        &[
+            "billing/main.go",
+            "orders/main.go",
+            "libs/shared-facade/facade.go",
+            "libs/shared-client/client.go",
+        ],
+        &[(0, 2), (1, 2), (2, 3)],
+    );
+    let config = ServicesConfig {
+        shared_libraries: vec!["libs/shared-*".into()],
+        module_mappings: BTreeMap::new(),
+    };
+
+    let report = analyze_services_with_config(&root, &config, Some(&graph)).unwrap();
+    assert!(report.self_calls.is_empty(), "{:?}", report.self_calls);
+    assert!(report.dependencies.iter().any(|d| {
+        d.from == "compose.yaml::billing"
+            && d.to == "compose.yaml::orders"
+            && d.kind == Kind::HttpCall
+    }));
+}
+
+#[test]
+fn deployed_service_in_shared_libraries_is_attributed_to_consumers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for svc in ["billing", "orders", "core-sdk"] {
+        fs::create_dir_all(root.join(svc)).unwrap();
+        fs::write(root.join(svc).join("go.mod"), format!("module {svc}\n")).unwrap();
+    }
+    fs::write(
+        root.join("compose.yaml"),
+        "services:\n  billing:\n    build: ./billing\n  orders:\n    build: ./orders\n  core-sdk:\n    build: ./core-sdk\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("billing/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("orders/main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("core-sdk/main.go"),
+        "package main\nimport \"net/http\"\nfunc f(c *http.Client) {\n\treq, _ := http.NewRequest(\"GET\", \"http://orders:8080/x\", nil)\n\tc.Do(req)\n}\n",
+    )
+    .unwrap();
+
+    let graph = graph_with_edges(
+        root,
+        &["billing/main.go", "orders/main.go", "core-sdk/main.go"],
+        &[(0, 2), (1, 2)],
+    );
+    let config = ServicesConfig {
+        shared_libraries: vec!["core-sdk".into()],
+        module_mappings: BTreeMap::new(),
+    };
+    let report = analyze_services_with_config(root, &config, Some(&graph)).unwrap();
+
+    assert!(report.self_calls.is_empty(), "{:?}", report.self_calls);
+    assert!(
+        report
+            .dependencies
+            .iter()
+            .all(|d| d.from != "compose.yaml::core-sdk"),
+        "shared library service call must be attributed to consumers: {:?}",
+        report.dependencies
+    );
+    assert!(report.dependencies.iter().any(|d| {
+        d.from == "compose.yaml::billing"
+            && d.to == "compose.yaml::orders"
+            && d.kind == Kind::HttpCall
+    }));
 }
