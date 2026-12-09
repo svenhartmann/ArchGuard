@@ -1327,4 +1327,73 @@ mod tests {
         assert_eq!(merged.edges[0].count, Some(3));
         assert_eq!(merged.edges[0].refs.len(), 2);
     }
+
+    // --------------------------------------------------- additive ops (JSON)
+
+    #[test]
+    fn add_node_and_add_edge_json_roundtrip_and_apply() {
+        let raw = concat!(
+            r#"[{"cut_edge":{"from":"app/billing","to":"domain/money"}},"#,
+            r#"{"move_node":{"node":"domain/x","new_parent":"app"}},"#,
+            r#"{"merge":{"survivor":"app/a","absorbed":"app/b"}},"#,
+            r#"{"add_node":{"node":"app/new.ts"}},"#,
+            r#"{"add_node":{"node":"app/explicit.rs","kind":"file"}},"#,
+            r#"{"add_node":{"node":"infra/db","kind":"module"}},"#,
+            r#"{"add_edge":{"from":"app/new.ts","to":"domain/money"}}]"#
+        );
+        let ops: Vec<SimOp> = serde_json::from_str(raw).expect("parse all five SimOp variants");
+        assert_eq!(ops.len(), 7);
+        let back = serde_json::to_string(&ops).expect("reserialize all five SimOp variants");
+        assert_eq!(back, raw);
+
+        let g = layered_graph();
+        let plan_json = concat!(
+            r#"[{"add_node":{"node":"infra/db/repo.ts"}},"#,
+            r#"{"add_edge":{"from":"app/ui/main.ts","to":"infra/db/repo.ts"}}]"#
+        );
+        let plan: Vec<SimOp> = serde_json::from_str(plan_json).expect("parse additive plan");
+        let after = apply_ops(&g, &plan).expect("apply additive plan");
+        assert!(
+            after
+                .nodes
+                .iter()
+                .any(|n| n.name == "infra" && n.kind == NodeKind::Module)
+        );
+        assert!(
+            after
+                .nodes
+                .iter()
+                .any(|n| n.name == "infra/db" && n.kind == NodeKind::Module)
+        );
+        assert!(
+            after
+                .nodes
+                .iter()
+                .any(|n| n.name == "infra/db/repo.ts" && n.kind == NodeKind::File)
+        );
+        assert_eq!(after.edges.len(), g.edges.len() + 1);
+    }
+
+    #[test]
+    fn add_edge_via_json_detects_layer_violation_and_cycle_in_simulate() {
+        let g = layered_graph();
+        let cut = Cut::new([NodeId(1), NodeId(4), NodeId(6)]);
+
+        let layer_ops: Vec<SimOp> = serde_json::from_str(
+            r#"[{"add_node":{"node":"domain/z/z.ts"}},{"add_edge":{"from":"domain/z/z.ts","to":"app/ui/main.ts"}}]"#,
+        )
+        .expect("parse layer-violating plan");
+        let delta = simulate(&g, &cut, &layer_ops, &layers()).expect("simulate layer violation");
+        assert_eq!(delta.introduced_findings, vec!["layer-1".to_string()]);
+        assert!(delta.resolved_findings.is_empty());
+
+        let cycle_ops: Vec<SimOp> = serde_json::from_str(
+            r#"[{"add_edge":{"from":"app/ui/main.ts","to":"domain/y/y.ts"}},{"add_edge":{"from":"domain/x/x.ts","to":"app/ui/main.ts"}}]"#,
+        )
+        .expect("parse cycle-introducing plan");
+        let cycle_delta = simulate(&g, &cut, &cycle_ops, &[]).expect("simulate new cycle");
+        assert_eq!(cycle_delta.scc_count_before, 0);
+        assert_eq!(cycle_delta.scc_count_after, 1);
+        assert_eq!(cycle_delta.introduced_findings, vec!["scc-1".to_string()]);
+    }
 }
