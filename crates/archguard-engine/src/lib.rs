@@ -111,6 +111,8 @@ mod mutation_report;
 mod ownership;
 mod patterns;
 mod pipeline;
+#[cfg(test)]
+mod plan_validation_tests;
 mod project_set;
 mod quality_findings;
 mod quality_gate;

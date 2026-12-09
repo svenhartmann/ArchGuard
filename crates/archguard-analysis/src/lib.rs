@@ -48,6 +48,8 @@ mod package_cycle;
 #[cfg(test)]
 mod package_cycle_tests;
 mod pc;
+#[cfg(test)]
+mod plan_validation_tests;
 mod refactoring_brief;
 #[cfg(test)]
 mod refactoring_brief_tests;
