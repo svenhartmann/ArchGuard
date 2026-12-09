@@ -103,6 +103,7 @@ mod incremental_check;
 mod incremental_check_tests;
 mod incremental_patch;
 mod lockfiles;
+pub mod loop_depth;
 #[cfg(test)]
 mod loop_depth_tests;
 mod sbom;
@@ -292,6 +293,7 @@ pub use impact::{
     build_change_context_with_impact,
 };
 pub use kpi_payload::ReviewKpis;
+pub use loop_depth::{analyze_loops_and_n_plus_one, analyze_loops_and_n_plus_one_with_inputs};
 pub use mutation_report::{
     MutationFile, MutationLocation, MutationPosition, MutationRecord, MutationReport,
     MutationSummary, import_mutations, mutation_fingerprint, read_mutations,
