@@ -137,8 +137,9 @@ pub struct SimDelta {
 /// call with [`ArchguardError::Analysis`].
 pub fn apply_ops(g: &Graph, ops: &[SimOp]) -> Result<Graph, ArchguardError> {
     let mut work = g.clone();
+    let mut next_id = crate::simulate_add::initial_next_node_id(g);
     for op in ops {
-        apply_op(&mut work, op)?;
+        apply_op(&mut work, op, &mut next_id)?;
     }
     Ok(work)
 }
@@ -203,12 +204,12 @@ pub fn simulate_applied(
 // ------------------------------------------------------------------ ops
 
 /// Apply a single op in place.
-fn apply_op(work: &mut Graph, op: &SimOp) -> Result<(), ArchguardError> {
+fn apply_op(work: &mut Graph, op: &SimOp, next_id: &mut Option<u32>) -> Result<(), ArchguardError> {
     match op {
         SimOp::CutEdge { from, to } => cut_edge(work, from, to),
         SimOp::MoveNode { node, new_parent } => move_node(work, node, new_parent),
         SimOp::Merge { survivor, absorbed } => merge(work, survivor, absorbed),
-        SimOp::AddNode { node, kind } => crate::simulate_add::add_node(work, node, *kind),
+        SimOp::AddNode { node, kind } => crate::simulate_add::add_node(work, node, *kind, next_id),
         SimOp::AddEdge { from, to } => crate::simulate_add::add_edge(work, from, to),
     }
 }
@@ -1627,5 +1628,105 @@ mod tests {
         let after = apply_ops(&g, &ops).expect("merge then add");
         let unique_ids: BTreeSet<NodeId> = after.nodes.iter().map(|n| n.id).collect();
         assert_eq!(unique_ids.len(), after.nodes.len());
+    }
+
+    #[test]
+    fn add_node_after_merging_max_id_node_does_not_reuse_deleted_id() {
+        let g = build(
+            &[
+                ("app", NodeKind::Module, None),
+                ("app/ui", NodeKind::Module, Some("app")),
+                ("app/ui/main.ts", NodeKind::File, Some("app/ui")),
+                ("domain", NodeKind::Module, None),
+                ("domain/x", NodeKind::Module, Some("domain")),
+                ("domain/x/x.ts", NodeKind::File, Some("domain/x")),
+                ("domain/y", NodeKind::Module, Some("domain")),
+            ],
+            &[("app/ui/main.ts", "domain/x/x.ts")],
+        );
+        let max_before = g.nodes.iter().map(|n| n.id.0).max().unwrap();
+        let cut = Cut::at_depth(&g, 1);
+        let ops = vec![
+            SimOp::Merge {
+                survivor: "domain/x".into(),
+                absorbed: "domain/y".into(),
+            },
+            SimOp::AddNode {
+                node: "root.ts".into(),
+                kind: None,
+            },
+            SimOp::AddEdge {
+                from: "root.ts".into(),
+                to: "app/ui/main.ts".into(),
+            },
+            SimOp::AddEdge {
+                from: "app/ui/main.ts".into(),
+                to: "root.ts".into(),
+            },
+        ];
+        let after = apply_ops(&g, &ops).expect("merge max-id then add");
+        let added = after
+            .nodes
+            .iter()
+            .find(|n| n.name == "root.ts")
+            .expect("added node exists");
+        assert!(
+            added.id.0 > max_before,
+            "new node id {:?} must not reuse deleted id <= {max_before}",
+            added.id
+        );
+        let after_cut = translate_cut(&g, &after, &cut, &ops);
+        assert!(
+            after_cut.validate(&after).is_ok(),
+            "translated cut must cover added node after max-id merge"
+        );
+        let delta = simulate(&g, &cut, &ops, &[]).expect("simulate");
+        assert_eq!(delta.scc_count_before, 0);
+        assert_eq!(delta.scc_count_after, 1);
+        assert_eq!(delta.introduced_findings, vec!["scc-1".to_string()]);
+    }
+
+    #[test]
+    fn translate_cut_covers_existing_file_moved_under_added_module() {
+        let g = layered_graph();
+        let cut = Cut::at_depth(&g, 1);
+        let ops = vec![
+            SimOp::AddNode {
+                node: "infra/db".into(),
+                kind: Some(SimNodeKind::Module),
+            },
+            SimOp::MoveNode {
+                node: "domain/x/x.ts".into(),
+                new_parent: "infra/db".into(),
+            },
+        ];
+        let after = apply_ops(&g, &ops).expect("add module then move existing file");
+        let after_cut = translate_cut(&g, &after, &cut, &ops);
+        assert!(
+            after_cut.validate(&after).is_ok(),
+            "translated cut must remain valid when existing file moves under new module: {:?}",
+            after_cut.validate(&after)
+        );
+        let view = aggregate(&after, &after_cut);
+        let mut names: Vec<&str> = view.nodes.iter().map(|n| n.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["app/ui", "domain/x", "domain/y", "infra/db"]);
+        assert!(
+            view.edges.iter().any(|e| {
+                view.node_name(e.from) == Some("domain/y")
+                    && view.node_name(e.to) == Some("infra/db")
+            }),
+            "edge domain/y -> infra/db must be preserved after move"
+        );
+
+        let mut three_layers = layers();
+        three_layers.push(LayerConfig {
+            name: "infra".to_string(),
+            contains: vec!["infra/**".to_string()],
+            may_depend_on: Vec::new(),
+            origin: LayerOrigin::Declared,
+        });
+        let delta = simulate(&g, &cut, &ops, &three_layers).expect("simulate");
+        assert_eq!(delta.introduced_findings, vec!["layer-1".to_string()]);
     }
 }

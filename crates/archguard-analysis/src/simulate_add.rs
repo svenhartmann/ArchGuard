@@ -78,14 +78,19 @@ fn parent_prefixes(path: &str) -> Vec<&str> {
         .collect()
 }
 
-fn next_node_id(g: &Graph) -> Result<NodeId, ArchguardError> {
-    let next = match g.nodes.iter().map(|n| n.id.0).max() {
-        Some(max_id) => max_id
-            .checked_add(1)
-            .ok_or_else(|| ArchguardError::Analysis("simulate: node id overflow".into()))?,
-        None => 0,
-    };
-    Ok(NodeId(next))
+pub(crate) fn initial_next_node_id(g: &Graph) -> Option<u32> {
+    g.nodes
+        .iter()
+        .map(|n| n.id.0)
+        .max()
+        .map_or(Some(0), |max_id| max_id.checked_add(1))
+}
+
+fn alloc_node_id(next_id: &mut Option<u32>) -> Result<NodeId, ArchguardError> {
+    let id =
+        next_id.ok_or_else(|| ArchguardError::Analysis("simulate: node id overflow".into()))?;
+    *next_id = id.checked_add(1);
+    Ok(NodeId(id))
 }
 
 /// Add a planned node to `work`, implicitly creating missing intermediate
@@ -94,6 +99,7 @@ pub(crate) fn add_node(
     work: &mut Graph,
     node: &str,
     kind: Option<SimNodeKind>,
+    next_id: &mut Option<u32>,
 ) -> Result<(), ArchguardError> {
     validate_node_path(node)?;
     if work.nodes.iter().any(|n| n.name == node) {
@@ -116,7 +122,7 @@ pub(crate) fn add_node(
     let (start_idx, mut parent_id) =
         deepest_existing.map_or((0, None), |(idx, id)| (idx + 1, Some(id)));
     for prefix in &prefixes[start_idx..] {
-        let id = next_node_id(work)?;
+        let id = alloc_node_id(next_id)?;
         work.nodes.push(Node {
             id,
             name: (*prefix).to_string(),
@@ -126,7 +132,7 @@ pub(crate) fn add_node(
         });
         parent_id = Some(id);
     }
-    let id = next_node_id(work)?;
+    let id = alloc_node_id(next_id)?;
     work.nodes.push(Node {
         id,
         name: node.to_string(),
@@ -182,16 +188,16 @@ pub(crate) fn integrate_added_nodes(
     visible: &mut BTreeSet<NodeId>,
 ) {
     let before_ids: BTreeSet<NodeId> = before.nodes.iter().map(|n| n.id).collect();
-    let has_children: BTreeSet<NodeId> = after.nodes.iter().filter_map(|n| n.parent).collect();
-    let mut new_leaves: Vec<&Node> = after
-        .nodes
-        .iter()
-        .filter(|n| !before_ids.contains(&n.id) && !has_children.contains(&n.id))
-        .collect();
-    if new_leaves.is_empty() {
+    if after.nodes.iter().all(|n| before_ids.contains(&n.id)) {
         return;
     }
-    new_leaves.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    let has_children: BTreeSet<NodeId> = after.nodes.iter().filter_map(|n| n.parent).collect();
+    let mut leaves: Vec<&Node> = after
+        .nodes
+        .iter()
+        .filter(|n| !has_children.contains(&n.id))
+        .collect();
+    leaves.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let cut_depth = cut
         .nodes()
         .iter()
@@ -203,11 +209,13 @@ pub(crate) fn integrate_added_nodes(
         .iter()
         .flat_map(|id| after.ancestors_of(*id))
         .collect();
-    for leaf in new_leaves {
+    for leaf in leaves {
         let mut chain = after.ancestors_of(leaf.id);
         chain.reverse();
         chain.push(leaf.id);
-        if chain.iter().any(|id| visible.contains(id)) {
+        if chain.iter().all(|id| before_ids.contains(id))
+            || chain.iter().any(|id| visible.contains(id))
+        {
             continue;
         }
         let chosen_idx = chain
@@ -306,7 +314,8 @@ mod tests {
     #[test]
     fn add_node_creates_implicit_parents_and_rejects_collisions_and_file_parents() {
         let mut g = empty_graph();
-        add_node(&mut g, "infra/db/repo.ts", None).unwrap();
+        let mut next_id = initial_next_node_id(&g);
+        add_node(&mut g, "infra/db/repo.ts", None, &mut next_id).unwrap();
         assert_eq!(g.nodes.len(), 3);
         assert_eq!(g.nodes[0].name, "infra");
         assert_eq!(g.nodes[0].kind, NodeKind::Module);
@@ -319,14 +328,15 @@ mod tests {
         assert_eq!(g.nodes[2].parent, Some(g.nodes[1].id));
 
         // Collision with existing node fails.
-        let err = add_node(&mut g, "infra/db/repo.ts", None).unwrap_err();
+        let err = add_node(&mut g, "infra/db/repo.ts", None, &mut next_id).unwrap_err();
         assert!(matches!(err, ArchguardError::Analysis(_)), "{err}");
-        let err = add_node(&mut g, "infra/db", Some(SimNodeKind::Module)).unwrap_err();
+        let err =
+            add_node(&mut g, "infra/db", Some(SimNodeKind::Module), &mut next_id).unwrap_err();
         assert!(matches!(err, ArchguardError::Analysis(_)), "{err}");
 
         // Adding a child under a file node fails without mutating the graph.
         let count_before = g.nodes.len();
-        let err = add_node(&mut g, "infra/db/repo.ts/child.ts", None).unwrap_err();
+        let err = add_node(&mut g, "infra/db/repo.ts/child.ts", None, &mut next_id).unwrap_err();
         assert!(matches!(err, ArchguardError::Analysis(_)), "{err}");
         assert_eq!(g.nodes.len(), count_before);
     }
@@ -334,8 +344,9 @@ mod tests {
     #[test]
     fn add_edge_validates_endpoints_self_edge_and_idempotency() {
         let mut g = empty_graph();
-        add_node(&mut g, "app/a.rs", None).unwrap();
-        add_node(&mut g, "domain/b.rs", None).unwrap();
+        let mut next_id = initial_next_node_id(&g);
+        add_node(&mut g, "app/a.rs", None, &mut next_id).unwrap();
+        add_node(&mut g, "domain/b.rs", None, &mut next_id).unwrap();
 
         let err = add_edge(&mut g, "missing", "domain/b.rs").unwrap_err();
         assert!(matches!(err, ArchguardError::Analysis(_)), "{err}");
