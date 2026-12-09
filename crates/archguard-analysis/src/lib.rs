@@ -39,6 +39,8 @@ mod goals;
 #[cfg(test)]
 mod goals_tests;
 mod health;
+#[cfg(test)]
+mod hotspot_profiles_tests;
 mod lakos;
 mod layer_drift;
 mod layers;

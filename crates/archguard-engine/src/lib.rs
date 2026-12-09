@@ -59,6 +59,8 @@ mod history_git;
 mod history_git_tests;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod hotspot_profiles_tests;
 mod staged;
 pub use staged::{
     CANCELLED, GitBranch, GitBranches, compare_branches, compare_branches_cancellable,
