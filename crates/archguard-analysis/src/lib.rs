@@ -48,6 +48,9 @@ mod package_cycle;
 #[cfg(test)]
 mod package_cycle_tests;
 mod pc;
+mod plan_validation;
+#[cfg(test)]
+mod plan_validation_tests;
 mod refactoring_brief;
 #[cfg(test)]
 mod refactoring_brief_tests;
@@ -99,6 +102,10 @@ pub use package_cycle::{
     explain_package_cycle, source_scope,
 };
 pub use pc::{propagation_cost, propagation_cost_with_sccs};
+pub use plan_validation::{
+    PlanFinding, PlanFindingKind, PlanRules, PlanStatus, PlanValidation, ReviewGateComparison,
+    validate_plan,
+};
 pub use refactoring_brief::{
     BRIEF_SCHEMA_VERSION, BriefBoundaries, BriefMeta, BriefOperation, BriefProvenance, BriefSource,
     BriefVerificationCommands, DependencyViolationInvariant, LayerPairInvariant,
