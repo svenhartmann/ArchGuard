@@ -7,7 +7,7 @@
 //! `call_chain`. Uninstrumented languages remain explicitly `unmeasured`.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use archguard_core::{
     CallAnalysis, CallClass, CallMethod, DEEP_ANALYSIS_SCHEMA_VERSION, LanguageLoopCoverage,
@@ -169,67 +169,97 @@ impl<'a> LoopGraph<'a> {
         let comp = &sccs.components[cid];
         let rev_internal = build_internal_reverse(comp, &self.edges, &sccs.comp_of, cid);
 
-        if let Some(anchor) = self.best_node_in(comp, &state.depth) {
-            self.propagate_reverse_bfs(comp, &[anchor], &rev_internal, state);
+        let initial_seeds: Vec<usize> = comp
+            .iter()
+            .copied()
+            .filter(|&u| state.depth[u] > 0)
+            .collect();
+        if !initial_seeds.is_empty() {
+            self.propagate_reverse_priority(&initial_seeds, &rev_internal, state, false);
         }
 
         let snapshot = state.depth.clone();
         let mut boosted = Vec::new();
         for &u in comp {
+            let before = state.depth[u];
             for edge in &self.edges[u] {
-                if sccs.comp_of[edge.to] != cid || edge.loop_depth == 0 {
+                if sccs.comp_of[edge.to] != cid {
                     continue;
                 }
                 let cand = edge.loop_depth.saturating_add(snapshot[edge.to]);
-                if self.consider_step(u, edge, cand, state) {
-                    boosted.push(u);
+                if edge.loop_depth > 0 {
+                    self.consider_step(u, edge, cand, state);
+                } else {
+                    self.consider_step_strict(u, edge, cand, state);
                 }
+            }
+            if state.depth[u] > before {
+                boosted.push(u);
             }
         }
         if !boosted.is_empty() {
-            boosted.sort_by(|&a, &b| {
-                (Reverse(state.depth[a]), self.methods[a].id.as_str())
-                    .cmp(&(Reverse(state.depth[b]), self.methods[b].id.as_str()))
-            });
-            boosted.dedup();
-            self.propagate_reverse_bfs(comp, &boosted, &rev_internal, state);
+            self.propagate_reverse_priority(&boosted, &rev_internal, state, true);
         }
     }
 
-    fn best_node_in(&self, comp: &[usize], depth: &[u32]) -> Option<usize> {
-        comp.iter().copied().min_by(|&a, &b| {
-            (Reverse(depth[a]), self.methods[a].id.as_str())
-                .cmp(&(Reverse(depth[b]), self.methods[b].id.as_str()))
-        })
-    }
-
-    fn propagate_reverse_bfs(
+    fn propagate_reverse_priority(
         &self,
-        comp: &[usize],
         seeds: &[usize],
         rev_internal: &HashMap<usize, Vec<(usize, CallEdge)>>,
         state: &mut TransitiveState,
+        zero_depth_only: bool,
     ) {
-        let mut visited: HashSet<usize> = HashSet::with_capacity(comp.len());
-        let mut queue: VecDeque<usize> = VecDeque::new();
+        let mut settled: HashSet<usize> = HashSet::new();
+        let mut heap: BinaryHeap<(u32, Reverse<&str>, usize)> = BinaryHeap::new();
         for &seed in seeds {
-            if visited.insert(seed) {
-                queue.push_back(seed);
-            }
+            heap.push((
+                state.depth[seed],
+                Reverse(self.methods[seed].id.as_str()),
+                seed,
+            ));
         }
-        while let Some(v) = queue.pop_front() {
+        while let Some((d_v, _, v)) = heap.pop() {
+            if !settled.insert(v) {
+                continue;
+            }
             let Some(incoming) = rev_internal.get(&v) else {
                 continue;
             };
             for (u, edge) in incoming {
-                if !visited.insert(*u) {
+                if settled.contains(u) || (zero_depth_only && edge.loop_depth > 0) {
                     continue;
                 }
-                let cand = edge.loop_depth.saturating_add(state.depth[v]);
-                self.consider_step(*u, edge, cand, state);
-                queue.push_back(*u);
+                let cand = edge.loop_depth.saturating_add(d_v);
+                let updated = if zero_depth_only {
+                    self.consider_step_strict(*u, edge, cand, state)
+                } else {
+                    self.consider_step(*u, edge, cand, state)
+                };
+                if updated {
+                    heap.push((state.depth[*u], Reverse(self.methods[*u].id.as_str()), *u));
+                }
             }
         }
+    }
+
+    fn consider_step_strict(
+        &self,
+        u: usize,
+        edge: &CallEdge,
+        cand: u32,
+        state: &mut TransitiveState,
+    ) -> bool {
+        if cand <= state.depth[u] {
+            return false;
+        }
+        state.depth[u] = cand;
+        state.next[u] = Some(StepChoice {
+            to: edge.to,
+            file: edge.file.clone(),
+            line: edge.line,
+            loop_depth: edge.loop_depth,
+        });
+        true
     }
 
     fn consider_step(

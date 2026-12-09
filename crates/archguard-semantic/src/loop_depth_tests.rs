@@ -349,3 +349,45 @@ fn no_loop_methods_and_large_graph_terminate_cleanly() {
             .all(|m| m.local_loop_depth == 0 && m.transitive_loop_depth == 0)
     );
 }
+
+#[test]
+fn cyclic_scc_propagates_zero_depth_entry_and_avoids_bfs_shortcut_lock_in() {
+    let mut b = GraphBuilder::new("go", "ready");
+    b.add_method("go:entry", "cyc.go", 1, 0);
+    b.add_method("go:a", "cyc.go", 10, 1);
+    b.add_method("go:b", "cyc.go", 20, 0);
+    b.add_call("go:entry", "go:a", "cyc.go", 2, 0);
+    b.add_call("go:a", "go:b", "cyc.go", 12, 0);
+    b.add_call("go:b", "go:a", "cyc.go", 22, 1);
+
+    b.add_method("go:sa", "short.go", 1, 1);
+    b.add_method("go:sb", "short.go", 10, 0);
+    b.add_method("go:sc", "short.go", 20, 0);
+    b.add_call("go:sc", "go:sa", "short.go", 21, 0);
+    b.add_call("go:sb", "go:sa", "short.go", 12, 1);
+    b.add_call("go:sc", "go:sb", "short.go", 22, 0);
+    b.add_call("go:sa", "go:sc", "short.go", 3, 0);
+
+    let report = analyze_loop_depth(&b.build());
+    let by_id = |id: &str| report.methods.iter().find(|m| m.method_id == id).unwrap();
+
+    assert_eq!(by_id("go:a").transitive_loop_depth, 2);
+    assert!(!by_id("go:a").call_chain.is_empty());
+    assert_eq!(by_id("go:b").transitive_loop_depth, 2);
+    let entry = by_id("go:entry");
+    assert_eq!(entry.transitive_loop_depth, 2);
+    assert_eq!(entry.call_chain.len(), 3);
+    assert!(
+        report
+            .nested_loop_hotspots
+            .iter()
+            .any(|m| m.method_id == "go:entry")
+    );
+
+    for id in ["go:sa", "go:sb", "go:sc"] {
+        let m = by_id(id);
+        assert!(m.in_recursive_loop_cycle, "{id} must be cyclic");
+        assert_eq!(m.transitive_loop_depth, 2, "{id} shortcut lock-in: {m:?}");
+    }
+    assert_eq!(by_id("go:sc").call_chain[0].to_method, "go:sb");
+}

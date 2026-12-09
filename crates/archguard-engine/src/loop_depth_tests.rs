@@ -397,3 +397,161 @@ fn recursive_cycle_with_io_terminates_and_flags_recursive_n_plus_one() {
             .any(|c| c.kind == NPlusOneKind::Sql && c.method_id == "m:a" && c.target == "nodes")
     );
 }
+
+#[test]
+fn self_recursive_indirect_sql_and_grpc_n_plus_one_emit_finite_chains() {
+    let calls = synthetic_calls(
+        vec![
+            synthetic_method("m:walk", "walk", "orders/tree.py", 1, Some(10)),
+            synthetic_method("m:fetch_sql", "fetch_sql", "orders/tree.py", 12, Some(18)),
+            synthetic_method("m:walk_g", "walk_g", "orders/tree.py", 48, Some(56)),
+            synthetic_method("m:fetch_grpc", "fetch_grpc", "orders/tree.py", 58, Some(64)),
+        ],
+        vec![
+            project_call("m:walk", "m:fetch_sql", "orders/tree.py", 4),
+            project_call("m:walk", "m:walk", "orders/tree.py", 7),
+            project_call("m:walk_g", "m:fetch_grpc", "orders/tree.py", 51),
+            project_call("m:walk_g", "m:walk_g", "orders/tree.py", 54),
+        ],
+        vec![
+            ("m:walk", 1),
+            ("m:fetch_sql", 0),
+            ("m:walk_g", 1),
+            ("m:fetch_grpc", 0),
+        ],
+        vec![
+            ("m:walk", Some("m:walk"), "orders/tree.py", 7, 1),
+            ("m:walk_g", Some("m:walk_g"), "orders/tree.py", 54, 1),
+        ],
+    );
+    let mut topology = ServiceTopology::default();
+    topology.datastores.accesses.push(TableAccess {
+        service: "orders".into(),
+        table: "details".into(),
+        schema: None,
+        mode: AccessMode::Read,
+        evidence: vec![ev("orders/tree.py", 15)],
+    });
+    topology.dependencies.push(ServiceDependency {
+        from: "orders".into(),
+        to: "inventory".into(),
+        kind: ServiceDependencyKind::GrpcCall,
+        evidence: vec![ev("orders/tree.py", 61)],
+    });
+
+    let report = analyze_loops_and_n_plus_one_with_inputs(&calls, &topology);
+    let sql = report
+        .n_plus_one_candidates
+        .iter()
+        .find(|c| c.kind == NPlusOneKind::Sql && c.method_id == "m:walk")
+        .expect("self-recursive indirect SQL N+1 must be emitted");
+    assert_eq!(sql.loop_depth, 1);
+    let sql_edges: Vec<(&str, &str)> = sql
+        .call_chain
+        .iter()
+        .map(|s| (s.from_method.as_str(), s.to_method.as_str()))
+        .collect();
+    assert_eq!(
+        sql_edges,
+        vec![("m:walk", "m:walk"), ("m:walk", "m:fetch_sql")]
+    );
+    let grpc = report
+        .n_plus_one_candidates
+        .iter()
+        .find(|c| c.kind == NPlusOneKind::Grpc && c.method_id == "m:walk_g")
+        .expect("self-recursive indirect gRPC N+1 must be emitted");
+    assert_eq!(grpc.loop_depth, 1);
+    assert_eq!(grpc.call_chain.len(), 2);
+}
+
+#[test]
+fn mutually_recursive_indirect_http_n_plus_one_emits_finite_chain() {
+    let calls = synthetic_calls(
+        vec![
+            synthetic_method("m:walk_a", "walk_a", "orders/tree.py", 20, Some(30)),
+            synthetic_method("m:walk_b", "walk_b", "orders/tree.py", 32, Some(38)),
+            synthetic_method("m:fetch_http", "fetch_http", "orders/tree.py", 40, Some(46)),
+        ],
+        vec![
+            project_call("m:walk_a", "m:fetch_http", "orders/tree.py", 23),
+            project_call("m:walk_a", "m:walk_b", "orders/tree.py", 26),
+            project_call("m:walk_b", "m:walk_a", "orders/tree.py", 35),
+        ],
+        vec![("m:walk_a", 1), ("m:walk_b", 0), ("m:fetch_http", 0)],
+        vec![("m:walk_a", Some("m:walk_b"), "orders/tree.py", 26, 1)],
+    );
+    let mut topology = ServiceTopology::default();
+    topology.dependencies.push(ServiceDependency {
+        from: "orders".into(),
+        to: "billing".into(),
+        kind: ServiceDependencyKind::HttpCall,
+        evidence: vec![ev("orders/tree.py", 43)],
+    });
+
+    let report = analyze_loops_and_n_plus_one_with_inputs(&calls, &topology);
+    let http = report
+        .n_plus_one_candidates
+        .iter()
+        .find(|c| c.kind == NPlusOneKind::Http && c.method_id == "m:walk_a")
+        .expect("mutually-recursive indirect HTTP N+1 must be emitted");
+    assert_eq!(http.loop_depth, 1);
+    let http_edges: Vec<(&str, &str)> = http
+        .call_chain
+        .iter()
+        .map(|s| (s.from_method.as_str(), s.to_method.as_str()))
+        .collect();
+    assert_eq!(
+        http_edges,
+        vec![
+            ("m:walk_a", "m:walk_b"),
+            ("m:walk_b", "m:walk_a"),
+            ("m:walk_a", "m:fetch_http")
+        ]
+    );
+}
+
+#[test]
+fn scc_shortcut_does_not_freeze_indirect_n_plus_one_depth() {
+    let calls = synthetic_calls(
+        vec![
+            synthetic_method("m:outer", "outer", "orders/scc.py", 1, Some(8)),
+            synthetic_method("m:target", "target", "orders/scc.py", 10, Some(18)),
+            synthetic_method("m:b", "b", "orders/scc.py", 20, Some(28)),
+            synthetic_method("m:c", "c", "orders/scc.py", 30, Some(38)),
+        ],
+        vec![
+            project_call("m:outer", "m:c", "orders/scc.py", 4),
+            project_call("m:c", "m:target", "orders/scc.py", 32),
+            project_call("m:b", "m:target", "orders/scc.py", 24),
+            project_call("m:c", "m:b", "orders/scc.py", 34),
+            project_call("m:target", "m:c", "orders/scc.py", 15),
+        ],
+        vec![("m:outer", 1), ("m:target", 0), ("m:b", 1), ("m:c", 0)],
+        vec![
+            ("m:outer", Some("m:c"), "orders/scc.py", 4, 1),
+            ("m:b", Some("m:target"), "orders/scc.py", 24, 1),
+        ],
+    );
+    let mut topology = ServiceTopology::default();
+    topology.datastores.accesses.push(TableAccess {
+        service: "orders".into(),
+        table: "items".into(),
+        schema: None,
+        mode: AccessMode::Read,
+        evidence: vec![ev("orders/scc.py", 12)],
+    });
+
+    let report = analyze_loops_and_n_plus_one_with_inputs(&calls, &topology);
+    let outer = report
+        .n_plus_one_candidates
+        .iter()
+        .find(|c| c.method_id == "m:outer" && c.target == "items")
+        .expect("outer indirect SQL N+1");
+    assert_eq!(outer.loop_depth, 2);
+    let chain_targets: Vec<&str> = outer
+        .call_chain
+        .iter()
+        .map(|s| s.to_method.as_str())
+        .collect();
+    assert_eq!(chain_targets, vec!["m:c", "m:b", "m:target"]);
+}

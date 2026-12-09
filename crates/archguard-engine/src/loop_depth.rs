@@ -5,7 +5,7 @@
 //! and indirect static N+1 candidates backed by `file:line` call chains.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use archguard_core::{
@@ -442,9 +442,7 @@ impl<'a> NPlusOneCorrelator<'a> {
                     site.label, target_m.name
                 ),
             });
-        } else if let Some((depth, chain)) =
-            self.best_loop_chain(target_idx, target_idx, reach, false)
-        {
+        } else if let Some((depth, chain)) = self.best_loop_chain(target_idx, target_idx, reach) {
             out.push(NPlusOneCandidate {
                 kind: site.kind,
                 method_id: target_m.id.clone(),
@@ -475,8 +473,7 @@ impl<'a> NPlusOneCorrelator<'a> {
             if caller_idx == target_idx {
                 continue;
             }
-            let Some((chain_depth, chain)) =
-                self.best_loop_chain(caller_idx, target_idx, reach, true)
+            let Some((chain_depth, chain)) = self.best_loop_chain(caller_idx, target_idx, reach)
             else {
                 continue;
             };
@@ -503,7 +500,6 @@ impl<'a> NPlusOneCorrelator<'a> {
         caller: usize,
         target: usize,
         reach: &ReachTable,
-        forbid_revisit_caller: bool,
     ) -> Option<(u32, Vec<LoopCallStep>)> {
         let mut best_depth = 0u32;
         let mut best_edge: Option<&GraphEdge> = None;
@@ -514,9 +510,6 @@ impl<'a> NPlusOneCorrelator<'a> {
             let Some(tail_depth) = reach.dist[edge.to] else {
                 continue;
             };
-            if forbid_revisit_caller && self.path_visits(edge.to, target, caller, &reach.next) {
-                continue;
-            }
             let cand = edge.loop_depth.saturating_add(tail_depth);
             let better = best_edge.is_none()
                 || cand > best_depth
@@ -531,27 +524,6 @@ impl<'a> NPlusOneCorrelator<'a> {
         let mut chain = vec![self.to_step(first)];
         chain.extend(self.follow_path(first.to, target, &reach.next));
         Some((best_depth, chain))
-    }
-
-    fn path_visits(
-        &self,
-        start: usize,
-        target: usize,
-        forbidden: usize,
-        next: &[Option<GraphEdge>],
-    ) -> bool {
-        let mut curr = start;
-        let mut seen = HashSet::new();
-        while curr != target {
-            if curr == forbidden || !seen.insert(curr) {
-                return true;
-            }
-            let Some(edge) = &next[curr] else {
-                return true;
-            };
-            curr = edge.to;
-        }
-        false
     }
 
     fn follow_path(
@@ -663,17 +635,17 @@ impl<'a> NPlusOneCorrelator<'a> {
         dist: &mut [Option<u32>],
         next: &mut [Option<GraphEdge>],
     ) {
-        let mut visited: HashSet<usize> = HashSet::new();
-        let mut queue: VecDeque<usize> = VecDeque::new();
+        let mut settled: HashSet<usize> = HashSet::new();
+        let mut heap: BinaryHeap<(u32, Reverse<&str>, usize)> = BinaryHeap::new();
         for &seed in seeds {
-            if visited.insert(seed) {
-                queue.push_back(seed);
+            if let Some(d) = dist[seed] {
+                heap.push((d, Reverse(self.methods[seed].id.as_str()), seed));
             }
         }
-        while let Some(v) = queue.pop_front() {
-            let Some(d_v) = dist[v] else {
+        while let Some((d_v, _, v)) = heap.pop() {
+            if !settled.insert(v) {
                 continue;
-            };
+            }
             let mut incoming: Vec<&GraphEdge> = self.rev[v]
                 .iter()
                 .filter(|e| self.sccs.comp_of[e.from] == cid && e.from != v)
@@ -687,12 +659,17 @@ impl<'a> NPlusOneCorrelator<'a> {
                 ))
             });
             for edge in incoming {
-                if !visited.insert(edge.from) {
+                if settled.contains(&edge.from) {
                     continue;
                 }
                 let cand = edge.loop_depth.saturating_add(d_v);
-                update_reach(edge.from, edge, cand, dist, next, &self.methods);
-                queue.push_back(edge.from);
+                if update_reach(edge.from, edge, cand, dist, next, &self.methods) {
+                    heap.push((
+                        cand,
+                        Reverse(self.methods[edge.from].id.as_str()),
+                        edge.from,
+                    ));
+                }
             }
         }
     }
