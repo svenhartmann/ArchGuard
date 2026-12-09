@@ -16,6 +16,7 @@ mod closed_stdout_cli;
 mod comparison_cli;
 mod cycles_empty_cli;
 mod db_cli;
+mod db_rich;
 mod decompose_cli;
 mod diagram_cli;
 mod doc_cli;
