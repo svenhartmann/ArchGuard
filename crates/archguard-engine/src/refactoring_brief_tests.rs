@@ -1,6 +1,9 @@
 //! Engine-level tests for project refactoring briefs, Markdown rendering, and IO.
 
-use archguard_analysis::{BRIEF_SCHEMA_VERSION, BriefCheckStatus, SimOp};
+use archguard_analysis::{
+    AddedEdgeInvariant, AddedNodeInvariant, BRIEF_SCHEMA_VERSION, BriefCheckStatus, SimNodeKind,
+    SimOp,
+};
 use archguard_core::Ref;
 
 use crate::config::load_config;
@@ -199,6 +202,20 @@ fn additive_project_brief_renders_markdown_and_round_trips_json() {
     std::fs::write(&brief_path, serde_json::to_string_pretty(&brief).unwrap()).unwrap();
     let reread = read_brief_file(&brief_path).unwrap();
     assert_eq!(reread, brief);
+    assert_eq!(
+        reread.target_invariants.added_nodes,
+        vec![AddedNodeInvariant {
+            node: "app/new_svc.ts".into(),
+            kind: SimNodeKind::File,
+        }]
+    );
+    assert_eq!(
+        reread.target_invariants.added_edges,
+        vec![AddedEdgeInvariant {
+            from: "app/new_svc.ts".into(),
+            to: "lib/two.ts".into(),
+        }]
+    );
 
     let md = render_brief_markdown(&reread);
     assert!(md.contains("- Add file `app/new_svc.ts`"), "{md}");

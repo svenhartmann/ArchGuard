@@ -5,11 +5,12 @@ use archguard_core::{
 };
 
 use crate::refactoring_brief::{
-    BRIEF_SCHEMA_VERSION, BriefMeta, BriefSource, MAX_BRIEF_EVIDENCE, build_refactoring_brief,
+    AddedEdgeInvariant, AddedNodeInvariant, BRIEF_SCHEMA_VERSION, BriefMeta, BriefSource,
+    MAX_BRIEF_EVIDENCE, build_refactoring_brief,
 };
 use crate::refactoring_brief_verify::{BriefCheckStatus, verify_refactoring_brief};
 use crate::repair_plans::{DEFAULT_MAX_EXAMINED, plan_cycle_repairs};
-use crate::simulate::{SimOp, apply_ops};
+use crate::simulate::{SimNodeKind, SimOp, apply_ops};
 
 fn build(nodes: &[(&str, NodeKind, Option<&str>)], edges: &[(&str, &str)]) -> Graph {
     let id_of = |name: &str| -> NodeId {
@@ -469,24 +470,36 @@ fn add_node_and_add_edge_brief_records_operations_and_boundaries() {
     assert_eq!(brief.operations[3].affected_files, vec!["app/new_svc.ts"]);
     assert_eq!(brief.operations[3].reference_count, 0);
     assert!(brief.operations[3].evidence.is_empty());
+    let added: Vec<(&str, SimNodeKind)> = brief
+        .target_invariants
+        .added_nodes
+        .iter()
+        .map(|n| (n.node.as_str(), n.kind))
+        .collect();
+    assert_eq!(
+        added,
+        vec![
+            ("app/new_svc.ts", SimNodeKind::File),
+            ("infra/db", SimNodeKind::Module),
+            ("infra/db/repo.ts", SimNodeKind::File),
+        ]
+    );
+    assert_eq!(
+        brief.target_invariants.added_edges,
+        vec![AddedEdgeInvariant {
+            from: "app/new_svc.ts".into(),
+            to: "infra/db/repo.ts".into(),
+        }]
+    );
     for m in ["app", "infra", "infra/db"] {
         assert!(brief.boundaries.affected_modules.contains(&m.into()), "{m}");
     }
+    let allowed = &brief.boundaries.allowed_dependencies;
+    assert!(allowed.contains(&"app -> infra".into()), "{allowed:?}");
+    let forbidden = &brief.boundaries.forbidden_dependencies;
     assert!(
-        brief
-            .boundaries
-            .allowed_dependencies
-            .contains(&"app -> infra".into()),
-        "{:?}",
-        brief.boundaries.allowed_dependencies
-    );
-    assert!(
-        brief
-            .boundaries
-            .forbidden_dependencies
-            .contains(&"layer infra -> app (declared layer)".into()),
-        "{:?}",
-        brief.boundaries.forbidden_dependencies
+        forbidden.contains(&"layer infra -> app (declared layer)".into()),
+        "{forbidden:?}"
     );
 }
 
@@ -614,6 +627,13 @@ fn add_edge_verification_uses_subtree_semantics_for_module_endpoints() {
         },
     )
     .unwrap();
+    assert_eq!(
+        brief.target_invariants.added_nodes,
+        vec![AddedNodeInvariant {
+            node: "infra".into(),
+            kind: SimNodeKind::Module,
+        }]
+    );
 
     // Real implementation adds file under infra and file-to-file edge app/one.ts -> infra/repo.ts.
     let realized = build(
@@ -736,16 +756,14 @@ fn schema_v1_brief_without_additive_fields_deserializes_and_verifies() {
         },
     )
     .unwrap();
-    let mut value = serde_json::to_value(&brief).unwrap();
-    let inv = value["target_invariants"].as_object_mut().unwrap();
-    inv.remove("added_nodes");
-    inv.remove("added_edges");
-    let legacy_json = serde_json::to_string(&value).unwrap();
-    assert!(!legacy_json.contains("added_nodes"));
-    assert!(!legacy_json.contains("added_edges"));
-
-    let parsed: crate::refactoring_brief::RefactoringBrief =
-        serde_json::from_str(&legacy_json).unwrap();
+    let json = serde_json::to_string(&brief).unwrap();
+    assert!(
+        !json.contains("added_nodes") && !json.contains("added_edges"),
+        "empty additive invariants must be omitted for wire compatibility: {json}"
+    );
+    let parsed: crate::refactoring_brief::RefactoringBrief = serde_json::from_str(&json).unwrap();
+    assert!(parsed.target_invariants.added_nodes.is_empty());
+    assert!(parsed.target_invariants.added_edges.is_empty());
     let fixed = apply_ops(&g, &ops).unwrap();
     let res = verify_refactoring_brief(
         &parsed,

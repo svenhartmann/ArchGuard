@@ -7,24 +7,28 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use archguard_core::{
-    ArchguardError, Cut, DependencyRule, Edge, Graph, LayerConfig, LayerOrigin, NodeId, NodeKind,
-    Ref, aggregate,
+    ArchguardError, Cut, DependencyRule, Graph, LayerConfig, LayerOrigin, NodeId, Ref, aggregate,
 };
+use globset::GlobSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::baseline::cycle_hash;
 use crate::lakos::lakos_metrics_with_sccs;
 use crate::layers::{assign_layers, compile_layers};
+pub use crate::refactoring_brief_ops::{
+    AddedEdgeInvariant, AddedNodeInvariant, BriefOperation, MAX_BRIEF_EVIDENCE,
+    MergedNodeInvariant, RelocatedNodeInvariant, RemovedEdgeInvariant,
+};
+use crate::refactoring_brief_ops::{
+    collect_op_affected_modules, collect_operations, op_invariants, resolve_sim_node_kind,
+};
 use crate::rules::dependency_rule_violations;
 use crate::scc::{Scc, find_sccs};
-use crate::simulate::{SimNodeKind, SimOp, apply_ops, subtree, translate_cut};
+use crate::simulate::{SimNodeKind, SimOp, apply_ops, translate_cut};
 
 /// Current canonical schema version of [`RefactoringBrief`].
 pub const BRIEF_SCHEMA_VERSION: u32 = 1;
-
-/// Maximum deduplicated `file:line:raw` evidence entries stored per operation.
-pub const MAX_BRIEF_EVIDENCE: usize = 50;
 
 /// Origin of a [`RefactoringBrief`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,45 +73,12 @@ impl Default for BriefMeta {
     }
 }
 
-/// One refactoring operation with its concrete source evidence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BriefOperation {
-    pub op: SimOp,
-    pub summary: String,
-    pub affected_files: Vec<String>,
-    pub reference_count: u64,
-    pub reference_lower_bound: bool,
-    pub evidence: Vec<Ref>,
-    pub evidence_truncated: bool,
-}
-
 /// Cycle that must be broken (checked by hash and member-superset containment).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ResolvedCycleInvariant {
     pub before_id: String,
     pub cycle_hash: String,
     pub members: Vec<String>,
-}
-
-/// Directed module/file edge that must have zero remaining subtree edges.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct RemovedEdgeInvariant {
-    pub from: String,
-    pub to: String,
-}
-
-/// Node relocation expected after `SimOp::MoveNode`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct RelocatedNodeInvariant {
-    pub old_name: String,
-    pub new_name: String,
-}
-
-/// Node merge expected after `SimOp::Merge`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct MergedNodeInvariant {
-    pub survivor: String,
-    pub absorbed: String,
 }
 
 /// Stable `(from_layer, to_layer)` pair for declared layer-violation checks.
@@ -140,6 +111,10 @@ pub struct TargetInvariants {
     pub relocated_nodes: Vec<RelocatedNodeInvariant>,
     #[serde(default)]
     pub merged_nodes: Vec<MergedNodeInvariant>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_nodes: Vec<AddedNodeInvariant>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_edges: Vec<AddedEdgeInvariant>,
     #[serde(default = "default_true")]
     pub forbid_new_cycles: bool,
     #[serde(default = "default_true")]
@@ -220,7 +195,7 @@ pub fn build_refactoring_brief(
         after_view: &after_view,
     };
     let invariants = collect_invariants(&views, ops, layers, dependency_rules)?;
-    let boundaries = collect_boundaries(&before_view, ops, layers, dependency_rules)?;
+    let boundaries = collect_boundaries(&views, ops, layers, dependency_rules)?;
     let fingerprint = meta
         .base_graph_fingerprint
         .unwrap_or_else(|| graph_fingerprint(file_graph));
@@ -280,6 +255,13 @@ fn default_title(cycle_id: Option<&str>, ops: &[SimOp]) -> String {
         SimOp::Merge { survivor, absorbed } if ops.len() == 1 => {
             format!("Merge {absorbed} into {survivor}")
         }
+        SimOp::AddNode { node, kind } if ops.len() == 1 => {
+            let resolved = resolve_sim_node_kind(node, *kind);
+            format!("Add {} {node}", resolved.as_str())
+        }
+        SimOp::AddEdge { from, to } if ops.len() == 1 => {
+            format!("Add dependency {from} -> {to}")
+        }
         _ => format!("Refactoring plan ({} operations)", ops.len()),
     }
 }
@@ -337,150 +319,6 @@ fn compute_brief_id(fingerprint: &str, ops: &[SimOp], view_depth: u32) -> String
     }
     let hex = format!("{:x}", hasher.finalize());
     hex[..16].to_string()
-}
-
-fn find_node(g: &Graph, name: &str) -> Result<NodeId, ArchguardError> {
-    g.nodes
-        .iter()
-        .find(|n| n.name == name)
-        .map(|n| n.id)
-        .ok_or_else(|| ArchguardError::Analysis(format!("brief: no node named \"{name}\"")))
-}
-
-fn collect_operations(
-    file_graph: &Graph,
-    ops: &[SimOp],
-) -> Result<Vec<BriefOperation>, ArchguardError> {
-    let mut work = file_graph.clone();
-    let mut out = Vec::with_capacity(ops.len());
-    for op in ops {
-        out.push(describe_op(&work, op)?);
-        work = apply_ops(&work, std::slice::from_ref(op))?;
-    }
-    Ok(out)
-}
-
-fn describe_op(g: &Graph, op: &SimOp) -> Result<BriefOperation, ArchguardError> {
-    match op {
-        SimOp::CutEdge { from, to } => describe_cut(g, op, from, to),
-        SimOp::MoveNode { node, new_parent } => {
-            let id = find_node(g, node)?;
-            let sub = subtree(g, id);
-            let files = subtree_files(g, &sub);
-            let edges: Vec<&Edge> = g
-                .edges
-                .iter()
-                .filter(|e| sub.contains(&e.from) || sub.contains(&e.to))
-                .collect();
-            Ok(build_op_evidence(
-                op,
-                format!("Move {node} under {new_parent}"),
-                files,
-                &edges,
-            ))
-        }
-        SimOp::Merge { survivor, absorbed } => {
-            let id = find_node(g, absorbed)?;
-            let sub = subtree(g, id);
-            let files = subtree_files(g, &sub);
-            let edges: Vec<&Edge> = g
-                .edges
-                .iter()
-                .filter(|e| sub.contains(&e.from) || sub.contains(&e.to))
-                .collect();
-            Ok(build_op_evidence(
-                op,
-                format!("Merge {absorbed} into {survivor}"),
-                files,
-                &edges,
-            ))
-        }
-        SimOp::AddNode { .. } | SimOp::AddEdge { .. } => Err(ArchguardError::Analysis(
-            "brief: add_node and add_edge operations are not yet supported in refactoring briefs"
-                .into(),
-        )),
-    }
-}
-
-fn describe_cut(
-    g: &Graph,
-    op: &SimOp,
-    from: &str,
-    to: &str,
-) -> Result<BriefOperation, ArchguardError> {
-    let from_sub = subtree(g, find_node(g, from)?);
-    let to_sub = subtree(g, find_node(g, to)?);
-    let edges: Vec<&Edge> = g
-        .edges
-        .iter()
-        .filter(|e| from_sub.contains(&e.from) && to_sub.contains(&e.to))
-        .collect();
-    let mut files = BTreeSet::new();
-    for edge in &edges {
-        if edge.refs.is_empty() {
-            if let Some(name) = g.node_name(edge.from) {
-                files.insert(name.to_string());
-            }
-        } else {
-            for r in &edge.refs {
-                files.insert(r.file.clone());
-            }
-        }
-    }
-    Ok(build_op_evidence(
-        op,
-        format!("Cut dependency {from} -> {to}"),
-        files.into_iter().collect(),
-        &edges,
-    ))
-}
-
-fn subtree_files(g: &Graph, sub: &BTreeSet<NodeId>) -> Vec<String> {
-    let mut files: Vec<String> = g
-        .nodes
-        .iter()
-        .filter(|n| sub.contains(&n.id) && n.kind == NodeKind::File)
-        .map(|n| n.name.clone())
-        .collect();
-    files.sort();
-    files
-}
-
-fn build_op_evidence(
-    op: &SimOp,
-    summary: String,
-    affected_files: Vec<String>,
-    edges: &[&Edge],
-) -> BriefOperation {
-    let reference_count: u64 = edges.iter().map(|e| e.weight()).sum();
-    let reference_lower_bound = edges.iter().any(|e| e.count.is_none());
-    let unique: BTreeSet<(&str, u32, &str)> = edges
-        .iter()
-        .flat_map(|e| &e.refs)
-        .map(|r| (r.file.as_str(), r.line, r.raw.as_str()))
-        .collect();
-    let evidence_truncated = unique.len() > MAX_BRIEF_EVIDENCE
-        || edges
-            .iter()
-            .any(|e| e.count.is_none_or(|c| c > e.refs.len() as u64));
-    let evidence = unique
-        .into_iter()
-        .take(MAX_BRIEF_EVIDENCE)
-        .map(|(file, line, raw)| Ref {
-            file: file.into(),
-            line,
-            raw: raw.into(),
-        })
-        .collect();
-    BriefOperation {
-        op: op.clone(),
-        summary,
-        affected_files,
-        reference_count,
-        reference_lower_bound,
-        evidence,
-        evidence_truncated,
-    }
 }
 
 pub(crate) fn scc_member_names(view: &Graph, scc: &Scc) -> Vec<String> {
@@ -575,7 +413,7 @@ fn collect_invariants(
             });
         }
     }
-    let (removed_edges, relocated_nodes, merged_nodes) = op_invariants(ops);
+    let op_inv = op_invariants(ops);
     let baseline_layer_pairs = declared_layer_pairs(v.before_view, layers)?
         .into_keys()
         .map(|(from_layer, to_layer)| LayerPairInvariant {
@@ -592,9 +430,11 @@ fn collect_invariants(
     let (_, acd_after, _) = lakos_metrics_with_sccs(v.after_view, &after_sccs);
     Ok(TargetInvariants {
         resolved_cycles,
-        removed_edges,
-        relocated_nodes,
-        merged_nodes,
+        removed_edges: op_inv.removed_edges,
+        relocated_nodes: op_inv.relocated_nodes,
+        merged_nodes: op_inv.merged_nodes,
+        added_nodes: op_inv.added_nodes,
+        added_edges: op_inv.added_edges,
         forbid_new_cycles: true,
         forbid_new_layer_violations: true,
         forbid_new_dependency_violations: true,
@@ -606,47 +446,6 @@ fn collect_invariants(
         expected_acd_before: acd_before,
         expected_acd_after: acd_after,
     })
-}
-
-fn op_invariants(
-    ops: &[SimOp],
-) -> (
-    Vec<RemovedEdgeInvariant>,
-    Vec<RelocatedNodeInvariant>,
-    Vec<MergedNodeInvariant>,
-) {
-    let mut removed = BTreeSet::new();
-    let mut relocated = BTreeSet::new();
-    let mut merged = BTreeSet::new();
-    for op in ops {
-        match op {
-            SimOp::CutEdge { from, to } => {
-                removed.insert(RemovedEdgeInvariant {
-                    from: from.clone(),
-                    to: to.clone(),
-                });
-            }
-            SimOp::MoveNode { node, new_parent } => {
-                let base = node.rsplit('/').next().unwrap_or(node);
-                relocated.insert(RelocatedNodeInvariant {
-                    old_name: node.clone(),
-                    new_name: format!("{new_parent}/{base}"),
-                });
-            }
-            SimOp::Merge { survivor, absorbed } => {
-                merged.insert(MergedNodeInvariant {
-                    survivor: survivor.clone(),
-                    absorbed: absorbed.clone(),
-                });
-            }
-            SimOp::AddNode { .. } | SimOp::AddEdge { .. } => {}
-        }
-    }
-    (
-        removed.into_iter().collect(),
-        relocated.into_iter().collect(),
-        merged.into_iter().collect(),
-    )
 }
 
 fn layer_boundaries(
@@ -678,46 +477,33 @@ fn layer_boundaries(
     }
 }
 
-fn collect_boundaries(
-    before_view: &Graph,
-    ops: &[SimOp],
+fn is_affected_name(name: &str, affected: &BTreeSet<String>) -> bool {
+    affected.contains(name)
+        || name
+            .match_indices('/')
+            .any(|(idx, _)| affected.contains(&name[..idx]))
+}
+
+struct BoundarySets {
+    affected: BTreeSet<String>,
+    allowed: BTreeSet<String>,
+    forbidden: BTreeSet<String>,
+}
+
+fn collect_view_allowed_edges(
+    view: &Graph,
     layers: &[LayerConfig],
-    dependency_rules: &[DependencyRule],
-) -> Result<BriefBoundaries, ArchguardError> {
-    let mut affected = BTreeSet::new();
-    let mut forbidden = BTreeSet::new();
-    for op in ops {
-        match op {
-            SimOp::CutEdge { from, to } => {
-                affected.extend([from.clone(), to.clone()]);
-                forbidden.insert(format!("{from} -> {to} (cut target)"));
-            }
-            SimOp::MoveNode {
-                node: a,
-                new_parent: b,
-            }
-            | SimOp::Merge {
-                survivor: a,
-                absorbed: b,
-            } => {
-                affected.extend([a.clone(), b.clone()]);
-            }
-            SimOp::AddNode { .. } | SimOp::AddEdge { .. } => {}
-        }
-    }
-    let compiled = compile_layers(layers)?;
-    let assignment = assign_layers(before_view, &compiled);
-    let mut allowed = BTreeSet::new();
-    let mut active_rules = BTreeSet::new();
-    layer_boundaries(layers, &mut allowed, &mut forbidden, &mut active_rules);
-    for edge in &before_view.edges {
-        let (Some(f), Some(t)) = (
-            before_view.node_name(edge.from),
-            before_view.node_name(edge.to),
-        ) else {
+    compiled: &[GlobSet],
+    sets: &mut BoundarySets,
+) {
+    let assignment = assign_layers(view, compiled);
+    for edge in &view.edges {
+        let (Some(f), Some(t)) = (view.node_name(edge.from), view.node_name(edge.to)) else {
             continue;
         };
-        if !affected.contains(f) || forbidden.contains(&format!("{f} -> {t} (cut target)")) {
+        if !is_affected_name(f, &sets.affected)
+            || sets.forbidden.contains(&format!("{f} -> {t} (cut target)"))
+        {
             continue;
         }
         let ok = match (assignment.get(&edge.from), assignment.get(&edge.to)) {
@@ -727,9 +513,38 @@ fn collect_boundaries(
             _ => true,
         };
         if ok {
-            allowed.insert(format!("{f} -> {t}"));
+            sets.allowed.insert(format!("{f} -> {t}"));
         }
     }
+}
+
+fn collect_boundaries(
+    views: &SimViews<'_>,
+    ops: &[SimOp],
+    layers: &[LayerConfig],
+    dependency_rules: &[DependencyRule],
+) -> Result<BriefBoundaries, ArchguardError> {
+    let mut sets = BoundarySets {
+        affected: BTreeSet::new(),
+        allowed: BTreeSet::new(),
+        forbidden: BTreeSet::new(),
+    };
+    collect_op_affected_modules(
+        ops,
+        views.after_graph,
+        &mut sets.affected,
+        &mut sets.forbidden,
+    );
+    let compiled = compile_layers(layers)?;
+    let mut active_rules = BTreeSet::new();
+    layer_boundaries(
+        layers,
+        &mut sets.allowed,
+        &mut sets.forbidden,
+        &mut active_rules,
+    );
+    collect_view_allowed_edges(views.before_view, layers, &compiled, &mut sets);
+    collect_view_allowed_edges(views.after_view, layers, &compiled, &mut sets);
     for rule in dependency_rules {
         let desc = format!(
             "rule {}: [{}] -> [{}]",
@@ -738,12 +553,12 @@ fn collect_boundaries(
             rule.to.join(", ")
         );
         active_rules.insert(desc.clone());
-        forbidden.insert(desc);
+        sets.forbidden.insert(desc);
     }
     Ok(BriefBoundaries {
-        affected_modules: affected.into_iter().collect(),
-        allowed_dependencies: allowed.into_iter().collect(),
-        forbidden_dependencies: forbidden.into_iter().collect(),
+        affected_modules: sets.affected.into_iter().collect(),
+        allowed_dependencies: sets.allowed.into_iter().collect(),
+        forbidden_dependencies: sets.forbidden.into_iter().collect(),
         active_rules: active_rules.into_iter().collect(),
     })
 }

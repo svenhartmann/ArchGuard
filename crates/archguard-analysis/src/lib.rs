@@ -52,6 +52,7 @@ mod plan_validation;
 #[cfg(test)]
 mod plan_validation_tests;
 mod refactoring_brief;
+mod refactoring_brief_ops;
 #[cfg(test)]
 mod refactoring_brief_tests;
 mod refactoring_brief_verify;
@@ -107,10 +108,11 @@ pub use plan_validation::{
     validate_plan,
 };
 pub use refactoring_brief::{
-    BRIEF_SCHEMA_VERSION, BriefBoundaries, BriefMeta, BriefOperation, BriefProvenance, BriefSource,
-    BriefVerificationCommands, DependencyViolationInvariant, LayerPairInvariant,
-    MAX_BRIEF_EVIDENCE, MergedNodeInvariant, RefactoringBrief, RelocatedNodeInvariant,
-    RemovedEdgeInvariant, ResolvedCycleInvariant, TargetInvariants, build_refactoring_brief,
+    AddedEdgeInvariant, AddedNodeInvariant, BRIEF_SCHEMA_VERSION, BriefBoundaries, BriefMeta,
+    BriefOperation, BriefProvenance, BriefSource, BriefVerificationCommands,
+    DependencyViolationInvariant, LayerPairInvariant, MAX_BRIEF_EVIDENCE, MergedNodeInvariant,
+    RefactoringBrief, RelocatedNodeInvariant, RemovedEdgeInvariant, ResolvedCycleInvariant,
+    TargetInvariants, build_refactoring_brief,
 };
 pub use refactoring_brief_verify::{
     BriefCheckItem, BriefCheckStatus, BriefMetricsComparison, BriefVerificationResult,
