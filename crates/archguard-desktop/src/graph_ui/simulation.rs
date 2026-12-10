@@ -630,13 +630,13 @@ mod tests {
     }
 
     #[test]
-    fn brief_rejects_additive_ops_with_analysis_error() {
+    fn brief_builds_for_additive_ops() {
         let g = graph();
         let loaded = LoadedConfig {
             config: archguard_engine::core::Config::default(),
             sources: Default::default(),
         };
-        let err = build_brief_for_ops(
+        let brief = build_brief_for_ops(
             Path::new("."),
             &loaded,
             &g,
@@ -645,7 +645,15 @@ mod tests {
                 kind: None,
             }],
         )
-        .expect_err("additive brief not supported yet");
-        assert!(matches!(err, ArchguardError::Analysis(_)), "{err}");
+        .expect("additive brief builds cleanly");
+        assert_eq!(brief.operations.len(), 1);
+        assert_eq!(brief.operations[0].summary, "Add file app/new.rs");
+        assert_eq!(
+            brief.target_invariants.added_nodes,
+            vec![archguard_engine::analysis::AddedNodeInvariant {
+                node: "app/new.rs".into(),
+                kind: SimNodeKind::File,
+            }]
+        );
     }
 }
