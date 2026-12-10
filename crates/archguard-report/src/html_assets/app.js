@@ -30,9 +30,12 @@
         hotspotSort: "score",
         hotspotQuery: "",
         loopKind: "",
+        loopSort: "depth",
         loopQuery: "",
         deadExposure: "internal",
+        deadSort: "location",
         deadQuery: "",
+        couplingSort: "self_calls",
         couplingQuery: ""
       }
     };

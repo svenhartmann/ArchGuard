@@ -2,7 +2,23 @@
   "use strict";
   var core = window.AG_CORE;
 
-  var SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
+  var SEVERITY_ORDER = { critical: 1, high: 2, medium: 3, low: 4 };
+
+  function severityRank(sev) {
+    return Object.prototype.hasOwnProperty.call(SEVERITY_ORDER, sev) ? SEVERITY_ORDER[sev] : 9;
+  }
+
+  function hasAnyMeasuredLanguage(cov) {
+    if (!cov || !cov.length) {
+      return false;
+    }
+    for (var i = 0; i < cov.length; i += 1) {
+      if (cov[i].measured === true) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function renderDeepView(container, state) {
     core.clear(container);
@@ -217,7 +233,7 @@
       } else if (key === "node") {
         diff = String(a.node).localeCompare(String(b.node));
       } else {
-        diff = (SEVERITY_ORDER[a.severity] || 9) - (SEVERITY_ORDER[b.severity] || 9);
+        diff = severityRank(a.severity) - severityRank(b.severity);
         if (!diff) {
           diff = Number(b.score || 0) - Number(a.score || 0);
         }
@@ -291,7 +307,8 @@
     }
     var nplus = ld.n_plus_one_candidates || [];
     var nested = ld.nested_loop_hotspots || [];
-    var filter = state.deepFilter;
+    var cov = ld.language_coverage || [];
+    var anyMeasured = hasAnyMeasuredLanguage(cov) || nplus.length > 0 || nested.length > 0;
     var body = [];
     var trunc = core.truncationBanner(lang, state.data.truncations, [
       "nested_loop_hotspots",
@@ -300,8 +317,18 @@
     if (trunc) {
       body.push(trunc);
     }
-    body.push(renderLoopCoverage(lang, ld.language_coverage || []));
+    body.push(renderLoopCoverage(lang, cov));
 
+    if (!anyMeasured) {
+      body.push(core.el("p", { className: "empty-state", text: core.t(lang, "deepLoopsNoMeasuredLangs") }));
+      var unmLim = renderLimitations(lang, ld.limitations);
+      if (unmLim) {
+        body.push(unmLim);
+      }
+      return makePanel(core.t(lang, "deepLoopsHeading"), core.notMeasuredPill(lang), body);
+    }
+
+    var filter = state.deepFilter;
     var search = core.el("input", {
       className: "input",
       type: "search",
@@ -318,19 +345,30 @@
       ],
       filter.loopKind
     );
+    var sortSelect = core.makeSelect(
+      [
+        ["depth", core.t(lang, "deepLoopSortDepth")],
+        ["local_depth", core.t(lang, "deepLoopSortLocal")],
+        ["kind", core.t(lang, "deepLoopSortKind")],
+        ["name", core.t(lang, "deepLoopSortName")]
+      ],
+      filter.loopSort || "depth"
+    );
     var host = core.el("div");
 
     var update = function () {
       filter.loopQuery = search.value;
       filter.loopKind = kindSelect.value;
+      filter.loopSort = sortSelect.value;
       core.clear(host);
       renderLoopTables(host, lang, nplus, nested, filter);
     };
     search.addEventListener("input", update);
     kindSelect.addEventListener("change", update);
+    sortSelect.addEventListener("change", update);
     update();
 
-    body.push(core.el("div", { className: "filter-bar" }, [search, kindSelect]));
+    body.push(core.el("div", { className: "filter-bar" }, [search, kindSelect, sortSelect]));
     body.push(host);
     var lim = renderLimitations(lang, ld.limitations);
     if (lim) {
@@ -359,29 +397,85 @@
     return core.el("div", { className: "coverage-chips" }, chips);
   }
 
+  function sortNPlusOne(items, sortKey) {
+    var out = items.slice();
+    out.sort(function (a, b) {
+      var diff = 0;
+      if (sortKey === "kind") {
+        diff = String(a.kind).localeCompare(String(b.kind)) || String(a.target).localeCompare(String(b.target));
+      } else if (sortKey === "name") {
+        diff = String(a.target).localeCompare(String(b.target)) || String(a.file).localeCompare(String(b.file));
+      } else {
+        diff = Number(b.loop_depth || 0) - Number(a.loop_depth || 0);
+      }
+      return (
+        diff ||
+        String(a.kind).localeCompare(String(b.kind)) ||
+        String(a.file).localeCompare(String(b.file)) ||
+        Number(a.line || 0) - Number(b.line || 0) ||
+        String(a.target).localeCompare(String(b.target))
+      );
+    });
+    return out;
+  }
+
+  function sortNestedLoops(items, sortKey) {
+    var out = items.slice();
+    out.sort(function (a, b) {
+      var diff = 0;
+      if (sortKey === "local_depth") {
+        diff =
+          Number(b.local_loop_depth || 0) - Number(a.local_loop_depth || 0) ||
+          Number(b.transitive_loop_depth || 0) - Number(a.transitive_loop_depth || 0);
+      } else if (sortKey === "name") {
+        diff = String(a.name).localeCompare(String(b.name));
+      } else if (sortKey === "kind") {
+        diff = String(a.file).localeCompare(String(b.file)) || Number(a.line || 0) - Number(b.line || 0);
+      } else {
+        diff =
+          Number(b.transitive_loop_depth || 0) - Number(a.transitive_loop_depth || 0) ||
+          Number(b.local_loop_depth || 0) - Number(a.local_loop_depth || 0);
+      }
+      return (
+        diff ||
+        String(a.file).localeCompare(String(b.file)) ||
+        Number(a.line || 0) - Number(b.line || 0) ||
+        String(a.name).localeCompare(String(b.name))
+      );
+    });
+    return out;
+  }
+
   function renderLoopTables(host, lang, nplus, nested, filter) {
     var q = (filter.loopQuery || "").trim().toLowerCase();
     var kind = filter.loopKind || "";
+    var sortKey = filter.loopSort || "depth";
     if (kind !== "nested_loop") {
-      var filteredN = nplus.filter(function (c) {
-        if (kind && c.kind !== kind) {
-          return false;
-        }
-        if (!q) {
-          return true;
-        }
-        return [c.kind, c.method_id, c.file, c.target, c.reason].join(" ").toLowerCase().indexOf(q) !== -1;
-      });
+      var filteredN = sortNPlusOne(
+        nplus.filter(function (c) {
+          if (kind && c.kind !== kind) {
+            return false;
+          }
+          if (!q) {
+            return true;
+          }
+          return [c.kind, c.method_id, c.file, c.target, c.reason].join(" ").toLowerCase().indexOf(q) !== -1;
+        }),
+        sortKey
+      );
       host.appendChild(core.el("h3", { className: "deep-subhead", text: core.t(lang, "deepNPlusOneHeading") + " (" + filteredN.length + ")" }));
       host.appendChild(buildNPlusOneTable(lang, filteredN));
     }
     if (!kind || kind === "nested_loop") {
-      var filteredM = nested.filter(function (m) {
-        if (!q) {
-          return true;
-        }
-        return [m.method_id, m.name, m.file].join(" ").toLowerCase().indexOf(q) !== -1;
-      });
+      var filteredM = sortNestedLoops(
+        nested.filter(function (m) {
+          if (!q) {
+            return true;
+          }
+          return [m.method_id, m.name, m.file].join(" ").toLowerCase().indexOf(q) !== -1;
+        }),
+        sortKey
+      );
       host.appendChild(core.el("h3", { className: "deep-subhead", text: core.t(lang, "deepNestedLoopsHeading") + " (" + filteredM.length + ")" }));
       host.appendChild(buildNestedLoopTable(lang, filteredM));
     }
@@ -461,6 +555,27 @@
   // 3. Unreferenced Symbols (Dead Code Screening)
   // -------------------------------------------------------------------------
 
+  function sortDeadSymbols(items, sortKey) {
+    var out = items.slice();
+    out.sort(function (a, b) {
+      var diff = 0;
+      if (sortKey === "name") {
+        diff = String(a.name).localeCompare(String(b.name));
+      } else if (sortKey === "kind") {
+        diff = String(a.kind).localeCompare(String(b.kind)) || String(a.name).localeCompare(String(b.name));
+      } else if (sortKey === "module") {
+        diff = String(a.module).localeCompare(String(b.module)) || String(a.name).localeCompare(String(b.name));
+      }
+      return (
+        diff ||
+        String(a.file).localeCompare(String(b.file)) ||
+        Number(a.line || 0) - Number(b.line || 0) ||
+        String(a.name).localeCompare(String(b.name))
+      );
+    });
+    return out;
+  }
+
   function renderDeadCodePanel(state) {
     var lang = state.lang;
     var dc = state.data.dead_code;
@@ -471,7 +586,8 @@
     }
     var internal = dc.internal_unreferenced || [];
     var exported = dc.exported_unreferenced || [];
-    var filter = state.deepFilter;
+    var cov = dc.language_coverage || [];
+    var anyMeasured = hasAnyMeasuredLanguage(cov) || internal.length > 0 || exported.length > 0;
     var body = [];
     var trunc = core.truncationBanner(lang, state.data.truncations, [
       "dead_code_internal",
@@ -485,6 +601,18 @@
         core.el("span", { text: core.t(lang, "deepDeadDisclaimer") })
       ])
     );
+
+    if (!anyMeasured) {
+      body.push(core.el("p", { className: "empty-state", text: core.t(lang, "deepDeadNoMeasuredLangs") }));
+      body.push(buildDeadCoverageTable(lang, cov));
+      var unmLim = renderLimitations(lang, dc.limitations);
+      if (unmLim) {
+        body.push(unmLim);
+      }
+      return makePanel(core.t(lang, "deepDeadHeading"), core.notMeasuredPill(lang), body);
+    }
+
+    var filter = state.deepFilter;
     body.push(
       core.el("div", { className: "coverage-chips" }, [
         core.pill(core.t(lang, "deepDeadInternal") + ": " + internal.length, internal.length ? "warn" : "pass"),
@@ -510,19 +638,30 @@
       value: filter.deadQuery,
       placeholder: core.t(lang, "deepDeadSearch")
     });
+    var sortSelect = core.makeSelect(
+      [
+        ["location", core.t(lang, "deepDeadSortLocation")],
+        ["name", core.t(lang, "deepDeadSortName")],
+        ["kind", core.t(lang, "deepDeadSortKind")],
+        ["module", core.t(lang, "deepDeadSortModule")]
+      ],
+      filter.deadSort || "location"
+    );
     var host = core.el("div", { className: "table-wrap" });
 
     var update = function () {
       filter.deadQuery = search.value;
+      filter.deadSort = sortSelect.value;
       intBtn.setAttribute("class", "btn" + (filter.deadExposure === "internal" ? " active" : ""));
       expBtn.setAttribute("class", "btn" + (filter.deadExposure === "exported" ? " active" : ""));
       var list = filter.deadExposure === "exported" ? exported : internal;
       var q = (filter.deadQuery || "").trim().toLowerCase();
-      var shown = !q
+      var filtered = !q
         ? list
         : list.filter(function (s) {
             return [s.name, s.kind, s.file, s.module, s.reason].join(" ").toLowerCase().indexOf(q) !== -1;
           });
+      var shown = sortDeadSymbols(filtered, filter.deadSort);
       core.clear(host);
       host.appendChild(buildDeadCodeTable(lang, shown));
     };
@@ -535,16 +674,18 @@
       update();
     });
     search.addEventListener("input", update);
+    sortSelect.addEventListener("change", update);
     update();
 
     body.push(
       core.el("div", { className: "filter-bar" }, [
         core.el("div", { className: "toggle-group" }, [intBtn, expBtn]),
-        search
+        search,
+        sortSelect
       ])
     );
     body.push(host);
-    body.push(buildDeadCoverageTable(lang, dc.language_coverage || []));
+    body.push(buildDeadCoverageTable(lang, cov));
     var lim = renderLimitations(lang, dc.limitations);
     if (lim) {
       body.push(lim);
@@ -594,16 +735,19 @@
     var tbody = core.el("tbody");
     for (var i = 0; i < cov.length; i += 1) {
       var c = cov[i];
+      var dash = function () {
+        return core.el("td", { className: "kpi-sub", text: "\u2014" });
+      };
       tbody.appendChild(
         core.el("tr", {}, [
           core.el("td", { className: "mono", text: c.language }),
           core.el("td", {}, [
             c.measured ? core.pill(c.status, "pass") : core.notMeasuredPill(lang)
           ]),
-          core.el("td", { className: "mono", text: String(c.total_symbols) }),
-          core.el("td", { className: "mono", text: String(c.unresolved_calls) }),
-          core.el("td", { className: "mono", text: String(c.unreferenced_internal) }),
-          core.el("td", { className: "mono", text: String(c.unreferenced_exported) }),
+          c.measured ? core.el("td", { className: "mono", text: String(c.total_symbols) }) : dash(),
+          c.measured ? core.el("td", { className: "mono", text: String(c.unresolved_calls) }) : dash(),
+          c.measured ? core.el("td", { className: "mono", text: String(c.unreferenced_internal) }) : dash(),
+          c.measured ? core.el("td", { className: "mono", text: String(c.unreferenced_exported) }) : dash(),
           core.el("td", { text: c.reason || "\u2014" })
         ])
       );
@@ -632,6 +776,46 @@
   // -------------------------------------------------------------------------
   // 4. Service Coupling & Self-Calls
   // -------------------------------------------------------------------------
+
+  function sortCouplingPairs(items, sortKey) {
+    var out = items.slice();
+    out.sort(function (a, b) {
+      var diff = 0;
+      var aTypes = (a.shared_types || []).length;
+      var bTypes = (b.shared_types || []).length;
+      if (sortKey === "shared_types") {
+        diff = bTypes - aTypes || Number(b.call_count || 0) - Number(a.call_count || 0);
+      } else if (sortKey === "self_calls" || sortKey === "instability") {
+        diff = Number(b.call_count || 0) - Number(a.call_count || 0) || bTypes - aTypes;
+      }
+      return (
+        diff ||
+        String(a.from_service).localeCompare(String(b.from_service)) ||
+        String(a.to_service).localeCompare(String(b.to_service))
+      );
+    });
+    return out;
+  }
+
+  function sortCouplingMetrics(items, sortKey) {
+    var out = items.slice();
+    out.sort(function (a, b) {
+      var diff = 0;
+      if (sortKey === "self_calls") {
+        diff =
+          Number(b.self_call_count || 0) - Number(a.self_call_count || 0) ||
+          Number(b.shared_type_count || 0) - Number(a.shared_type_count || 0);
+      } else if (sortKey === "shared_types") {
+        diff =
+          Number(b.shared_type_count || 0) - Number(a.shared_type_count || 0) ||
+          Number(b.self_call_count || 0) - Number(a.self_call_count || 0);
+      } else if (sortKey === "instability") {
+        diff = Number(b.instability || 0) - Number(a.instability || 0);
+      }
+      return diff || String(a.service).localeCompare(String(b.service));
+    });
+    return out;
+  }
 
   function renderServiceCouplingPanel(state) {
     var lang = state.lang;
@@ -666,17 +850,28 @@
       value: filter.couplingQuery,
       placeholder: core.t(lang, "deepCouplingSearch")
     });
+    var sortSelect = core.makeSelect(
+      [
+        ["self_calls", core.t(lang, "deepCouplingSortSelfCalls")],
+        ["shared_types", core.t(lang, "deepCouplingSortSharedTypes")],
+        ["instability", core.t(lang, "deepCouplingSortInstability")],
+        ["service", core.t(lang, "deepCouplingSortService")]
+      ],
+      filter.couplingSort || "self_calls"
+    );
     var host = core.el("div");
 
     var update = function () {
       filter.couplingQuery = search.value;
+      filter.couplingSort = sortSelect.value;
       core.clear(host);
-      renderCouplingTables(host, lang, sc, filter.couplingQuery);
+      renderCouplingTables(host, lang, sc, filter);
     };
     search.addEventListener("input", update);
+    sortSelect.addEventListener("change", update);
     update();
 
-    body.push(core.el("div", { className: "filter-bar" }, [search]));
+    body.push(core.el("div", { className: "filter-bar" }, [search, sortSelect]));
     body.push(host);
     var lim = renderLimitations(lang, sc.limitations);
     if (lim) {
@@ -690,21 +885,31 @@
     );
   }
 
-  function renderCouplingTables(host, lang, sc, query) {
-    var q = (query || "").trim().toLowerCase();
+  function renderCouplingTables(host, lang, sc, filter) {
+    var q = (filter.couplingQuery || "").trim().toLowerCase();
+    var sortKey = filter.couplingSort || "self_calls";
     var selfCalls = (sc.self_calls || []).filter(function (item) {
       return !q || [item.service, item.kind].join(" ").toLowerCase().indexOf(q) !== -1;
     });
-    var pairs = (sc.pairs || []).filter(function (p) {
-      if (!q) {
-        return true;
-      }
-      var types = (p.shared_types || []).map(function (t) { return t.type_name + " " + t.file; }).join(" ");
-      return [p.from_service, p.to_service, types, (p.shared_tables || []).join(" ")].join(" ").toLowerCase().indexOf(q) !== -1;
+    selfCalls.sort(function (a, b) {
+      return String(a.service).localeCompare(String(b.service)) || String(a.kind).localeCompare(String(b.kind));
     });
-    var metrics = (sc.metrics || []).filter(function (m) {
-      return !q || String(m.service).toLowerCase().indexOf(q) !== -1;
-    });
+    var pairs = sortCouplingPairs(
+      (sc.pairs || []).filter(function (p) {
+        if (!q) {
+          return true;
+        }
+        var types = (p.shared_types || []).map(function (t) { return t.type_name + " " + t.file; }).join(" ");
+        return [p.from_service, p.to_service, types, (p.shared_tables || []).join(" ")].join(" ").toLowerCase().indexOf(q) !== -1;
+      }),
+      sortKey
+    );
+    var metrics = sortCouplingMetrics(
+      (sc.metrics || []).filter(function (m) {
+        return !q || String(m.service).toLowerCase().indexOf(q) !== -1;
+      }),
+      sortKey
+    );
 
     host.appendChild(core.el("h3", { className: "deep-subhead", text: core.t(lang, "deepSelfCallsHeading") + " (" + selfCalls.length + ")" }));
     host.appendChild(buildSelfCallsTable(lang, selfCalls));
