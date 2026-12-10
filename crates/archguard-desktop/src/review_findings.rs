@@ -327,4 +327,97 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn cypher_and_service_self_call_findings_expose_badges_jumps_and_adr_enforcement() {
+        let cypher_measured = ReviewFinding {
+            id: "fitness:no-domain-to-infra:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            fingerprint: "fp-cypher".into(),
+            category: "fitness_rule".into(),
+            severity: "error".into(),
+            title: "Cypher rule \"no-domain-to-infra\" matched violation (from=domain, to=infra)".into(),
+            nodes: vec!["domain".into(), "infra".into()],
+            change: "new".into(),
+            source_status: "analyzed".into(),
+            evidence: serde_json::json!({
+                "rule_id": "no-domain-to-infra",
+                "evidence": [{ "file": "src/domain/order.ts", "line": 12, "raw": "from=domain, to=infra" }]
+            }),
+            suggested_owners: vec![],
+            disposition: "open".into(),
+            decision: None,
+        };
+        let cypher_unmeasured = ReviewFinding {
+            id: "fitness-unmeasured:no-domain-to-infra".into(),
+            fingerprint: "fp-cypher-unmeasured".into(),
+            category: "fitness_rule".into(),
+            severity: "info".into(),
+            title: "Cypher rule \"no-domain-to-infra\" could not be evaluated: this build lacks '--features db' (LadybugDB store unavailable).".into(),
+            nodes: vec![],
+            change: "new".into(),
+            source_status: "analyzed".into(),
+            evidence: serde_json::json!({
+                "rule_id": "no-domain-to-infra",
+                "unmeasured": true
+            }),
+            suggested_owners: vec![],
+            disposition: "open".into(),
+            decision: None,
+        };
+        let self_call = ReviewFinding {
+            id: "fitness:no-self-calls:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789".into(),
+            fingerprint: "fp-self-call".into(),
+            category: "fitness_rule".into(),
+            severity: "error".into(),
+            title: "Rule \"no-self-calls\": service \"orders\" makes a http_call self-call; replace with an in-process call or extract shared logic.".into(),
+            nodes: vec!["orders".into()],
+            change: "new".into(),
+            source_status: "analyzed".into(),
+            evidence: serde_json::json!({
+                "rule_id": "no-self-calls",
+                "evidence": [{ "file": "services/orders/client.ts", "line": 19, "raw": "HTTP call to orders" }]
+            }),
+            suggested_owners: vec![],
+            disposition: "open".into(),
+            decision: None,
+        };
+
+        let fitness_idx = FILTERS.iter().position(|f| *f == "fitness_rule").unwrap();
+        assert_eq!(fitness_badge(&cypher_measured), "cypher/no-domain-to-infra");
+        assert_eq!(
+            fitness_badge(&cypher_unmeasured),
+            "cypher/no-domain-to-infra"
+        );
+        assert_eq!(fitness_badge(&self_call), "service-self-call/no-self-calls");
+        assert!(keeps(&cypher_measured, "cypher", fitness_idx));
+        assert!(keeps(&self_call, "service-self-call", fitness_idx));
+
+        assert_eq!(
+            source_locations(&cypher_measured),
+            vec![SourceLocation {
+                file: "src/domain/order.ts".into(),
+                line: 12,
+            }]
+        );
+        assert!(source_locations(&cypher_unmeasured).is_empty());
+        assert_eq!(
+            source_locations(&self_call),
+            vec![SourceLocation {
+                file: "services/orders/client.ts".into(),
+                line: 19,
+            }]
+        );
+
+        assert!(requires_adr_on_accept_risk(&cypher_measured));
+        assert!(validate_accept_risk(&cypher_measured, "").is_err());
+        assert!(validate_accept_risk(&cypher_measured, "docs/adr/0035.md").is_ok());
+
+        assert!(is_unmeasured(&cypher_unmeasured));
+        assert!(!requires_adr_on_accept_risk(&cypher_unmeasured));
+        assert!(validate_accept_risk(&cypher_unmeasured, "docs/adr/0035.md").is_err());
+
+        assert!(requires_adr_on_accept_risk(&self_call));
+        assert!(validate_accept_risk(&self_call, "   ").is_err());
+        assert!(validate_accept_risk(&self_call, "docs/adr/0035.md").is_ok());
+    }
 }

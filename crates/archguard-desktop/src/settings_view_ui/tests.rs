@@ -757,3 +757,90 @@ fn fitness_packs_toggle_pack_mapping_and_custom_rules_validate_per_field() {
     s.edit("rules.custom[0].to", "src/db/**");
     assert_eq!(s.errors(), 0, "{:?}", s.invalid);
 }
+
+#[test]
+fn deep_analysis_settings_validate_preview_and_save() {
+    let (dir, _, mut s) = project("");
+
+    // 1. [store] rich_sync toggle
+    s.set(
+        "store.rich_sync",
+        crate::config_editor::FieldValue::Bool(true),
+    );
+    let store_items = in_group(&mut s, Group::Store);
+    assert!(item(&store_items, "store.rich_sync").checked);
+
+    // 2. [review.hotspot_thresholds] non-monotonic rejected inline, then fixed
+    s.edit("review.hotspot_thresholds.critical", "50");
+    let (review_items, placed) = {
+        s.group = Group::Review;
+        s.items()
+    };
+    assert!(placed, "non-monotonic error should attach to critical row");
+    assert!(
+        item(&review_items, "review.hotspot_thresholds.critical")
+            .error
+            .contains("critical must be >= high")
+    );
+    s.save();
+    assert!(
+        fs::read_to_string(config_file(dir.path()))
+            .unwrap()
+            .is_empty(),
+        "invalid hotspot thresholds must block save"
+    );
+    s.edit("review.hotspot_thresholds.critical", "85");
+    assert_eq!(s.errors(), 0, "{:?}", s.invalid);
+
+    // 3. [services] shared_libraries + module_mappings validation & round-trip
+    s.edit("services.module_mappings", "[unclosed = platform");
+    let (svc_items, placed) = {
+        s.group = Group::Services;
+        s.items()
+    };
+    assert!(placed, "bad glob error should attach to module_mappings");
+    assert!(
+        !item(&svc_items, "services.module_mappings")
+            .error
+            .is_empty()
+    );
+    s.edit("services.shared_libraries", "core-sdk\nlibs/common/**");
+    s.edit("services.module_mappings", "*.Shared = platform");
+    assert_eq!(s.errors(), 0, "{:?}", s.invalid);
+
+    // 4. [[rules.cypher]] add, reject mutation query, pass valid query, preview & save
+    s.add_entry("rules.cypher");
+    s.edit("rules.cypher[0].id", "no-ui-to-db");
+    s.edit("rules.cypher[0].query", "DELETE (n)");
+    let (rules_items, placed) = {
+        s.group = Group::Rules;
+        s.items()
+    };
+    assert!(placed, "write Cypher error should attach to query field");
+    assert!(!item(&rules_items, "rules.cypher[0].query").error.is_empty());
+    let req = s.editor.as_ref().unwrap().borrow().preview_request();
+    assert!(
+        crate::config_editor::preview::run(&req).is_err(),
+        "live preview must reject invalid Cypher query"
+    );
+
+    s.edit(
+        "rules.cypher[0].query",
+        "MATCH (m:Module) WHERE m.name = 'missing' RETURN m.name",
+    );
+    s.set(
+        "rules.cypher[0].rich_graph",
+        crate::config_editor::FieldValue::Bool(true),
+    );
+    assert_eq!(s.errors(), 0, "{:?}", s.invalid);
+
+    s.save();
+    assert!(s.save_error.is_empty() && !s.changed_on_disk);
+    let saved = fs::read_to_string(config_file(dir.path())).unwrap();
+    assert!(saved.contains("rich_sync = true"), "{saved}");
+    assert!(saved.contains("critical = 85"), "{saved}");
+    assert!(saved.contains("shared_libraries"), "{saved}");
+    assert!(saved.contains("module_mappings"), "{saved}");
+    assert!(saved.contains("[[rules.cypher]]"), "{saved}");
+    assert!(saved.contains("no-ui-to-db"), "{saved}");
+}

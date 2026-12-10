@@ -16,6 +16,8 @@ mod details;
 mod evidence;
 mod follow_place;
 mod history_job;
+#[cfg(test)]
+mod hotspot_profiles_check;
 mod hover;
 mod keys;
 mod kpis;
