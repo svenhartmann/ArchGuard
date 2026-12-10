@@ -130,6 +130,9 @@ msgstr "Schnitte für Zyklen als Prüfkandidaten vorschlagen, keine automatische
 msgid "Simulate cut/move/merge operations and report their effect without changing source files."
 msgstr "Cut-/Move-/Merge-Operationen simulieren und ihre Wirkung ohne Änderungen an Quelldateien ausgeben."
 
+msgid "Validate planned new nodes, edges or refactorings against layers, cycles, rules and review gates before editing code."
+msgstr "Geplante neue Knoten, Kanten oder Refactorings vor Codeänderungen gegen Schichten, Zyklen, Regeln und Review-Gates prüfen."
+
 msgid "Verify an executable refactoring brief JSON against the current repository."
 msgstr "Ein ausführbares Refactoring-Brief-JSON gegen das aktuelle Repository prüfen."
 
@@ -363,6 +366,9 @@ msgstr "Schlage mit ArchGuard drei Möglichkeiten vor, den gerade besprochenen Z
 
 msgid "Evaluate a virtual refactoring on a graph copy without editing files."
 msgstr "Virtuelles Refactoring auf einer Graphkopie bewerten, ohne Dateien zu ändern."
+
+msgid "Validate planned new nodes, edges or refactorings against layers, cycles, rules and review gates before writing code."
+msgstr "Geplante neue Knoten, Kanten oder Refactorings vor dem Schreiben von Code gegen Schichten, Zyklen, Regeln und Review-Gates prüfen."
 
 msgid "Use ArchGuard to simulate removing the dependency we just discussed. Compare cycles and coupling before and after, without changing source files."
 msgstr "Simuliere mit ArchGuard das Entfernen der gerade besprochenen Abhängigkeit. Vergleiche Zyklen und Kopplung vorher und nachher, ohne Quelldateien zu verändern."

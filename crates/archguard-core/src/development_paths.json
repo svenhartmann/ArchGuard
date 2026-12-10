@@ -158,6 +158,12 @@
       {
         "name": "architecture_document",
         "arguments": {}
+      },
+      {
+        "name": "validate_plan",
+        "requires": [
+          "ops"
+        ]
       }
     ]
   },

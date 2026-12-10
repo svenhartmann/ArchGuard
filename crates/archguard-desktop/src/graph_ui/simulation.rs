@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use archguard_engine::analysis::{
-    DEFAULT_MAX_EXAMINED, RefactoringBrief, SimOp, plan_cycle_repairs,
+    DEFAULT_MAX_EXAMINED, RefactoringBrief, SimNodeKind, SimOp, plan_cycle_repairs,
 };
 use archguard_engine::core::{ArchguardError, Graph};
 use archguard_engine::{LoadedConfig, build_project_brief, render_brief_markdown};
@@ -392,9 +392,11 @@ fn targets(tree: &Tree, node: usize) -> Vec<String> {
 
 fn op_row(op: &SimOp) -> SimOpRow {
     let (kind, a, b) = match op {
-        SimOp::CutEdge { from, to } => (0, from, to),
-        SimOp::MoveNode { node, new_parent } => (1, node, new_parent),
-        SimOp::Merge { survivor, absorbed } => (2, survivor, absorbed),
+        SimOp::CutEdge { from, to } => (0, from.as_str(), to.as_str()),
+        SimOp::MoveNode { node, new_parent } => (1, node.as_str(), new_parent.as_str()),
+        SimOp::Merge { survivor, absorbed } => (2, survivor.as_str(), absorbed.as_str()),
+        SimOp::AddNode { node, kind } => (3, node.as_str(), kind.map_or("", SimNodeKind::as_str)),
+        SimOp::AddEdge { from, to } => (4, from.as_str(), to.as_str()),
     };
     SimOpRow {
         kind,
@@ -598,5 +600,60 @@ mod tests {
         assert_eq!(brief.schema_version, 1);
         assert_eq!(brief.target_invariants.resolved_cycles.len(), 1);
         assert!(sim.ops.is_empty(), "plan brief must not mutate simulation");
+    }
+
+    #[test]
+    fn op_row_maps_add_node_and_add_edge() {
+        let add_inferred = op_row(&SimOp::AddNode {
+            node: "app/new.rs".into(),
+            kind: None,
+        });
+        assert_eq!(add_inferred.kind, 3);
+        assert_eq!(add_inferred.a.as_str(), "app/new.rs");
+        assert_eq!(add_inferred.b.as_str(), "");
+
+        let add_module = op_row(&SimOp::AddNode {
+            node: "infra/db".into(),
+            kind: Some(SimNodeKind::Module),
+        });
+        assert_eq!(add_module.kind, 3);
+        assert_eq!(add_module.a.as_str(), "infra/db");
+        assert_eq!(add_module.b.as_str(), "module");
+
+        let add_edge = op_row(&SimOp::AddEdge {
+            from: "app/a.rs".into(),
+            to: "core/b.rs".into(),
+        });
+        assert_eq!(add_edge.kind, 4);
+        assert_eq!(add_edge.a.as_str(), "app/a.rs");
+        assert_eq!(add_edge.b.as_str(), "core/b.rs");
+    }
+
+    #[test]
+    fn brief_builds_for_additive_ops() {
+        let g = graph();
+        let loaded = LoadedConfig {
+            config: archguard_engine::core::Config::default(),
+            sources: Default::default(),
+        };
+        let brief = build_brief_for_ops(
+            Path::new("."),
+            &loaded,
+            &g,
+            &[SimOp::AddNode {
+                node: "app/new.rs".into(),
+                kind: None,
+            }],
+        )
+        .expect("additive brief builds cleanly");
+        assert_eq!(brief.operations.len(), 1);
+        assert_eq!(brief.operations[0].summary, "Add file app/new.rs");
+        assert_eq!(
+            brief.target_invariants.added_nodes,
+            vec![archguard_engine::analysis::AddedNodeInvariant {
+                node: "app/new.rs".into(),
+                kind: SimNodeKind::File,
+            }]
+        );
     }
 }
