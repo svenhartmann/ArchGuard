@@ -4,7 +4,10 @@
 use archguard_engine::core::{
     ArchitectureConstraint, ArchitectureDecision, ArchitectureGoal, TargetArchitectureConfig,
 };
-use archguard_engine::core::{Config, CustomRule, DependencyRule, LayerConfig, OwnershipRule};
+use archguard_engine::core::{
+    Config, CustomRule, CypherRule, DependencyRule, HotspotThresholdsConfig, LayerConfig,
+    OwnershipRule,
+};
 use serde::Serialize;
 use toml_edit::{DocumentMut, Table};
 
@@ -18,6 +21,9 @@ pub fn of(field: &Field) -> Option<FieldValue> {
     if field.optional || !field.kind.is_value() {
         return None;
     }
+    if matches!(field.path, "store.rich_sync" | "rules.cypher[].rich_graph") {
+        return Some(FieldValue::Bool(false));
+    }
     let (scope, rest) = split_scope(field.path);
     let table = scope_defaults(scope)?;
     let segs: Vec<Seg> = rest.split('.').map(|k| Seg::Key(k.into())).collect();
@@ -30,10 +36,13 @@ fn split_scope(path: &str) -> (&str, &str) {
     if let Some(i) = path.rfind("[].") {
         return (&path[..i + 2], &path[i + 3..]);
     }
-    match path.strip_prefix("architecture.model.") {
-        Some(rest) => ("architecture.model", rest),
-        None => ("", path),
+    if let Some(rest) = path.strip_prefix("architecture.model.") {
+        return ("architecture.model", rest);
     }
+    if let Some(rest) = path.strip_prefix("review.hotspot_thresholds.") {
+        return ("review.hotspot_thresholds", rest);
+    }
+    ("", path)
 }
 
 /// The serialized default of the struct behind `scope`.
@@ -44,6 +53,8 @@ fn scope_defaults(scope: &str) -> Option<Table> {
         "dependency_rules[]" => table(&DependencyRule::default()),
         "ownership_rules[]" => table(&OwnershipRule::default()),
         "rules.custom[]" => table(&CustomRule::default()),
+        "rules.cypher[]" => table(&CypherRule::default()),
+        "review.hotspot_thresholds" => table(&HotspotThresholdsConfig::default()),
         "architecture.goals[]" => table(&ArchitectureGoal::default()),
         "architecture.constraints[]" => table(&ArchitectureConstraint::default()),
         "architecture.decisions[]" => table(&ArchitectureDecision::default()),

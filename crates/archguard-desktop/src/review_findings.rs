@@ -37,9 +37,31 @@ pub fn fitness_badge(f: &ReviewFinding) -> String {
         "fitness".into()
     } else if rule_id.contains('/') {
         rule_id.to_string()
+    } else if is_cypher_rule(f) {
+        format!("cypher/{rule_id}")
+    } else if is_service_self_call(f) {
+        format!("service-self-call/{rule_id}")
     } else {
         format!("custom/{rule_id}")
     }
+}
+
+fn is_cypher_rule(f: &ReviewFinding) -> bool {
+    f.evidence.get("rule_kind").and_then(Value::as_str) == Some("cypher")
+        || f.title.starts_with("Cypher rule ")
+        || f.evidence
+            .get("message")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.starts_with("Cypher rule "))
+}
+
+fn is_service_self_call(f: &ReviewFinding) -> bool {
+    f.evidence.get("rule_kind").and_then(Value::as_str) == Some("forbid_service_self_call")
+        || f.title.contains("self-call")
+        || f.evidence
+            .get("message")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.contains("self-call"))
 }
 
 /// Whether `f` is an unmeasured fitness-rule diagnostic (`fitness-unmeasured:*`).
@@ -50,6 +72,22 @@ pub fn is_unmeasured(f: &ReviewFinding) -> bool {
 /// Whether accepting risk on `f` requires a non-empty ADR link (ADR 0032).
 pub fn requires_adr_on_accept_risk(f: &ReviewFinding) -> bool {
     f.id.starts_with("fitness:")
+}
+
+/// Validate an `accept-risk` decision against ADR 0032 / ADR 0035 rules:
+/// unmeasured/empty-scope fitness diagnostics cannot be accepted as risk, and
+/// measured `fitness:*` findings (including `[[rules.cypher]]` and
+/// `forbid_service_self_call`) always require a non-empty `adr_link`.
+pub fn validate_accept_risk(f: &ReviewFinding, adr_link: &str) -> Result<(), &'static str> {
+    if is_unmeasured(f) || f.id.starts_with("fitness-empty-scope:") {
+        return Err(
+            "Unmeasured or empty-scope fitness diagnostics cannot be suppressed with accept-risk.",
+        );
+    }
+    if requires_adr_on_accept_risk(f) && adr_link.trim().is_empty() {
+        return Err("Accepting risk on a fitness rule requires a non-empty ADR link (adr_link).");
+    }
+    Ok(())
 }
 
 /// Deduplicated `(file, line)` source references from a finding's evidence.
@@ -79,6 +117,26 @@ pub fn source_locations(f: &ReviewFinding) -> Vec<SourceLocation> {
         if !out.contains(&loc) {
             out.push(loc);
         }
+    }
+    if out.is_empty()
+        && let Some(file) = f
+            .evidence
+            .get("file")
+            .or_else(|| f.evidence.get("path"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    {
+        let line = f
+            .evidence
+            .get("line")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(1)
+            .max(1);
+        out.push(SourceLocation {
+            file: file.to_string(),
+            line,
+        });
     }
     out
 }

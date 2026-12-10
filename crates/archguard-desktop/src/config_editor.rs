@@ -20,6 +20,7 @@ mod error;
 pub mod preview;
 mod provenance;
 mod save;
+mod string_map;
 #[cfg(test)]
 pub(crate) mod tests;
 mod toml_path;

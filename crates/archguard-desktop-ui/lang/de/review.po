@@ -315,3 +315,27 @@ msgstr "erforderlich, um ein Fitness-Regel-Risiko zu akzeptieren"
 
 msgid "Unmeasured fitness rule: required analyzer or CODEOWNERS evidence was unavailable. Missing evidence is never treated as 0 and cannot be suppressed via baseline or accept-risk."
 msgstr "Ungemessene Fitness-Regel: Erforderliche Analyzer- oder CODEOWNERS-Belege waren nicht verfügbar. Fehlende Belege werden niemals als 0 gewertet und können nicht per Baseline oder Risikoakzeptanz unterdrückt werden."
+
+msgid "5D Hotspot Profiles"
+msgstr "5D-Hotspot-Profile"
+
+msgid "Bus-Factor Risk"
+msgstr "Bus-Faktor-Risiko"
+
+msgid "Chronic Hotspot"
+msgstr "Chronischer Hotspot"
+
+msgid "Unstable Module"
+msgstr "Instabiles Modul"
+
+msgid "Unmeasured dimensions: {} — missing evidence stays unmeasured, never zero."
+msgstr "Ungemessene Dimensionen: {} — fehlende Belege bleiben ungemessen, niemals null."
+
+msgid "No modules exceed the configured 5D hotspot thresholds."
+msgstr "Keine Module überschreiten die konfigurierten 5D-Hotspot-Schwellenwerte."
+
+msgid "Complexity: {} · LOC: {} · Churn: {} · Bus-Factor: {} · Active days: {}"
+msgstr "Komplexität: {} · LOC: {} · Churn: {} · Bus-Faktor: {} · Aktive Tage: {}"
+
+msgid "Showing {} of {} hotspot profiles."
+msgstr "Anzeige von {} aus {} Hotspot-Profilen."

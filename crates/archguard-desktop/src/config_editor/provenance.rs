@@ -196,7 +196,14 @@ fn row(
     });
     let text = match (&value, item) {
         (Some(v), _) => v.to_string(),
-        (None, Some(item)) if !matches!(field.kind, Kind::Map | Kind::StringListMap) => raw(item),
+        (None, Some(item))
+            if !matches!(
+                field.kind,
+                Kind::Map | Kind::StringMap | Kind::StringListMap
+            ) =>
+        {
+            raw(item)
+        }
         _ => String::new(),
     };
     FieldState {

@@ -98,6 +98,7 @@ fn sample(kind: Kind) -> FieldValue {
         Kind::Enum(allowed) => FieldValue::Text(allowed[0].into()),
         Kind::List => FieldValue::List(vec!["a/**".into()]),
         Kind::Map => FieldValue::Map(vec![("hubs".into(), 2.0)]),
+        Kind::StringMap => FieldValue::StringMap(vec![("*.Shared".into(), "platform".into())]),
         Kind::StringListMap => {
             FieldValue::StringListMap(vec![("domain".into(), vec!["src/domain/**".into()])])
         }

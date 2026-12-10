@@ -5,6 +5,7 @@ use std::fmt;
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use super::catalogue::Kind;
+use super::string_map;
 
 /// A typed field value. Enum fields hold [`FieldValue::Text`].
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +17,8 @@ pub enum FieldValue {
     List(Vec<String>),
     /// Name → number, in file order.
     Map(Vec<(String, f64)>),
+    /// Pattern → service name, in file order.
+    StringMap(Vec<(String, String)>),
     /// Slot (or `pack.slot`) → glob list, in file order.
     StringListMap(Vec<(String, Vec<String>)>),
 }
@@ -27,6 +30,9 @@ impl FieldValue {
         if kind == Kind::Map {
             return numbers(item.as_table_like()?).map(FieldValue::Map);
         }
+        if kind == Kind::StringMap {
+            return string_map::read(item.as_table_like()?).map(FieldValue::StringMap);
+        }
         if kind == Kind::StringListMap {
             return string_list_map(item.as_table_like()?).map(FieldValue::StringListMap);
         }
@@ -37,7 +43,9 @@ impl FieldValue {
             Kind::Float => number(value).map(FieldValue::Float),
             Kind::Text | Kind::Enum(_) => value.as_str().map(|s| FieldValue::Text(s.into())),
             Kind::List => strings(value.as_array()?).map(FieldValue::List),
-            Kind::Map | Kind::StringListMap | Kind::Table | Kind::TableArray => None,
+            Kind::Map | Kind::StringMap | Kind::StringListMap | Kind::Table | Kind::TableArray => {
+                None
+            }
         }
     }
 
@@ -56,6 +64,7 @@ impl FieldValue {
                 }
                 Value::InlineTable(table)
             }
+            FieldValue::StringMap(pairs) => Value::InlineTable(string_map::to_inline(pairs)),
             FieldValue::StringListMap(pairs) => Value::InlineTable(inline_string_list_map(pairs)),
         }
     }
@@ -70,6 +79,9 @@ impl FieldValue {
         }
         if let (FieldValue::Map(pairs), Some(table)) = (self, item.as_table_like_mut()) {
             return update_map(table, pairs);
+        }
+        if let (FieldValue::StringMap(pairs), Some(table)) = (self, item.as_table_like_mut()) {
+            return string_map::update(table, pairs);
         }
         if let (FieldValue::StringListMap(pairs), Some(table)) = (self, item.as_table_like_mut()) {
             return update_string_list_map(table, pairs);
@@ -91,6 +103,7 @@ impl FieldValue {
             | (FieldValue::Text(_), Kind::Text)
             | (FieldValue::List(_), Kind::List)
             | (FieldValue::Map(_), Kind::Map)
+            | (FieldValue::StringMap(_), Kind::StringMap)
             | (FieldValue::StringListMap(_), Kind::StringListMap) => true,
             _ => false,
         }
@@ -120,6 +133,11 @@ impl FieldValue {
             Kind::Map => Ok(FieldValue::Map(
                 lines(input).map(map_line).collect::<Result<_, _>>()?,
             )),
+            Kind::StringMap => Ok(FieldValue::StringMap(
+                lines(input)
+                    .map(string_map::parse_line)
+                    .collect::<Result<_, _>>()?,
+            )),
             Kind::StringListMap => Ok(FieldValue::StringListMap(
                 lines(input)
                     .map(string_list_map_line)
@@ -142,6 +160,7 @@ impl fmt::Display for FieldValue {
                 let lines: Vec<String> = pairs.iter().map(|(k, v)| format!("{k} = {v}")).collect();
                 f.write_str(&lines.join("\n"))
             }
+            FieldValue::StringMap(pairs) => string_map::display(pairs, f),
             FieldValue::StringListMap(pairs) => {
                 let lines: Vec<String> = pairs
                     .iter()

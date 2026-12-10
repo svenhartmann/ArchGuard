@@ -474,6 +474,14 @@ fn insights_action(ui: &AppWindow, id: u32, action: &str, name: &str) -> bool {
                 act(ui, id as i32, |g| g.reveal(n));
             }
         }
+        "review-open-file" => {
+            if let Some(root) = with_store(|s| s.active().map(|d| d.root.clone()))
+                && let Err(err) = crate::editor::open(&root, name, 1)
+            {
+                ui.set_notice_kind(16);
+                ui.set_notice(err.into());
+            }
+        }
         _ => return false,
     }
     true

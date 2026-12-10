@@ -975,3 +975,130 @@ msgstr "Tabellenzugriffsmodus"
 msgctxt "Settings"
 msgid "Exempt ODCS contracts"
 msgstr "ODCS-Verträge ausnehmen"
+
+msgid "Project-specific read-only openCypher graph constraints."
+msgstr "Projektspezifische schreibgeschützte openCypher-Graphregeln."
+
+msgid "Unique Cypher rule id (lowercase letters, digits, hyphen, underscore)."
+msgstr "Eindeutige ID der Cypher-Regel (Kleinbuchstaben, Ziffern, Bindestrich, Unterstrich)."
+
+msgid "Severity of a Cypher constraint violation; error fails the check."
+msgstr "Schweregrad einer Cypher-Regelverletzung; error lässt die Prüfung fehlschlagen."
+
+msgid "Custom message reported with each Cypher constraint violation."
+msgstr "Eigene Meldung für jede Verletzung dieser Cypher-Regel."
+
+msgid "Read-only openCypher query; each returned row produces a finding."
+msgstr "Schreibgeschützte openCypher-Abfrage; jede Ergebniszeile erzeugt einen Befund."
+
+msgid "Sync the multi-layer graph (files, types, methods, services, tables) before running this query."
+msgstr "Mehrstufigen Graphen (Dateien, Typen, Methoden, Dienste, Tabellen) vor dieser Abfrage synchronisieren."
+
+msgid "How to handle slim builds without graph database support: report or fail."
+msgstr "Umgang mit Slim-Builds ohne Graphdatenbank-Unterstützung: report oder fail."
+
+msgid "Severity tiers and 5D archetype thresholds for hotspot profiles."
+msgstr "Schweregradstufen und 5D-Archetyp-Schwellenwerte für Hotspot-Profile."
+
+msgid "Composite score threshold for critical hotspot severity."
+msgstr "Gesamtwert-Schwelle für kritische Hotspot-Schwere."
+
+msgid "Composite score threshold for high hotspot severity."
+msgstr "Gesamtwert-Schwelle für hohe Hotspot-Schwere."
+
+msgid "Composite score threshold for medium hotspot severity."
+msgstr "Gesamtwert-Schwelle für mittlere Hotspot-Schwere."
+
+msgid "Composite score threshold for low hotspot severity."
+msgstr "Gesamtwert-Schwelle für niedrige Hotspot-Schwere."
+
+msgid "Minimum complexity score to qualify as high complexity."
+msgstr "Mindestkomplexität für hohe Komplexität."
+
+msgid "Minimum source line count (LOC) to qualify as a large module."
+msgstr "Mindestzeilenzahl (LOC) für ein großes Modul."
+
+msgid "Minimum commit touches within the Git window to qualify as high churn."
+msgstr "Mindestzahl an Commit-Änderungen im Git-Zeitfenster für hohen Churn."
+
+msgid "Minimum active span in days between first and last commit for chronic hotspots."
+msgstr "Mindestzeitraum in Tagen zwischen erstem und letztem Commit für chronische Hotspots."
+
+msgid "Maximum bus-factor-50 author count to flag a bus-factor risk."
+msgstr "Höchstzahl an Bus-Factor-50-Autoren für ein Bus-Faktor-Risiko."
+
+msgid "Synchronize the multi-layer graph (files, types, methods, services, tables) on db sync."
+msgstr "Mehrstufigen Graphen (Dateien, Typen, Methoden, Dienste, Tabellen) bei db sync synchronisieren."
+
+msgid "Shared-library call attribution and logical service module mappings."
+msgstr "Zurechnung geteilter Bibliotheken und logische Service-Modulzuordnungen."
+
+msgid "Service names or path globs of shared libraries attributed to consuming services."
+msgstr "Servicenamen oder Pfad-Globs geteilter Bibliotheken, die konsumierenden Diensten zugerechnet werden."
+
+msgid "Pattern-to-service mappings (pattern = service, e.g. *.Shared = platform)."
+msgstr "Muster-zu-Service-Zuordnungen (Muster = Service, z. B. *.Shared = platform)."
+
+msgctxt "Settings"
+msgid "Cypher graph rules"
+msgstr "Cypher-Graphregeln"
+
+msgctxt "Settings"
+msgid "openCypher query"
+msgstr "openCypher-Abfrage"
+
+msgctxt "Settings"
+msgid "Require rich graph"
+msgstr "Mehrstufiger Graph erforderlich"
+
+msgctxt "Settings"
+msgid "Hotspot thresholds"
+msgstr "Hotspot-Schwellenwerte"
+
+msgctxt "Settings"
+msgid "Critical score"
+msgstr "Kritischer Schwellenwert"
+
+msgctxt "Settings"
+msgid "High score"
+msgstr "Hoher Schwellenwert"
+
+msgctxt "Settings"
+msgid "Medium score"
+msgstr "Mittlerer Schwellenwert"
+
+msgctxt "Settings"
+msgid "Low score"
+msgstr "Niedriger Schwellenwert"
+
+msgctxt "Settings"
+msgid "Minimum complexity"
+msgstr "Mindestkomplexität"
+
+msgctxt "Settings"
+msgid "Minimum lines (LOC)"
+msgstr "Mindestzeilenzahl (LOC)"
+
+msgctxt "Settings"
+msgid "Minimum churn"
+msgstr "Mindeständerungen (Churn)"
+
+msgctxt "Settings"
+msgid "Minimum active days"
+msgstr "Mindestzahl aktiver Tage"
+
+msgctxt "Settings"
+msgid "Maximum bus factor"
+msgstr "Höchster Bus-Faktor"
+
+msgctxt "Settings"
+msgid "Rich multi-layer sync"
+msgstr "Mehrstufiger Graph-Sync"
+
+msgctxt "Settings"
+msgid "Shared libraries"
+msgstr "Geteilte Bibliotheken"
+
+msgctxt "Settings"
+msgid "Module mappings"
+msgstr "Modulzuordnungen"

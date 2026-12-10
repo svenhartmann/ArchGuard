@@ -5,6 +5,7 @@ import { ComboBox } from "combo.slint";
 import { Theme } from "theme.slint";
 import { Button, Disclosure, EmptyState, HelpTip, TipArea } from "widgets.slint";
 import { StartData, StartKpiCard, StartGlance } from "start_data.slint";
+import { HotspotProfilesSection } from "review_insights.slint";
 
 export global StartKpiTexts {
     // Card kinds (src/start_ui/kpis.rs, module `card`).
@@ -486,6 +487,27 @@ export component StartKpis inherits VerticalLayout {
                 padding-bottom: 8px;
                 Zones { g: root.g; horizontal-stretch: 1; }
                 ScoreHistory { g: root.g; horizontal-stretch: 1; }
+            }
+        }
+    }
+    if g.hotspots.ready: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            hotspots-toggle := Disclosure {
+                text: @tr("5D Hotspot Profiles") + (root.g.hotspots.total > 0 ? " (" + root.g.hotspots.total + ")" : "");
+                open: root.g.hotspots.total > 0;
+            }
+            if hotspots-toggle.open: HotspotProfilesSection {
+                data: root.g.hotspots;
+                reveal(n) => { StartData.open-source(n); }
+                open-source(f) => { StartData.open-hotspot-file(f); }
             }
         }
     }
