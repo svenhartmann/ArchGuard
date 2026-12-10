@@ -250,3 +250,44 @@ fn dry_run_makes_zero_fs_changes_and_user_scope_writes_to_isolated_home() {
     assert!(home.path().join(".codex/config.toml").is_file());
     assert!(home.path().join(".codex/AGENTS.md").is_file());
 }
+
+#[test]
+fn instructions_block_documents_validate_plan_and_nine_tool_compact_profile() {
+    let compact_dir = tempfile::tempdir().unwrap();
+    init_agent(compact_dir.path(), &default_opts(AgentTarget::Claude)).unwrap();
+    let claude_md = String::from_utf8(read_bytes(compact_dir.path(), "CLAUDE.md")).unwrap();
+    assert!(
+        claude_md.contains("9-tool profile"),
+        "expected 9-tool compact profile note in CLAUDE.md:\n{claude_md}"
+    );
+    assert!(
+        claude_md.contains("`validate_plan`"),
+        "expected validate_plan workflow step in CLAUDE.md:\n{claude_md}"
+    );
+    for tool in [
+        "development_guide",
+        "architecture_atlas",
+        "change_context",
+        "inspect",
+        "validate_plan",
+        "simulate",
+        "check",
+        "compare",
+        "verify_brief",
+    ] {
+        assert!(
+            claude_md.contains(&format!("`{tool}`")),
+            "compact instructions missing `{tool}`:\n{claude_md}"
+        );
+    }
+
+    let full_dir = tempfile::tempdir().unwrap();
+    let mut full_opts = default_opts(AgentTarget::Codex);
+    full_opts.mcp_profile = AgentMcpProfile::Full;
+    init_agent(full_dir.path(), &full_opts).unwrap();
+    let agents_md = String::from_utf8(read_bytes(full_dir.path(), "AGENTS.md")).unwrap();
+    assert!(
+        agents_md.contains("`validate_plan`"),
+        "expected validate_plan workflow step in full AGENTS.md:\n{agents_md}"
+    );
+}
