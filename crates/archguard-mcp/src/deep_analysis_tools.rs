@@ -293,12 +293,12 @@ fn validate_limit(limit: Option<usize>) -> Result<usize, ErrorData> {
     Ok(lim)
 }
 
-fn tag_record(kind: &str, mut value: Value) -> Value {
+fn tag_record(record_kind: &str, mut value: Value) -> Value {
     if let Value::Object(map) = &mut value {
-        map.insert("kind".into(), json!(kind));
+        map.insert("record_kind".into(), json!(record_kind));
         value
     } else {
-        json!({ "kind": kind, "value": value })
+        json!({ "record_kind": record_kind, "value": value })
     }
 }
 

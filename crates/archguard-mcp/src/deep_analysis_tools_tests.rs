@@ -448,6 +448,36 @@ fn deep_analysis_pagination_enforces_4kib_omits_oversized_and_sanitizes_control_
 }
 
 #[test]
+fn loop_depth_builder_preserves_n_plus_one_domain_kind() {
+    let mk = |kind: NPlusOneKind, target: &str| NPlusOneCandidate {
+        kind,
+        method_id: format!("ts:src/a.ts::S#{target}@1"),
+        file: "src/a.ts".into(),
+        line: 1,
+        target: target.into(),
+        loop_depth: 1,
+        call_chain: vec![],
+        reason: "call inside loop".into(),
+    };
+    let report = LoopDepthReport {
+        schema_version: DEEP_ANALYSIS_SCHEMA_VERSION,
+        n_plus_one_candidates: vec![
+            mk(NPlusOneKind::Sql, "orders"),
+            mk(NPlusOneKind::Http, "billing"),
+            mk(NPlusOneKind::Grpc, "inventory"),
+        ],
+        ..Default::default()
+    };
+    let val = loop_depth_value(&report, &LoopDepthParams::default()).unwrap();
+    let items = val["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    for (idx, expected_kind) in [(0, "sql"), (1, "http"), (2, "grpc")] {
+        assert_eq!(items[idx]["record_kind"], "n_plus_one_candidate");
+        assert_eq!(items[idx]["kind"], expected_kind);
+    }
+}
+
+#[test]
 fn dead_code_and_hotspot_builders_preserve_fields() {
     let dead = DeadCodeReport {
         schema_version: DEEP_ANALYSIS_SCHEMA_VERSION,
@@ -462,9 +492,9 @@ fn dead_code_and_hotspot_builders_preserve_fields() {
             reason: "no callers".into(),
         }],
         exported_unreferenced: vec![UnreferencedSymbol {
-            symbol_id: "ts:a.ts::A#pubApi@5".into(),
-            kind: "method".into(),
-            name: "pubApi".into(),
+            symbol_id: "ts:a.ts::PubType@5".into(),
+            kind: "type".into(),
+            name: "PubType".into(),
             file: "src/a.ts".into(),
             line: 5,
             exposure: SymbolExposure::Exported,
@@ -478,6 +508,8 @@ fn dead_code_and_hotspot_builders_preserve_fields() {
     let hidden = dead_code_value(&dead, &DeadCodeParams::default()).unwrap();
     assert_eq!(hidden["total"], 1);
     assert_eq!(hidden["totals"]["exported_unreferenced"], 1);
+    assert_eq!(hidden["items"][0]["record_kind"], "internal_unreferenced");
+    assert_eq!(hidden["items"][0]["kind"], "method");
     let shown = dead_code_value(
         &dead,
         &DeadCodeParams {
@@ -487,6 +519,10 @@ fn dead_code_and_hotspot_builders_preserve_fields() {
     )
     .unwrap();
     assert_eq!(shown["total"], 2);
+    assert_eq!(shown["items"][0]["record_kind"], "internal_unreferenced");
+    assert_eq!(shown["items"][0]["kind"], "method");
+    assert_eq!(shown["items"][1]["record_kind"], "exported_unreferenced");
+    assert_eq!(shown["items"][1]["kind"], "type");
 
     let hp = HotspotProfilesReport {
         schema_version: DEEP_ANALYSIS_SCHEMA_VERSION,
@@ -503,7 +539,7 @@ fn dead_code_and_hotspot_builders_preserve_fields() {
         ..Default::default()
     };
     let hp_val = hotspot_profiles_value(&hp, &HotspotProfilesParams::default()).unwrap();
-    assert_eq!(hp_val["items"][0]["kind"], "hotspot_profile");
+    assert_eq!(hp_val["items"][0]["record_kind"], "hotspot_profile");
     assert_eq!(
         hp_val["unmeasured_dimensions"],
         serde_json::json!(["complexity"])
@@ -514,16 +550,28 @@ fn dead_code_and_hotspot_builders_preserve_fields() {
 fn service_coupling_builder_preserves_all_kinds() {
     let sc = ServiceCouplingReport {
         schema_version: DEEP_ANALYSIS_SCHEMA_VERSION,
-        self_calls: vec![ServiceSelfCall {
-            service: "orders".into(),
-            kind: ServiceDependencyKind::HttpCall,
-            evidence: vec![ServiceEvidence {
-                file: "orders/main.go".into(),
-                pointer: "http".into(),
-                line: Some(7),
-                description: "self call".into(),
-            }],
-        }],
+        self_calls: vec![
+            ServiceSelfCall {
+                service: "orders".into(),
+                kind: ServiceDependencyKind::HttpCall,
+                evidence: vec![ServiceEvidence {
+                    file: "orders/main.go".into(),
+                    pointer: "http".into(),
+                    line: Some(7),
+                    description: "self http call".into(),
+                }],
+            },
+            ServiceSelfCall {
+                service: "orders".into(),
+                kind: ServiceDependencyKind::GrpcCall,
+                evidence: vec![ServiceEvidence {
+                    file: "orders/main.go".into(),
+                    pointer: "grpc".into(),
+                    line: Some(12),
+                    description: "self grpc call".into(),
+                }],
+            },
+        ],
         pairs: vec![ServicePairCoupling {
             from_service: "orders".into(),
             to_service: "billing".into(),
@@ -537,16 +585,19 @@ fn service_coupling_builder_preserves_all_kinds() {
             fan_out: 1,
             instability: 1.0,
             shared_type_count: 0,
-            self_call_count: 1,
+            self_call_count: 2,
         }],
         attributed_shared_libraries: vec!["core-sdk".into()],
         limitations: vec![],
     };
     let sc_val = service_coupling_value(&sc, &ServiceCouplingParams::default()).unwrap();
-    assert_eq!(sc_val["total"], 3);
-    assert_eq!(sc_val["items"][0]["kind"], "self_call");
-    assert_eq!(sc_val["items"][1]["kind"], "service_pair");
-    assert_eq!(sc_val["items"][2]["kind"], "service_metric");
+    assert_eq!(sc_val["total"], 4);
+    assert_eq!(sc_val["items"][0]["record_kind"], "self_call");
+    assert_eq!(sc_val["items"][0]["kind"], "http_call");
+    assert_eq!(sc_val["items"][1]["record_kind"], "self_call");
+    assert_eq!(sc_val["items"][1]["kind"], "grpc_call");
+    assert_eq!(sc_val["items"][2]["record_kind"], "service_pair");
+    assert_eq!(sc_val["items"][3]["record_kind"], "service_metric");
     assert_eq!(
         sc_val["attributed_shared_libraries"],
         serde_json::json!(["core-sdk"])
