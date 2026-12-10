@@ -41,10 +41,14 @@ fn fixture_copy(name: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 fn extract_payload(html: &str) -> HtmlReportPayload {
+    serde_json::from_str(extract_json_island(html)).expect("valid HtmlReportPayload JSON")
+}
+
+fn extract_json_island(html: &str) -> &str {
     let marker = "<script type=\"application/json\" id=\"archguard-data\">";
     let start = html.find(marker).expect("data island") + marker.len();
     let end = html[start..].find("</script>").expect("island end") + start;
-    serde_json::from_str(&html[start..end]).expect("valid HtmlReportPayload JSON")
+    &html[start..end]
 }
 
 #[test]
@@ -352,4 +356,149 @@ fn encode_b64(bytes: &[u8]) -> String {
         });
     }
     out
+}
+
+fn assert_no_local_paths(html: &str, root: &Path) {
+    assert!(
+        !html.contains(&*root.to_string_lossy()),
+        "temp root path leaked into HTML"
+    );
+    if let Ok(canon) = root.canonical() {
+        assert!(
+            !html.contains(&*canon.to_string_lossy()),
+            "canonical temp root path leaked into HTML"
+        );
+    }
+}
+
+#[test]
+fn deep_analysis_python_shop_populates_loops_dead_code_hotspots_deterministically() {
+    let (_dir, root) = fixture_copy("deep-analysis/n-plus-one/python-shop");
+    let loaded = load_config(None, &root).expect("config");
+    let run = analyze_run_quiet(&root, &loaded, Level::Module).expect("analysis");
+
+    let html1 = share_report_html(&root, &run, DocLang::En).expect("html 1");
+    let html2 = share_report_html(&root, &run, DocLang::En).expect("html 2");
+    assert_eq!(html1, html2, "deep-analysis HTML must be byte-identical");
+    assert_no_local_paths(&html1, &root);
+
+    let json: serde_json::Value =
+        serde_json::from_str(extract_json_island(&html1)).expect("valid JSON island");
+    let loops = json
+        .get("loop_depth")
+        .expect("loop_depth section must be populated for python-shop");
+    assert!(
+        !loops["n_plus_one_candidates"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .is_empty(),
+        "expected SQL N+1 candidates in loop_depth: {loops}"
+    );
+    assert!(
+        !loops["nested_loop_hotspots"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .is_empty(),
+        "expected nested loop hotspots in loop_depth: {loops}"
+    );
+    let cov = loops["language_coverage"].as_array().expect("coverage");
+    assert!(
+        cov.iter()
+            .any(|c| c["language"] == "python" && c["measured"] == true),
+        "expected measured python coverage: {cov:?}"
+    );
+    assert!(
+        cov.iter()
+            .any(|c| c["language"] == "php" && c["measured"] == false),
+        "expected unmeasured php coverage: {cov:?}"
+    );
+
+    let dead = json
+        .get("dead_code")
+        .expect("dead_code section must be populated for python-shop");
+    assert!(
+        dead["unresolved_calls"].is_u64(),
+        "dead_code must include unresolved_calls count"
+    );
+    assert!(
+        !dead["limitations"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .is_empty(),
+        "dead_code must carry reflection/dynamic-dispatch caveats"
+    );
+}
+
+#[test]
+fn deep_analysis_self_call_fixture_populates_service_coupling_without_leaking_paths() {
+    let (_dir, root) = fixture_copy("deep-analysis/service-coupling/direct-self-call");
+    let loaded = load_config(None, &root).expect("config");
+    let run = analyze_run_quiet(&root, &loaded, Level::Module).expect("analysis");
+
+    let html1 = share_report_html(&root, &run, DocLang::En).expect("html 1");
+    let html2 = share_report_html(&root, &run, DocLang::En).expect("html 2");
+    assert_eq!(html1, html2, "service-coupling HTML must be byte-identical");
+    assert_no_local_paths(&html1, &root);
+
+    let json: serde_json::Value =
+        serde_json::from_str(extract_json_island(&html1)).expect("valid JSON island");
+    let coupling = json
+        .get("service_coupling")
+        .expect("service_coupling section must be populated for direct-self-call");
+    let self_calls = coupling["self_calls"].as_array().expect("self_calls");
+    assert!(
+        self_calls.iter().any(|sc| sc["service"] == "orders"),
+        "expected self-call for orders: {self_calls:?}"
+    );
+    let pairs = coupling["pairs"].as_array().expect("pairs");
+    assert!(
+        pairs
+            .iter()
+            .any(|p| p["from_service"] == "orders" && p["to_service"] == "billing"),
+        "expected orders -> billing pair: {pairs:?}"
+    );
+    let metrics = coupling["metrics"].as_array().expect("metrics");
+    assert!(
+        metrics.iter().any(|m| m["service"] == "orders"),
+        "expected per-service metrics for orders: {metrics:?}"
+    );
+}
+
+#[test]
+fn deep_analysis_py_layers_marks_missing_git_unmeasured_and_omits_absent_coupling() {
+    let (_dir, root) = fixture_copy("py-layers");
+    let loaded = load_config(None, &root).expect("config");
+    let run = analyze_run_quiet(&root, &loaded, Level::Module).expect("analysis");
+
+    let html = share_report_html(&root, &run, DocLang::En).expect("html");
+    assert_no_local_paths(&html, &root);
+
+    let json: serde_json::Value =
+        serde_json::from_str(extract_json_island(&html)).expect("valid JSON island");
+    let hotspots = json
+        .get("hotspot_profiles")
+        .expect("hotspot_profiles must be populated for py-layers");
+    let unmeasured: Vec<&str> = hotspots["unmeasured_dimensions"]
+        .as_array()
+        .expect("unmeasured_dimensions")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    for dim in ["churn", "bus_factor_50", "active_days"] {
+        assert!(
+            unmeasured.contains(&dim),
+            "missing unmeasured dimension `{dim}` in {unmeasured:?}"
+        );
+    }
+    for profile in hotspots["profiles"].as_array().unwrap_or(&Vec::new()) {
+        assert!(
+            profile["dimensions"].get("churn").is_none()
+                || profile["dimensions"]["churn"].is_null(),
+            "missing git churn must stay omitted/null, never 0: {profile}"
+        );
+    }
+    assert!(
+        json.get("service_coupling").is_none(),
+        "service_coupling should be omitted when no services exist"
+    );
 }

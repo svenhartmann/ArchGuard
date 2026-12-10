@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::html_report::{
     ALL_ASSETS, CSS_SOURCE, I18N_SOURCE, base64_encode, escape_html_text, escape_json_for_script,
-    render_html_report, render_html_report_with_budget, script_bundle,
+    render_html_report, render_html_report_with_budget, render_payload, script_bundle,
 };
 use crate::html_report_payload::{
     HTML_REPORT_SCHEMA_VERSION, HtmlBudget, HtmlContractsInput, HtmlDataContract, HtmlEvidenceGap,
@@ -686,4 +686,201 @@ fn placeholder_tokens_in_untrusted_inputs_are_never_expanded() {
     let noscript = &html[ns_start..ns_end];
     assert!(noscript.contains(evil_project));
     assert!(!noscript.contains("window.AG_CORE"));
+}
+
+fn hostile_hotspots_and_loops(evil: &str) -> (serde_json::Value, serde_json::Value) {
+    let hotspots = serde_json::json!({
+        "profiles": [{
+            "node": evil,
+            "score": 88.5,
+            "severity": "critical",
+            "archetypes": ["bus_factor_risk", "chronic_hotspot"],
+            "dimensions": { "lines": 420 },
+            "unmeasured_dimensions": ["complexity", "churn", "bus_factor_50", "active_days"],
+            "reasons": [format!("High score on {evil}")]
+        }],
+        "unmeasured_dimensions": ["complexity", "churn", "bus_factor_50", "active_days"],
+        "limitations": ["Git history unavailable"]
+    });
+    let loops = serde_json::json!({
+        "nested_loop_hotspots": [{
+            "method_id": format!("py:{evil}::m@1"),
+            "class_id": format!("py:{evil}"),
+            "name": evil,
+            "file": format!("src/{evil}.py"),
+            "line": 10,
+            "local_loop_depth": 1,
+            "transitive_loop_depth": 2,
+            "call_chain": [{ "from_method": evil, "to_method": "inner", "file": format!("src/{evil}.py"), "line": 12, "loop_depth": 1 }]
+        }],
+        "n_plus_one_candidates": [{
+            "kind": "sql",
+            "method_id": format!("py:{evil}::m@1"),
+            "file": format!("src/{evil}.py"),
+            "line": 14,
+            "target": "items",
+            "loop_depth": 1,
+            "call_chain": [{ "from_method": evil, "to_method": "fetch", "file": format!("src/{evil}.py"), "line": 14, "loop_depth": 1 }],
+            "reason": "SQL inside loop"
+        }],
+        "language_coverage": [
+            { "language": "python", "status": "ready", "measured": true, "methods_analyzed": 2 },
+            { "language": "php", "status": "unmeasured", "measured": false, "methods_analyzed": 0, "reason": "uninstrumented" }
+        ],
+        "limitations": ["Static loop depth only"]
+    });
+    (hotspots, loops)
+}
+
+fn hostile_dead_and_coupling(evil: &str) -> (serde_json::Value, serde_json::Value) {
+    let dead = serde_json::json!({
+        "internal_unreferenced": [{
+            "symbol_id": format!("py:{evil}#unused@5"),
+            "kind": "method",
+            "name": evil,
+            "file": format!("src/{evil}.py"),
+            "line": 5,
+            "exposure": "internal",
+            "module": "orders",
+            "reason": "No static callers"
+        }],
+        "exported_unreferenced": [],
+        "excluded_entry_points": 1,
+        "unresolved_calls": 3,
+        "language_coverage": [{
+            "language": "python",
+            "status": "ready",
+            "measured": true,
+            "total_symbols": 4,
+            "unresolved_calls": 3,
+            "unreferenced_internal": 1,
+            "unreferenced_exported": 0
+        }],
+        "limitations": ["Reflection and DI are not tracked statically."]
+    });
+    let coupling = serde_json::json!({
+        "self_calls": [{
+            "service": evil,
+            "kind": "http_call",
+            "evidence": [{ "file": format!("services/{evil}/main.go"), "pointer": "http", "line": 10, "description": "Self HTTP call" }]
+        }],
+        "pairs": [{
+            "from_service": evil,
+            "to_service": "billing",
+            "call_count": 2,
+            "shared_types": [{ "type_name": evil, "file": format!("services/{evil}/dto.go"), "line": 7, "source_service": evil, "target_service": "billing" }],
+            "shared_tables": ["invoices"]
+        }],
+        "metrics": [{ "service": evil, "fan_in": 0, "fan_out": 1, "instability": 1.0, "shared_type_count": 1, "self_call_count": 1 }],
+        "attributed_shared_libraries": ["core-sdk"],
+        "limitations": []
+    });
+    (dead, coupling)
+}
+
+fn hostile_deep_analysis_json(evil: &str) -> serde_json::Value {
+    let (hotspots, loops) = hostile_hotspots_and_loops(evil);
+    let (dead, coupling) = hostile_dead_and_coupling(evil);
+    serde_json::json!({
+        "hotspot_profiles": hotspots,
+        "loop_depth": loops,
+        "dead_code": dead,
+        "service_coupling": coupling
+    })
+}
+
+#[test]
+fn deep_analysis_payload_roundtrip_and_xss_neutralization() {
+    let view = sample_view();
+    let report = sample_report();
+    let input = HtmlReportInput {
+        project: "deep-demo",
+        revision: Some("abc1234"),
+        commit_date: Some("2026-12-10T08:00:00Z"),
+        scope: "depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &[NodeId(0), NodeId(1), NodeId(2)],
+        cyclic_edges: &BTreeSet::new(),
+        sccs: &[],
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+    };
+    let mut base_val = serde_json::to_value(build_payload(&input, &HtmlBudget::default())).unwrap();
+    let evil = "</script><script>alert(1)</script><img src=x onerror=1>";
+    let extra = hostile_deep_analysis_json(evil);
+    for (k, v) in extra.as_object().unwrap() {
+        base_val
+            .as_object_mut()
+            .unwrap()
+            .insert(k.clone(), v.clone());
+    }
+    let parsed: HtmlReportPayload =
+        serde_json::from_value(base_val).expect("deserialize extended HtmlReportPayload");
+    let html = render_payload(&parsed);
+    for forbidden in ["<script>alert(1)", "<img src=x onerror=1>"] {
+        assert!(!html.contains(forbidden), "XSS breakout leaked {forbidden}");
+    }
+    let roundtrip: serde_json::Value =
+        serde_json::from_str(extract_data_json(&html)).expect("valid JSON island");
+    for key in [
+        "hotspot_profiles",
+        "loop_depth",
+        "dead_code",
+        "service_coupling",
+    ] {
+        assert!(
+            roundtrip.get(key).is_some(),
+            "missing deep-analysis section `{key}` in rendered JSON island"
+        );
+    }
+    let hp_profile = &roundtrip["hotspot_profiles"]["profiles"][0];
+    assert_eq!(hp_profile["node"].as_str(), Some(evil));
+    assert!(
+        hp_profile["dimensions"].get("churn").is_none()
+            || hp_profile["dimensions"]["churn"].is_null(),
+        "unmeasured dimension `churn` must remain omitted/null, never 0"
+    );
+    assert_eq!(roundtrip["dead_code"]["unresolved_calls"].as_u64(), Some(3));
+}
+
+#[test]
+fn deep_analysis_ui_bundle_includes_panels_filters_sorting_and_not_measured() {
+    let bundle = script_bundle();
+    assert!(
+        ALL_ASSETS
+            .iter()
+            .any(|(name, _)| *name == "deep_analysis.js"),
+        "deep_analysis.js must be registered in ALL_ASSETS for security linting"
+    );
+    for symbol in [
+        "AG_VIEWS.deep",
+        "hotspot_profiles",
+        "loop_depth",
+        "dead_code",
+        "service_coupling",
+        "n_plus_one_candidates",
+        "nested_loop_hotspots",
+        "internal_unreferenced",
+        "exported_unreferenced",
+        "unresolved_calls",
+        "self_calls",
+        "shared_types",
+        "attributed_shared_libraries",
+        "unmeasured_dimensions",
+        "notMeasuredPill",
+    ] {
+        assert!(
+            bundle.contains(symbol),
+            "missing deep-analysis UI symbol `{symbol}`"
+        );
+    }
+    assert!(
+        I18N_SOURCE.contains("tabDeepAnalysis"),
+        "missing tabDeepAnalysis i18n key"
+    );
 }
