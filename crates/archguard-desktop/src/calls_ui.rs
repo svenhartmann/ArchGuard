@@ -8,6 +8,8 @@
 
 mod actions;
 mod cycles;
+#[cfg(test)]
+mod deep_check;
 mod evidence;
 mod evidence_view;
 mod export;

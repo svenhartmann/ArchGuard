@@ -6,6 +6,8 @@
 //! [`push`] as one `ServicesModel` value.
 
 mod contracts;
+#[cfg(test)]
+mod coupling_check;
 mod export;
 mod follow;
 pub(crate) mod layout;
