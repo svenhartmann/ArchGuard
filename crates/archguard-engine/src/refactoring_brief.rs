@@ -216,6 +216,17 @@ fn render_invariants_md(out: &mut String, brief: &RefactoringBrief) {
         inv.expected_acd_before,
         inv.expected_acd_after
     );
+    render_op_invariants_md(out, inv);
+    let _ = writeln!(
+        out,
+        "- Regression guards: forbid_new_cycles=`{}`, forbid_new_layer_violations=`{}`, forbid_new_dependency_violations=`{}`",
+        inv.forbid_new_cycles,
+        inv.forbid_new_layer_violations,
+        inv.forbid_new_dependency_violations
+    );
+}
+
+fn render_op_invariants_md(out: &mut String, inv: &TargetInvariants) {
     for c in &inv.resolved_cycles {
         let members: Vec<String> = c.members.iter().map(|m| sanitize_inline(m)).collect();
         let _ = writeln!(
@@ -250,13 +261,22 @@ fn render_invariants_md(out: &mut String, brief: &RefactoringBrief) {
             sanitize_inline(&m.survivor)
         );
     }
-    let _ = writeln!(
-        out,
-        "- Regression guards: forbid_new_cycles=`{}`, forbid_new_layer_violations=`{}`, forbid_new_dependency_violations=`{}`",
-        inv.forbid_new_cycles,
-        inv.forbid_new_layer_violations,
-        inv.forbid_new_dependency_violations
-    );
+    for n in &inv.added_nodes {
+        let _ = writeln!(
+            out,
+            "- Add {} `{}`",
+            n.kind.as_str(),
+            sanitize_inline(&n.node)
+        );
+    }
+    for e in &inv.added_edges {
+        let _ = writeln!(
+            out,
+            "- Add edge `{}` -> `{}`",
+            sanitize_inline(&e.from),
+            sanitize_inline(&e.to)
+        );
+    }
 }
 
 fn render_operations_md(out: &mut String, brief: &RefactoringBrief) {
