@@ -268,16 +268,17 @@ fn instructions_block(target: AgentTarget, profile: AgentMcpProfile, install_hoo
     };
     let profile_note = match profile {
         AgentMcpProfile::Compact => {
-            "- ArchGuard MCP uses the `compact` 8-tool profile (`development_guide`, `architecture_atlas`, `change_context`, `inspect`, `simulate`, `check`, `compare`, `verify_brief`)."
+            "- ArchGuard MCP uses the `compact` 9-tool profile (`development_guide`, `architecture_atlas`, `change_context`, `inspect`, `validate_plan`, `simulate`, `check`, `compare`, `verify_brief`)."
         }
         AgentMcpProfile::Full => {
-            "- ArchGuard MCP uses the `full` tool profile; start with `development_guide` or `change_context`."
+            "- ArchGuard MCP uses the `full` tool profile; start with `development_guide`, `change_context` or `validate_plan`."
         }
     };
     format!(
         "{MD_START_LINE}\n\
 ## ArchGuard Architecture Workflow\n\n\
 - Before editing code, call MCP `change_context` on the target files or symbols to inspect callers, dependencies, layers and active rules.\n\
+- Before creating new files, modules or dependencies, call MCP `validate_plan` (or `archguard validate-plan`) with planned `add_node`/`add_edge`/`cut_edge`/`move_node`/`merge` ops to check layers, cycles, dependency rules and review KPIs.\n\
 - Use `architecture_atlas` and `inspect` for structural drill-down instead of broad grepping.\n\
 - For cycle or layer refactorings, generate an executable brief with `simulate` (`brief: true`) and verify afterwards with `verify_brief`.\n\
 {check_line}\n\
