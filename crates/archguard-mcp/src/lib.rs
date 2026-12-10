@@ -39,6 +39,8 @@ pub use development_tools::{ArchitectureAtlasParams, DevelopmentGuideParams};
 pub use incremental_tools::CheckParams;
 mod inspect_tools;
 pub use inspect_tools::InspectParams;
+mod plan_tools;
+pub use plan_tools::ValidatePlanParams;
 #[cfg(test)]
 mod plan_tool_tests;
 mod profile;

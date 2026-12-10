@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::paths;
-use archguard_engine::analysis::{Baseline, SimOp, cycle_hash, dsm_layout, find_sccs, simulate};
+use archguard_engine::analysis::{
+    Baseline, SimNodeKind, SimOp, cycle_hash, dsm_layout, find_sccs, simulate,
+};
 use archguard_engine::core::{
     Cut, Finding, FindingKind, Graph, LayerConfig, LayerOrigin, NodeId, Report, aggregate,
 };
@@ -685,12 +687,30 @@ fn within_cut(graph: &Graph, parent: NodeId) -> Cut {
 
 // ------------------------------------------------------- T40 tool builders
 
-/// Wire form of the frozen T37 [`SimOp`] enum for the `simulate` tool:
-/// externally tagged, snake_case — the exact shape the T39 viewer's
-/// "Export SimOps" button writes and `archguard simulate --ops` parses,
-/// e.g. `{"cut_edge":{"from":"a","to":"b"}}`. A separate type (instead
-/// of a direct `SimOp` parameter) because the analysis crate does not
-/// derive `JsonSchema`.
+/// Explicit node kind override for [`SimOpWire::AddNode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SimNodeKindWire {
+    File,
+    Module,
+}
+
+impl SimNodeKindWire {
+    /// Convert to the analysis crate's [`SimNodeKind`].
+    pub fn to_sim_node_kind(self) -> SimNodeKind {
+        match self {
+            SimNodeKindWire::File => SimNodeKind::File,
+            SimNodeKindWire::Module => SimNodeKind::Module,
+        }
+    }
+}
+
+/// Wire form of the frozen T37 [`SimOp`] enum for the `simulate` and
+/// `validate_plan` tools: externally tagged, snake_case — the exact shape
+/// the T39 viewer's "Export SimOps" button writes and `archguard simulate
+/// --ops` / `validate-plan --ops` parses, e.g. `{"cut_edge":{"from":"a","to":"b"}}`.
+/// A separate type (instead of a direct `SimOp` parameter) because the analysis
+/// crate does not derive `JsonSchema`.
 #[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SimOpWire {
@@ -700,6 +720,14 @@ pub enum SimOpWire {
     MoveNode { node: String, new_parent: String },
     /// Fold `absorbed` into `survivor`.
     Merge { survivor: String, absorbed: String },
+    /// Add a planned node (file or module) with implicit parent modules.
+    AddNode {
+        node: String,
+        #[serde(default)]
+        kind: Option<SimNodeKindWire>,
+    },
+    /// Add a planned dependency edge `from → to` between existing or added nodes.
+    AddEdge { from: String, to: String },
 }
 
 impl SimOpWire {
@@ -717,6 +745,14 @@ impl SimOpWire {
             SimOpWire::Merge { survivor, absorbed } => SimOp::Merge {
                 survivor: survivor.clone(),
                 absorbed: absorbed.clone(),
+            },
+            SimOpWire::AddNode { node, kind } => SimOp::AddNode {
+                node: node.clone(),
+                kind: kind.map(SimNodeKindWire::to_sim_node_kind),
+            },
+            SimOpWire::AddEdge { from, to } => SimOp::AddEdge {
+                from: from.clone(),
+                to: to.clone(),
             },
         }
     }

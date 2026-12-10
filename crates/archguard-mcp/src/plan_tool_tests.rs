@@ -122,9 +122,9 @@ fn many_findings_fixture(count: usize) -> tempfile::TempDir {
         .unwrap();
         rules.push_str(&format!(
             "[[dependency_rules]]\n\
-             id = 'forbid-target-{i:02}'\n\
-             from = 'app/**'\n\
-             forbid = ['domain/t{i:02}.ts']\n\
+             name = 'forbid-target-{i:02}'\n\
+             from = ['app/**']\n\
+             to = ['domain/t{i:02}.ts']\n\
              message = 'Forbidden planned dependency from app to domain/t{i:02}.ts in large plan test'\n"
         ));
     }
@@ -464,7 +464,10 @@ async fn simulate_brief_and_verify_brief_support_add_node_and_add_edge() {
     assert!(brief_reply.len() <= tools::MAX_RESPONSE_BYTES);
     let brief_page: Value = serde_json::from_str(&brief_reply).unwrap();
     let inv = brief_page["target_invariants"].clone();
-    assert_eq!(inv["added_nodes"], json!(["app/service.ts"]));
+    assert_eq!(
+        inv["added_nodes"],
+        json!([{"node": "app/service.ts", "kind": "file"}])
+    );
     assert_eq!(
         inv["added_edges"],
         json!([{"from": "app/service.ts", "to": "domain/model.ts"}])
