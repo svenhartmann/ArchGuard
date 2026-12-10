@@ -689,25 +689,14 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
     },
-    /// Simulate virtual refactorings (cut/move/merge ops) on the module
+    /// Simulate virtual refactorings (add/cut/move/merge ops) on the module
     /// view and print the delta without changing the graph on disk.
     Simulate {
         /// Project root (default: current directory).
         #[arg(value_name = "PFAD")]
         path: Option<PathBuf>,
-        /// Cut the edge `VON,BIS` (repeatable).
-        #[arg(long, value_name = "VON,BIS")]
-        cut: Vec<String>,
-        /// Move node `KNOTEN` under parent `ELTERN` (repeatable).
-        #[arg(long = "move", value_name = "KNOTEN:ELTERN")]
-        move_node: Vec<String>,
-        /// Merge `UEBERLEBENDER,AUFGENOMMENER` (repeatable).
-        #[arg(long, value_name = "UEBERLEBENDER,AUFGENOMMENER")]
-        merge: Vec<String>,
-        /// JSON file of operations, as the desktop app's simulation "Export changes" writes it.
-        /// Applied after operations supplied as command-line flags.
-        #[arg(long, value_name = "DATEI")]
-        ops: Option<PathBuf>,
+        #[command(flatten)]
+        sim_ops: SimOpArgs,
         /// Output format (default: text; with `--brief`: md).
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
@@ -717,6 +706,18 @@ pub(crate) enum Command {
         /// With `--brief`: write the brief to this file instead of stdout.
         #[arg(long, requires = "brief", value_name = "DATEI")]
         out: Option<PathBuf>,
+    },
+    /// Validate planned nodes, edges and refactorings against layers, cycles,
+    /// dependency rules and `[review]` KPI gates without changing disk state.
+    ValidatePlan {
+        /// Project root (default: current directory).
+        #[arg(value_name = "PFAD")]
+        path: Option<PathBuf>,
+        #[command(flatten)]
+        sim_ops: SimOpArgs,
+        /// Output format (default: text).
+        #[arg(long, value_enum, default_value = "text")]
+        format: Format,
     },
     /// Verify an executable Refactoring Brief JSON against the current repository.
     VerifyBrief {
@@ -1101,6 +1102,7 @@ impl Command {
             Command::History(args) => args.path.as_deref(),
             Command::BlameCycle(args) => args.path.as_deref(),
             Command::BlameFinding(args) => args.path.as_deref(),
+            Command::ValidatePlan { path, .. } => path.as_deref(),
             Command::Mcp { .. }
             | Command::Doctor
             | Command::Update { .. }
@@ -1341,4 +1343,28 @@ pub(crate) struct BlameFindingArgs {
 pub(crate) enum DecomposeOpsMode {
     BoundaryCuts,
     Rehome,
+}
+
+/// Shared simulation and plan-validation operation flags (`simulate` and `validate-plan`).
+#[derive(clap::Args)]
+pub(crate) struct SimOpArgs {
+    /// Add a planned node `KNOTEN[:file|:module]` (repeatable).
+    #[arg(long = "add-node", value_name = "KNOTEN[:file|:module]")]
+    pub(crate) add_node: Vec<String>,
+    /// Add a planned directed dependency `VON,BIS` (repeatable).
+    #[arg(long = "add-edge", value_name = "VON,BIS")]
+    pub(crate) add_edge: Vec<String>,
+    /// Cut the edge `VON,BIS` (repeatable).
+    #[arg(long, value_name = "VON,BIS")]
+    pub(crate) cut: Vec<String>,
+    /// Move node `KNOTEN` under parent `ELTERN` (repeatable).
+    #[arg(long = "move", value_name = "KNOTEN:ELTERN")]
+    pub(crate) move_node: Vec<String>,
+    /// Merge `UEBERLEBENDER,AUFGENOMMENER` (repeatable).
+    #[arg(long, value_name = "UEBERLEBENDER,AUFGENOMMENER")]
+    pub(crate) merge: Vec<String>,
+    /// JSON file of operations, as the desktop app's simulation "Export changes" writes it.
+    /// Applied after operations supplied as command-line flags.
+    #[arg(long, value_name = "DATEI")]
+    pub(crate) ops: Option<PathBuf>,
 }

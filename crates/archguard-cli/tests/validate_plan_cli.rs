@@ -471,3 +471,45 @@ fn simulate_additive_brief_and_verify_brief_e2e() {
     let after_val: Value = serde_json::from_slice(&after.stdout).expect("valid verify JSON");
     assert_eq!(after_val["status"], "pass");
 }
+
+#[test]
+fn validate_plan_cut_resolves_cycle_and_lists_resolved_findings() {
+    let dir = write_review_gate_project();
+    let root = path_str(dir.path());
+    fs::write(
+        dir.path().join("src/b/two.ts"),
+        "import { one } from '../a/one';\nexport const two = () => one();\n",
+    )
+    .expect("write cyclic two.ts");
+    fs::write(
+        dir.path().join("archguard.toml"),
+        "derive_layers = false\n[project]\nsource_roots = ['src']\nlanguages = ['ts']\n[modules]\ndepth = 0\n[rules]\ndeny_cycles = 'module'\n",
+    )
+    .expect("write config");
+
+    let text = archguard(&["validate-plan", root, "--cut", "b/two.ts,a/one.ts"]);
+    assert_eq!(
+        text.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("status: PASS"), "{stdout}");
+    assert!(stdout.contains("SCCs: 1 -> 0"), "{stdout}");
+    assert!(stdout.contains("resolved findings (1):"), "{stdout}");
+    assert!(stdout.contains("module_cycle"), "{stdout}");
+
+    let json_out = archguard(&[
+        "validate-plan",
+        root,
+        "--cut",
+        "b/two.ts,a/one.ts",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(json_out.status.code(), Some(0));
+    let val: Value = serde_json::from_slice(&json_out.stdout).expect("valid JSON");
+    assert_eq!(val["status"], "pass");
+    assert_eq!(val["resolved_findings"][0]["kind"], "module_cycle");
+}
