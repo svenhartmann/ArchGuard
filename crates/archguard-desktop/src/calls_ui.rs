@@ -8,6 +8,7 @@
 
 mod actions;
 mod cycles;
+mod deep;
 #[cfg(test)]
 mod deep_check;
 mod evidence;
@@ -27,7 +28,7 @@ use slint::{ComponentHandle, SharedString};
 use crate::context::Loaded;
 use crate::deferred::{Coalesce, TYPING};
 use crate::status::Status;
-use crate::tab_support::{self, Actions, Calls, Flow, TabState, Texts, index};
+use crate::tab_support::{self, Actions, Calls, Flow, Shared, TabState, Texts, Topology, index};
 use crate::ui::{AppWindow, CallsData, CallsModel};
 use model::{ElementKind, Labels, Resolution};
 use rankings::Sort;
@@ -48,9 +49,20 @@ pub fn show(ui: &AppWindow, data: &Loaded) {
     tab_support::show_async(ui, || {
         let calls = Calls::of(data);
         let flow = Flow::of(data);
+        let root = data.root.to_path_buf();
+        let config = data.run.config.clone();
+        let topo_slot = Shared::<Topology>::active();
+        let set = crate::documents_set::active_set();
         move || {
             let mut s = build_from(&calls);
             s.layers = crate::access_ui::method_layers(&flow.get());
+            let topology = tab_support::topology(&topo_slot, &root, set.as_deref());
+            s.deep = deep::DeepState::compute(
+                &root,
+                &config,
+                &s.idx.a,
+                (*topology).as_ref().map_err(String::as_str),
+            );
             s
         }
     });
@@ -192,6 +204,7 @@ pub fn wire(ui: &AppWindow) {
     wire_rankings(ui);
     wire_cycles(ui);
     wire_evidence(ui);
+    wire_deep(ui);
     follow::wire();
 }
 
@@ -315,6 +328,29 @@ fn wire_evidence(ui: &AppWindow) {
     d.on_select_method(a.on(|s, _, id: SharedString| {
         actions::select_element(s, ElementKind::Method, &id);
     }));
+}
+
+fn wire_deep(ui: &AppWindow) {
+    let d = ui.global::<CallsData>();
+    let a = Actions::<CallsState>::new(ui);
+    d.on_toggle_loops(a.on0(|s, _| s.deep.loops_open = !s.deep.loops_open));
+    d.on_loops_more_hotspots(a.on0(|s, _| s.deep.more_hotspots()));
+    d.on_loops_more_n_plus_one(a.on0(|s, _| s.deep.more_n_plus_one()));
+    d.on_toggle_dead_code(a.on0(|s, _| s.deep.dead_code_open = !s.deep.dead_code_open));
+    d.on_set_dead_code_exported(a.on(|s, _, exp: bool| s.deep.set_dead_code_exported(exp)));
+    d.on_dead_code_more(a.on0(|s, _| s.deep.more_dead_code()));
+    let w = ui.as_weak();
+    d.on_open_source(move |file: SharedString, line: i32| {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(root) = crate::documents::with_store(|s| s.active().map(|d| d.root.clone()))
+        else {
+            return;
+        };
+        if let Err(err) = crate::editor::open(&root, &file, line.max(0) as u32) {
+            ui.set_notice_kind(16);
+            ui.set_notice(err.into());
+        }
+    });
 }
 
 /// Snapshot runs can open a view: `ARCHGUARD_DESKTOP_CALLS_MODE` (0

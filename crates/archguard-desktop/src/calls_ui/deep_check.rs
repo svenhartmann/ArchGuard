@@ -207,3 +207,45 @@ fn dead_code_model_toggles_internal_and_exported_with_coverage() {
     let direct = build_dead_code_model(&report, false, 1);
     assert!(!direct.more);
 }
+
+#[test]
+fn compute_reuses_calls_and_topology_on_python_shop_fixture() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/deep-analysis/n-plus-one/python-shop");
+    let loaded = archguard_engine::load_config(None, &root).expect("config");
+    let calls = archguard_engine::analyze_calls(&root, &loaded.config);
+    let topology = archguard_engine::analyze_services(&root).expect("topology");
+    let deep = DeepState::compute(&root, &loaded.config, &calls, Ok(&topology));
+    let loops = deep.loops_model();
+    assert!(loops.ready);
+    assert!(loops.n_plus_one_count >= 1, "python-shop has static N+1");
+    let dead = deep.dead_code_model();
+    assert!(dead.ready);
+    assert!(dead.coverage.row_count() >= 1);
+}
+
+#[test]
+fn deep_slint_labels_have_german_translations() {
+    let po = crate::tab_support::texts_check::po_de();
+    for key in [
+        "Loop depth & N+1",
+        "Loop depth & N+1 ({})",
+        "Unreferenced symbols",
+        "Unreferenced symbols ({})",
+        "unmeasured",
+        "type",
+        "Static N+1 candidates ({})",
+        "Nested loop hotspots ({})",
+        "Internal ({})",
+        "Exported ({})",
+        "Static dead-code screening only: reflection, dependency injection, dynamic dispatch and external callers are not statically visible. Verify references before removing any symbol.",
+        "Service coupling & self-calls",
+        "Service self-calls",
+        "Per-service coupling metrics",
+        "Pairwise shared public types",
+        "Detect interprocedural nested loop hotspots and static SQL/HTTP/gRPC N+1 candidates.",
+        "Screen the static call graph for unreferenced internal and exported symbols.",
+    ] {
+        assert!(po.contains_key(key), "missing DE translation for `{key}`");
+    }
+}

@@ -54,6 +54,8 @@ pub struct ServicesState {
     /// Trust & PII overlay toggle (default false) and details model (ADR 0033).
     pub(super) show_trust_overlay: bool,
     pub(super) trust: super::trust::Trust,
+    /// Details → Service coupling & self-calls (ADR 0035, R6).
+    pub(super) coupling: super::coupling::Coupling,
 }
 
 pub fn build_from(topology: Topology) -> ServicesState {
@@ -89,6 +91,7 @@ pub fn build_from(topology: Topology) -> ServicesState {
         search: Default::default(),
         show_trust_overlay: false,
         trust,
+        coupling: Default::default(),
     }
 }
 

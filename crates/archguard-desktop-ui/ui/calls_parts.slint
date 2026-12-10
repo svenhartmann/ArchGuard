@@ -1,7 +1,9 @@
 // Small building blocks of the Calls tab (the web's .explorer-row,
 // .badge, <details> and the column frames).
 import { Theme } from "theme.slint";
-import { TipArea } from "widgets.slint";
+import { Fmt } from "format.slint";
+import { Badge, Button, TipArea } from "widgets.slint";
+import { CallsData, CallsDeadCodeModel, CallsLoopsModel } from "calls_data.slint";
 
 // A column of the tab (.calls-outline / .calls-master / .calls-detail).
 export component CallsColumn inherits Rectangle {
@@ -69,5 +71,274 @@ export component LineButton inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Clickable source file:line link opening the configured editor.
+export component SourceLink inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: loc.preferred-height + 6px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.panel-2 : transparent;
+    loc := Text {
+        x: 4px;
+        width: parent.width - 8px;
+        text: root.label;
+        color: Theme.accent;
+        font-family: Theme.mono-family;
+        font-size: Theme.font-caption;
+        wrap: char-wrap;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DeepBox inherits Rectangle {
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 5px;
+        @children
+    }
+}
+
+// Collapsible Loop Depth & static N+1 screening panel (ADR 0035, R3).
+export component CallsLoopsPanel inherits VerticalLayout {
+    in property <CallsLoopsModel> data;
+    spacing: 8px;
+
+    if !data.ready: Muted { text: @tr("Computing loop depth and static N+1 candidates …"); }
+    if data.ready: VerticalLayout {
+        spacing: 8px;
+        Muted {
+            font-size: Theme.font-small;
+            text: @tr("{} nested loop hotspots · {} static N+1 candidates. Static screening from call-graph loop nesting and SQL/HTTP/gRPC sites, not runtime traces.", Fmt.int(data.hotspot-count), Fmt.int(data.n-plus-one-count));
+        }
+        if data.has-unmeasured: Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.warning;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: @tr("Unmeasured languages: {}. Loop depth is not instrumented for those languages and stays unmeasured, never zero.", data.unmeasured-languages);
+                    color: Theme.warning;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Text {
+            text: @tr("Static N+1 candidates ({})", Fmt.int(data.n-plus-one-count));
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-strong;
+        }
+        if data.n-plus-one.length == 0: Muted {
+            font-size: Theme.font-small;
+            text: @tr("No static N+1 candidates detected in measured languages.");
+        }
+        for c in data.n-plus-one: DeepBox {
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Badge { text: CallsData.n-plus-one-kind(c.kind); }
+                Text {
+                    text: c.target;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    font-weight: Theme.weight-strong;
+                    vertical-alignment: center;
+                }
+                Badge { text: @tr("loop depth {}", Fmt.int(c.effective-depth)); }
+            }
+            if c.file != "": SourceLink {
+                label: c.location;
+                clicked => { CallsData.open-source(c.file, c.line); }
+            }
+            if c.call-chain != "": Text {
+                text: @tr("Call chain: {}", c.call-chain);
+                color: Theme.muted;
+                font-family: Theme.mono-family;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+            if c.reason != "": Muted { text: c.reason; }
+        }
+        if data.n-plus-one-more: HorizontalLayout {
+            alignment: start;
+            Button {
+                compact: true;
+                text: @tr("Show next 20");
+                clicked => { CallsData.loops-more-n-plus-one(); }
+            }
+        }
+        Text {
+            text: @tr("Nested loop hotspots ({})", Fmt.int(data.hotspot-count));
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-strong;
+        }
+        if data.hotspots.length == 0: Muted {
+            font-size: Theme.font-small;
+            text: @tr("No nested loop hotspots detected in measured languages.");
+        }
+        for h in data.hotspots: DeepBox {
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: h.method;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    font-weight: Theme.weight-strong;
+                    vertical-alignment: center;
+                }
+                Badge { text: @tr("local {} · transitive {}", Fmt.int(h.local-depth), Fmt.int(h.transitive-depth)); }
+                if h.recursive: Badge { text: @tr("recursive loop cycle"); }
+            }
+            if h.file != "": SourceLink {
+                label: h.location;
+                clicked => { CallsData.open-source(h.file, h.line); }
+            }
+            if h.call-chain != "": Text {
+                text: @tr("Call chain: {}", h.call-chain);
+                color: Theme.muted;
+                font-family: Theme.mono-family;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+        }
+        if data.hotspots-more: HorizontalLayout {
+            alignment: start;
+            Button {
+                compact: true;
+                text: @tr("Show next 20");
+                clicked => { CallsData.loops-more-hotspots(); }
+            }
+        }
+        if data.coverage.length > 0: VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: @tr("Language coverage");
+                color: Theme.text;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-strong;
+            }
+            for cov in data.coverage: Muted {
+                font-size: Theme.font-small;
+                text: cov.language + " · " + CallsData.coverage(cov.status)
+                    + (cov.measured ? " · " + @tr("{} methods analyzed", Fmt.int(cov.methods)) : "")
+                    + (cov.reason != "" ? " · " + cov.reason : "");
+            }
+        }
+        for lim in data.limitations: Muted { text: lim; font-size: Theme.font-small; }
+    }
+}
+
+// Collapsible Unreferenced Symbols / Dead-Code Screening panel (ADR 0035, R4).
+export component CallsDeadCodePanel inherits VerticalLayout {
+    in property <CallsDeadCodeModel> data;
+    spacing: 8px;
+
+    if !data.ready: Muted { text: @tr("Screening call graph for unreferenced symbols …"); }
+    if data.ready: VerticalLayout {
+        spacing: 8px;
+        Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.warning;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: @tr("Static dead-code screening only: reflection, dependency injection, dynamic dispatch and external callers are not statically visible. Verify references before removing any symbol.");
+                    color: Theme.warning;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                compact: true;
+                text: @tr("Internal ({})", Fmt.int(data.internal-count));
+                pressed-state: !data.show-exported;
+                clicked => { CallsData.set-dead-code-exported(false); }
+            }
+            Button {
+                compact: true;
+                text: @tr("Exported ({})", Fmt.int(data.exported-count));
+                pressed-state: data.show-exported;
+                clicked => { CallsData.set-dead-code-exported(true); }
+            }
+            Muted {
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                text: @tr("{} entry points excluded", Fmt.int(data.excluded-entry-points));
+            }
+        }
+        if data.rows.length == 0: Muted {
+            font-size: Theme.font-small;
+            text: data.show-exported
+                ? @tr("No unreferenced exported symbols in this screening scope.")
+                : @tr("No unreferenced internal symbols in this screening scope.");
+        }
+        for sym in data.rows: DeepBox {
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: sym.name;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    font-weight: Theme.weight-strong;
+                    vertical-alignment: center;
+                }
+                Badge { text: CallsData.symbol-kind(sym.kind); }
+                if sym.module != "": Muted { text: sym.module; vertical-alignment: center; }
+            }
+            if sym.file != "": SourceLink {
+                label: sym.location;
+                clicked => { CallsData.open-source(sym.file, sym.line); }
+            }
+            if sym.reason != "": Muted { text: sym.reason; }
+        }
+        if data.more: HorizontalLayout {
+            alignment: start;
+            Button {
+                compact: true;
+                text: @tr("Show next 20");
+                clicked => { CallsData.dead-code-more(); }
+            }
+        }
+        if data.coverage.length > 0: VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: @tr("Language coverage");
+                color: Theme.text;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-strong;
+            }
+            for cov in data.coverage: Muted {
+                font-size: Theme.font-small;
+                text: cov.language + " · " + CallsData.coverage(cov.status)
+                    + (cov.measured
+                        ? " · " + @tr("{} symbols · {} unresolved calls", Fmt.int(cov.total-symbols), Fmt.int(cov.unresolved-calls))
+                        : "")
+                    + (cov.reason != "" ? " · " + cov.reason : "");
+            }
+        }
+        for lim in data.limitations: Muted { text: lim; font-size: Theme.font-small; }
     }
 }

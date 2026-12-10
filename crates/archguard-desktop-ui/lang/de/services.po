@@ -456,3 +456,51 @@ msgstr "Statische PII-Datenflusspfade"
 
 msgid "Boundary findings"
 msgstr "Grenzbefunde"
+
+msgid "Service coupling & self-calls"
+msgstr "Dienstkopplung & Selbstaufrufe"
+
+msgid "Computing service coupling and self-calls …"
+msgstr "Dienstkopplung und Selbstaufrufe werden berechnet …"
+
+msgid "{} self-calls · {} coupled service pairs · {} shared public type references"
+msgstr "{} Selbstaufrufe · {} gekoppelte Dienstpaare · {} geteilte öffentliche Typreferenzen"
+
+msgid "Attributed shared libraries: {}"
+msgstr "Zugeordnete Shared Libraries: {}"
+
+msgid "Compiler type-use coverage is unavailable or partial; cross-service shared public types may be unmeasured or incomplete."
+msgstr "Die Compiler-Typnutzungsabdeckung ist nicht verfügbar oder unvollständig; dienstübergreifend geteilte öffentliche Typen können ungemessen oder unvollständig sein."
+
+msgid "Service self-calls"
+msgstr "Dienst-Selbstaufrufe"
+
+msgid "No explicit HTTP or gRPC service self-calls detected."
+msgstr "Keine expliziten HTTP- oder gRPC-Selbstaufrufe erkannt."
+
+msgid "Per-service coupling metrics"
+msgstr "Kopplungsmetriken je Dienst"
+
+msgid "No service coupling metrics available."
+msgstr "Keine Kopplungsmetriken für Dienste verfügbar."
+
+msgid "fan-in {} · fan-out {} · instability {} · shared types {} · self-calls {}"
+msgstr "Fan-In {} · Fan-Out {} · Instabilität {} · geteilte Typen {} · Selbstaufrufe {}"
+
+msgid "Pairwise shared public types"
+msgstr "Paarweise geteilte öffentliche Typen"
+
+msgid "No coupled service pairs recorded."
+msgstr "Keine gekoppelten Dienstpaare erfasst."
+
+msgid "{} calls · {} shared types"
+msgstr "{} Aufrufe · {} geteilte Typen"
+
+msgid "tables: {}"
+msgstr "Tabellen: {}"
+
+msgid "No shared public type references recorded for this pair."
+msgstr "Keine geteilten öffentlichen Typreferenzen für dieses Paar erfasst."
+
+msgid "Show next 20 service pairs"
+msgstr "Nächste 20 Dienstpaare anzeigen"

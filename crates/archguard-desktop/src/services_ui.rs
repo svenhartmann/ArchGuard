@@ -6,6 +6,7 @@
 //! [`push`] as one `ServicesModel` value.
 
 mod contracts;
+mod coupling;
 #[cfg(test)]
 mod coupling_check;
 mod export;
@@ -31,7 +32,7 @@ use std::path::Path;
 
 use archguard_engine::AnalysisRun;
 use archguard_engine::core::CallAnalysis;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, SharedString};
 
 use crate::context::Loaded;
 use crate::documents;
@@ -74,6 +75,21 @@ fn wire_sections(ui: &AppWindow, d: &ServicesData, a: &Actions<ServicesState>) {
         s.search.choose(index(i).unwrap_or(usize::MAX), len);
     }));
     d.on_more_search(a.on0(|s, _| s.search.more()));
+    d.on_select_coupling_pair(
+        a.on(|s, _, i: i32| s.coupling.choose_pair(index(i).unwrap_or(usize::MAX))),
+    );
+    d.on_more_coupling_pairs(a.on0(|s, _| s.coupling.more_pairs()));
+    let w = ui.as_weak();
+    d.on_open_source(move |file: SharedString, line: i32| {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(root) = documents::with_store(|s| s.active().map(|d| d.root.clone())) else {
+            return;
+        };
+        if let Err(err) = crate::editor::open(&root, &file, line.max(0) as u32) {
+            ui.set_notice_kind(16);
+            ui.set_notice(err.into());
+        }
+    });
     let w = ui.as_weak();
     d.on_clear_pattern_highlight(move || {
         let Some(ui) = w.upgrade() else { return };
@@ -160,6 +176,7 @@ pub fn wire(ui: &AppWindow) {
         d.set_contracts_open(open.contains("contracts"));
         d.set_search_open(open.contains("search"));
         d.set_trust_open(open.contains("trust"));
+        d.set_coupling_open(open.contains("coupling"));
     }
     follow::wire();
 }
@@ -230,6 +247,7 @@ pub fn push(ui: &AppWindow, s: &ServicesState) {
         .topology()
         .map(|t| s.search.model(t, view::evidence))
         .unwrap_or_default();
+    m.coupling = s.coupling.model();
     d.set_model(m);
 }
 

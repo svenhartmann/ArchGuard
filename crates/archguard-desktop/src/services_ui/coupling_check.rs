@@ -113,3 +113,46 @@ fn coupling_error_state_reports_message() {
     assert_eq!(m.state, 2);
     assert_eq!(m.error.as_str(), "invalid services mapping");
 }
+
+#[test]
+fn coupling_pair_toggle_and_pagination_work() {
+    let mut report = sample_coupling_report();
+    for i in 0..24 {
+        report.pairs.push(ServicePairCoupling {
+            from_service: format!("svc-{i}"),
+            to_service: "billing".into(),
+            call_count: 1,
+            shared_types: Vec::new(),
+            shared_tables: Vec::new(),
+        });
+    }
+    let mut state = Coupling::new(report);
+    assert_eq!(state.model().pairs.row_count(), 20);
+    assert!(state.model().pairs_more);
+    state.choose_pair(0);
+    assert!(state.model().pairs.row_data(0).unwrap().open);
+    state.choose_pair(0);
+    assert!(!state.model().pairs.row_data(0).unwrap().open);
+    state.more_pairs();
+    assert_eq!(state.model().pairs.row_count(), 25);
+    assert!(!state.model().pairs_more);
+}
+
+#[test]
+fn sections_read_populates_coupling_on_self_call_fixture() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/deep-analysis/service-coupling/direct-self-call");
+    let loaded = archguard_engine::load_config(None, &root).expect("config");
+    let run = archguard_engine::analyze_run_quiet(&root, &loaded, archguard_engine::Level::Module)
+        .expect("run");
+    let calls = archguard_engine::analyze_calls(&root, &run.config);
+    let topology =
+        std::sync::Arc::new(archguard_engine::analyze_services(&root).map_err(|e| e.to_string()));
+    let mut state = super::state::build_from(topology);
+    super::sections::read(&mut state, &root, &run, &calls);
+    let m = state.coupling.model();
+    assert_eq!(m.state, 1);
+    assert!(m.self_call_count >= 1, "direct-self-call reports self-call");
+    let sc = m.self_calls.row_data(0).expect("self call row");
+    assert!(sc.sites.row_count() >= 1);
+}
