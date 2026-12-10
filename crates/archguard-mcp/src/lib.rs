@@ -33,6 +33,10 @@ use serde_json::{Value, json};
 
 mod brief_tools;
 pub use brief_tools::{SimulateParams, VerifyBriefParams};
+mod deep_analysis_tools;
+pub use deep_analysis_tools::{
+    DeadCodeParams, HotspotProfilesParams, LoopDepthParams, ServiceCouplingParams,
+};
 mod development_tools;
 mod incremental_tools;
 pub use development_tools::{ArchitectureAtlasParams, DevelopmentGuideParams};
@@ -1204,7 +1208,7 @@ pub struct BaselineDiffParams {
 #[serde(default)]
 pub struct ConfigViewParams {
     /// Show only this section's provenance (`project`, `modules`,
-    /// `layers`, `rules`, `store`).
+    /// `layers`, `rules`, `review`, `store`, `services`).
     pub section: Option<String>,
 }
 
@@ -3165,8 +3169,16 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 59 } else { 58 };
+        let expected = if cfg!(feature = "db") { 63 } else { 62 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
+        for deep in [
+            "loop_depth",
+            "dead_code",
+            "hotspot_profiles",
+            "service_coupling",
+        ] {
+            assert!(names.contains(&deep), "missing {deep}");
+        }
         assert!(
             names.contains(&"impact_analysis"),
             "missing impact_analysis"

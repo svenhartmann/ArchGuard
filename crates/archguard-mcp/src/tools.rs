@@ -596,14 +596,27 @@ pub fn config_view_value(
     loaded: &LoadedConfig,
     section: Option<&str>,
 ) -> Result<Value, ErrorData> {
+    let mut all_provenance = report.config.clone();
+    let services_source = if loaded.config.services.is_empty() {
+        archguard_engine::core::ConfigSource::Default
+    } else {
+        archguard_engine::core::ConfigSource::Declared
+    };
+    all_provenance
+        .entry("services".to_string())
+        .or_insert(services_source);
     let provenance: Value = match section {
-        None => serde_json::to_value(&report.config)
+        None => serde_json::to_value(&all_provenance)
             .expect("provenance is a string map and always serializable"),
         Some(wanted) => {
-            let source = report.config.get(wanted).ok_or_else(|| {
+            let source = all_provenance.get(wanted).ok_or_else(|| {
                 invalid_params(format!(
                     "unknown section '{wanted}': expected one of {}",
-                    report.config.keys().cloned().collect::<Vec<_>>().join(", ")
+                    all_provenance
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ))
             })?;
             json!({ wanted: source })
@@ -631,6 +644,7 @@ pub fn config_view_value(
     if loaded.config.rules.has_fitness_rules() && matches!(section, None | Some("rules")) {
         crate::server::attach_fitness_config(&mut out, &loaded.config.rules);
     }
+    crate::server::attach_deep_config(&mut out, &loaded.config, report, section);
     Ok(out)
 }
 
