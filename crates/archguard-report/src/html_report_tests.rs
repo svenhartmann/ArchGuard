@@ -203,6 +203,10 @@ fn payload_schema_and_exact_edge_weight_round_trip() {
         contracts: None,
         scans: HtmlScans::default(),
         evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let html = render_html_report(&input);
     let parsed: HtmlReportPayload =
@@ -255,6 +259,10 @@ fn data_contracts_slot_serializes_only_when_non_empty() {
         contracts: Some(&contracts),
         scans: HtmlScans::default(),
         evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let payload = build_payload(&input, &HtmlBudget::default());
     assert!(payload.services.present);
@@ -305,6 +313,10 @@ fn csp_sha256_hash_matches_embedded_script_bytes_exactly() {
         contracts: None,
         scans: HtmlScans::default(),
         evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let html = render_html_report(&input);
     let script = extract_exec_script(&html);
@@ -391,6 +403,10 @@ fn output_is_byte_identical_across_repeated_renders() {
         contracts: None,
         scans: HtmlScans::default(),
         evidence_gaps: &gaps,
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let html1 = render_html_report(&make());
     let html2 = render_html_report(&make());
@@ -497,6 +513,10 @@ fn large_repository_scale_stays_under_two_mib_with_truncations() {
         contracts: None,
         scans: HtmlScans::default(),
         evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let html = render_html_report_with_budget(&input, &HtmlBudget::default());
     assert!(
@@ -653,6 +673,10 @@ fn placeholder_tokens_in_untrusted_inputs_are_never_expanded() {
         contracts: None,
         scans: HtmlScans::default(),
         evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let html = render_html_report(&input);
     // Single-pass assembly must not amplify the bundle size by re-expanding {{SCRIPT}}/{{CSS}}.
@@ -809,6 +833,10 @@ fn deep_analysis_payload_roundtrip_and_xss_neutralization() {
         contracts: None,
         scans: HtmlScans::default(),
         evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
     };
     let mut base_val = serde_json::to_value(build_payload(&input, &HtmlBudget::default())).unwrap();
     let evil = "</script><script>alert(1)</script><img src=x onerror=1>";
@@ -883,4 +911,193 @@ fn deep_analysis_ui_bundle_includes_panels_filters_sorting_and_not_measured() {
         I18N_SOURCE.contains("tabDeepAnalysis"),
         "missing tabDeepAnalysis i18n key"
     );
+}
+
+struct DeepFixtures;
+
+impl DeepFixtures {
+    fn hotspots() -> archguard_core::HotspotProfilesReport {
+        use archguard_core::{
+            HotspotArchetype, HotspotDimensions, HotspotProfile, HotspotProfilesReport,
+            HotspotSeverity, HotspotThresholdsConfig,
+        };
+        HotspotProfilesReport {
+            schema_version: 1,
+            thresholds: HotspotThresholdsConfig::default(),
+            profiles: vec![
+                HotspotProfile {
+                    node: "z/mod".into(),
+                    score: 40.0,
+                    severity: HotspotSeverity::Low,
+                    archetypes: vec![HotspotArchetype::UnstableModule],
+                    dimensions: HotspotDimensions::default(),
+                    unmeasured_dimensions: vec!["churn".into()],
+                    reasons: vec![],
+                },
+                HotspotProfile {
+                    node: "a/mod".into(),
+                    score: 90.0,
+                    severity: HotspotSeverity::Critical,
+                    archetypes: vec![
+                        HotspotArchetype::UnstableModule,
+                        HotspotArchetype::BusFactorRisk,
+                    ],
+                    dimensions: HotspotDimensions {
+                        lines: Some(300),
+                        ..Default::default()
+                    },
+                    unmeasured_dimensions: vec!["churn".into()],
+                    reasons: vec![],
+                },
+            ],
+            unmeasured_dimensions: vec!["churn".into(), "active_days".into()],
+            limitations: vec![],
+        }
+    }
+
+    fn loops() -> archguard_core::LoopDepthReport {
+        use archguard_core::{LoopDepthReport, NPlusOneCandidate, NPlusOneKind};
+        LoopDepthReport {
+            n_plus_one_candidates: vec![
+                NPlusOneCandidate {
+                    kind: NPlusOneKind::Http,
+                    method_id: "b".into(),
+                    file: "b.py".into(),
+                    line: 2,
+                    target: "billing".into(),
+                    loop_depth: 1,
+                    call_chain: vec![],
+                    reason: "http".into(),
+                },
+                NPlusOneCandidate {
+                    kind: NPlusOneKind::Sql,
+                    method_id: "a".into(),
+                    file: "a.py".into(),
+                    line: 1,
+                    target: "orders".into(),
+                    loop_depth: 2,
+                    call_chain: vec![],
+                    reason: "sql".into(),
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn dead_code() -> archguard_core::DeadCodeReport {
+        use archguard_core::{
+            DeadCodeLanguageCoverage, DeadCodeReport, SymbolExposure, UnreferencedSymbol,
+        };
+        DeadCodeReport {
+            internal_unreferenced: vec![UnreferencedSymbol {
+                symbol_id: "s1".into(),
+                kind: "method".into(),
+                name: "unused".into(),
+                file: "a.py".into(),
+                line: 5,
+                exposure: SymbolExposure::Internal,
+                module: "a".into(),
+                reason: "none".into(),
+            }],
+            language_coverage: vec![
+                DeadCodeLanguageCoverage {
+                    language: "python".into(),
+                    status: "ready".into(),
+                    measured: true,
+                    total_symbols: 5,
+                    unresolved_calls: 2,
+                    unreferenced_internal: 1,
+                    unreferenced_exported: 0,
+                    reason: String::new(),
+                },
+                DeadCodeLanguageCoverage {
+                    language: "go".into(),
+                    status: "ready".into(),
+                    measured: true,
+                    total_symbols: 3,
+                    unresolved_calls: 4,
+                    unreferenced_internal: 0,
+                    unreferenced_exported: 0,
+                    reason: String::new(),
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn coupling() -> archguard_core::ServiceCouplingReport {
+        use archguard_core::{ServiceCouplingReport, ServicePairCoupling};
+        ServiceCouplingReport {
+            pairs: vec![
+                ServicePairCoupling {
+                    from_service: "orders".into(),
+                    to_service: "billing".into(),
+                    call_count: 2,
+                    shared_types: vec![],
+                    shared_tables: vec!["z".into(), "a".into()],
+                },
+                ServicePairCoupling {
+                    from_service: "auth".into(),
+                    to_service: "users".into(),
+                    call_count: 1,
+                    shared_types: vec![],
+                    shared_tables: vec![],
+                },
+            ],
+            ..Default::default()
+        }
+    }
+}
+
+#[test]
+fn build_payload_sorts_and_caps_deep_analysis_sections_deterministically() {
+    let view = sample_view();
+    let report = sample_report();
+    let hotspots = DeepFixtures::hotspots();
+    let loops = DeepFixtures::loops();
+    let dead = DeepFixtures::dead_code();
+    let coupling = DeepFixtures::coupling();
+    let input = HtmlReportInput {
+        project: "demo",
+        revision: None,
+        commit_date: None,
+        scope: "depth 2",
+        initial_lang: DocLang::En,
+        view: &view,
+        report: &report,
+        dsm_order: &[],
+        cyclic_edges: &BTreeSet::new(),
+        sccs: &[],
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+        hotspot_profiles: Some(&hotspots),
+        loop_depth: Some(&loops),
+        dead_code: Some(&dead),
+        service_coupling: Some(&coupling),
+    };
+    let budget = HtmlBudget {
+        max_deep_items: 1,
+        ..HtmlBudget::default()
+    };
+    let payload = build_payload(&input, &budget);
+    let hp = payload.hotspot_profiles.expect("hotspot_profiles");
+    assert_eq!(hp.profiles.len(), 1);
+    assert_eq!(hp.profiles[0].node, "a/mod");
+    assert_eq!(hp.unmeasured_dimensions, vec!["active_days", "churn"]);
+    assert_eq!(payload.truncations["hotspot_profiles"].total, 2);
+    let ld = payload.loop_depth.expect("loop_depth");
+    assert_eq!(ld.n_plus_one_candidates.len(), 1);
+    assert_eq!(
+        ld.n_plus_one_candidates[0].kind,
+        archguard_core::NPlusOneKind::Sql
+    );
+    let dc = payload.dead_code.expect("dead_code");
+    assert_eq!(dc.unresolved_calls, 6);
+    assert_eq!(dc.language_coverage[0].language, "go");
+    let sc = payload.service_coupling.expect("service_coupling");
+    assert_eq!(sc.pairs.len(), 1);
+    assert_eq!(sc.pairs[0].from_service, "auth");
 }

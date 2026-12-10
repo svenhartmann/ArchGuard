@@ -5,9 +5,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use archguard_core::{
-    CycleSampling, DocLang, Finding, FindingKind, GitEvidence, Graph, NodeId, Ref, Report,
-    ReviewKpis, ReviewPriority, ReviewReport, ReviewSummary, ServiceCycle, ServiceDiagnostic,
-    ServiceEvidence, ServiceTopology, Severity, SharedDatastore, SuggestedCut, Summary,
+    CycleSampling, DeadCodeLanguageCoverage, DeadCodeReport, DocLang, Finding, FindingKind,
+    GitEvidence, Graph, HotspotProfile, HotspotProfilesReport, LanguageLoopCoverage,
+    LoopDepthReport, MethodTransitiveLoop, NPlusOneCandidate, NodeId, Ref, Report, ReviewKpis,
+    ReviewPriority, ReviewReport, ReviewSummary, ServiceCouplingMetrics, ServiceCouplingReport,
+    ServiceCycle, ServiceDiagnostic, ServiceEvidence, ServicePairCoupling, ServiceSelfCall,
+    ServiceTopology, Severity, SharedDatastore, SuggestedCut, Summary, UnreferencedSymbol,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +30,7 @@ pub struct HtmlBudget {
     pub max_review_priorities: usize,
     pub max_services_items: usize,
     pub max_tables: usize,
+    pub max_deep_items: usize,
 }
 
 impl Default for HtmlBudget {
@@ -41,6 +45,7 @@ impl Default for HtmlBudget {
             max_review_priorities: 50,
             max_services_items: 200,
             max_tables: 400,
+            max_deep_items: 200,
         }
     }
 }
@@ -63,6 +68,10 @@ pub struct HtmlReportInput<'a> {
     pub contracts: Option<&'a HtmlContractsInput>,
     pub scans: HtmlScans,
     pub evidence_gaps: &'a [HtmlEvidenceGap],
+    pub hotspot_profiles: Option<&'a HotspotProfilesReport>,
+    pub loop_depth: Option<&'a LoopDepthReport>,
+    pub dead_code: Option<&'a DeadCodeReport>,
+    pub service_coupling: Option<&'a ServiceCouplingReport>,
 }
 
 /// Optional contracts gathered by `archguard-engine` (OpenAPI, GraphQL, ODCS).
@@ -90,6 +99,14 @@ pub struct HtmlReportPayload {
     pub scans: HtmlScans,
     pub evidence_gaps: Vec<HtmlEvidenceGap>,
     pub truncations: BTreeMap<String, HtmlTruncation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotspot_profiles: Option<HtmlHotspotProfiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_depth: Option<HtmlLoopDepth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dead_code: Option<HtmlDeadCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_coupling: Option<HtmlServiceCoupling>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -410,6 +427,272 @@ pub struct HtmlTruncation {
     pub total: usize,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HtmlHotspotProfiles {
+    #[serde(default)]
+    pub profiles: Vec<HotspotProfile>,
+    #[serde(default)]
+    pub unmeasured_dimensions: Vec<String>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+}
+
+impl HtmlHotspotProfiles {
+    fn from_report(
+        report: &HotspotProfilesReport,
+        limit: usize,
+        truncations: &mut BTreeMap<String, HtmlTruncation>,
+    ) -> Self {
+        let mut profiles = report.profiles.clone();
+        for profile in &mut profiles {
+            profile.archetypes.sort();
+            profile.archetypes.dedup();
+            profile.unmeasured_dimensions.sort();
+            profile.unmeasured_dimensions.dedup();
+        }
+        profiles.sort_by(|a, b| {
+            a.severity
+                .cmp(&b.severity)
+                .then_with(|| b.score.total_cmp(&a.score))
+                .then_with(|| a.node.cmp(&b.node))
+        });
+        let total = profiles.len();
+        profiles.truncate(limit);
+        record_truncation(truncations, "hotspot_profiles", profiles.len(), total);
+        let mut unmeasured_dimensions = report.unmeasured_dimensions.clone();
+        unmeasured_dimensions.sort();
+        unmeasured_dimensions.dedup();
+        Self {
+            profiles,
+            unmeasured_dimensions,
+            limitations: report.limitations.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtmlLoopDepth {
+    #[serde(default)]
+    pub nested_loop_hotspots: Vec<MethodTransitiveLoop>,
+    #[serde(default)]
+    pub n_plus_one_candidates: Vec<NPlusOneCandidate>,
+    #[serde(default)]
+    pub language_coverage: Vec<LanguageLoopCoverage>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+}
+
+impl HtmlLoopDepth {
+    fn from_report(
+        report: &LoopDepthReport,
+        limit: usize,
+        truncations: &mut BTreeMap<String, HtmlTruncation>,
+    ) -> Self {
+        let mut nested = report.nested_loop_hotspots.clone();
+        nested.sort_by(|a, b| {
+            Reverse(a.transitive_loop_depth)
+                .cmp(&Reverse(b.transitive_loop_depth))
+                .then_with(|| Reverse(a.local_loop_depth).cmp(&Reverse(b.local_loop_depth)))
+                .then_with(|| a.file.cmp(&b.file))
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.method_id.cmp(&b.method_id))
+        });
+        let nested_total = nested.len();
+        nested.truncate(limit);
+        record_truncation(
+            truncations,
+            "nested_loop_hotspots",
+            nested.len(),
+            nested_total,
+        );
+
+        let mut candidates = report.n_plus_one_candidates.clone();
+        candidates.sort_by(|a, b| {
+            a.kind
+                .cmp(&b.kind)
+                .then_with(|| Reverse(a.loop_depth).cmp(&Reverse(b.loop_depth)))
+                .then_with(|| a.file.cmp(&b.file))
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.target.cmp(&b.target))
+                .then_with(|| a.method_id.cmp(&b.method_id))
+        });
+        let cand_total = candidates.len();
+        candidates.truncate(limit);
+        record_truncation(
+            truncations,
+            "n_plus_one_candidates",
+            candidates.len(),
+            cand_total,
+        );
+
+        let mut coverage = report.language_coverage.clone();
+        coverage.sort_by(|a, b| a.language.cmp(&b.language));
+        Self {
+            nested_loop_hotspots: nested,
+            n_plus_one_candidates: candidates,
+            language_coverage: coverage,
+            limitations: report.limitations.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtmlDeadCode {
+    #[serde(default)]
+    pub internal_unreferenced: Vec<UnreferencedSymbol>,
+    #[serde(default)]
+    pub exported_unreferenced: Vec<UnreferencedSymbol>,
+    #[serde(default)]
+    pub excluded_entry_points: u32,
+    #[serde(default)]
+    pub unresolved_calls: u32,
+    #[serde(default)]
+    pub language_coverage: Vec<DeadCodeLanguageCoverage>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+}
+
+impl HtmlDeadCode {
+    fn from_report(
+        report: &DeadCodeReport,
+        limit: usize,
+        truncations: &mut BTreeMap<String, HtmlTruncation>,
+    ) -> Self {
+        let internal = Self::sort_cap(
+            &report.internal_unreferenced,
+            limit,
+            "dead_code_internal",
+            truncations,
+        );
+        let exported = Self::sort_cap(
+            &report.exported_unreferenced,
+            limit,
+            "dead_code_exported",
+            truncations,
+        );
+        let mut coverage = report.language_coverage.clone();
+        coverage.sort_by(|a, b| a.language.cmp(&b.language));
+        let unresolved_calls = coverage
+            .iter()
+            .fold(0u32, |acc, c| acc.saturating_add(c.unresolved_calls));
+        Self {
+            internal_unreferenced: internal,
+            exported_unreferenced: exported,
+            excluded_entry_points: report.excluded_entry_points,
+            unresolved_calls,
+            language_coverage: coverage,
+            limitations: report.limitations.clone(),
+        }
+    }
+
+    fn sort_cap(
+        items: &[UnreferencedSymbol],
+        limit: usize,
+        key: &str,
+        truncations: &mut BTreeMap<String, HtmlTruncation>,
+    ) -> Vec<UnreferencedSymbol> {
+        let mut out = items.to_vec();
+        out.sort_by(|a, b| {
+            a.file
+                .cmp(&b.file)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.symbol_id.cmp(&b.symbol_id))
+        });
+        let total = out.len();
+        out.truncate(limit);
+        record_truncation(truncations, key, out.len(), total);
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HtmlServiceCoupling {
+    #[serde(default)]
+    pub self_calls: Vec<ServiceSelfCall>,
+    #[serde(default)]
+    pub pairs: Vec<ServicePairCoupling>,
+    #[serde(default)]
+    pub metrics: Vec<ServiceCouplingMetrics>,
+    #[serde(default)]
+    pub attributed_shared_libraries: Vec<String>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+}
+
+impl HtmlServiceCoupling {
+    fn from_report(
+        report: &ServiceCouplingReport,
+        limit: usize,
+        truncations: &mut BTreeMap<String, HtmlTruncation>,
+    ) -> Self {
+        let mut self_calls = report.self_calls.clone();
+        self_calls.sort_by(|a, b| {
+            a.service
+                .cmp(&b.service)
+                .then_with(|| enum_name(&a.kind).cmp(&enum_name(&b.kind)))
+        });
+        let sc_total = self_calls.len();
+        self_calls.truncate(limit);
+        record_truncation(
+            truncations,
+            "service_coupling_self_calls",
+            self_calls.len(),
+            sc_total,
+        );
+
+        let pairs = Self::sort_cap_pairs(&report.pairs, limit, truncations);
+        let mut metrics = report.metrics.clone();
+        metrics.sort_by(|a, b| a.service.cmp(&b.service));
+        let metrics_total = metrics.len();
+        metrics.truncate(limit);
+        record_truncation(
+            truncations,
+            "service_coupling_metrics",
+            metrics.len(),
+            metrics_total,
+        );
+
+        let mut libs = report.attributed_shared_libraries.clone();
+        libs.sort();
+        libs.dedup();
+        Self {
+            self_calls,
+            pairs,
+            metrics,
+            attributed_shared_libraries: libs,
+            limitations: report.limitations.clone(),
+        }
+    }
+
+    fn sort_cap_pairs(
+        raw: &[ServicePairCoupling],
+        limit: usize,
+        truncations: &mut BTreeMap<String, HtmlTruncation>,
+    ) -> Vec<ServicePairCoupling> {
+        let mut pairs = raw.to_vec();
+        for pair in &mut pairs {
+            pair.shared_types.sort_by(|a, b| {
+                a.type_name
+                    .cmp(&b.type_name)
+                    .then_with(|| a.file.cmp(&b.file))
+                    .then_with(|| a.line.cmp(&b.line))
+            });
+            pair.shared_tables.sort();
+            pair.shared_tables.dedup();
+        }
+        pairs.sort_by(|a, b| {
+            a.from_service
+                .cmp(&b.from_service)
+                .then_with(|| a.to_service.cmp(&b.to_service))
+        });
+        let total = pairs.len();
+        pairs.truncate(limit);
+        record_truncation(truncations, "service_coupling_pairs", pairs.len(), total);
+        pairs
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -440,6 +723,18 @@ pub fn build_payload(input: &HtmlReportInput<'_>, budget: &HtmlBudget) -> HtmlRe
         .map(|r| budget.build_review(r, &mut truncations));
     let services = budget.build_services(input.services, input.contracts, &mut truncations);
     let scans = budget.cap_scans(&input.scans, &mut truncations);
+    let hotspot_profiles = input
+        .hotspot_profiles
+        .map(|r| HtmlHotspotProfiles::from_report(r, budget.max_deep_items, &mut truncations));
+    let loop_depth = input
+        .loop_depth
+        .map(|r| HtmlLoopDepth::from_report(r, budget.max_deep_items, &mut truncations));
+    let dead_code = input
+        .dead_code
+        .map(|r| HtmlDeadCode::from_report(r, budget.max_deep_items, &mut truncations));
+    let service_coupling = input
+        .service_coupling
+        .map(|r| HtmlServiceCoupling::from_report(r, budget.max_deep_items, &mut truncations));
     append_truncation_gaps(&truncations, &mut evidence_gaps);
     HtmlReportPayload {
         schema_version: HTML_REPORT_SCHEMA_VERSION,
@@ -462,6 +757,10 @@ pub fn build_payload(input: &HtmlReportInput<'_>, budget: &HtmlBudget) -> HtmlRe
         scans,
         evidence_gaps,
         truncations,
+        hotspot_profiles,
+        loop_depth,
+        dead_code,
+        service_coupling,
     }
 }
 

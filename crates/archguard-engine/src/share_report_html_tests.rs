@@ -447,20 +447,31 @@ fn deep_analysis_self_call_fixture_populates_service_coupling_without_leaking_pa
         .expect("service_coupling section must be populated for direct-self-call");
     let self_calls = coupling["self_calls"].as_array().expect("self_calls");
     assert!(
-        self_calls.iter().any(|sc| sc["service"] == "orders"),
-        "expected self-call for orders: {self_calls:?}"
+        self_calls
+            .iter()
+            .any(|sc| sc["service"] == "compose.yaml::orders" && sc["kind"] == "http_call"),
+        "expected HTTP self-call for compose.yaml::orders: {self_calls:?}"
+    );
+    assert!(
+        self_calls
+            .iter()
+            .any(|sc| sc["service"] == "compose.yaml::orders" && sc["kind"] == "grpc_call"),
+        "expected gRPC self-call for compose.yaml::orders: {self_calls:?}"
     );
     let pairs = coupling["pairs"].as_array().expect("pairs");
     assert!(
         pairs
             .iter()
-            .any(|p| p["from_service"] == "orders" && p["to_service"] == "billing"),
-        "expected orders -> billing pair: {pairs:?}"
+            .any(|p| p["from_service"] == "compose.yaml::orders"
+                && p["to_service"] == "compose.yaml::billing"),
+        "expected compose.yaml::orders -> compose.yaml::billing pair: {pairs:?}"
     );
     let metrics = coupling["metrics"].as_array().expect("metrics");
     assert!(
-        metrics.iter().any(|m| m["service"] == "orders"),
-        "expected per-service metrics for orders: {metrics:?}"
+        metrics
+            .iter()
+            .any(|m| m["service"] == "compose.yaml::orders"),
+        "expected per-service metrics for compose.yaml::orders: {metrics:?}"
     );
 }
 

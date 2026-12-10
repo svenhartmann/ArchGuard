@@ -11,10 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Stdio;
 
-use archguard_analysis::{analyze_review, dsm_layout, find_sccs};
+use archguard_analysis::{analyze_review, compute_metrics, dsm_layout, find_sccs};
 use archguard_core::{
-    ArchguardError, CanonicalPath, DocLang, FindingKind, GitStatus, Graph, Report, ReviewReport,
-    ServiceTopology,
+    ArchguardError, CallAnalysis, CanonicalPath, Cut, DeadCodeReport, DocLang, FindingKind,
+    GitStatus, Graph, HotspotProfilesReport, LoopDepthReport, Report, ReviewReport, ReviewSources,
+    ServiceCouplingReport, ServiceTopology, ServicesConfig, aggregate,
 };
 use archguard_report::{
     HtmlContractChange, HtmlContractsInput, HtmlEvidenceGap, HtmlGraphqlLink, HtmlGraphqlSummary,
@@ -42,24 +43,16 @@ pub fn share_report_html(
         .into_iter()
         .map(|s| (s.id, s.node_ids))
         .collect();
-    let review = collect_review(root, run, &view, &sanitizer);
-    let services = archguard_services::analyze_services(root)
-        .ok()
-        .map(|t| sanitize_topology(t, &sanitizer));
-    let contracts = services
-        .as_ref()
-        .map(|t| build_contracts(&read_api_contracts(root, t), &sanitizer));
-    let quality = read_quality_findings(root, &run.config, (&run.graph, &run.source_names));
-    let security = read_security(root, &run.config);
+    let gathered = DeepBundle::gather(root, run, &view, &sanitizer);
     let revision = crate::snapshot::git_sha(root);
     let commit_date = git_commit_date(root);
     let evidence_gaps = collect_evidence_gaps(
         &report,
         revision.as_deref(),
-        review.as_ref(),
-        services.as_ref(),
-        &quality,
-        &security,
+        gathered.review.as_ref(),
+        gathered.services.as_ref(),
+        &gathered.quality,
+        &gathered.security,
     );
     let project = project_basename(root);
     let scope = format!(
@@ -78,11 +71,15 @@ pub fn share_report_html(
         dsm_order: &dsm_order,
         cyclic_edges: &cyclic_edges,
         sccs: &sccs,
-        review: review.as_ref(),
-        services: services.as_ref(),
-        contracts: contracts.as_ref(),
-        scans: build_scans(&quality, &security, &sanitizer),
+        review: gathered.review.as_ref(),
+        services: gathered.services.as_ref(),
+        contracts: gathered.contracts.as_ref(),
+        scans: build_scans(&gathered.quality, &gathered.security, &sanitizer),
         evidence_gaps: &evidence_gaps,
+        hotspot_profiles: gathered.hotspot_profiles.as_ref(),
+        loop_depth: gathered.loop_depth.as_ref(),
+        dead_code: gathered.dead_code.as_ref(),
+        service_coupling: gathered.service_coupling.as_ref(),
     };
     Ok(render_html_report(&input))
 }
@@ -111,20 +108,13 @@ fn project_basename(root: &Path) -> String {
 }
 
 fn collect_review(
-    root: &Path,
     run: &AnalysisRun,
     view: &Graph,
+    sources: &ReviewSources,
     sanitizer: &PathSanitizer,
 ) -> Option<ReviewReport> {
-    let named = (&run.graph, &run.source_names);
-    let mut review = crate::review_sources::collect_review_sources(
-        root,
-        &run.config,
-        named,
-        &run.config.review.git_since,
-    )
-    .and_then(|s| analyze_review(&run.graph, view, &s, &run.config.review.entry_points))
-    .ok()?;
+    let mut review =
+        analyze_review(&run.graph, view, sources, &run.config.review.entry_points).ok()?;
     review.git.message = review.git.message.map(|m| sanitizer.clean(&m));
     review.limitations = review
         .limitations
@@ -132,6 +122,174 @@ fn collect_review(
         .map(|l| sanitizer.clean(&l))
         .collect();
     Some(review)
+}
+
+struct DeepBundle {
+    review: Option<ReviewReport>,
+    services: Option<ServiceTopology>,
+    contracts: Option<HtmlContractsInput>,
+    quality: QualityReport,
+    security: SecurityReport,
+    hotspot_profiles: Option<HotspotProfilesReport>,
+    loop_depth: Option<LoopDepthReport>,
+    dead_code: Option<DeadCodeReport>,
+    service_coupling: Option<ServiceCouplingReport>,
+}
+
+impl DeepBundle {
+    fn gather(root: &Path, run: &AnalysisRun, view: &Graph, sanitizer: &PathSanitizer) -> Self {
+        let review_sources = crate::review_sources::collect_review_sources(
+            root,
+            &run.config,
+            (&run.graph, &run.source_names),
+            &run.config.review.git_since,
+        )
+        .ok();
+        let review = review_sources
+            .as_ref()
+            .and_then(|s| collect_review(run, view, s, sanitizer));
+        let services = archguard_services::analyze_services_with_config(
+            root,
+            &run.config.services,
+            Some(&run.graph),
+        )
+        .ok()
+        .map(|t| sanitize_topology(t, sanitizer));
+        let contracts = services
+            .as_ref()
+            .map(|t| build_contracts(&read_api_contracts(root, t), sanitizer));
+        let quality = read_quality_findings(root, &run.config, (&run.graph, &run.source_names));
+        let security = read_security(root, &run.config);
+        let calls = archguard_semantic::analyze_calls(root, &run.config);
+        let calls_ref = Self::calls_active(&calls).then_some(&calls);
+        let hotspot_profiles = review_sources
+            .as_ref()
+            .filter(|s| !s.files.is_empty())
+            .map(|s| Self::build_hotspots(root, run, s, calls_ref, sanitizer));
+        let loop_depth = calls_ref.map(|c| Self::build_loops(c, services.as_ref(), sanitizer));
+        let dead_code = calls_ref.and_then(|c| Self::build_dead_code(root, run, c, sanitizer));
+        let service_coupling = services
+            .as_ref()
+            .filter(|t| Self::has_service_context(t, &run.config.services))
+            .and_then(|t| Self::build_coupling(root, run, t, calls_ref, sanitizer));
+        Self {
+            review,
+            services,
+            contracts,
+            quality,
+            security,
+            hotspot_profiles,
+            loop_depth,
+            dead_code,
+            service_coupling,
+        }
+    }
+
+    fn calls_active(calls: &CallAnalysis) -> bool {
+        !calls.classes.is_empty()
+            || !calls.methods.is_empty()
+            || !calls.analyzers.is_empty()
+            || calls.status == "unavailable"
+    }
+
+    fn has_service_context(topo: &ServiceTopology, cfg: &ServicesConfig) -> bool {
+        !topo.services.is_empty()
+            || !topo.projects.is_empty()
+            || !topo.dependencies.is_empty()
+            || !topo.self_calls.is_empty()
+            || !topo.datastores.shared.is_empty()
+            || !cfg.is_empty()
+    }
+
+    fn build_hotspots(
+        root: &Path,
+        run: &AnalysisRun,
+        sources: &ReviewSources,
+        calls: Option<&CallAnalysis>,
+        sanitizer: &PathSanitizer,
+    ) -> HotspotProfilesReport {
+        let knowledge = if sources.git.status == GitStatus::Available {
+            crate::knowledge_metrics::knowledge_metrics(
+                root,
+                &run.config,
+                (&run.graph, &run.source_names),
+            )
+            .unwrap_or_else(|_| Self::empty_knowledge(&run.config.review.git_since))
+        } else {
+            Self::empty_knowledge(&run.config.review.git_since)
+        };
+        let file_view = aggregate(&run.graph, &Cut::at_depth(&run.graph, usize::MAX));
+        let file_sccs = find_sccs(&file_view);
+        let file_metrics = compute_metrics(&file_view, &file_sccs);
+        let code = calls.map(archguard_semantic::code_metrics::code_metrics);
+        let thresholds = run
+            .config
+            .review
+            .hotspot_thresholds
+            .clone()
+            .unwrap_or_default();
+        let report = crate::hotspot_profiles::analyze_hotspot_profiles_with_graph(
+            &run.graph,
+            sources,
+            &knowledge,
+            &file_metrics,
+            code.as_ref(),
+            &thresholds,
+        );
+        sanitizer.sanitize_hotspots(report)
+    }
+
+    fn empty_knowledge(since: &str) -> crate::knowledge_metrics::KnowledgeReport {
+        crate::knowledge_metrics::KnowledgeReport {
+            definition: String::new(),
+            status: "unavailable".into(),
+            since: since.to_string(),
+            commits: 0,
+            files: Vec::new(),
+            packages: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn build_loops(
+        calls: &CallAnalysis,
+        services: Option<&ServiceTopology>,
+        sanitizer: &PathSanitizer,
+    ) -> LoopDepthReport {
+        let empty = ServiceTopology::default();
+        let topo = services.unwrap_or(&empty);
+        let report = crate::loop_depth::analyze_loops_and_n_plus_one_with_inputs(calls, topo);
+        sanitizer.sanitize_loop_depth(report)
+    }
+
+    fn build_dead_code(
+        root: &Path,
+        run: &AnalysisRun,
+        calls: &CallAnalysis,
+        sanitizer: &PathSanitizer,
+    ) -> Option<DeadCodeReport> {
+        let report =
+            crate::dead_code::analyze_dead_code_with_calls(root, &run.config, calls).ok()?;
+        Some(sanitizer.sanitize_dead_code(report))
+    }
+
+    fn build_coupling(
+        root: &Path,
+        run: &AnalysisRun,
+        topo: &ServiceTopology,
+        calls: Option<&CallAnalysis>,
+        sanitizer: &PathSanitizer,
+    ) -> Option<ServiceCouplingReport> {
+        let report = crate::service_coupling::analyze_service_coupling_with_inputs(
+            root,
+            &run.config,
+            &run.graph,
+            topo,
+            calls,
+        )
+        .ok()?;
+        Some(sanitizer.sanitize_service_coupling(report))
+    }
 }
 
 struct PathSanitizer {
@@ -168,6 +326,83 @@ impl PathSanitizer {
             }
         }
         out.trim_start_matches('/').to_string()
+    }
+
+    fn clean_vec(&self, items: Vec<String>) -> Vec<String> {
+        items.into_iter().map(|s| self.clean(&s)).collect()
+    }
+
+    fn sanitize_hotspots(&self, mut report: HotspotProfilesReport) -> HotspotProfilesReport {
+        for p in &mut report.profiles {
+            p.node = self.clean(&p.node);
+            p.reasons = self.clean_vec(std::mem::take(&mut p.reasons));
+        }
+        report.limitations = self.clean_vec(report.limitations);
+        report
+    }
+
+    fn sanitize_loop_depth(&self, mut report: LoopDepthReport) -> LoopDepthReport {
+        for m in &mut report.nested_loop_hotspots {
+            m.method_id = self.clean(&m.method_id);
+            m.class_id = self.clean(&m.class_id);
+            m.file = self.clean(&m.file);
+            for step in &mut m.call_chain {
+                step.from_method = self.clean(&step.from_method);
+                step.to_method = self.clean(&step.to_method);
+                step.file = self.clean(&step.file);
+            }
+        }
+        for c in &mut report.n_plus_one_candidates {
+            c.method_id = self.clean(&c.method_id);
+            c.file = self.clean(&c.file);
+            c.target = self.clean(&c.target);
+            c.reason = self.clean(&c.reason);
+            for step in &mut c.call_chain {
+                step.from_method = self.clean(&step.from_method);
+                step.to_method = self.clean(&step.to_method);
+                step.file = self.clean(&step.file);
+            }
+        }
+        for cov in &mut report.language_coverage {
+            cov.reason = self.clean(&cov.reason);
+        }
+        report.limitations = self.clean_vec(report.limitations);
+        report
+    }
+
+    fn sanitize_dead_code(&self, mut report: DeadCodeReport) -> DeadCodeReport {
+        for sym in report
+            .internal_unreferenced
+            .iter_mut()
+            .chain(report.exported_unreferenced.iter_mut())
+        {
+            sym.symbol_id = self.clean(&sym.symbol_id);
+            sym.file = self.clean(&sym.file);
+            sym.module = self.clean(&sym.module);
+            sym.reason = self.clean(&sym.reason);
+        }
+        for cov in &mut report.language_coverage {
+            cov.reason = self.clean(&cov.reason);
+        }
+        report.limitations = self.clean_vec(report.limitations);
+        report
+    }
+
+    fn sanitize_service_coupling(
+        &self,
+        mut report: ServiceCouplingReport,
+    ) -> ServiceCouplingReport {
+        for sc in &mut report.self_calls {
+            sanitize_service_evidence(&mut sc.evidence, self);
+        }
+        for pair in &mut report.pairs {
+            for st in &mut pair.shared_types {
+                st.file = self.clean(&st.file);
+            }
+        }
+        report.attributed_shared_libraries = self.clean_vec(report.attributed_shared_libraries);
+        report.limitations = self.clean_vec(report.limitations);
+        report
     }
 }
 
@@ -217,6 +452,9 @@ fn sanitize_topology(mut topo: ServiceTopology, sanitizer: &PathSanitizer) -> Se
     }
     for d in &mut topo.dependencies {
         sanitize_service_evidence(&mut d.evidence, sanitizer);
+    }
+    for sc in &mut topo.self_calls {
+        sanitize_service_evidence(&mut sc.evidence, sanitizer);
     }
     for ds in &mut topo.datastores.nodes {
         sanitize_service_evidence(&mut ds.evidence, sanitizer);
