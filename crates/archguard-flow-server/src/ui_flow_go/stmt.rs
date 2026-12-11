@@ -146,8 +146,4 @@ impl<'a> Interp<'a> {
         }
         false
     }
-
-    pub(super) fn apply_server(&mut self, (id, wrappers): (usize, Vec<Cx>)) {
-        self.routers[id].wrap.splice(0..0, wrappers);
-    }
 }
