@@ -78,9 +78,12 @@ fn normalize(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Include directories of the C/C++ files among `files`; empty, and no
-/// build file read, without any.
-pub(crate) fn cpp_include_dirs(root: &Path, files: &[SourceFile]) -> BTreeSet<String> {
+/// Include directories of the C/C++ files among `files` plus any build-file
+/// warnings; both empty, and no build file read, without any C/C++ files.
+pub(super) fn cpp_include_dirs(
+    root: &Path,
+    files: &[SourceFile],
+) -> (BTreeSet<String>, Vec<String>) {
     let mut cpp = files
         .iter()
         .filter(|file| file.lang == Lang::Cpp)
@@ -89,12 +92,9 @@ pub(crate) fn cpp_include_dirs(root: &Path, files: &[SourceFile]) -> BTreeSet<St
         Some(_) => {
             let mut warnings = Vec::new();
             let dirs = include_dirs(root, cpp.map(|file| file.rel_path.as_str()), &mut warnings);
-            for warning in warnings {
-                eprintln!("{}", super::warning_line(&warning));
-            }
-            dirs
+            (dirs, warnings)
         }
-        None => BTreeSet::new(),
+        None => (BTreeSet::new(), Vec::new()),
     }
 }
 

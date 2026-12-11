@@ -34,7 +34,6 @@
 
 #[path = "cpp_includes.rs"]
 mod cpp_includes;
-pub(crate) use cpp_includes::cpp_include_dirs;
 #[path = "pipeline_paths.rs"]
 mod paths;
 use paths::{join_module, parent_dir, stem_path};
@@ -113,6 +112,16 @@ fn warning_line(warning: &str) -> String {
         }
     }
     line
+}
+
+/// Include directories of the C/C++ files among `files`, echoing any
+/// build-file warnings to stderr via [`warning_line`].
+pub(crate) fn cpp_include_dirs(root: &Path, files: &[SourceFile]) -> BTreeSet<String> {
+    let (dirs, warnings) = cpp_includes::cpp_include_dirs(root, files);
+    for warning in warnings {
+        eprintln!("{}", warning_line(&warning));
+    }
+    dirs
 }
 
 /// Kap. 6 step 3 alone: the walk with the configured exclude globs.
