@@ -44,6 +44,7 @@ mod chain;
 mod model;
 mod mw;
 mod oathkeeper;
+mod run;
 mod stmt;
 mod sweep;
 mod text;
@@ -111,10 +112,7 @@ pub fn extract_with(ctx: &ExtractContext) -> UiFlow {
         if mine.is_empty() {
             continue;
         }
-        let mut it = Interp::new(ctx, &srcs, &mine, m);
-        it.run();
-        it.sweep();
-        it.finish_into(&mut flow);
+        Interp::exec(ctx, &srcs, &mine, m, &mut flow);
     }
     oathkeeper::oathkeeper(ctx, &files.files, &mut flow);
     finish(&mut flow);

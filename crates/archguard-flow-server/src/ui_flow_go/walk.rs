@@ -191,69 +191,8 @@ impl<'a> Interp<'a> {
             }
         }
         self.depth += 1;
-        self.block(&mut inner, f.src, f.body);
+        self.run_block(&mut inner, f.src, f.body);
         self.depth -= 1;
         inner.ret
-    }
-
-    pub(super) fn closure(&mut self, fr: &mut Frame, src: usize, r: (usize, usize), router: usize) {
-        let srcs = self.srcs;
-        let code = &srcs[src].code;
-        let Some(po) = code[r.0..r.1].find('(').map(|p| r.0 + p) else {
-            return;
-        };
-        let Some(pc) = close_of(code, po) else { return };
-        let Some(bo) = code[pc..r.1].find('{').map(|p| pc + p) else {
-            return;
-        };
-        let Some(bc) = close_of(code, bo) else { return };
-        let name = code[po + 1..pc]
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_string();
-        let mut inner = fr.clone();
-        if is_ident(&name) {
-            inner.vars.insert(name, router);
-        }
-        self.block(&mut inner, src, (bo + 1, bc));
-    }
-
-    /// A route path: literals, constants of the package, `+` joins. The text
-    /// holds `{name}` for a part that is not a literal (a gap).
-    pub(super) fn path_arg(
-        &mut self,
-        src: usize,
-        r: Option<(usize, usize)>,
-        at: usize,
-    ) -> (String, bool) {
-        let Some(r) = r else {
-            return (String::new(), true);
-        };
-        let srcs = self.srcs;
-        let s = &srcs[src];
-        let mut out = String::new();
-        let mut ok = true;
-        for part in split_top(&s.code, r.0, r.1, b'+') {
-            if let Some(l) = s.lit(part) {
-                out.push_str(&l);
-            } else if let Some(c) = self.consts.get(s.code[part.0..part.1].trim()) {
-                out.push_str(c);
-            } else {
-                ok = false;
-                out.push_str(&format!("{{{}}}", collapse(&s.raw[part.0..part.1])));
-            }
-        }
-        if !ok {
-            self.gap(
-                src,
-                at,
-                format!(
-                    "Route path {} is not a literal; the endpoint path is a placeholder.",
-                    collapse(&s.raw[r.0..r.1])
-                ),
-            );
-        }
-        (out, ok)
     }
 }

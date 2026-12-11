@@ -152,9 +152,32 @@ impl<'a> Interp<'a> {
         }
     }
 
+    fn closure(&mut self, fr: &mut Frame, src: usize, r: (usize, usize), router: usize) {
+        let srcs = self.srcs;
+        let code = &srcs[src].code;
+        let Some(po) = code[r.0..r.1].find('(').map(|p| r.0 + p) else {
+            return;
+        };
+        let Some(pc) = close_of(code, po) else { return };
+        let Some(bo) = code[pc..r.1].find('{').map(|p| pc + p) else {
+            return;
+        };
+        let Some(bc) = close_of(code, bo) else { return };
+        let name = code[po + 1..pc]
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let mut inner = fr.clone();
+        if is_ident(&name) {
+            inner.vars.insert(name, router);
+        }
+        self.run_block(&mut inner, src, (bo + 1, bc));
+    }
+
     /// `Mount(path, sub)`: the sub-router takes the prefix and chain.
     fn mount(&mut self, fr: &mut Frame, c: &Call, path: &str) {
-        match self.eval(fr, c.src, c.args[1]) {
+        match self.eval_expr(fr, c.src, c.args[1]) {
             Some(child) => {
                 let parent = self.derive(c.id, path, vec![]);
                 self.rebase(child, parent);
