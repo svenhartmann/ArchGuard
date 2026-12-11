@@ -76,6 +76,7 @@ mod trend_cmd;
 mod ui_flow_cmd;
 mod ui_flow_run_cmd;
 mod update_cmd;
+mod validate_plan_cmd;
 mod view_util;
 mod workspace_cmd;
 
@@ -450,6 +451,7 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
         Command::ReviewDecision { action } => review_session_cmd::run(cli, root, action),
         Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
         Command::Decompose { .. } => decompose_cmd::run_project(cli, root),
+        Command::ValidatePlan { .. } => validate_plan_cmd::run(cli, root),
         _ => return None,
     })
 }

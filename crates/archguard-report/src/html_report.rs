@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::html_report_payload::{HtmlBudget, HtmlReportInput, HtmlReportPayload, build_payload};
 
 const TEMPLATE_HTML: &str = include_str!("html_assets/template.html");
+const LOGO_SVG: &str = include_str!("html_assets/logo.svg");
 const REPORT_CSS: &str = include_str!("html_assets/report.css");
 const I18N_JS: &str = include_str!("html_assets/i18n.js");
 const CORE_JS: &str = include_str!("html_assets/core.js");
@@ -67,11 +68,13 @@ pub fn render_payload(payload: &HtmlReportPayload) -> String {
     let lang = escape_html_text(&payload.meta.initial_lang);
     let title = escape_html_text(&format!("ArchGuard Report — {}", payload.meta.project));
     let noscript = noscript_summary(payload);
+    let favicon_b64 = base64_encode(LOGO_SVG.as_bytes());
     assemble_template(
         TEMPLATE_HTML,
         &[
             ("{{LANG}}", &lang),
             ("{{CSP}}", &csp),
+            ("{{FAVICON_B64}}", &favicon_b64),
             ("{{TITLE}}", &title),
             ("{{CSS}}", REPORT_CSS),
             ("{{NOSCRIPT_SUMMARY}}", &noscript),

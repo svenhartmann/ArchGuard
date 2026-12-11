@@ -1348,3 +1348,58 @@ fn deep_analysis_js_sorting_and_unmeasured_rendering_verified_in_node() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn archguard_brand_theme_and_embedded_logo_are_present() {
+    let view = sample_view();
+    let report = sample_report();
+    let input = HtmlReportInput {
+        project: "brand-demo",
+        revision: Some("abc1234"),
+        commit_date: Some("2026-12-08T08:00:00Z"),
+        scope: "depth 2",
+        initial_lang: DocLang::De,
+        view: &view,
+        report: &report,
+        dsm_order: &[NodeId(0), NodeId(1), NodeId(2)],
+        cyclic_edges: &BTreeSet::new(),
+        sccs: &[],
+        review: None,
+        services: None,
+        contracts: None,
+        scans: HtmlScans::default(),
+        evidence_gaps: &[],
+        hotspot_profiles: None,
+        loop_depth: None,
+        dead_code: None,
+        service_coupling: None,
+    };
+    let html = render_html_report(&input);
+    // Embedded ArchGuard SVG favicon as data URI (offline, CSP-safe).
+    assert!(
+        html.contains(
+            "<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,"
+        ),
+        "missing embedded SVG favicon data URI"
+    );
+    // ArchGuard Desktop dark/light theme tokens from theme.slint.
+    for token in [
+        "#101722", "#182231", "#5B9CF6", "#E6EDF7", "#FF6B61", "#3FC48D", "#F5F7FB", "#172033",
+        "#2563EB",
+    ] {
+        assert!(
+            CSS_SOURCE.contains(token),
+            "missing ArchGuard theme color token `{token}` in report.css"
+        );
+    }
+    // Inline ArchGuard AG brand mark in the rendered report header.
+    let bundle = script_bundle();
+    assert!(
+        bundle.contains("renderBrandLogo") && bundle.contains("ag-brand-logo"),
+        "missing embedded ArchGuard SVG brand logo in header script"
+    );
+    assert!(
+        bundle.contains("M 70 392 L 156 120 L 214 120 L 300 392"),
+        "missing official ArchGuard AG logo vector path"
+    );
+}

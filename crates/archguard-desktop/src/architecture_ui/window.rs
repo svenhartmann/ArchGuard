@@ -23,6 +23,12 @@ pub(super) fn model(s: &ArchitectureState, texts: &Texts) -> ArchitectureModel {
         } else {
             Default::default()
         },
+        fitness_view: s.fitness_open,
+        fitness: if s.fitness_open {
+            super::fitness::build_model(&s.config, &s.fitness)
+        } else {
+            Default::default()
+        },
         saved: s.saved.as_str().into(),
         ..Default::default()
     };
@@ -72,7 +78,7 @@ pub(super) fn model(s: &ArchitectureState, texts: &Texts) -> ArchitectureModel {
     m.figure_error = s.figure_error.as_str().into();
     s.editor.fill(&mut m);
     // The diagram view shows no chapter; its unsaved changes keep the save bar.
-    m.editing &= !s.catalogue && !s.target_open;
+    m.editing &= !s.catalogue && !s.target_open && !s.fitness_open;
     m
 }
 

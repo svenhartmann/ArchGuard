@@ -5,14 +5,14 @@
 //! running app was installed ([`How`]). A mismatch or any failure leaves the
 //! installed app untouched.
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::appimage;
 use crate::checksum::sha256_hex;
 use crate::macos_bundle;
 pub use crate::macos_bundle::{Runner, SystemRunner};
 use crate::msi;
-use crate::release;
+use crate::release::{self, Release};
 
 /// The checksum file of the desktop packages in a release.
 pub const SUMS: &str = "SHA256SUMS-desktop";
@@ -80,6 +80,16 @@ impl How {
         How::Unsupported
     }
 
+    /// Whether this installation type can update itself (before checking folder
+    /// permissions).
+    pub fn can_self_install(&self) -> bool {
+        match self {
+            How::AppImage(Some(_)) | How::Msi { .. } | How::Portable { .. } => true,
+            How::MacBundle { exe, .. } => macos_bundle::bundle_of(exe).is_some(),
+            How::AppImage(None) | How::Unsupported => false,
+        }
+    }
+
     /// The target whose package installs this way: `<target>-portable` for
     /// [`How::Portable`], else `target`.
     pub fn package_target(&self, target: &str) -> String {
@@ -92,7 +102,7 @@ impl How {
 
 /// Whether `exe` is the one the MSI installs (`%ProgramFiles%\ArchGuard`, see
 /// `scripts/release/package_desktop.py`).
-fn is_msi_install(exe: &std::path::Path) -> bool {
+fn is_msi_install(exe: &Path) -> bool {
     let Some(folder) = std::env::var_os("ProgramFiles") else {
         return false;
     };
@@ -103,8 +113,8 @@ fn is_msi_install(exe: &std::path::Path) -> bool {
 }
 
 /// Removes what an earlier in-place update of `exe` moved aside; call at start-up.
-pub fn remove_replaced(exe: &std::path::Path) {
-    crate::portable::remove_replaced(exe);
+pub fn remove_replaced(exe: &Path) {
+    appimage::remove_replaced(exe);
 }
 
 /// The result of [`install`].
@@ -119,6 +129,15 @@ pub enum Installed {
     },
     /// This installation cannot update itself; download from `page`.
     Manual { page: String },
+}
+
+/// Maps a CLI target triple to the matching desktop package target (Linux CLI
+/// binaries are static `musl`, while desktop AppImages are `gnu`).
+pub fn desktop_target(target: &str) -> String {
+    match target.strip_suffix("-linux-musl") {
+        Some(arch) => format!("{arch}-linux-gnu"),
+        None => target.to_string(),
+    }
 }
 
 /// The desktop package file name for `target`, or `None` without a package.
@@ -136,6 +155,27 @@ pub fn package_name(version: &str, target: &str) -> Option<String> {
     Some(format!("ArchGuard-{version}-{target}{suffix}"))
 }
 
+/// Resolves the desktop package for `target` from an already-fetched `release`.
+pub fn package_from(release: &Release, target: &str) -> Result<Update, String> {
+    let package = package_name(&release.version, target)
+        .ok_or_else(|| format!("there is no desktop package for {target}"))?;
+    Ok(Update {
+        url: release.asset_url(&package)?,
+        sha256: release.expected_sha256(SUMS, &package)?,
+        version: release.version.clone(),
+        package,
+        page: release.page.clone(),
+    })
+}
+
+/// Verifies `downloaded` against `update.sha256`.
+pub fn verify(downloaded: &[u8], update: &Update) -> Result<(), String> {
+    if sha256_hex(downloaded) != update.sha256 {
+        return Err(format!("package checksum mismatch for {}", update.package));
+    }
+    Ok(())
+}
+
 /// The latest release's package for `target` if it is newer than `current`.
 /// `api` is the GitHub API base, normally [`release::api_base`].
 pub fn available(api: &str, current: &str, target: &str) -> Result<Option<Update>, String> {
@@ -143,22 +183,12 @@ pub fn available(api: &str, current: &str, target: &str) -> Result<Option<Update
     if !latest.is_newer_than(current)? {
         return Ok(None);
     }
-    let package = package_name(&latest.version, target)
-        .ok_or_else(|| format!("there is no desktop package for {target}"))?;
-    Ok(Some(Update {
-        url: latest.asset_url(&package)?,
-        sha256: latest.expected_sha256(SUMS, &package)?,
-        version: latest.version,
-        package,
-        page: latest.page,
-    }))
+    package_from(&latest, target).map(Some)
 }
 
 /// Verifies `downloaded` against `update.sha256`, then installs it as `how` says.
 pub fn install(downloaded: &[u8], update: &Update, how: &How) -> Result<Installed, String> {
-    if sha256_hex(downloaded) != update.sha256 {
-        return Err(format!("package checksum mismatch for {}", update.package));
-    }
+    verify(downloaded, update)?;
     let manual = || Installed::Manual {
         page: update.page.clone(),
     };
@@ -188,7 +218,7 @@ pub fn install(downloaded: &[u8], update: &Update, how: &How) -> Result<Installe
 }
 
 fn install_appimage(
-    path: &std::path::Path,
+    path: &Path,
     image: &[u8],
     manual: impl FnOnce() -> Installed,
 ) -> Result<Installed, String> {

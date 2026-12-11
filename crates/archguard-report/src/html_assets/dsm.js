@@ -249,16 +249,16 @@
       return v ? v.trim() : fallback;
     };
     return {
-      surface: get("--surface", "#ffffff"),
-      surfaceAlt: get("--surface-alt", "#f1f5f9"),
-      border: get("--border", "#cbd5e1"),
-      borderSoft: get("--border-soft", "#e2e8f0"),
-      text: get("--text", "#0f172a"),
-      muted: get("--text-muted", "#475569"),
-      accent: get("--accent", "#2563eb"),
-      accentSoft: get("--accent-soft", "#dbeafe"),
-      cycle: get("--cycle", "#dc2626"),
-      failBg: get("--fail-bg", "#fee2e2")
+      surface: get("--surface", "#182231"),
+      surfaceAlt: get("--surface-alt", "#131C29"),
+      border: get("--border", "#2B3A4E"),
+      borderSoft: get("--border-soft", "#213044"),
+      text: get("--text", "#E6EDF7"),
+      muted: get("--text-muted", "#93A1B5"),
+      accent: get("--accent", "#5B9CF6"),
+      accentSoft: get("--accent-soft", "#20374F"),
+      cycle: get("--cycle", "#FF6B61"),
+      failBg: get("--fail-bg", "rgba(255, 107, 97, 0.16)")
     };
   }
 

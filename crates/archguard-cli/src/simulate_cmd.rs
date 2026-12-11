@@ -5,11 +5,11 @@
 use std::path::Path;
 
 use archguard_engine::LoadedConfig;
-use archguard_engine::analysis::{SimOp, simulate};
+use archguard_engine::analysis::{SimNodeKind, SimOp, simulate};
 use archguard_engine::build_project_brief;
 use archguard_engine::core::Graph;
 
-use crate::args::{Cli, Command, Format, format_label};
+use crate::args::{Cli, Command, Format, SimOpArgs, format_label};
 use crate::brief_cmd;
 use crate::output::{EXIT_OK, analysis_error, emit, usage};
 use crate::view_util::{effective_layers, module_cut};
@@ -17,10 +17,7 @@ use crate::view_util::{effective_layers, module_cut};
 /// Handler for `Command::Simulate`.
 pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) -> i32 {
     let Command::Simulate {
-        cut,
-        move_node,
-        merge,
-        ops: ops_file,
+        sim_ops,
         format,
         brief,
         out,
@@ -38,7 +35,7 @@ pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) 
     if *brief && let Err(code) = brief_cmd::resolve_brief_format(cli, *format) {
         return code;
     }
-    let ops = match parse_ops(cut, move_node, merge, ops_file.as_deref()) {
+    let ops = match parse_ops(sim_ops) {
         Ok(ops) => ops,
         Err(code) => return code,
     };
@@ -51,45 +48,95 @@ pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) 
     emit_delta(cli, *format, loaded, graph, &ops)
 }
 
-fn parse_ops(
-    cuts: &[String],
-    moves: &[String],
-    merges: &[String],
-    ops_file: Option<&Path>,
-) -> Result<Vec<SimOp>, i32> {
+/// Parse CLI operation flags and an optional `--ops` JSON file into [`SimOp`]s.
+///
+/// Order: `--add-node`, `--add-edge`, `--cut`, `--move`, `--merge`, then `--ops`.
+pub(crate) fn parse_ops(args: &SimOpArgs) -> Result<Vec<SimOp>, i32> {
     let mut ops = Vec::new();
-    for spec in cuts {
-        let Some((from, to)) = split_pair(spec, ',') else {
-            return Err(usage(format!("invalid --cut '{spec}': expected FROM,TO")));
-        };
-        ops.push(SimOp::CutEdge { from, to });
+    for spec in &args.add_node {
+        ops.push(parse_add_node(spec)?);
     }
-    for spec in moves {
-        let Some((node, new_parent)) = split_pair(spec, ':') else {
-            return Err(usage(format!(
-                "invalid --move '{spec}': expected NODE:PARENT"
-            )));
-        };
-        ops.push(SimOp::MoveNode { node, new_parent });
-    }
-    for spec in merges {
-        let Some((survivor, absorbed)) = split_pair(spec, ',') else {
-            return Err(usage(format!(
-                "invalid --merge '{spec}': expected SURVIVOR,ABSORBED"
-            )));
-        };
-        ops.push(SimOp::Merge { survivor, absorbed });
-    }
-    if let Some(path) = ops_file {
+    push_pair_ops(
+        &args.add_edge,
+        ',',
+        ("--add-edge", "FROM,TO"),
+        |from, to| SimOp::AddEdge { from, to },
+        &mut ops,
+    )?;
+    push_pair_ops(
+        &args.cut,
+        ',',
+        ("--cut", "FROM,TO"),
+        |from, to| SimOp::CutEdge { from, to },
+        &mut ops,
+    )?;
+    push_pair_ops(
+        &args.move_node,
+        ':',
+        ("--move", "NODE:PARENT"),
+        |node, new_parent| SimOp::MoveNode { node, new_parent },
+        &mut ops,
+    )?;
+    push_pair_ops(
+        &args.merge,
+        ',',
+        ("--merge", "SURVIVOR,ABSORBED"),
+        |survivor, absorbed| SimOp::Merge { survivor, absorbed },
+        &mut ops,
+    )?;
+    if let Some(path) = args.ops.as_deref() {
         match read_ops(path) {
             Ok(file_ops) => ops.extend(file_ops),
             Err(err) => return Err(analysis_error(err)),
         }
     }
     if ops.is_empty() {
-        return Err(usage("no ops: use --cut, --move, --merge or --ops DATEI"));
+        return Err(usage(
+            "no ops: use --add-node, --add-edge, --cut, --move, --merge or --ops DATEI",
+        ));
     }
     Ok(ops)
+}
+
+fn parse_add_node(spec: &str) -> Result<SimOp, i32> {
+    let (node, kind) = match spec.split_once(':') {
+        Some((node, "file")) => (node, Some(SimNodeKind::File)),
+        Some((node, "module")) => (node, Some(SimNodeKind::Module)),
+        Some(_) => {
+            return Err(usage(format!(
+                "invalid --add-node '{spec}': expected NODE[:file|:module]"
+            )));
+        }
+        None => (spec, None),
+    };
+    if node.is_empty() {
+        return Err(usage(format!(
+            "invalid --add-node '{spec}': expected NODE[:file|:module]"
+        )));
+    }
+    Ok(SimOp::AddNode {
+        node: node.to_string(),
+        kind,
+    })
+}
+
+fn push_pair_ops(
+    specs: &[String],
+    sep: char,
+    label: (&str, &str),
+    build: impl Fn(String, String) -> SimOp,
+    ops: &mut Vec<SimOp>,
+) -> Result<(), i32> {
+    let (flag, expected) = label;
+    for spec in specs {
+        let Some((first, second)) = split_pair(spec, sep) else {
+            return Err(usage(format!(
+                "invalid {flag} '{spec}': expected {expected}"
+            )));
+        };
+        ops.push(build(first, second));
+    }
+    Ok(())
 }
 
 fn emit_delta(
@@ -159,5 +206,78 @@ fn join_ids(ids: &[String]) -> String {
         "-".to_string()
     } else {
         ids.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_add_node, parse_ops};
+    use crate::args::SimOpArgs;
+    use crate::output::EXIT_USAGE;
+    use archguard_engine::analysis::{SimNodeKind, SimOp};
+
+    fn empty_args() -> SimOpArgs {
+        SimOpArgs {
+            add_node: Vec::new(),
+            add_edge: Vec::new(),
+            cut: Vec::new(),
+            move_node: Vec::new(),
+            merge: Vec::new(),
+            ops: None,
+        }
+    }
+
+    #[test]
+    fn parse_add_node_handles_suffixes_and_rejects_typos() {
+        assert_eq!(
+            parse_add_node("app/a.ts").unwrap(),
+            SimOp::AddNode {
+                node: "app/a.ts".into(),
+                kind: None,
+            }
+        );
+        assert_eq!(
+            parse_add_node("app/a.ts:file").unwrap(),
+            SimOp::AddNode {
+                node: "app/a.ts".into(),
+                kind: Some(SimNodeKind::File),
+            }
+        );
+        assert_eq!(
+            parse_add_node("app/v1.2:module").unwrap(),
+            SimOp::AddNode {
+                node: "app/v1.2".into(),
+                kind: Some(SimNodeKind::Module),
+            }
+        );
+        for bad in ["", ":file", ":module", "app/a.ts:", "app/a.ts:bar"] {
+            assert_eq!(parse_add_node(bad).unwrap_err(), EXIT_USAGE, "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_ops_orders_add_before_edge_and_rejects_bad_edge() {
+        let mut args = empty_args();
+        args.add_node.push("app/new.ts".into());
+        args.add_edge.push("app/new.ts,domain/m.ts".into());
+        let ops = parse_ops(&args).unwrap();
+        assert_eq!(
+            ops,
+            vec![
+                SimOp::AddNode {
+                    node: "app/new.ts".into(),
+                    kind: None,
+                },
+                SimOp::AddEdge {
+                    from: "app/new.ts".into(),
+                    to: "domain/m.ts".into(),
+                },
+            ]
+        );
+
+        let mut bad = empty_args();
+        bad.add_edge.push("no_comma".into());
+        assert_eq!(parse_ops(&bad).unwrap_err(), EXIT_USAGE);
+        assert_eq!(parse_ops(&empty_args()).unwrap_err(), EXIT_USAGE);
     }
 }

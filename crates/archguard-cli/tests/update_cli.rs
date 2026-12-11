@@ -1,8 +1,10 @@
 //! `archguard update` against a local stand-in for the GitHub releases API:
-//! a copy of the CLI replaces itself only after both checksums verify.
+//! a copy of the CLI replaces itself (and any installed desktop app) only
+//! after all checksums verify.
 #![cfg(unix)]
 
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
@@ -11,6 +13,7 @@ use std::process::{Command, Output};
 use std::thread;
 
 const NEW_BINARY: &[u8] = b"#!/bin/sh\necho archguard-from-release\n";
+const NEW_DESKTOP: &[u8] = b"#!/bin/sh\necho desktop-from-release\n";
 
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data)
@@ -50,6 +53,14 @@ fn archive(version: &str) -> (String, Vec<u8>) {
 
 /// Serves `/repos/svenhartmann/ArchGuard/releases/latest` and the assets it lists.
 fn serve(tag: &str, corrupt_sums: bool) -> String {
+    serve_with_desktop(tag, corrupt_sums, None)
+}
+
+fn serve_with_desktop(
+    tag: &str,
+    corrupt_sums: bool,
+    desktop: Option<(String, Vec<u8>, bool)>,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (name, bytes) = archive(tag.trim_start_matches('v'));
@@ -59,12 +70,42 @@ fn serve(tag: &str, corrupt_sums: bool) -> String {
         hex(&bytes)
     };
     let sums = format!("{digest}  {name}\n");
+    let mut assets = vec![
+        format!("{{\"name\": \"{name}\", \"browser_download_url\": \"{base}/download/{name}\"}}"),
+        format!(
+            "{{\"name\": \"SHA256SUMS\", \"browser_download_url\": \"{base}/download/SHA256SUMS\"}}"
+        ),
+    ];
+    let mut routes: HashMap<String, Vec<u8>> = HashMap::from([
+        ("/download/SHA256SUMS".to_string(), sums.into_bytes()),
+        (format!("/download/{name}"), bytes),
+    ]);
+    if let Some((desk_name, desk_bytes, corrupt_desk)) = desktop {
+        let desk_digest = if corrupt_desk {
+            "0".repeat(64)
+        } else {
+            hex(&desk_bytes)
+        };
+        assets.push(format!(
+            "{{\"name\": \"{desk_name}\", \"browser_download_url\": \"{base}/download/{desk_name}\"}}"
+        ));
+        assets.push(format!(
+            "{{\"name\": \"SHA256SUMS-desktop\", \"browser_download_url\": \"{base}/download/SHA256SUMS-desktop\"}}"
+        ));
+        routes.insert(
+            "/download/SHA256SUMS-desktop".to_string(),
+            format!("{desk_digest}  {desk_name}\n").into_bytes(),
+        );
+        routes.insert(format!("/download/{desk_name}"), desk_bytes);
+    }
     let latest = format!(
-        "{{\"tag_name\": \"{tag}\", \"assets\": [\
-         {{\"name\": \"{name}\", \"browser_download_url\": \"{base}/download/{name}\"}},\
-         {{\"name\": \"SHA256SUMS\", \"browser_download_url\": \"{base}/download/SHA256SUMS\"}}]}}"
+        "{{\"tag_name\": \"{tag}\", \"assets\": [{}]}}",
+        assets.join(",")
     );
-    let archive_path = format!("/download/{name}");
+    routes.insert(
+        "/repos/svenhartmann/ArchGuard/releases/latest".to_string(),
+        latest.into_bytes(),
+    );
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -79,18 +120,16 @@ fn serve(tag: &str, corrupt_sums: bool) -> String {
             }
             let line = String::from_utf8_lossy(&request);
             let path = line.split_whitespace().nth(1).unwrap_or_default();
-            let (status, body): (&str, &[u8]) = match path {
-                "/repos/svenhartmann/ArchGuard/releases/latest" => ("200 OK", latest.as_bytes()),
-                "/download/SHA256SUMS" => ("200 OK", sums.as_bytes()),
-                p if p == archive_path => ("200 OK", &bytes),
-                _ => ("404 Not Found", b"".as_slice()),
+            let (status, body): (&str, &[u8]) = match routes.get(path) {
+                Some(body) => ("200 OK", body.as_slice()),
+                None => ("404 Not Found", b"".as_slice()),
             };
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(body).unwrap();
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
         }
     });
     base
@@ -104,11 +143,15 @@ fn installed_copy(dir: &Path) -> PathBuf {
     exe
 }
 
+/// Runs the copied CLI isolated from the host machine's real install directories.
 fn update(exe: &Path, api: &str, args: &[&str]) -> Output {
+    let dir = exe.parent().unwrap();
     Command::new(exe)
         .arg("update")
         .args(args)
         .env("ARCHGUARD_UPDATE_API", api)
+        .env("ARCHGUARD_INSTALL_DIR", dir)
+        .env("ARCHGUARD_APP_DIR", dir)
         .output()
         .unwrap()
 }
@@ -146,6 +189,7 @@ fn check_reports_newer_release_without_replacing() {
     assert_eq!(value["latest"], "99.0.0");
     assert_eq!(value["update_available"], true);
     assert_eq!(value["updated"], false);
+    assert_eq!(value["desktop_updated"], false);
     assert_eq!(std::fs::read(&exe).unwrap(), before);
 }
 
@@ -179,4 +223,141 @@ fn checksum_mismatch_keeps_the_installed_binary() {
     assert_eq!(out.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&out.stderr).contains("checksum"));
     assert_eq!(std::fs::read(&exe).unwrap(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn newer_release_updates_installed_linux_desktop_appimage_alongside_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let desktop = dir.path().join("archguard-desktop");
+    std::fs::write(&desktop, b"old desktop").unwrap();
+    std::fs::set_permissions(&desktop, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let desk_target = archguard_update::desktop::desktop_target(archguard_update::release::TARGET);
+    let desk_name = archguard_update::desktop::package_name("99.0.0", &desk_target).unwrap();
+    let api = serve_with_desktop(
+        "v99.0.0",
+        false,
+        Some((desk_name, NEW_DESKTOP.to_vec(), false)),
+    );
+
+    let out = update(&exe, &api, &["--format", "json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["updated"], true);
+    assert_eq!(value["desktop_updated"], true);
+    assert_eq!(std::fs::read(&desktop).unwrap(), NEW_DESKTOP);
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "archguard-from-release"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn build_test_dmg(work: &Path) -> Vec<u8> {
+    let stage = work.join("dmg-stage");
+    let app_exe = stage.join("ArchGuard.app/Contents/MacOS/archguard-desktop");
+    std::fs::create_dir_all(app_exe.parent().unwrap()).unwrap();
+    std::fs::write(&app_exe, NEW_DESKTOP).unwrap();
+    std::fs::set_permissions(&app_exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dmg = work.join("test.dmg");
+    for attempt in 0..3 {
+        let status = Command::new("hdiutil")
+            .args([
+                "create",
+                "-volname",
+                "ArchGuardTest",
+                "-srcfolder",
+                stage.to_str().unwrap(),
+                "-fs",
+                "HFS+",
+                "-format",
+                "UDZO",
+                "-ov",
+                dmg.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        if status.success() {
+            return std::fs::read(&dmg).unwrap();
+        }
+        if attempt == 2 {
+            panic!("hdiutil create failed");
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    unreachable!()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn newer_release_updates_installed_macos_app_bundle_alongside_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let installed_exe = dir
+        .path()
+        .join("ArchGuard.app/Contents/MacOS/archguard-desktop");
+    std::fs::create_dir_all(installed_exe.parent().unwrap()).unwrap();
+    std::fs::write(&installed_exe, b"old desktop").unwrap();
+    std::fs::set_permissions(&installed_exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let dmg_work = tempfile::tempdir().unwrap();
+    let dmg_bytes = build_test_dmg(dmg_work.path());
+    let desk_name =
+        archguard_update::desktop::package_name("99.0.0", archguard_update::release::TARGET)
+            .unwrap();
+    let api = serve_with_desktop("v99.0.0", false, Some((desk_name, dmg_bytes, false)));
+
+    let out = update(&exe, &api, &["--format", "json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["updated"], true);
+    assert_eq!(value["desktop_updated"], true);
+    assert_eq!(std::fs::read(&installed_exe).unwrap(), NEW_DESKTOP);
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "archguard-from-release"
+    );
+}
+
+#[test]
+fn desktop_checksum_mismatch_keeps_both_cli_and_desktop_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let before_cli = std::fs::read(&exe).unwrap();
+    let desktop_file = if cfg!(target_os = "macos") {
+        let p = dir
+            .path()
+            .join("ArchGuard.app/Contents/MacOS/archguard-desktop");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        p
+    } else {
+        dir.path().join("archguard-desktop")
+    };
+    std::fs::write(&desktop_file, b"old desktop").unwrap();
+
+    let desk_target = archguard_update::desktop::desktop_target(archguard_update::release::TARGET);
+    let desk_name = archguard_update::desktop::package_name("99.0.0", &desk_target).unwrap();
+    let api = serve_with_desktop(
+        "v99.0.0",
+        false,
+        Some((desk_name, NEW_DESKTOP.to_vec(), true)),
+    );
+
+    let out = update(&exe, &api, &[]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("checksum"));
+    assert_eq!(std::fs::read(&exe).unwrap(), before_cli);
+    assert_eq!(std::fs::read(&desktop_file).unwrap(), b"old desktop");
 }

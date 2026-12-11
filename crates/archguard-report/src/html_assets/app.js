@@ -54,6 +54,50 @@
     return null;
   }
 
+  function renderBrandLogo() {
+    var grad = core.svgEl("linearGradient", { id: "ag-logo-bg", x1: "0", y1: "0", x2: "0", y2: "1" }, [
+      core.svgEl("stop", { offset: "0", "stop-color": "#1B2638" }),
+      core.svgEl("stop", { offset: "1", "stop-color": "#101722" })
+    ]);
+    var mark = core.svgEl("g", { transform: "translate(256 256) scale(0.8) translate(-284 -256)" }, [
+      core.svgEl("path", {
+        fill: "#5B9CF6",
+        "fill-rule": "evenodd",
+        d: "M 70 392 L 156 120 L 214 120 L 300 392 L 242 392 L 226 340 L 144 340 L 128 392 Z M 158 294 L 212 294 L 185 206 Z"
+      }),
+      core.svgEl("g", { fill: "none", stroke: "#E6EDF7", "stroke-width": "46" }, [
+        core.svgEl("path", { d: "M 451.6 199.4 A 80 80 0 1 0 473 273.9" }),
+        core.svgEl("path", { d: "M 495.4 256 L 410 256" })
+      ])
+    ]);
+    return core.svgEl(
+      "svg",
+      {
+        className: "ag-brand-logo",
+        viewBox: "0 0 512 512",
+        width: "38",
+        height: "38",
+        role: "img",
+        "aria-label": "ArchGuard"
+      },
+      [
+        core.svgEl("defs", null, [grad]),
+        core.svgEl("rect", { x: "16", y: "16", width: "480", height: "480", rx: "108", fill: "url(#ag-logo-bg)" }),
+        core.svgEl("rect", {
+          x: "17.5",
+          y: "17.5",
+          width: "477",
+          height: "477",
+          rx: "106.5",
+          fill: "none",
+          stroke: "#2B3A4E",
+          "stroke-width": "3"
+        }),
+        mark
+      ]
+    );
+  }
+
   function renderHeader(state, rerender) {
     var lang = state.lang;
     var meta = state.data.meta || {};
@@ -93,9 +137,15 @@
 
     return core.el("header", { className: "ag-header" }, [
       core.el("div", { className: "header-top" }, [
-        core.el("div", { className: "header-title-row" }, [
-          core.el("h1", { text: meta.project || core.t(lang, "appTitle") }),
-          core.pill(gateText, gateTone)
+        core.el("div", { className: "ag-brand" }, [
+          renderBrandLogo(),
+          core.el("div", { className: "ag-brand-text" }, [
+            core.el("div", { className: "ag-brand-kicker", text: "ArchGuard" }),
+            core.el("div", { className: "header-title-row" }, [
+              core.el("h1", { text: meta.project || core.t(lang, "appTitle") }),
+              core.pill(gateText, gateTone)
+            ])
+          ])
         ]),
         core.el("div", { className: "header-actions" }, [langBtn, themeBtn, printBtn])
       ]),

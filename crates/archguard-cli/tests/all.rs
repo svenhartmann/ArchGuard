@@ -61,6 +61,7 @@ mod ui_flow_domain_cli;
 mod ui_flow_matrix_cli;
 mod ui_flow_replay_cli;
 mod update_cli;
+mod validate_plan_cli;
 mod workspace_cli;
 mod zones_cli;
 

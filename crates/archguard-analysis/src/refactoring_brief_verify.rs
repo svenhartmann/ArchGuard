@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use archguard_core::{ArchguardError, Cut, DependencyRule, Graph, LayerConfig, Ref, aggregate};
+use archguard_core::{
+    ArchguardError, Cut, DependencyRule, Graph, LayerConfig, NodeKind, Ref, aggregate,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::baseline::cycle_hash;
@@ -100,6 +102,8 @@ pub fn verify_invariants(
     check_resolved_cycles(inv, &current_sccs, &mut checks);
     check_removed_edges(inv, file_graph, &mut checks);
     check_moves_and_merges(inv, file_graph, &mut checks);
+    check_added_nodes(inv, file_graph, &mut checks);
+    check_added_edges(inv, file_graph, &mut checks);
     check_no_new_cycles(inv, &current_sccs, &mut checks);
     check_no_new_layers(inv, &view, layers, &mut checks)?;
     check_no_new_dep_rules(inv, file_graph, dependency_rules, &mut checks)?;
@@ -314,6 +318,99 @@ fn check_moves_and_merges(
             },
             evidence: Vec::new(),
         });
+    }
+}
+
+fn node_kind_label(kind: NodeKind) -> &'static str {
+    match kind {
+        NodeKind::File => "file",
+        NodeKind::Module => "module",
+    }
+}
+
+fn check_added_nodes(inv: &TargetInvariants, file_graph: &Graph, checks: &mut Vec<BriefCheckItem>) {
+    let by_name: BTreeMap<&str, NodeKind> = file_graph
+        .nodes
+        .iter()
+        .map(|n| (n.name.as_str(), n.kind))
+        .collect();
+    for target in &inv.added_nodes {
+        let expected = target.kind.to_node_kind();
+        match by_name.get(target.node.as_str()).copied() {
+            Some(actual) if actual == expected => checks.push(BriefCheckItem {
+                check: "added_node".into(),
+                status: BriefCheckStatus::Pass,
+                message: format!("Added {} {} exists", target.kind.as_str(), target.node),
+                evidence: Vec::new(),
+            }),
+            Some(actual) => checks.push(BriefCheckItem {
+                check: "added_node".into(),
+                status: BriefCheckStatus::Fail,
+                message: format!(
+                    "Expected {} {}, found {} instead",
+                    target.kind.as_str(),
+                    target.node,
+                    node_kind_label(actual)
+                ),
+                evidence: Vec::new(),
+            }),
+            None => checks.push(BriefCheckItem {
+                check: "added_node".into(),
+                status: BriefCheckStatus::Fail,
+                message: format!(
+                    "Planned {} {} is missing from the graph",
+                    target.kind.as_str(),
+                    target.node
+                ),
+                evidence: Vec::new(),
+            }),
+        }
+    }
+}
+
+fn check_added_edges(inv: &TargetInvariants, file_graph: &Graph, checks: &mut Vec<BriefCheckItem>) {
+    for target in &inv.added_edges {
+        let from_node = file_graph.nodes.iter().find(|n| n.name == target.from);
+        let to_node = file_graph.nodes.iter().find(|n| n.name == target.to);
+        let Some((from, to)) = from_node.zip(to_node) else {
+            checks.push(BriefCheckItem {
+                check: "added_edge".into(),
+                status: BriefCheckStatus::Fail,
+                message: format!(
+                    "Planned edge {} -> {} is missing (from_present={}, to_present={})",
+                    target.from,
+                    target.to,
+                    from_node.is_some(),
+                    to_node.is_some()
+                ),
+                evidence: Vec::new(),
+            });
+            continue;
+        };
+        let from_sub = subtree(file_graph, from.id);
+        let to_sub = subtree(file_graph, to.id);
+        let (present_edges, _) = remaining_subtree_edges(file_graph, &from_sub, &to_sub);
+        if present_edges > 0 {
+            checks.push(BriefCheckItem {
+                check: "added_edge".into(),
+                status: BriefCheckStatus::Pass,
+                message: format!(
+                    "Planned edge {} -> {} present ({present_edges} edge(s))",
+                    target.from, target.to
+                ),
+                evidence: Vec::new(),
+            });
+        } else {
+            checks.push(BriefCheckItem {
+                check: "added_edge".into(),
+                status: BriefCheckStatus::Fail,
+                message: format!(
+                    "Planned edge {} -> {} is missing from the graph",
+                    target.from, target.to
+                ),
+                evidence: Vec::new(),
+            });
+        }
     }
 }
 

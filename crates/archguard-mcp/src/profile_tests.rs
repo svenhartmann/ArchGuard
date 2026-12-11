@@ -59,7 +59,7 @@ fn compact_profile_reduces_tool_schema_bytes() {
         compact_list.tools.len(),
         full_list.tools.len()
     );
-    assert_eq!(compact_list.tools.len(), 8);
+    assert_eq!(compact_list.tools.len(), 9);
     assert!(
         compact_bytes <= 10 * 1024,
         "compact ListToolsResult must be <= 10 KiB, got {compact_bytes} bytes"
@@ -103,6 +103,7 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
     let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
     let mut offset = 0;
     let mut saw_specialized = false;
+    let mut saw_validate_plan = false;
     loop {
         let reply = handler
             .development_guide(Parameters(DevelopmentGuideParams {
@@ -121,11 +122,17 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
         for step in value["metadata"]["workflow"].as_array().unwrap() {
             let name = step["tool"].as_str().unwrap();
             assert!(handler.get_tool(name).is_some(), "workflow tool `{name}`");
+            if name == "validate_plan" {
+                saw_validate_plan = true;
+            }
         }
         for row in value["items"].as_array().unwrap() {
             for tool in row["tools"].as_array().unwrap() {
                 let name = tool["name"].as_str().unwrap();
                 assert!(handler.get_tool(name).is_some(), "route tool `{name}`");
+                if name == "validate_plan" {
+                    saw_validate_plan = true;
+                }
             }
             if row["note"]
                 .as_str()
@@ -142,6 +149,10 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
     assert!(
         saw_specialized,
         "specialized views should point to --profile full"
+    );
+    assert!(
+        saw_validate_plan,
+        "compact development_guide must name validate_plan"
     );
 }
 

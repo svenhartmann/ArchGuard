@@ -108,6 +108,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(exe) = std::env::current_exe() {
         archguard_update::desktop::remove_replaced(&exe);
     }
+    if let Some(cli) =
+        archguard_update::companion::cli_target(&archguard_update::desktop::How::detect())
+    {
+        archguard_update::binary::remove_replaced(&cli);
+    }
     // Snapshot runs render off-screen: no window, no Dock icon.
     #[cfg(feature = "snapshot")]
     headless::install()?;

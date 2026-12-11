@@ -99,7 +99,8 @@ fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<
             {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"services","path":p}}
         ]),
         "architecture" => json!([
-            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"context","path":p}}
+            {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"context","path":p}},
+            {"name":"validate_plan","project_scope":"selected_project","arguments":{"path":p},"requires":["ops"]}
         ]),
         "assessment" => json!([
             {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"findings","path":p}},
@@ -160,6 +161,7 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
             "workflow": [
                 {"step":"understand constraints","tool":"architecture_context"},
                 {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
+                {"step":"validate planned files, modules and edges before coding","tool":"validate_plan","requires":["ops"]},
                 {"step":"select relevant tests","tool":"test_impact","requires":["targets"]},
                 {"step":"check after editing and running project tests","tool":"check"},
                 {"step":"compare the result","tool":"compare","requires":["base"]}
@@ -173,6 +175,7 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
             "workflow": [
                 {"step":"understand constraints","tool":"inspect","arguments":{"kind":"context"}},
                 {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
+                {"step":"validate planned files, modules and edges before coding","tool":"validate_plan","requires":["ops"]},
                 {"step":"simulate virtual refactorings or build a brief","tool":"simulate","requires_one_of":["ops","cycle_id"]},
                 {"step":"verify brief invariants after editing","tool":"verify_brief","requires_one_of":["brief_path","target_invariants"]},
                 {"step":"check after editing and running project tests","tool":"check"},

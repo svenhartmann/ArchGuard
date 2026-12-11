@@ -8,7 +8,8 @@ import { ComboBox } from "combo.slint";
 import { LineEdit } from "fields.slint";
 import { Fmt } from "format.slint";
 
-// One SimOp: kind 0 cut `a → b`, 1 move `a` under `b`, 2 merge `b` into `a`.
+// One SimOp: kind 0 cut `a → b`, 1 move `a` under `b`, 2 merge `b` into `a`,
+// 3 add node `a` (optional kind in `b`), 4 add edge `a → b`.
 export struct SimOpRow {
     kind: int,
     a: string,
@@ -68,7 +69,12 @@ export global SimText {
     public pure function op(o: SimOpRow) -> string {
         if o.kind == 0 { return @tr("Cut {} → {}", o.a, o.b); }
         if o.kind == 1 { return @tr("Move {} under {}", o.a, o.b); }
-        return @tr("Merge {} into {}", o.b, o.a);
+        if o.kind == 2 { return @tr("Merge {} into {}", o.b, o.a); }
+        if o.kind == 3 {
+            if o.b != "" { return @tr("Add {} ({})", o.a, o.b); }
+            return @tr("Add {}", o.a);
+        }
+        return @tr("Add edge {} → {}", o.a, o.b);
     }
 }
 

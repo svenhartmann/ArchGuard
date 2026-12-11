@@ -45,6 +45,10 @@ mod inspect_tools;
 pub use inspect_tools::InspectParams;
 #[cfg(test)]
 mod deep_analysis_tools_tests;
+mod plan_tools;
+pub use plan_tools::ValidatePlanParams;
+#[cfg(test)]
+mod plan_tool_tests;
 mod profile;
 #[cfg(test)]
 mod profile_tests;
@@ -1364,11 +1368,23 @@ mod tests {
         for (profile, required) in [
             (
                 McpProfile::Full,
-                vec!["change_context", "architecture_context", "check", "compare"],
+                vec![
+                    "change_context",
+                    "architecture_context",
+                    "validate_plan",
+                    "check",
+                    "compare",
+                ],
             ),
             (
                 McpProfile::Compact,
-                vec!["change_context", "inspect", "check", "compare"],
+                vec![
+                    "change_context",
+                    "inspect",
+                    "validate_plan",
+                    "check",
+                    "compare",
+                ],
             ),
         ] {
             let handler = ArchguardTools::with_profile(PathBuf::from("."), profile);
@@ -3169,7 +3185,7 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 63 } else { 62 };
+        let expected = if cfg!(feature = "db") { 64 } else { 63 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
         for deep in [
             "loop_depth",
@@ -3179,6 +3195,10 @@ links = ["docs/adr/1.md"]
         ] {
             assert!(names.contains(&deep), "missing {deep}");
         }
+        assert!(
+            names.contains(&"validate_plan"),
+            "validate_plan tool is missing"
+        );
         assert!(
             names.contains(&"impact_analysis"),
             "missing impact_analysis"
