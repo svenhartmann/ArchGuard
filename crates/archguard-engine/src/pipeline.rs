@@ -799,6 +799,36 @@ mod tests {
     }
 
     #[test]
+    fn cpp_include_warnings_flow_from_cpp_includes_to_warning_line() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("build")).unwrap();
+        let file = fs::File::create(root.path().join("build/compile_commands.json")).unwrap();
+        file.set_len(64 * 1024 * 1024 + 1).unwrap();
+        let files = [SourceFile {
+            path: root.path().join("src/a.cpp"),
+            rel_path: "src/a.cpp".into(),
+            lang: archguard_extract::Lang::Cpp,
+            project: String::new(),
+        }];
+
+        let (dirs, warnings) = cpp_includes::cpp_include_dirs(root.path(), &files);
+        assert!(dirs.is_empty(), "{dirs:?}");
+        assert_eq!(
+            warnings,
+            ["build/compile_commands.json exceeds 64 MiB; not read"]
+        );
+        assert_eq!(
+            warning_line(&warnings[0]),
+            "warning: build/compile_commands.json exceeds 64 MiB; not read"
+        );
+        assert_eq!(
+            warning_line(&format!("{}\x1b[31m\x07", warnings[0])),
+            "warning: build/compile_commands.json exceeds 64 MiB; not read\\u{1b}[31m\\u{7}"
+        );
+        assert!(cpp_include_dirs(root.path(), &files).is_empty());
+    }
+
+    #[test]
     fn deny_matches_only_names_its_own_level() {
         assert!(deny_matches(DenyCycles::Module, Level::Module));
         assert!(deny_matches(DenyCycles::File, Level::File));
