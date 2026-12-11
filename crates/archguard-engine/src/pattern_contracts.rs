@@ -33,7 +33,7 @@ pub fn pattern_inputs_fingerprint(root: &Path, config: &Config) -> String {
             (path, value)
         })
         .collect();
-    crate::evidence_import::hash(serde_json::to_string(&json!({"definition":"asyncapi-patterns/v1","patterns":super::PATTERN_DEFINITION,"configured":config.architecture.asyncapi,"records":records})).unwrap().as_bytes())
+    crate::evidence_import::hash(serde_json::to_string(&json!({"definition":"asyncapi-patterns/v1","patterns":super::model::PATTERN_DEFINITION,"configured":config.architecture.asyncapi,"records":records})).unwrap().as_bytes())
 }
 fn resolve<'a>(document: &'a Value, mut value: &'a Value) -> Result<&'a Value, String> {
     let mut visited = BTreeSet::new();

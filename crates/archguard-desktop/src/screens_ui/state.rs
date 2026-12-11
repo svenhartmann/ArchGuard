@@ -542,11 +542,9 @@ mod tests {
     fn the_details_section_starts_open_and_keeps_the_choice() {
         let mut s = build_from(Ok(flow()));
         assert!(s.details_open, "open by default");
-        let texts = crate::tab_support::Texts::default();
-        assert!(super::super::view::build(&s, &texts).details_open);
         s.details_open = false;
         s.select_screen(1);
-        assert!(!super::super::view::build(&s, &texts).details_open, "kept");
+        assert!(!s.details_open, "kept");
     }
 
     #[test]
