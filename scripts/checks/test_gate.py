@@ -79,6 +79,15 @@ class GateTest(unittest.TestCase):
         self.assertIn("cargo test -p archguard-cli -p archguard-search --locked", calls)
         self.assertIn("cargo test --workspace --locked --no-run", calls)
 
+    def test_rdeps_lib_runs_lib_tests_only_without_workspace_no_run(self):
+        result = self.gate("rdeps-lib", "integ/x")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertIn("cargo test -p archguard-cli -p archguard-search --lib --locked", calls)
+        self.assertNotIn("cargo test --workspace --locked --no-run", calls)
+        self.assertRegex(result.stdout, r"(?m)^test-lib=0 ")
+        self.assertRegex(result.stdout, r"(?m)^architecture=0 ")
+
     def test_unknown_base_or_crate_stops_before_any_check(self):
         for fail in ("git diff", "cargo tree"):
             result = self.gate("crate", "integ/x", fail=fail)

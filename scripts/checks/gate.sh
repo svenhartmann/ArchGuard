@@ -5,6 +5,8 @@
 #   gate.sh crate <base> [crate...]   touched crates plus every workspace crate
 #                                     depending on them (ticket review); name
 #                                     extra crates for a fixtures-only diff
+#   gate.sh rdeps-lib <base>          fast builder check: fmt, --lib tests of
+#                                     touched + reverse-dep crates, checks, arch
 #   gate.sh full                      the workspace as CI checks it (before main)
 #
 # Waits for one of two slots and a calm machine. Logs: $GATE_LOG_DIR.
@@ -13,7 +15,7 @@
 set -u
 
 die() { echo "gate: $*" >&2; exit 2; }
-usage() { die "usage: gate.sh crate <base> [crate...] | gate.sh full"; }
+usage() { die "usage: gate.sh crate <base> [crate...] | gate.sh rdeps-lib <base> | gate.sh full"; }
 
 mode=${1:-}
 [ -f Cargo.lock ] || die "run in the worktree root (no Cargo.lock here)"
@@ -23,7 +25,7 @@ mkdir -p "$logs"
 
 pkgs=
 case $mode in
-crate)
+crate|rdeps-lib)
     base=${2:-}
     [ -n "$base" ] || usage
     shift 2
@@ -77,6 +79,14 @@ if [ "$mode" = full ]; then
     run clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     run test cargo test --workspace --locked
     run test-db cargo test --workspace --all-features --locked
+elif [ "$mode" = rdeps-lib ]; then
+    if [ -n "$pkgs" ]; then
+        echo "crates: $(echo $pkgs)"
+        args=$(printf -- '-p %s ' $pkgs)
+        run test-lib cargo test $args --lib --locked
+    else
+        echo "crates: none touched, test-lib skipped"
+    fi
 elif [ -n "$pkgs" ]; then
     echo "crates: $(echo $pkgs)"
     args=$(printf -- '-p %s ' $pkgs)
