@@ -18,7 +18,7 @@ const LIMITATION: &str = archguard_core::CallAnalyzer::PHP_TOKENS;
 #[tracing::instrument(skip_all)]
 pub(crate) fn analyze_php_calls(root: &Path, config: &Config) -> CallAnalysis {
     let scanned = RefCell::new(Vec::new());
-    let mut report = crate::semantic_calls::token_calls::token_calls(
+    let mut report = crate::call_support::token_calls::token_calls(
         root,
         config,
         (Lang::Php, "php", LIMITATION),

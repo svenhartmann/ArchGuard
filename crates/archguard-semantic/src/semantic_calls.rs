@@ -5,14 +5,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 mod cpp_calls;
-pub(crate) mod disk;
 mod kotlin_calls;
 mod memo;
 mod painless_calls;
 mod ruby_calls;
 mod scala_calls;
 mod swift_calls;
-pub(crate) mod token_calls;
 
 /// Detect source languages once and combine independently reported providers.
 /// Unavailable or partial providers remain explicit coverage gaps, not clean call graphs.

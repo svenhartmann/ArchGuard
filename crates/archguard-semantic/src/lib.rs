@@ -4,6 +4,7 @@
 
 mod binary_stamp;
 mod call_skips;
+pub(crate) mod call_support;
 pub mod class_cohesion;
 pub mod code_metrics;
 mod compiler_sandbox;

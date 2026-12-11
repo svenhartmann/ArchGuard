@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::semantic_calls::disk;
+use crate::call_support::disk;
 use archguard_core::{CallAnalysis, CallAnalyzer, Config};
 use archguard_extract::{CsExtractor, Extractor, Lang, strip_root};
 use archguard_flow_common::text_decode::{Decoded, decode_text};

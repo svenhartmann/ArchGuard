@@ -31,7 +31,7 @@ pub(crate) fn analyze_swift_calls(root: &Path, config: &Config) -> CallAnalysis 
     let walked = archguard_extract::walk_files(root, config).unwrap_or_default();
     let targets = crate::swift_sources::targets(root, &walked);
     let scanned = RefCell::new(BTreeMap::new());
-    let mut report = super::token_calls::token_calls(
+    let mut report = crate::call_support::token_calls::token_calls(
         root,
         config,
         (Lang::Swift, "swift", LIMITATION),
