@@ -36,9 +36,10 @@ use slint::{ComponentHandle, SharedString};
 
 use crate::context::Loaded;
 use crate::documents;
-use crate::graph_ui::{self, simulation::Simulation};
+use crate::navigation_bridge;
 use crate::panes_ui;
 use crate::tab_support::{self, Actions, Calls, Flow, Shared, TabState, Texts, Topology, index};
+use crate::tree::simulation::Simulation;
 use crate::ui::{AppWindow, ServicesData, ServicesModel};
 use state::KINDS;
 pub use state::{Mode, ServicesState};
@@ -96,7 +97,7 @@ fn wire_sections(ui: &AppWindow, d: &ServicesData, a: &Actions<ServicesState>) {
         tab_support::update(&ui, |s: &mut ServicesState, _| {
             s.patterns.highlighted = false;
         });
-        graph_ui::mark(&ui, &[], &[]);
+        navigation_bridge::mark_graph(&ui, &[], &[]);
     });
     // The Graph is changed after the tab's state is put back: revealing
     // switches tabs, which may show this one again.
@@ -109,10 +110,13 @@ fn wire_sections(ui: &AppWindow, d: &ServicesData, a: &Actions<ServicesState>) {
             s.patterns.highlighted |= marks.is_some();
         });
         let Some((files, pairs)) = marks else { return };
-        if let Some(n) = files.first().and_then(|f| graph_ui::node_named(f)) {
+        if let Some(n) = files
+            .first()
+            .and_then(|f| navigation_bridge::graph_node_named(f))
+        {
             panes_ui::reveal(&ui, n);
         }
-        graph_ui::mark(&ui, &files, &pairs);
+        navigation_bridge::mark_graph(&ui, &files, &pairs);
     });
 }
 

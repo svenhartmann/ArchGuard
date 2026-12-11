@@ -152,7 +152,7 @@ fn wire_details(ui: &AppWindow) {
             .unwrap_or_default();
     }));
     d.on_show_calls(tab_support::with_ui(ui, |ui, name: slint::SharedString| {
-        crate::calls_ui::show_name(ui, &name);
+        crate::navigation_bridge::show_calls(ui, &name);
     }));
     d.on_set_editor(a.on2(|_, _, preset: i32, custom: slint::SharedString| {
         let t = index(preset)
