@@ -77,18 +77,18 @@ pub(super) fn cached_for(
             return calls.clone();
         }
     }
-    let disk_key = super::disk::key(&root, &base_key);
-    if let Some(calls) = super::disk::load(&root, &disk_key) {
+    let disk_key = crate::call_support::disk::key(&root, &base_key);
+    if let Some(calls) = crate::call_support::disk::load(&root, &disk_key) {
         keep(memo, root, memo_key, &calls);
         return calls;
     }
     let calls = compute();
-    if calls.status != "unavailable" && !super::disk::transient_failure(&calls) {
-        if super::disk::keepable(&calls) {
+    if calls.status != "unavailable" && !crate::call_support::disk::transient_failure(&calls) {
+        if crate::call_support::disk::keepable(&calls) {
             // Recompute after `compute`: rust-analyzer may have written its
             // SCIP index during the run, changing `index_stamp(root)`.
-            let store_key = super::disk::key(&root, &base_key);
-            super::disk::store(&root, &store_key, &calls);
+            let store_key = crate::call_support::disk::key(&root, &base_key);
+            crate::call_support::disk::store(&root, &store_key, &calls);
         }
         keep(memo, root, memo_key, &calls);
     }
