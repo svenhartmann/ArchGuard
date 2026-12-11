@@ -152,7 +152,7 @@ fn wire_details(ui: &AppWindow) {
             .unwrap_or_default();
     }));
     d.on_show_calls(tab_support::with_ui(ui, |ui, name: slint::SharedString| {
-        crate::calls_ui::show_name(ui, &name);
+        crate::navigation_bridge::show_calls(ui, &name);
     }));
     d.on_set_editor(a.on2(|_, _, preset: i32, custom: slint::SharedString| {
         let t = index(preset)
@@ -387,6 +387,49 @@ mod role_sync_tests {
         assert_eq!(
             crate::documents::with_state(doc_b, |s: &mut String| s.clone()),
             Some("note-b".to_string())
+        );
+    }
+
+    #[test]
+    fn navigation_bridge_dispatches_show_calls_and_allows_reentrant_replace() {
+        let bridge = Rc::new(RefCell::new(
+            crate::navigation_bridge::Handlers::<()>::default(),
+        ));
+        assert!(!crate::navigation_bridge::dispatch_show_calls(
+            &bridge,
+            &(),
+            "OrderService.create",
+        ));
+
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen_first = Rc::clone(&seen);
+        let bridge_reenter = Rc::clone(&bridge);
+        bridge.borrow_mut().register_show_calls(move |_, name| {
+            seen_first.borrow_mut().push(format!("first:{name}"));
+            let seen_second = Rc::clone(&seen_first);
+            bridge_reenter
+                .borrow_mut()
+                .register_show_calls(move |_, next| {
+                    seen_second.borrow_mut().push(format!("second:{next}"));
+                });
+        });
+
+        assert!(crate::navigation_bridge::dispatch_show_calls(
+            &bridge,
+            &(),
+            "OrderService.create",
+        ));
+        assert!(crate::navigation_bridge::dispatch_show_calls(
+            &bridge,
+            &(),
+            "CartService.pay",
+        ));
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                "first:OrderService.create".to_string(),
+                "second:CartService.pay".to_string(),
+            ]
         );
     }
 }

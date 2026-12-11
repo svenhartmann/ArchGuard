@@ -53,6 +53,7 @@ mod kpi;
 mod matrix;
 mod matrix_ui;
 mod model_sync;
+mod navigation_bridge;
 mod network;
 mod node_view;
 mod pane_store;
