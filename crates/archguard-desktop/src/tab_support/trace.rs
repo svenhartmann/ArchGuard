@@ -10,10 +10,11 @@ use archguard_engine::self_trace;
 
 /// The tab name of a tab state type: `crate::quality_ui::QualityState` → `quality`.
 pub(crate) fn tab_name<T>() -> &'static str {
-    let module = std::any::type_name::<T>()
-        .split("::")
-        .nth(1)
-        .unwrap_or("tab");
+    tab_name_from_type(std::any::type_name::<T>())
+}
+
+fn tab_name_from_type(type_name: &str) -> &str {
+    let module = type_name.split("::").nth(1).unwrap_or("tab");
     module.strip_suffix("_ui").unwrap_or(module)
 }
 
@@ -44,7 +45,14 @@ mod tests {
 
     #[test]
     fn tab_names_come_from_the_module() {
-        assert_eq!(tab_name::<crate::quality_ui::QualityState>(), "quality");
+        assert_eq!(
+            tab_name_from_type("archguard_desktop::quality_ui::QualityState"),
+            "quality"
+        );
+        assert_eq!(
+            tab_name_from_type("archguard_desktop::screens_ui::state::ScreensState"),
+            "screens"
+        );
         assert_eq!(tab_name::<Demo>(), "tab_support");
     }
 }
