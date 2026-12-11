@@ -34,8 +34,8 @@ msgstr "Abhängigkeitszyklen ohne vollständige CI-Prüfung auflisten."
 msgid "Read module coupling metrics; --extended includes additional metrics."
 msgstr "Kopplungsmetriken der Module lesen; --extended ergänzt weitere Metriken."
 
-msgid "Rank review candidates using coupling, cycles and Git churn."
-msgstr "Prüfkandidaten anhand von Kopplung, Zyklen und Git-Änderungshäufigkeit priorisieren."
+msgid "Rank review candidates using coupling, cycles and Git churn; --profiles classifies 5D hotspot archetypes."
+msgstr "Prüfkandidaten anhand von Kopplung, Zyklen und Git-Änderungshäufigkeit priorisieren; --profiles klassifiziert 5D-Hotspot-Archetypen."
 
 msgid "Find source files that change together without a static import relationship. Needs Git history."
 msgstr "Gemeinsam geänderte Quelldateien ohne statische Importbeziehung finden. Benötigt Git-Historie."
@@ -48,6 +48,12 @@ msgstr "Strukturelle Last und schwere Abhängigkeiten untersuchen; kein Laufzeit
 
 msgid "Read compiler-backed classes, methods, calls and analysis coverage/diagnostics."
 msgstr "Compilerbasierte Klassen, Methoden, Aufrufe sowie Analyseabdeckung und Diagnosen lesen."
+
+msgid "Detect interprocedural nested loop hotspots and static SQL/HTTP/gRPC N+1 candidates."
+msgstr "Interprozedurale verschachtelte Schleifen-Hotspots und statische SQL-/HTTP-/gRPC-N+1-Kandidaten erkennen."
+
+msgid "Screen the static call graph for unreferenced internal and exported symbols."
+msgstr "Den statischen Aufrufgraph auf unreferenzierte interne und exportierte Symbole prüfen."
 
 msgid "Inspect cohesion of package members and candidates for splitting a package."
 msgstr "Zusammenhalt der Paketmitglieder und Kandidaten für eine Paketaufteilung untersuchen."
@@ -97,8 +103,8 @@ msgstr "Architektur, Services & Dokumentation"
 msgid "Compare explicitly modeled components and allowed directions with actual imports."
 msgstr "Explizit modellierte Komponenten und erlaubte Richtungen mit tatsächlichen Imports vergleichen."
 
-msgid "Discover projects, applications and Compose HTTP/startup dependencies."
-msgstr "Projekte, Anwendungen sowie Compose-HTTP-/Startabhängigkeiten entdecken."
+msgid "Discover projects, applications and Compose HTTP/startup dependencies; --coupling reports self-calls and shared-type coupling."
+msgstr "Projekte, Anwendungen sowie Compose-HTTP-/Startabhängigkeiten entdecken; --coupling meldet Selbstaufrufe und Shared-Type-Kopplung."
 
 msgid "Inspect declared dependencies between local projects; --sources opts into source analysis."
 msgstr "Deklarierte Abhängigkeiten zwischen lokalen Projekten prüfen; --sources aktiviert zusätzlich die Quellcodeanalyse."
@@ -157,8 +163,8 @@ msgstr "Konfiguration & Integrationen"
 msgid "Show effective configuration and where its sections came from. Does not write configuration."
 msgstr "Wirksame Konfiguration und Herkunft ihrer Abschnitte anzeigen. Schreibt keine Konfiguration."
 
-msgid "sync mirrors analysis into the graph database; query runs openCypher. Requires a build with the db feature."
-msgstr "sync spiegelt die Analyse in die Graphdatenbank; query führt openCypher aus. Benötigt einen Build mit db-Feature."
+msgid "sync mirrors analysis into the graph database (--rich adds files, types, methods, services and tables); query runs openCypher. Requires a build with the db feature."
+msgstr "sync spiegelt die Analyse in die Graphdatenbank (--rich ergänzt Dateien, Typen, Methoden, Dienste und Tabellen); query führt openCypher aus. Benötigt einen Build mit db-Feature."
 
 msgid "Start the stdio MCP server for assistant/tool integration; --root sets the project."
 msgstr "Den stdio-MCP-Server für Assistenten-/Werkzeugintegration starten; --root setzt das Projekt."

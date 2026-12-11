@@ -346,3 +346,193 @@ fn safety_ceilings_reject_excessive_rules_lists_and_patterns() {
         "{err}"
     );
 }
+
+#[test]
+fn default_config_and_models_omit_deep_analysis_fields() {
+    let text = toml::to_string(&Config::default()).expect("serialize default config");
+    for forbidden in ["cypher", "rich_sync", "hotspot_thresholds", "services"] {
+        assert!(
+            !text.contains(forbidden),
+            "unexpected {forbidden} in default config TOML:\n{text}"
+        );
+    }
+    let details_json =
+        serde_json::to_string(&archguard_core::SemanticDetails::default()).expect("details");
+    assert!(!details_json.contains("method_loops"), "{details_json}");
+    assert!(!details_json.contains("call_loops"), "{details_json}");
+    let topo_json =
+        serde_json::to_string(&archguard_core::ServiceTopology::default()).expect("topology");
+    assert!(!topo_json.contains("self_calls"), "{topo_json}");
+}
+
+#[test]
+fn deep_analysis_config_sections_parse_and_validate() {
+    let toml_body = r#"
+[store]
+rich_sync = true
+
+[services]
+shared_libraries = ["core-sdk", "libs/shared-*"]
+
+[services.module_mappings]
+"*.Shared" = "platform-shared"
+"libs/auth/**" = "auth-service"
+
+[review.hotspot_thresholds]
+critical = 85.0
+high = 65.0
+medium = 45.0
+low = 20.0
+min_complexity = 20.0
+min_lines = 400
+min_churn = 8
+min_active_days = 60
+max_bus_factor = 1
+
+[[rules.custom]]
+id = "no-self-calls"
+kind = "forbid_service_self_call"
+scope = ["service:orders-*"]
+unless = ["service:orders-worker"]
+severity = "error"
+message = "Services must not invoke themselves over HTTP/gRPC."
+
+[[rules.cypher]]
+id = "no-deep-loops"
+severity = "warn"
+message = "Method exceeds loop nesting ceiling."
+query = "MATCH (m:method) WHERE m.max_loop_depth > 2 RETURN m.id LIMIT 50"
+rich_graph = true
+on_unmeasured = "report"
+"#;
+    let cfg = parse_and_validate(toml_body).expect("valid deep-analysis config");
+    let serialized = toml::to_string(&cfg).expect("serialize");
+    let round_tripped: Config = toml::from_str(&serialized).expect("deserialize");
+    assert_eq!(cfg, round_tripped);
+}
+
+#[test]
+fn invalid_cypher_rules_are_rejected_with_field_path() {
+    let cases = [
+        (
+            "[[rules.cypher]]\nid = \"\"\nquery = \"RETURN 1\"\n",
+            "rules.cypher[0].id",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"Bad:Id\"\nquery = \"RETURN 1\"\n",
+            "rules.cypher[0].id",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"dup\"\nquery = \"RETURN 1\"\n[[rules.cypher]]\nid = \"dup\"\nquery = \"RETURN 1\"\n",
+            "rules.cypher[1].id",
+        ),
+        (
+            "[[rules.custom]]\nid = \"shared-id\"\nkind = \"require_owner\"\n[[rules.cypher]]\nid = \"shared-id\"\nquery = \"RETURN 1\"\n",
+            "rules.cypher[0].id",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"empty-query\"\nquery = \"   \"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"write-create\"\nquery = \"CREATE (n:module {name: 'x'}) RETURN n\"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"write-delete\"\nquery = \"MATCH (n) DELETE n RETURN n\"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"write-set\"\nquery = \"MATCH (n) SET n.name = 'x' RETURN n\"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"write-merge\"\nquery = \"MERGE (n:module {name: 'x'}) RETURN n\"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"admin-drop\"\nquery = \"DROP TABLE module\"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"admin-call\"\nquery = \"CALL db.tables() RETURN *\"\n",
+            "rules.cypher[0].query",
+        ),
+        (
+            "[[rules.cypher]]\nid = \"multi-stmt\"\nquery = \"MATCH (n) RETURN n; DROP TABLE module\"\n",
+            "rules.cypher[0].query",
+        ),
+    ];
+    for (body, expected_field) in cases {
+        let err = parse_and_validate(body).expect_err(body);
+        assert!(err.contains(expected_field), "case {body}\ngot: {err}");
+    }
+}
+
+#[test]
+fn invalid_hotspot_thresholds_are_rejected_with_field_path() {
+    let cases = [
+        (
+            "[review.hotspot_thresholds]\ncritical = 50.0\nhigh = 60.0\n",
+            "review.hotspot_thresholds: critical must be >= high",
+        ),
+        (
+            "[review.hotspot_thresholds]\nhigh = 30.0\nmedium = 40.0\n",
+            "review.hotspot_thresholds: high must be >= medium",
+        ),
+        (
+            "[review.hotspot_thresholds]\nmedium = 10.0\nlow = 20.0\n",
+            "review.hotspot_thresholds: medium must be >= low",
+        ),
+        (
+            "[review.hotspot_thresholds]\nlow = -1.0\n",
+            "review.hotspot_thresholds.low",
+        ),
+        (
+            "[review.hotspot_thresholds]\ncritical = nan\n",
+            "review.hotspot_thresholds.critical",
+        ),
+        (
+            "[review.hotspot_thresholds]\nmin_complexity = -5.0\n",
+            "review.hotspot_thresholds.min_complexity",
+        ),
+    ];
+    for (body, expected) in cases {
+        let err = parse_and_validate(body).expect_err(body);
+        assert!(err.contains(expected), "case {body}\ngot: {err}");
+    }
+}
+
+#[test]
+fn invalid_services_and_self_call_rules_are_rejected_with_field_path() {
+    let cases = [
+        (
+            "[services]\nshared_libraries = [\"[unclosed\"]\n",
+            "services.shared_libraries[0]",
+        ),
+        (
+            "[services]\nshared_libraries = [\"  \"]\n",
+            "services.shared_libraries[0]",
+        ),
+        (
+            "[services.module_mappings]\n\"[bad\" = \"core\"\n",
+            "services.module_mappings[",
+        ),
+        (
+            "[services.module_mappings]\n\"*.Shared\" = \"   \"\n",
+            "services.module_mappings[",
+        ),
+        (
+            "[[rules.custom]]\nid = \"bad-self-call\"\nkind = \"forbid_service_self_call\"\nto = [\"service:b\"]\n",
+            "rules.custom[0].to",
+        ),
+        (
+            "[[rules.custom]]\nid = \"bad-self-call-wmc\"\nkind = \"forbid_service_self_call\"\nmax_wmc = 10\n",
+            "rules.custom[0].max_wmc",
+        ),
+    ];
+    for (body, expected) in cases {
+        let err = parse_and_validate(body).expect_err(body);
+        assert!(err.contains(expected), "case {body}\ngot: {err}");
+    }
+}

@@ -2,8 +2,36 @@
 // (src/graph_ui/insights.rs), as the web viewer's review insights.
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button } from "widgets.slint";
+import { Badge, Button } from "widgets.slint";
 import { Fmt } from "format.slint";
+
+// One classified 5D hotspot profile (ADR 0035, R5).
+// severity: 0 CRITICAL, 1 HIGH, 2 MEDIUM, 3 LOW.
+export struct HotspotProfileItem {
+    node: string,
+    file: string,
+    score: string,
+    severity: int,
+    severity-label: string,
+    bus-factor-risk: bool,
+    chronic-hotspot: bool,
+    unstable-module: bool,
+    complexity: string,
+    lines: string,
+    churn: string,
+    bus-factor: string,
+    active-days: string,
+    reason: string,
+}
+
+export struct HotspotProfilesData {
+    ready: bool,
+    total: int,
+    items: [HotspotProfileItem],
+    more: int,
+    unmeasured: string,
+    limitations: [string],
+}
 
 // Two files changed together in `shared` commits without an import edge;
 // percentages of each side's changes that touched the other.
@@ -60,6 +88,7 @@ export struct InsightsData {
     own-deps: [OwnerDepItem],
     own-more: int,
     intent: [IntentItem],
+    hotspots: HotspotProfilesData,
 }
 
 component Heading inherits Text {
@@ -162,11 +191,98 @@ component Intent inherits VerticalLayout {
     }
 }
 
+// Correlated 5D hotspot archetypes with severity badge, honest unmeasured
+// dimensions, and source jump (ADR 0035, R5).
+export component HotspotProfilesSection inherits VerticalLayout {
+    in property <HotspotProfilesData> data;
+    callback reveal(string);
+    callback open-source(string);
+    spacing: 6px;
+    Heading { text: @tr("5D Hotspot Profiles"); }
+    if root.data.unmeasured != "": Rectangle {
+        background: Theme.warning.with-alpha(0.12);
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.warning;
+        HorizontalLayout {
+            padding: 6px;
+            Text {
+                text: @tr("Unmeasured dimensions: {} — missing evidence stays unmeasured, never zero.", root.data.unmeasured);
+                color: Theme.text;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+        }
+    }
+    for lim in root.data.limitations: Note { text: lim; }
+    if root.data.ready && root.data.items.length == 0: Note {
+        text: @tr("No modules exceed the configured 5D hotspot thresholds.");
+    }
+    for p in root.data.items: Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.panel-2;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: p.node;
+                    color: Theme.text;
+                    font-size: Theme.font-caption;
+                    font-weight: Theme.weight-strong;
+                    font-family: Theme.mono-family;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: p.score;
+                    color: Theme.muted;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                }
+                Badge {
+                    text: p.severity-label;
+                    variant: p.severity == 0 ? "danger" : p.severity == 1 ? "warning" : p.severity == 2 ? "accent" : "neutral";
+                }
+            }
+            if p.bus-factor-risk || p.chronic-hotspot || p.unstable-module: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                if p.bus-factor-risk: Badge { text: @tr("Bus-Factor Risk"); variant: "warning"; }
+                if p.chronic-hotspot: Badge { text: @tr("Chronic Hotspot"); variant: "danger"; }
+                if p.unstable-module: Badge { text: @tr("Unstable Module"); variant: "accent"; }
+            }
+            Note {
+                text: @tr("Complexity: {} · LOC: {} · Churn: {} · Bus-Factor: {} · Active days: {}", p.complexity, p.lines, p.churn, p.bus-factor, p.active-days);
+            }
+            if p.reason != "": Note { text: p.reason; }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                if p.file != "": Button {
+                    text: @tr("Open file");
+                    compact: true;
+                    clicked => { root.open-source(p.file); }
+                }
+                Inspect { name: p.node; reveal(n) => { root.reveal(n); } }
+            }
+        }
+    }
+    if root.data.more > 0: Note {
+        text: @tr("Showing {} of {} hotspot profiles.", Fmt.int(root.data.items.length), Fmt.int(root.data.total));
+    }
+}
+
 // The section, scrolling in the explorer; `reveal(name)` shows a file in
 // the Graph.
 export component InsightsPanel inherits ScrollView {
     in property <InsightsData> data;
     callback reveal(string);
+    callback open-source(string);
     content-width: self.visible-width;
     VerticalLayout {
         width: root.visible-width;
@@ -175,6 +291,11 @@ export component InsightsPanel inherits ScrollView {
         spacing: 14px;
         if !root.data.ready: Note { text: @tr("Reading Git history and CODEOWNERS…"); }
         if root.data.ready: Note { text: @tr("Source and history evidence of the analysis; simulated changes are not included."); }
+        if root.data.ready && root.data.hotspots.ready: HotspotProfilesSection {
+            data: root.data.hotspots;
+            reveal(n) => { root.reveal(n); }
+            open-source(f) => { root.open-source(f); }
+        }
         if root.data.ready: CoChange { data: root.data; reveal(n) => { root.reveal(n); } }
         if root.data.ready: Ownership { data: root.data; reveal(n) => { root.reveal(n); } }
         if root.data.ready: Intent { data: root.data; }

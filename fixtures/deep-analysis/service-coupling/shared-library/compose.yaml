@@ -1,0 +1,5 @@
+services:
+  billing:
+    build: ./billing
+  orders:
+    build: ./orders

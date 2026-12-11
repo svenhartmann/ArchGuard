@@ -344,3 +344,73 @@ fn unchanged_value_writes_nothing() {
     assert_eq!(editor.text(), text);
     assert_eq!(*calls.borrow(), 0);
 }
+
+#[test]
+fn deep_analysis_config_fields_round_trip() {
+    let dir = fixture("");
+    let mut editor = ConfigEditor::load(dir.path()).unwrap();
+    editor
+        .set("store.rich_sync", FieldValue::Bool(true))
+        .unwrap();
+    editor
+        .set(
+            "review.hotspot_thresholds.critical",
+            FieldValue::Float(85.0),
+        )
+        .unwrap();
+    editor
+        .set("review.hotspot_thresholds.min_lines", FieldValue::Int(400))
+        .unwrap();
+    editor
+        .set(
+            "services.shared_libraries",
+            FieldValue::List(vec!["core-sdk".into(), "libs/common/**".into()]),
+        )
+        .unwrap();
+    editor
+        .set(
+            "services.module_mappings",
+            FieldValue::StringMap(vec![("*.Shared".into(), "platform".into())]),
+        )
+        .unwrap();
+    let idx = editor.add_entry("rules.cypher").unwrap();
+    assert_eq!(idx, 0);
+    editor
+        .set("rules.cypher[0].id", FieldValue::Text("no-ui-to-db".into()))
+        .unwrap();
+    editor
+        .set(
+            "rules.cypher[0].query",
+            FieldValue::Text("MATCH (a:Module) RETURN a.name".into()),
+        )
+        .unwrap();
+    editor
+        .set("rules.cypher[0].rich_graph", FieldValue::Bool(true))
+        .unwrap();
+
+    let loaded = editor.validate().expect("valid deep-analysis config");
+    assert!(loaded.config.store.rich_sync);
+    let thresholds = loaded
+        .config
+        .review
+        .hotspot_thresholds
+        .expect("hotspot thresholds");
+    assert_eq!(thresholds.critical, 85.0);
+    assert_eq!(thresholds.min_lines, 400);
+    assert_eq!(
+        loaded.config.services.shared_libraries,
+        vec!["core-sdk", "libs/common/**"]
+    );
+    assert_eq!(
+        loaded
+            .config
+            .services
+            .module_mappings
+            .get("*.Shared")
+            .map(String::as_str),
+        Some("platform")
+    );
+    assert_eq!(loaded.config.rules.cypher.len(), 1);
+    assert_eq!(loaded.config.rules.cypher[0].id, "no-ui-to-db");
+    assert!(loaded.config.rules.cypher[0].rich_graph);
+}

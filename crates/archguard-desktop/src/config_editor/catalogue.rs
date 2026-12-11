@@ -26,10 +26,11 @@ pub enum Group {
     Semantic,
     Store,
     Arc42,
+    Services,
 }
 
 impl Group {
-    pub const ALL: [Group; 12] = [
+    pub const ALL: [Group; 13] = [
         Group::Project,
         Group::Modules,
         Group::Layers,
@@ -42,6 +43,7 @@ impl Group {
         Group::Semantic,
         Group::Store,
         Group::Arc42,
+        Group::Services,
     ];
 
     /// English heading of the form section.
@@ -59,6 +61,7 @@ impl Group {
             Group::Semantic => "Semantic analysis",
             Group::Store => "Store",
             Group::Arc42 => "arc42 diagrams",
+            Group::Services => "Services",
         }
     }
 }
@@ -77,6 +80,8 @@ pub enum Kind {
     List,
     /// A table of name → number (`review.health_weights`).
     Map,
+    /// A table of pattern → name (`services.module_mappings`).
+    StringMap,
     /// A table of slot → globs (`rules.pack_mapping`), including optional `pack.slot` keys.
     StringListMap,
     /// A section header such as `[rules]`; its fields are listed separately.
@@ -106,8 +111,8 @@ pub struct Field {
 /// Config keys the editor does not list because their shape has no field
 /// kind: `views.run` holds one table per application with test users and
 /// `views.access` maps project-specific names to meanings; both are edited
-/// in `archguard.toml` only (ADR 0021, decision 7). `search_quality` is
-/// file-only for now: no editor is needed yet (es-quality ticket 00).
+/// in `archguard.toml` only (ADR 0021, decision 7). `search_quality` and
+/// `security` are file-only until dedicated editor controls are added.
 #[cfg(test)]
 pub const FILE_ONLY: &[&str] = &["views.access", "views.run", "search_quality", "security"];
 
@@ -120,6 +125,7 @@ pub const FITNESS_RULE_KINDS: &[&str] = &[
     "forbid_shared_table",
     "forbid_direct_table_access",
     "forbid_sync_call_from_event_handler",
+    "forbid_service_self_call",
     "require_owner",
     "only_depend_on_public_api",
     "naming_convention",
@@ -510,6 +516,48 @@ pub const FIELDS: &[Field] = &[
         "Exempt shared tables covered by an active ODCS data contract.",
     ),
     f(
+        "rules.cypher",
+        K::TableArray,
+        G::Rules,
+        "Project-specific read-only openCypher graph constraints.",
+    ),
+    f(
+        "rules.cypher[].id",
+        K::Text,
+        G::Rules,
+        "Unique Cypher rule id (lowercase letters, digits, hyphen, underscore).",
+    ),
+    f(
+        "rules.cypher[].severity",
+        K::Enum(FITNESS_SEVERITIES),
+        G::Rules,
+        "Severity of a Cypher constraint violation; error fails the check.",
+    ),
+    opt(
+        "rules.cypher[].message",
+        K::Text,
+        G::Rules,
+        "Custom message reported with each Cypher constraint violation.",
+    ),
+    f(
+        "rules.cypher[].query",
+        K::Text,
+        G::Rules,
+        "Read-only openCypher query; each returned row produces a finding.",
+    ),
+    f(
+        "rules.cypher[].rich_graph",
+        K::Bool,
+        G::Rules,
+        "Sync the multi-layer graph (files, types, methods, services, tables) before running this query.",
+    ),
+    opt(
+        "rules.cypher[].on_unmeasured",
+        K::Enum(ON_UNMEASURED),
+        G::Rules,
+        "How to handle slim builds without graph database support: report or fail.",
+    ),
+    f(
         "licenses",
         K::Table,
         G::Rules,
@@ -618,6 +666,66 @@ pub const FIELDS: &[Field] = &[
         K::Bool,
         G::Review,
         "Accept-risk review decisions must link an ADR.",
+    ),
+    opt(
+        "review.hotspot_thresholds",
+        K::Table,
+        G::Review,
+        "Severity tiers and 5D archetype thresholds for hotspot profiles.",
+    ),
+    f(
+        "review.hotspot_thresholds.critical",
+        K::Float,
+        G::Review,
+        "Composite score threshold for critical hotspot severity.",
+    ),
+    f(
+        "review.hotspot_thresholds.high",
+        K::Float,
+        G::Review,
+        "Composite score threshold for high hotspot severity.",
+    ),
+    f(
+        "review.hotspot_thresholds.medium",
+        K::Float,
+        G::Review,
+        "Composite score threshold for medium hotspot severity.",
+    ),
+    f(
+        "review.hotspot_thresholds.low",
+        K::Float,
+        G::Review,
+        "Composite score threshold for low hotspot severity.",
+    ),
+    f(
+        "review.hotspot_thresholds.min_complexity",
+        K::Float,
+        G::Review,
+        "Minimum complexity score to qualify as high complexity.",
+    ),
+    f(
+        "review.hotspot_thresholds.min_lines",
+        K::Int,
+        G::Review,
+        "Minimum source line count (LOC) to qualify as a large module.",
+    ),
+    f(
+        "review.hotspot_thresholds.min_churn",
+        K::Int,
+        G::Review,
+        "Minimum commit touches within the Git window to qualify as high churn.",
+    ),
+    f(
+        "review.hotspot_thresholds.min_active_days",
+        K::Int,
+        G::Review,
+        "Minimum active span in days between first and last commit for chronic hotspots.",
+    ),
+    f(
+        "review.hotspot_thresholds.max_bus_factor",
+        K::Int,
+        G::Review,
+        "Maximum bus-factor-50 author count to flag a bus-factor risk.",
     ),
     // Performance
     f(
@@ -943,6 +1051,12 @@ pub const FIELDS: &[Field] = &[
         G::Store,
         "Refresh the database on every check.",
     ),
+    f(
+        "store.rich_sync",
+        K::Bool,
+        G::Store,
+        "Synchronize the multi-layer graph (files, types, methods, services, tables) on db sync.",
+    ),
     // arc42 (ADR 0006)
     f(
         "arc42",
@@ -967,6 +1081,25 @@ pub const FIELDS: &[Field] = &[
         K::List,
         G::Arc42,
         "Package map levels put into the document, as map@package.",
+    ),
+    // Services (ADR 0035)
+    f(
+        "services",
+        K::Table,
+        G::Services,
+        "Shared-library call attribution and logical service module mappings.",
+    ),
+    opt(
+        "services.shared_libraries",
+        K::List,
+        G::Services,
+        "Service names or path globs of shared libraries attributed to consuming services.",
+    ),
+    opt(
+        "services.module_mappings",
+        K::StringMap,
+        G::Services,
+        "Pattern-to-service mappings (pattern = service, e.g. *.Shared = platform).",
     ),
 ];
 
@@ -999,7 +1132,7 @@ pub fn pattern_of(path: &str) -> String {
     let mut in_index = false;
     for c in path.chars() {
         match c {
-            '[' => {
+            '[' if !in_index => {
                 in_index = true;
                 out.push('[');
             }

@@ -9,9 +9,9 @@ import { Fmt } from "format.slint";
 import { ServicesTree, SvcRow, SvcEdge } from "services_tree.slint";
 import { ServicesInspector, SvcInspector, SvcEvidence, SvcLink } from "services_inspector.slint";
 import { SearchSection, SvcSearch, SvcSearchKind, SvcSearchRow, SvcSearchDetail, SvcSearchFinding, SvcSearchGap } from "services_search.slint";
-import { Note, PatternsSection, ContractsSection, SvcPatterns, SvcPattern, SvcPatternDetail, SvcRecord, SvcContracts, SvcContract, SvcContractDetail, SvcOperation, SvcChange } from "services_sections.slint";
+import { Note, PatternsSection, ContractsSection, CouplingSection, SvcPatterns, SvcPattern, SvcPatternDetail, SvcRecord, SvcContracts, SvcContract, SvcContractDetail, SvcOperation, SvcChange, SvcCoupling, SvcSelfCallSite, SvcSelfCallRow, SvcCouplingMetricRow, SvcSharedTypeRow, SvcCouplingPairRow } from "services_sections.slint";
 
-export { SvcRow, SvcEdge, SvcInspector, SvcEvidence, SvcLink, SvcPatterns, SvcPattern, SvcPatternDetail, SvcRecord, SvcContracts, SvcContract, SvcContractDetail, SvcOperation, SvcChange, SvcSearch, SvcSearchKind, SvcSearchRow, SvcSearchDetail, SvcSearchFinding, SvcSearchGap }
+export { SvcRow, SvcEdge, SvcInspector, SvcEvidence, SvcLink, SvcPatterns, SvcPattern, SvcPatternDetail, SvcRecord, SvcContracts, SvcContract, SvcContractDetail, SvcOperation, SvcChange, SvcCoupling, SvcSelfCallSite, SvcSelfCallRow, SvcCouplingMetricRow, SvcSharedTypeRow, SvcCouplingPairRow, SvcSearch, SvcSearchKind, SvcSearchRow, SvcSearchDetail, SvcSearchFinding, SvcSearchGap }
 
 export struct SvcProject {
     path: string,
@@ -84,6 +84,8 @@ export struct ServicesModel {
     has-trust-boundaries: bool,
     show-trust-overlay: bool,
     trust: SvcTrust,
+    // Details → Service coupling & self-calls (ADR 0035, R6).
+    coupling: SvcCoupling,
 }
 
 export global ServicesData {
@@ -94,6 +96,7 @@ export global ServicesData {
     in-out property <bool> contracts-open;
     in-out property <bool> search-open;
     in-out property <bool> trust-open;
+    in-out property <bool> coupling-open;
 
     // Group name of a service without project and Compose file.
 
@@ -126,6 +129,10 @@ export global ServicesData {
     // Elasticsearch: open artifact (its index) and pages.
     callback select-search(int);
     callback more-search();
+    // Service coupling & self-calls: expand pair, pages, jump to source.
+    callback select-coupling-pair(int);
+    callback more-coupling-pairs();
+    callback open-source(string, int);
 
     // serviceKindLabel; index as the relation list.
     public pure function kind-label(k: int) -> string {
@@ -334,7 +341,7 @@ export component ServicesView inherits Rectangle {
     property <bool> diagnostics-open;
     background: Theme.bg;
     // Snapshot runs open a section through the global flags.
-    init => { details-open = details-open || ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open || ServicesData.trust-open; }
+    init => { details-open = details-open || ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open || ServicesData.trust-open || ServicesData.coupling-open; }
     // Tabs must not change the window's preferred size; a split pane can
     // be narrow.
     min-width: 360px;
@@ -354,7 +361,7 @@ export component ServicesView inherits Rectangle {
             horizontal-stretch: 1;
             summary := ScrollView {
                 // Open pattern or contract lists get most of the height.
-                height: min(desc.preferred-height, root.height * (ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open || ServicesData.trust-open ? 0.7 : 0.35));
+                height: min(desc.preferred-height, root.height * (ServicesData.patterns-open || ServicesData.contracts-open || ServicesData.search-open || ServicesData.trust-open || ServicesData.coupling-open ? 0.7 : 0.35));
                 // As wide as the visible area, so the summary wraps before
                 // the edge and the scroll bar.
                 desc := VerticalLayout {
@@ -451,6 +458,16 @@ export component ServicesView inherits Rectangle {
                             data: m.search;
                             choose(i) => { ServicesData.select-search(i); }
                             more => { ServicesData.more-search(); }
+                        }
+                    }
+                    Details {
+                        text: @tr("Service coupling & self-calls");
+                        open <=> ServicesData.coupling-open;
+                        if ServicesData.coupling-open: CouplingSection {
+                            data: m.coupling;
+                            choose-pair(i) => { ServicesData.select-coupling-pair(i); }
+                            more-pairs => { ServicesData.more-coupling-pairs(); }
+                            open-source(file, line) => { ServicesData.open-source(file, line); }
                         }
                     }
                     if m.trust.has-data: Details {

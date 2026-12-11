@@ -1,0 +1,20 @@
+{
+  "definition": "domain-model/v1",
+  "complete": true,
+  "events": [
+    {
+      "type": "OrderPaidEvent",
+      "raised_by": ["api.list_orders"],
+      "handled_by": ["OrderPaidHandler"],
+      "source": "import"
+    }
+  ],
+  "event_handler_sites": [
+    {
+      "event": "OrderPaidEvent",
+      "handler": "OrderPaidHandler",
+      "file": "events.py",
+      "line": 1
+    }
+  ]
+}

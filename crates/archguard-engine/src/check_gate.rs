@@ -102,6 +102,7 @@ pub fn apply_fitness_baseline(findings: &mut Vec<Finding>, baseline: Option<&Bas
         baseline
             .fitness_rules
             .difference(&current)
+            .filter(|id| !crate::fitness::is_non_suppressible_fitness(id))
             .map(|id| Finding {
                 kind: FindingKind::FitnessRule,
                 severity: Severity::Info,

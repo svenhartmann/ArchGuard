@@ -50,6 +50,10 @@ pub fn fill(s: &State, ui: &UiLabels) -> CallsModel {
     }
     fill_evidence(&mut m, s);
     m.sequence = sequence(s, &ui.texts);
+    m.loops_open = s.deep.loops_open;
+    m.dead_code_open = s.deep.dead_code_open;
+    m.loops = s.deep.loops_model();
+    m.dead_code = s.deep.dead_code_model();
     m
 }
 

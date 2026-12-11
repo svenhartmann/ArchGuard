@@ -6,6 +6,7 @@ use slint::{ComponentHandle, SharedString};
 use super::coverage_detail::share;
 use super::details;
 use super::evidence::Scope;
+use super::hotspot_profiles;
 use super::kpis;
 use super::layout::Cell;
 use super::overlay::{center, place_pins};
@@ -157,13 +158,9 @@ pub fn push(ui: &AppWindow, s: &StartState) {
         m.empty = true;
     }
     details::fill(&mut m, s, Texts::of(ui).locale());
-    kpis::fill(
-        &mut m,
-        &old,
-        &s.glance,
-        &ui.get_project(),
-        Texts::of(ui).locale(),
-    );
+    let texts = Texts::of(ui);
+    kpis::fill(&mut m, &old, &s.glance, &ui.get_project(), texts.locale());
+    hotspot_profiles::fill(&mut m.glance, &old.glance, &s.hotspots, &texts);
     d.set_model(m);
 }
 

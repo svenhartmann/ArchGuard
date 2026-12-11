@@ -51,10 +51,24 @@ fn engine_error(message: &str, file: &Path) -> FieldError {
 }
 
 fn is_path(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_.[]-".contains(c))
+    if text.is_empty() {
+        return false;
+    }
+    let mut in_bracket = false;
+    for c in text.chars() {
+        if c == '[' && !in_bracket {
+            in_bracket = true;
+        } else if c == ']' && in_bracket {
+            in_bracket = false;
+        } else if in_bracket {
+            if c.is_control() || c.is_whitespace() {
+                return false;
+            }
+        } else if !(c.is_ascii_alphanumeric() || "_.-".contains(c)) {
+            return false;
+        }
+    }
+    !in_bracket
 }
 
 /// The concrete path of the key or value at byte `offset` of `text`.

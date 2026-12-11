@@ -16,10 +16,12 @@ use crate::pipeline::{NamedGraph, source_node_name};
 pub(crate) const MAX_COMMITS: usize = 10_000;
 pub(crate) const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 const COMMIT_MARKER: &[u8] = b"\0\0\0ARCHGUARD_COMMIT:";
+const SECONDS_PER_DAY: i64 = 86_400;
 
 pub(crate) struct GitCommit {
     pub sha: String,
     pub author: String,
+    pub timestamp: Option<i64>,
     pub paths: BTreeSet<String>,
 }
 
@@ -50,26 +52,48 @@ fn collect_with_limits<'a>(
     crate::config::validate_review_since(since)?;
     let mut files = collect_source_evidence(root, config, graph)?;
     let history = collect_git_history(root, since, max_commits, max_bytes);
-    let mut touches = BTreeMap::<&str, u32>::new();
-    for commit in &history.commits {
-        for path in &commit.paths {
-            *touches.entry(path).or_default() += 1;
-        }
-    }
-    if history.evidence.status == GitStatus::Available {
-        for file in &mut files {
-            file.changes = file
-                .path
-                .as_ref()
-                .map(|path| touches.get(path.as_str()).copied().unwrap_or(0));
-        }
-    }
+    apply_git_evidence(&mut files, &history);
     Ok(ReviewSources {
         mapped_files: files.iter().filter(|file| file.path.is_some()).count() as u32,
         total_files: files.len() as u32,
         files,
         git: history.evidence,
     })
+}
+
+fn apply_git_evidence(files: &mut [SourceEvidence], history: &GitHistory) {
+    if history.evidence.status != GitStatus::Available {
+        return;
+    }
+    let complete = !history.evidence.shallow && !history.evidence.truncated;
+    let mut touches = BTreeMap::<&str, u32>::new();
+    let mut spans = BTreeMap::<&str, (i64, i64)>::new();
+    for commit in &history.commits {
+        for path in &commit.paths {
+            *touches.entry(path.as_str()).or_default() += 1;
+            if complete && let Some(ts) = commit.timestamp {
+                spans
+                    .entry(path.as_str())
+                    .and_modify(|(first, last)| {
+                        *first = (*first).min(ts);
+                        *last = (*last).max(ts);
+                    })
+                    .or_insert((ts, ts));
+            }
+        }
+    }
+    for file in files {
+        let Some(path) = file.path.as_deref() else {
+            continue;
+        };
+        file.changes = Some(touches.get(path).copied().unwrap_or(0));
+        if let Some(&(first, last)) = spans.get(path) {
+            file.first_commit_ts = Some(first);
+            file.last_commit_ts = Some(last);
+            let days = last.saturating_sub(first).max(0) / SECONDS_PER_DAY;
+            file.active_days = Some(u32::try_from(days).unwrap_or(u32::MAX));
+        }
+    }
 }
 
 /// [`ReviewSources`] with file evidence only, without Git history.
@@ -138,6 +162,9 @@ fn source_evidence_from_files(
                 path: source.map(|(path, _)| path.clone()),
                 lines: source.map(|(_, lines)| *lines),
                 changes: None,
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             }
         })
         .collect();
@@ -190,7 +217,7 @@ pub(crate) fn collect_git_history(
             "--no-textconv",
             "--no-merges",
             "--no-renames",
-            "--format=%x00%x00%x00ARCHGUARD_COMMIT:%H%x00%aE%x00",
+            "--format=%x00%x00%x00ARCHGUARD_COMMIT:%H%x00%aE%x00%ct%x00",
             "--name-only",
             "-z",
         ])
@@ -263,7 +290,14 @@ fn parse_log(
         };
         let author = String::from_utf8_lossy(&record[author_start..author_start + author_length])
             .into_owned();
-        let body = &record[author_start + author_length + 1..];
+        let ts_start = author_start + author_length + 1;
+        let Some(ts_length) = record[ts_start..].iter().position(|byte| *byte == 0) else {
+            continue;
+        };
+        let timestamp = std::str::from_utf8(&record[ts_start..ts_start + ts_length])
+            .ok()
+            .and_then(|value| value.parse::<i64>().ok());
+        let body = &record[ts_start + ts_length + 1..];
         let body = body.strip_prefix(b"\0\n").unwrap_or(body);
         let paths: BTreeSet<_> = body
             .split(|byte| *byte == 0)
@@ -275,6 +309,7 @@ fn parse_log(
         commits.push(GitCommit {
             sha: String::from_utf8_lossy(&record[..hash_end]).into_owned(),
             author,
+            timestamp,
             paths,
         });
     }
@@ -513,6 +548,9 @@ mod tests {
         assert_eq!(limited.git.scanned_commits, 1);
         assert!(limited.git.truncated);
         assert_eq!(limited.files[0].changes, Some(1));
+        assert_eq!(limited.files[0].first_commit_ts, None);
+        assert_eq!(limited.files[0].last_commit_ts, None);
+        assert_eq!(limited.files[0].active_days, None);
         assert!(
             limited
                 .git
@@ -530,6 +568,7 @@ mod tests {
             "a partially read commit cannot be counted as complete"
         );
         assert_eq!(byte_limited.files[0].changes, Some(0));
+        assert_eq!(byte_limited.files[0].active_days, None);
 
         let head = git_query(dir.path(), &["rev-parse", "HEAD"]).unwrap();
         fs::write(dir.path().join(".git/shallow"), head).unwrap();
@@ -539,6 +578,9 @@ mod tests {
         assert!(!shallow.git.truncated);
         assert_eq!(shallow.git.scanned_commits, 1);
         assert_eq!(shallow.files[0].changes, Some(1));
+        assert_eq!(shallow.files[0].first_commit_ts, None);
+        assert_eq!(shallow.files[0].last_commit_ts, None);
+        assert_eq!(shallow.files[0].active_days, None);
         assert!(
             shallow
                 .git

@@ -155,7 +155,11 @@ fn analyze_scopes(scopes: &[(String, Input)]) -> CallAnalysis {
     let mut statuses = Vec::new();
     for (project, input) in scopes {
         let mut part = run(input);
-        part.reidentify(&|id| format!("{project}::{id}"));
+        let prefix = |id: &str| format!("{project}::{id}");
+        part.reidentify(&prefix);
+        if let Some(details) = &mut part.details {
+            crate::loop_normalize::reidentify_loops(details, &prefix);
+        }
         statuses.push(part.status.clone());
         absorb(&mut result, project, part);
     }
@@ -196,6 +200,9 @@ fn absorb(result: &mut CallAnalysis, project: &str, part: CallAnalysis) {
     merged.class_states.extend(details.class_states);
     merged.method_metrics.extend(details.method_metrics);
     merged.inheritance.extend(details.inheritance);
+    merged.method_loops.extend(details.method_loops);
+    merged.call_loops.extend(details.call_loops);
+    crate::loop_normalize::normalize_loops(merged);
 }
 
 fn cached_result(
@@ -688,7 +695,7 @@ fn run_helper(input: &Input, executable: &Path) -> Result<CallAnalysis, String> 
     if result.files != input.files || !matches!(result.status.as_str(), "ready" | "partial") {
         return Err("Java call analysis returned inconsistent source coverage".into());
     }
-    Ok(result)
+    Ok(crate::loop_normalize::normalize_report_loops(result))
 }
 
 #[cfg(test)]

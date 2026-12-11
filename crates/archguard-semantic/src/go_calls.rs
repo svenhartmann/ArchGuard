@@ -114,7 +114,7 @@ pub(crate) fn analyze_go_calls(root: &Path, config: &Config) -> CallAnalysis {
             for class in &mut result.classes {
                 class.graph_node = strip_root(&class.file, &config.project.source_roots);
             }
-            Ok(result)
+            Ok(crate::loop_normalize::normalize_report_loops(result))
         })
         .unwrap_or_else(|e| unavailable(files.len(), e));
     // A failure may be transient (timeout, concurrent edit): keep it retryable.

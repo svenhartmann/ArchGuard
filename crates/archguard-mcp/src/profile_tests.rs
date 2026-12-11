@@ -304,6 +304,46 @@ async fn inspect_dispatches_context_semantic_and_services_kinds() {
 }
 
 #[tokio::test]
+async fn inspect_dispatches_deep_analysis_kinds() {
+    let dir = cyclic_fixture();
+    let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+    for (kind, key) in [
+        ("loops", "language_coverage"),
+        ("dead_code", "language_coverage"),
+        ("hotspot_profiles", "unmeasured_dimensions"),
+        ("service_coupling", "attributed_shared_libraries"),
+    ] {
+        let val = call_inspect(
+            &handler,
+            InspectParams {
+                kind: kind.into(),
+                limit: Some(5),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("inspect kind `{kind}` failed: {e:?}"));
+        assert!(
+            val.get(key).is_some(),
+            "kind `{kind}` missing `{key}`: {val}"
+        );
+        assert!(
+            val["items"].is_array(),
+            "kind `{kind}` missing items: {val}"
+        );
+    }
+    let escaped = handler
+        .inspect(Parameters(InspectParams {
+            kind: "loops".into(),
+            path: Some("../outside".into()),
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(escaped.code, ErrorCode::INVALID_PARAMS);
+}
+
+#[tokio::test]
 async fn simulate_keeps_simdelta_compat_and_paginates_json_brief() {
     let dir = cyclic_fixture();
     let handler = ArchguardTools::new(dir.path().to_path_buf());

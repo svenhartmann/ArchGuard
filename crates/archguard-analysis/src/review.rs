@@ -503,6 +503,9 @@ mod tests {
                 path: Some(node.name.clone()),
                 lines: Some(10),
                 changes: Some(if node.id == NodeId(3) { 4 } else { 0 }),
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             })
             .collect();
         let report = analyze_review(&full, &full, &sources, &[]).unwrap();
@@ -587,12 +590,18 @@ mod tests {
                 path: Some("source/a.ts".into()),
                 lines: Some(10),
                 changes: Some(4),
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             },
             SourceEvidence {
                 node_id: NodeId(10),
                 path: Some("elsewhere/b.ts".into()),
                 lines: Some(20),
                 changes: Some(7),
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             },
         ];
         let report = analyze_review(&full, &view, &sources, &[]).unwrap();
@@ -657,6 +666,9 @@ mod tests {
                 path: Some("src/cli/entry.ts".into()),
                 lines: None,
                 changes: None,
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             }],
             ..Default::default()
         };
@@ -861,6 +873,9 @@ mod tests {
                 path: Some(node.name.clone()),
                 lines: Some(10),
                 changes: Some(0),
+                first_commit_ts: None,
+                last_commit_ts: None,
+                active_days: None,
             })
             .collect();
         sources.git.shallow = true;

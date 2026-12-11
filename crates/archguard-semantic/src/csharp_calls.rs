@@ -633,7 +633,9 @@ fn decode_helper(bytes: &[u8], expanded_limit: usize) -> Result<CallAnalysis, St
         expand(&mut analysis, strings, &mut expanded, expanded_limit)?;
         value = analysis;
     }
-    serde_json::from_value(value).map_err(|e| format!("Invalid C# helper analysis: {e}"))
+    serde_json::from_value(value)
+        .map(crate::loop_normalize::normalize_report_loops)
+        .map_err(|e| format!("Invalid C# helper analysis: {e}"))
 }
 
 #[cfg(test)]

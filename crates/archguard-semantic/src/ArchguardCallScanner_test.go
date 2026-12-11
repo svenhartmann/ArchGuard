@@ -409,3 +409,60 @@ func TestGenericEmbeddingUsesBaseFieldIdentityAndPromotedAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopNestingExtractionAndLookalike(t *testing.T) {
+	r := scan(t, sourceFile{"loops.go", `package loops
+func leaf(x int) int { return x + 1 }
+func noLoop(x int) int { return leaf(x) }
+func singleLoop(items []int) int {
+	sum := 0
+	for _, item := range items {
+		sum += leaf(item)
+	}
+	return sum
+}
+func nestedLoop(matrix [][]int) int {
+	sum := 0
+	for i := 0; i < len(matrix); i++ {
+		for _, cell := range matrix[i] {
+			sum += leaf(cell)
+		}
+	}
+	return sum
+}
+func lookalike() string {
+	// for i := 0; i < 10; i++ { leaf(i) }
+	return "for i := 0; i < 5; i++ { for range items { leaf(i) } }"
+}
+`, "example/loops"})
+	if r["status"] != "ready" {
+		t.Fatal(r["diagnostics"])
+	}
+	details := r["details"].(map[string]any)
+	loopsByMethod := map[string]float64{}
+	for _, row := range details["method_loops"].([]any) {
+		m := row.(map[string]any)
+		loopsByMethod[m["method_id"].(string)] = m["max_loop_depth"].(float64)
+	}
+	prefix := "example/loops/@file/loops.go#"
+	for name, want := range map[string]float64{"leaf": 0, "noLoop": 0, "singleLoop": 1, "nestedLoop": 2, "lookalike": 0} {
+		if got, ok := loopsByMethod[prefix+name]; !ok || got != want {
+			t.Fatalf("%s: got (%v, %v), want %v", name, got, ok, want)
+		}
+	}
+	callLoops := details["call_loops"].([]any)
+	if len(callLoops) != 2 {
+		t.Fatalf("call_loops: %#v", callLoops)
+	}
+	byCaller := map[string]float64{}
+	for _, row := range callLoops {
+		c := row.(map[string]any)
+		if c["to_method"] != prefix+"leaf" {
+			t.Fatalf("unexpected target: %#v", c)
+		}
+		byCaller[c["from_method"].(string)] = c["loop_depth"].(float64)
+	}
+	if byCaller[prefix+"singleLoop"] != 1 || byCaller[prefix+"nestedLoop"] != 2 {
+		t.Fatalf("unexpected call loop depths: %#v", byCaller)
+	}
+}

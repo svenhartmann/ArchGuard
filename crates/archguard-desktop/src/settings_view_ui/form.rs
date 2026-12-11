@@ -101,6 +101,8 @@ impl SettingsState {
         let draft = self.drafts.get(&s.path);
         let widget = if s.path == "rules.packs" {
             7
+        } else if s.field.path == "rules.cypher[].query" {
+            5
         } else {
             widget(s.field.kind)
         };
@@ -193,6 +195,17 @@ impl SettingsState {
 /// `dependency_rules[0].to must contain …` (no `path: ` prefix, so the
 /// core keeps no path) the message's first word.
 fn error_path(e: &FieldError) -> &str {
+    if e.path == "review.hotspot_thresholds" {
+        if e.message.starts_with("critical ") {
+            return "review.hotspot_thresholds.critical";
+        }
+        if e.message.starts_with("high ") {
+            return "review.hotspot_thresholds.high";
+        }
+        if e.message.starts_with("medium ") {
+            return "review.hotspot_thresholds.medium";
+        }
+    }
     if !e.path.is_empty() {
         return &e.path;
     }
@@ -314,7 +327,7 @@ fn widget(kind: Kind) -> i32 {
         Kind::Enum(_) => 3,
         Kind::Text | Kind::Table | Kind::TableArray => 4,
         Kind::List => 5,
-        Kind::Map | Kind::StringListMap => 6,
+        Kind::Map | Kind::StringMap | Kind::StringListMap => 6,
     }
 }
 

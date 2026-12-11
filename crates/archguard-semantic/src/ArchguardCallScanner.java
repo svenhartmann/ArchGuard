@@ -50,6 +50,8 @@ class ArchguardCallScanner {
     final List<Map<String, Object>> calls = new ArrayList<>();
     final List<Map<String, Object>> typeUses = new ArrayList<>();
     final List<Map<String, Object>> methodMetrics = new ArrayList<>();
+    final List<Map<String, Object>> methodLoops = new ArrayList<>();
+    final List<Map<String, Object>> callLoops = new ArrayList<>();
     final List<Map<String, Object>> inheritance = new ArrayList<>();
     final Map<String, Map<String, Object>> classStates = new TreeMap<>();
     final Map<javax.lang.model.element.Element, String> fieldIds = new HashMap<>();
@@ -208,11 +210,17 @@ class ArchguardCallScanner {
         methods.sort(Comparator.comparing(m -> (String)m.get("id")));
         calls.sort(Comparator.comparing((Map<String, Object> c) -> (String)c.get("file"))
             .thenComparingInt(c -> (Integer)c.get("line")).thenComparingInt(c -> (Integer)c.get("column")));
+        methodLoops.sort(Comparator.comparing(m -> (String)m.get("method_id")));
+        callLoops.sort(Comparator.comparing((Map<String, Object> c) -> (String)c.get("file"))
+            .thenComparingInt(c -> (Integer)c.get("line"))
+            .thenComparing(c -> (String)c.get("from_method"))
+            .thenComparing(c -> c.get("to_method") == null ? "" : (String)c.get("to_method"))
+            .thenComparingInt(c -> (Integer)c.get("loop_depth")));
         String status = partial ? "partial" : "ready";
         var output = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8));
         writeJson(map("status", status, "java_release", release, "files", sources.size(),
             "classes", classes, "methods", methods, "calls", calls, "diagnostics", diagnostics,
-            "details", map("enumeration_complete", invocations.omittedCallSites == 0 && typeUses.size()<maxCalls, "definition", "source-types-state/v1", "type_uses", typeUses, "class_states", new ArrayList<>(classStates.values()), "method_metrics", methodMetrics, "inheritance", inheritance),
+            "details", map("enumeration_complete", invocations.omittedCallSites == 0 && typeUses.size()<maxCalls, "definition", "source-types-state/v1", "type_uses", typeUses, "class_states", new ArrayList<>(classStates.values()), "method_metrics", methodMetrics, "inheritance", inheritance, "method_loops", methodLoops, "call_loops", callLoops),
             "analyzers", List.of(map("language", "java", "backend", "javac", "status", status, "files", sources.size(),
                 "version", Runtime.version().toString(), "project", project, "diagnostics", diagnostics))), output);
         output.newLine();
@@ -443,6 +451,45 @@ class ArchguardCallScanner {
             return null;
         }
     }
+    static final class MethodLoopDepth extends TreeScanner<Void, Integer> {
+        int maxDepth;
+        @Override public Void scan(Tree node, Integer depth) {
+            if (node == null || node instanceof ClassTree) return null;
+            return super.scan(node, depth);
+        }
+        @Override public Void visitForLoop(ForLoopTree node, Integer depth) {
+            scan(node.getInitializer(), depth);
+            int next = depth + 1;
+            maxDepth = Math.max(maxDepth, next);
+            scan(node.getCondition(), next);
+            scan(node.getUpdate(), next);
+            scan(node.getStatement(), next);
+            return null;
+        }
+        @Override public Void visitEnhancedForLoop(EnhancedForLoopTree node, Integer depth) {
+            scan(node.getVariable(), depth);
+            scan(node.getExpression(), depth);
+            int next = depth + 1;
+            maxDepth = Math.max(maxDepth, next);
+            scan(node.getStatement(), next);
+            return null;
+        }
+        @Override public Void visitWhileLoop(WhileLoopTree node, Integer depth) {
+            int next = depth + 1;
+            maxDepth = Math.max(maxDepth, next);
+            scan(node.getCondition(), next);
+            scan(node.getStatement(), next);
+            return null;
+        }
+        @Override public Void visitDoWhileLoop(DoWhileLoopTree node, Integer depth) {
+            int next = depth + 1;
+            maxDepth = Math.max(maxDepth, next);
+            scan(node.getStatement(), next);
+            scan(node.getCondition(), next);
+            return null;
+        }
+    }
+
     // getElement attributes lazily and can hit the same javac crashes as
     // analyze; the symbol then stays unresolved and its file is partial.
     javax.lang.model.element.Element element(TreePath path) {
@@ -515,6 +562,9 @@ class ArchguardCallScanner {
                 SourceMetrics measured = new SourceMetrics(unit);
                 measured.scan(node.getBody(),0);
                 methodMetrics.add(measured.value(id));
+                MethodLoopDepth loops = new MethodLoopDepth();
+                loops.scan(node.getBody(), 0);
+                methodLoops.add(map("method_id", id, "max_loop_depth", loops.maxDepth));
             }
             methods.add(declaration);
             return super.visitMethod(node, ignored);
@@ -623,6 +673,7 @@ class ArchguardCallScanner {
 
     final class Invocations extends TreePathScanner<Void, Void> {
         String currentClass, currentMethod;
+        int loopDepth;
         // A first pass counts eligible sites per source; the second records under a
         // per-file quota. Both passes share the eligibility guards below so the
         // counted numbers match what record() can emit.
@@ -663,18 +714,65 @@ class ArchguardCallScanner {
         @Override public Void visitClass(ClassTree node, Void ignored) {
             javax.lang.model.element.Element element = element(getCurrentPath());
             String oldClass = currentClass, oldMethod = currentMethod;
+            int oldLoop = loopDepth;
             currentClass = classIds.get(element);
             currentMethod = null;
+            loopDepth = 0;
             if (currentClass != null) super.visitClass(node, ignored);
-            currentClass = oldClass; currentMethod = oldMethod;
+            currentClass = oldClass; currentMethod = oldMethod; loopDepth = oldLoop;
             return null;
         }
         @Override public Void visitMethod(MethodTree node, Void ignored) {
             javax.lang.model.element.Element element = element(getCurrentPath());
             String previous = currentMethod;
+            int oldLoop = loopDepth;
             currentMethod = methodIds.get(element);
+            loopDepth = 0;
             if (currentMethod != null) super.visitMethod(node, ignored);
-            currentMethod = previous;
+            currentMethod = previous; loopDepth = oldLoop;
+            return null;
+        }
+        @Override public Void visitForLoop(ForLoopTree node, Void ignored) {
+            scan(node.getInitializer(), ignored);
+            loopDepth++;
+            try {
+                scan(node.getCondition(), ignored);
+                scan(node.getUpdate(), ignored);
+                scan(node.getStatement(), ignored);
+            } finally {
+                loopDepth--;
+            }
+            return null;
+        }
+        @Override public Void visitEnhancedForLoop(EnhancedForLoopTree node, Void ignored) {
+            scan(node.getVariable(), ignored);
+            scan(node.getExpression(), ignored);
+            loopDepth++;
+            try {
+                scan(node.getStatement(), ignored);
+            } finally {
+                loopDepth--;
+            }
+            return null;
+        }
+        @Override public Void visitWhileLoop(WhileLoopTree node, Void ignored) {
+            loopDepth++;
+            try {
+                scan(node.getCondition(), ignored);
+                scan(node.getStatement(), ignored);
+            } finally {
+                loopDepth--;
+            }
+            return null;
+        }
+        @Override public Void visitDoWhileLoop(DoWhileLoopTree node, Void ignored) {
+            loopDepth++;
+            try {
+                scan(node.getStatement(), ignored);
+                scan(node.getCondition(), ignored);
+            } finally {
+                loopDepth--;
+            }
             return null;
         }
         @Override public Void visitMethodInvocation(MethodInvocationTree node, Void ignored) {
@@ -736,9 +834,14 @@ class ArchguardCallScanner {
             if (resolution.equals("unresolved")) partial = true;
             String content = sourceText.get(unit);
             String code = limit(content.substring((int)start(unit, node), (int)end(unit, node)), 1000);
+            int callLine = line(unit, node);
             calls.add(map("from_class", currentClass, "from_method", currentMethod, "to_class", targetClass, "to_method", targetMethod,
                 "target_label", limit(label, 500), "dispatch", dispatch, "resolution", resolution, "file", source.file,
-                "line", line(unit, node), "column", column(unit, node), "code", code));
+                "line", callLine, "column", column(unit, node), "code", code));
+            if (loopDepth > 0 && currentMethod != null) {
+                callLoops.add(map("from_method", currentMethod, "to_method", targetMethod,
+                    "file", source.file, "line", callLine, "loop_depth", loopDepth));
+            }
         }
     }
 

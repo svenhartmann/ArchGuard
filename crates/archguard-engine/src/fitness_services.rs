@@ -1,6 +1,7 @@
-//! Service-, datastore-, ODCS-contract-, and event-handler fitness evaluators
-//! (`forbid_shared_table`, `forbid_direct_table_access`,
-//! `forbid_sync_call_from_event_handler`) with lazy topology loading (ADR 0032).
+//! Service-, datastore-, ODCS-contract-, event-handler, and service-self-call
+//! fitness evaluators (`forbid_shared_table`, `forbid_direct_table_access`,
+//! `forbid_sync_call_from_event_handler`, `forbid_service_self_call`) with lazy
+//! topology loading (ADR 0032, ADR 0035).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -10,8 +11,9 @@ use archguard_analysis::{
 };
 use archguard_core::{
     AccessMode, ArchguardError, CustomRule, DataContractObject, Finding, FindingKind,
-    FitnessRuleKind, NodeId, Ref, ServiceEvidence, ServiceTopology, SharedDatastore,
-    SharedDatastoreScope, StringOrList, TableRuleMode, schemas_match,
+    FitnessRuleKind, NodeId, Ref, ServiceDependencyKind, ServiceEvidence, ServiceSelfCall,
+    ServiceTopology, SharedDatastore, SharedDatastoreScope, StringOrList, TableRuleMode,
+    schemas_match,
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
@@ -65,6 +67,7 @@ where
                     FitnessRuleKind::ForbidSharedTable
                         | FitnessRuleKind::ForbidDirectTableAccess
                         | FitnessRuleKind::ForbidSyncCallFromEventHandler
+                        | FitnessRuleKind::ForbidServiceSelfCall
                 )
             )
         })
@@ -100,6 +103,9 @@ where
             }
             Some(FitnessRuleKind::ForbidSyncCallFromEventHandler) => {
                 evaluate_sync_from_event_rule(ctx, &topology, &rev_paths, rule, &mut findings)?;
+            }
+            Some(FitnessRuleKind::ForbidServiceSelfCall) => {
+                SelfCallEvaluator::evaluate(&topology, rule, &mut findings)?;
             }
             _ => {}
         }
@@ -701,4 +707,214 @@ fn dedup_owned_refs(mut refs: Vec<Ref>) -> Vec<Ref> {
 
 fn compile_glob(pattern: &str) -> Result<Glob, ArchguardError> {
     Glob::new(pattern).map_err(|e| ArchguardError::Config(format!("invalid glob {pattern:?}: {e}")))
+}
+
+struct SelfCallEvaluator<'a> {
+    topology: &'a ServiceTopology,
+    rule: &'a CustomRule,
+    scope: Option<CompiledFilter>,
+    unless: Option<CompiledFilter>,
+    known_services: BTreeMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> SelfCallEvaluator<'a> {
+    fn evaluate(
+        topology: &'a ServiceTopology,
+        rule: &'a CustomRule,
+        out: &mut Vec<Finding>,
+    ) -> Result<(), ArchguardError> {
+        let scope = match &rule.scope {
+            Some(list) => Some(CompiledFilter::compile(list.as_slice(), true)?),
+            None => None,
+        };
+        let unless = match &rule.unless {
+            Some(list) => Some(CompiledFilter::compile(list.as_slice(), true)?),
+            None => None,
+        };
+        let eval = Self {
+            topology,
+            rule,
+            scope,
+            unless,
+            known_services: Self::index_known_services(topology),
+        };
+        if eval.scope.is_some() && !eval.scope_matches_any_known_service() {
+            out.push(fitness_empty_scope_finding(
+                &rule.id,
+                "service scope selector",
+            ));
+            return Ok(());
+        }
+        for self_call in &topology.self_calls {
+            eval.check_one(self_call, out);
+        }
+        Ok(())
+    }
+
+    fn index_known_services(topology: &'a ServiceTopology) -> BTreeMap<&'a str, Vec<&'a str>> {
+        let mut by_id: BTreeMap<&'a str, Vec<&'a str>> = BTreeMap::new();
+        for svc in &topology.services {
+            let names = by_id.entry(svc.id.as_str()).or_default();
+            Self::push_service_aliases(names, &svc.id, Some(svc.name.as_str()));
+        }
+        for sc in &topology.self_calls {
+            let names = by_id.entry(sc.service.as_str()).or_default();
+            Self::push_service_aliases(names, &sc.service, None);
+        }
+        for dep in &topology.dependencies {
+            if !dep.from.starts_with("shared-lib:") {
+                let names = by_id.entry(dep.from.as_str()).or_default();
+                Self::push_service_aliases(names, &dep.from, None);
+            }
+            let names = by_id.entry(dep.to.as_str()).or_default();
+            Self::push_service_aliases(names, &dep.to, None);
+        }
+        by_id
+    }
+
+    fn push_service_aliases(out: &mut Vec<&'a str>, id: &'a str, explicit_name: Option<&'a str>) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+        if let Some((_, short)) = id.rsplit_once("::")
+            && !out.contains(&short)
+        {
+            out.push(short);
+        }
+        if let Some(name) = explicit_name
+            && !out.contains(&name)
+        {
+            out.push(name);
+        }
+    }
+
+    fn scope_matches_any_known_service(&self) -> bool {
+        let Some(scope) = &self.scope else {
+            return true;
+        };
+        if self
+            .known_services
+            .values()
+            .any(|names| Self::filter_matches_service(scope, names))
+        {
+            return true;
+        }
+        if scope.raw_service.is_some() {
+            return false;
+        }
+        self.topology.services.iter().any(|svc| {
+            svc.build_context
+                .as_deref()
+                .is_some_and(|ctx| Self::filter_matches_path(scope, ctx))
+        }) || self.topology.self_calls.iter().any(|sc| {
+            sc.evidence
+                .iter()
+                .any(|ev| Self::filter_matches_path(scope, &ev.file))
+        })
+    }
+
+    fn check_one(&self, sc: &'a ServiceSelfCall, out: &mut Vec<Finding>) {
+        let names = self
+            .known_services
+            .get(sc.service.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if let Some(scope) = &self.scope {
+            let in_scope = Self::filter_matches_service(scope, names)
+                || (scope.raw_service.is_none()
+                    && sc
+                        .evidence
+                        .iter()
+                        .any(|ev| Self::filter_matches_path(scope, &ev.file)));
+            if !in_scope {
+                return;
+            }
+        }
+        if let Some(unless) = &self.unless
+            && Self::filter_matches_service(unless, names)
+        {
+            return;
+        }
+        let remaining: Vec<&ServiceEvidence> = sc
+            .evidence
+            .iter()
+            .filter(|ev| {
+                self.unless
+                    .as_ref()
+                    .is_none_or(|u| !Self::filter_matches_path(u, &ev.file))
+            })
+            .collect();
+        if !sc.evidence.is_empty() && remaining.is_empty() {
+            return;
+        }
+        out.push(self.build_finding(sc, &remaining));
+    }
+
+    fn build_finding(&self, sc: &ServiceSelfCall, remaining: &[&ServiceEvidence]) -> Finding {
+        let kind_label = Self::kind_label(sc.kind);
+        let detail = if self.rule.message.trim().is_empty() {
+            format!(
+                "Rule {:?}: service {:?} makes a {} self-call; replace with an in-process call or extract shared logic.",
+                self.rule.id, sc.service, kind_label
+            )
+        } else {
+            format!(
+                "{} (service={}, kind={kind_label})",
+                self.rule.message.trim(),
+                sc.service
+            )
+        };
+        let refs = remaining
+            .iter()
+            .map(|ev| Ref {
+                file: ev.file.clone(),
+                line: ev.line.unwrap_or(1),
+                raw: ev.description.clone(),
+            })
+            .collect();
+        Finding {
+            kind: FindingKind::FitnessRule,
+            id: fitness_finding_id(
+                &self.rule.id,
+                FitnessRuleKind::ForbidServiceSelfCall,
+                &[&sc.service, kind_label],
+            ),
+            severity: self.rule.severity.to_severity(),
+            message: Some(detail),
+            evidence: dedup_owned_refs(refs),
+            nodes: vec![sc.service.clone()],
+            edge_count: remaining.iter().filter(|e| e.line.is_some()).count().max(1) as u32,
+            cycles_sampled: 0,
+            sampling: None,
+            suggested_cuts: Vec::new(),
+        }
+    }
+
+    fn filter_matches_service(filter: &CompiledFilter, names: &[&str]) -> bool {
+        filter
+            .raw_service
+            .as_ref()
+            .is_some_and(|g| names.iter().any(|name| g.is_match(name)))
+    }
+
+    fn filter_matches_path(filter: &CompiledFilter, path: &str) -> bool {
+        let meta = NodeMeta {
+            path: path.to_string(),
+            layer: None,
+            owners: Vec::new(),
+            service: None,
+        };
+        filter.node.matches(&meta)
+    }
+
+    fn kind_label(kind: ServiceDependencyKind) -> &'static str {
+        match kind {
+            ServiceDependencyKind::HttpCall => "http_call",
+            ServiceDependencyKind::GrpcCall => "grpc_call",
+            ServiceDependencyKind::Event => "event",
+            ServiceDependencyKind::Startup => "startup",
+            ServiceDependencyKind::ConfiguredHttp => "configured_http",
+            ServiceDependencyKind::ConfiguredReference => "configured_reference",
+        }
+    }
 }

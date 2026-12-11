@@ -11,9 +11,18 @@ pub mod compiler_trust;
 pub mod confine;
 pub mod csharp_calls;
 mod csharp_context;
+pub mod dead_code;
+#[cfg(test)]
+mod dead_code_tests;
 mod go_calls;
 pub mod go_sources;
 pub mod java_calls;
+pub mod loop_depth;
+#[cfg(test)]
+mod loop_depth_tests;
+#[cfg(test)]
+mod loop_extract_tests;
+mod loop_normalize;
 pub mod performance;
 mod php_calls;
 mod python_calls;
@@ -35,7 +44,9 @@ pub use code_metrics::{
 };
 pub use compiler_trust::trust_project_compiler;
 pub use csharp_calls::analyze_csharp_calls;
+pub use dead_code::{DeadCodeEntryPoints, analyze_dead_code};
 pub use java_calls::{analyze_java_calls, analyze_java_workspace_calls};
+pub use loop_depth::analyze_loop_depth;
 pub use performance::{analyze_performance, review_zones};
 pub use rust_scip::background::index_rust_in_background;
 pub use semantic_calls::{

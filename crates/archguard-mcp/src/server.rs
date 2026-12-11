@@ -83,6 +83,60 @@ pub(crate) fn attach_fitness_config(out: &mut Value, rules: &archguard_engine::c
             .collect();
         out["custom_rules"] = Value::Array(summaries);
     }
+    if !rules.cypher.is_empty() {
+        let cypher: Vec<Value> = rules
+            .cypher
+            .iter()
+            .map(|r| {
+                let on_unmeasured = r
+                    .on_unmeasured
+                    .map(|mode| format!("{mode:?}").to_ascii_lowercase())
+                    .unwrap_or_else(|| "report".to_string());
+                json!({
+                    "id": r.id,
+                    "severity": format!("{:?}", r.severity).to_ascii_lowercase(),
+                    "message": r.message,
+                    "query": r.query,
+                    "rich_graph": r.rich_graph,
+                    "on_unmeasured": on_unmeasured,
+                })
+            })
+            .collect();
+        out["cypher_rules"] = Value::Array(cypher);
+    }
+}
+
+/// Attach deep-analysis configuration details (`store`, `review.hotspot_thresholds`,
+/// and `services`) to an MCP `config_view` response when configured or selected.
+pub(crate) fn attach_deep_config(
+    out: &mut Value,
+    config: &archguard_engine::core::Config,
+    report: &archguard_engine::core::Report,
+    section: Option<&str>,
+) {
+    let store_declared =
+        report.config.get("store") == Some(&archguard_engine::core::ConfigSource::Declared);
+    if matches!(section, Some("store"))
+        || (section.is_none()
+            && (config.store.rich_sync || config.store.sync_on_check || store_declared))
+    {
+        out["store"] = json!({
+            "db": config.store.db,
+            "sync_on_check": config.store.sync_on_check,
+            "rich_sync": config.store.rich_sync,
+        });
+    }
+    if matches!(section, None | Some("review"))
+        && let Some(thresholds) = &config.review.hotspot_thresholds
+    {
+        out["hotspot_thresholds"] = json!(thresholds);
+    }
+    if matches!(section, Some("services")) || (section.is_none() && !config.services.is_empty()) {
+        out["services"] = json!({
+            "shared_libraries": config.services.shared_libraries,
+            "module_mappings": config.services.module_mappings,
+        });
+    }
 }
 
 /// Map the optional `level` string to an engine [`archguard_engine::Level`].

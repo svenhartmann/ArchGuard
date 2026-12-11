@@ -59,6 +59,9 @@ mod history_git;
 mod history_git_tests;
 #[cfg(test)]
 mod history_tests;
+mod hotspot_profiles;
+#[cfg(test)]
+mod hotspot_profiles_tests;
 mod staged;
 pub use staged::{
     CANCELLED, GitBranch, GitBranches, compare_branches, compare_branches_cancellable,
@@ -67,11 +70,17 @@ pub use staged::{
 mod arc42_context;
 mod config;
 mod coverage_review;
+mod dead_code;
+#[cfg(test)]
+mod dead_code_tests;
 mod dep_inventory;
 mod duplicates;
 mod effective;
 mod evaluation;
 mod fitness;
+mod fitness_cypher;
+#[cfg(test)]
+mod fitness_cypher_tests;
 mod fitness_metrics;
 #[cfg(test)]
 mod fitness_metrics_tests;
@@ -94,6 +103,9 @@ mod incremental_check;
 mod incremental_check_tests;
 mod incremental_patch;
 mod lockfiles;
+pub mod loop_depth;
+#[cfg(test)]
+mod loop_depth_tests;
 mod sbom;
 pub use evaluation::{
     DEFAULT_ASSESSMENT_PATH, EvaluatedFinding, Evaluation, MatchedExpectation, MissedExpectation,
@@ -154,11 +166,15 @@ mod security_config_tests;
 mod security_tests;
 mod semantic_crates;
 mod semantic_graph;
+pub mod service_coupling;
+#[cfg(test)]
+mod service_coupling_tests;
 mod share_report;
 mod share_report_html;
 #[cfg(test)]
 mod share_report_html_tests;
 mod snapshot;
+pub mod store_rich;
 mod structurizr;
 mod target_architecture;
 mod test_coverage;
@@ -236,6 +252,7 @@ pub use cohesion::{
 pub use comparison::{Comparison, compare_to_ref};
 pub use config::{DEFAULT_CONFIG_PATH, LoadedConfig, default_config_string, load_config};
 pub use coverage_review::{CoverageReview, CoverageReviewFile, test_coverage_review};
+pub use dead_code::{analyze_dead_code, analyze_dead_code_with_calls};
 pub use dep_inventory::{DependencyInventory, ExternalDependency, dependency_inventory};
 pub use duplicates::{
     DuplicateGroup, DuplicateOccurrence, DuplicateScanOptions, DuplicationReport,
@@ -246,6 +263,9 @@ pub use effective::{
     derive_project_hints, effective_config_string,
 };
 pub use fitness::{evaluate_fitness_rules, is_non_suppressible_fitness};
+pub use fitness_cypher::{
+    CYPHER_RULE_ROW_LIMIT, cypher_finding_id, evaluate_cypher_rules, findings_from_query_result,
+};
 pub use fitness_metrics::{MetricEvalContext, evaluate_metric_rules, evaluate_metric_rules_with};
 pub use fitness_ownership::{
     OwnershipEvalContext, evaluate_ownership_rules, evaluate_ownership_rules_with,
@@ -270,11 +290,13 @@ pub use history_git::{
     CommitSamplingResult, DEFAULT_HISTORY_MAX_POINTS, GitHistoryEvidence, HARD_HISTORY_MAX_POINTS,
     HistoryStep, MAX_HISTORY_SCAN_COMMITS, SampledCommit, sample_git_commits,
 };
+pub use hotspot_profiles::{analyze_hotspot_profiles, analyze_hotspot_profiles_with_graph};
 pub use impact::{
     ImpactOptions, analyze_impact, analyze_impact_set, analyze_impact_set_file,
     build_change_context_with_impact,
 };
 pub use kpi_payload::ReviewKpis;
+pub use loop_depth::{analyze_loops_and_n_plus_one, analyze_loops_and_n_plus_one_with_inputs};
 pub use mutation_report::{
     MutationFile, MutationLocation, MutationPosition, MutationRecord, MutationReport,
     MutationSummary, import_mutations, mutation_fingerprint, read_mutations,
@@ -332,6 +354,7 @@ pub use security::{
     read_security, scan_security, security_fingerprint,
 };
 pub use security_boundaries::analyze_services_with_trust;
+pub use service_coupling::{analyze_service_coupling, analyze_service_coupling_with_inputs};
 pub use share_report::share_report;
 pub use share_report_html::share_report_html;
 pub use snapshot::{
@@ -339,6 +362,7 @@ pub use snapshot::{
     snapshot_record, write_snapshot,
 };
 pub use snapshot::{snapshot_scope, write_snapshot_with_scope};
+pub use store_rich::{build_rich_graph_payload, build_rich_graph_payload_from_named};
 pub use structurizr::{c4_service, structurizr_workspace};
 pub use target_architecture::analyze_target_architecture;
 pub use test_coverage::{

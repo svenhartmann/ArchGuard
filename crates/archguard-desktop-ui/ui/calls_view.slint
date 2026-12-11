@@ -7,7 +7,7 @@ import { Theme } from "theme.slint";
 import { Fmt } from "format.slint";
 import { Button, SearchField, StatusLine, Disclosure, HelpTip } from "widgets.slint";
 import { CallsData, CallsModel } from "calls_data.slint";
-import { Muted } from "calls_parts.slint";
+import { Muted, CallsLoopsPanel, CallsDeadCodePanel } from "calls_parts.slint";
 import { CallsTree } from "calls_tree.slint";
 import { CallsOverview } from "calls_overview.slint";
 import { CallsDetail } from "calls_detail.slint";
@@ -193,6 +193,40 @@ component Description inherits VerticalLayout {
         }
     }
     if root.narrow: Muted { font-size: Theme.font-small; text: root.counts; }
+    HorizontalLayout {
+        spacing: 14px;
+        alignment: start;
+        Disclosure {
+            text: m.loops.ready
+                ? @tr("Loop depth & N+1 ({})", Fmt.int(m.loops.hotspot-count + m.loops.n-plus-one-count))
+                : @tr("Loop depth & N+1");
+            tint: Theme.text;
+            open: m.loops-open;
+            clicked => { CallsData.toggle-loops(); }
+        }
+        Disclosure {
+            text: m.dead-code.ready
+                ? @tr("Unreferenced symbols ({})", Fmt.int(m.dead-code.internal-count + m.dead-code.exported-count))
+                : @tr("Unreferenced symbols");
+            tint: Theme.text;
+            open: m.dead-code-open;
+            clicked => { CallsData.toggle-dead-code(); }
+        }
+    }
+    if m.loops-open: ScrollView {
+        height: min(loops-panel.min-height + 8px, root.max-panel);
+        loops-panel := VerticalLayout {
+            padding-right: 4px;
+            CallsLoopsPanel { data: m.loops; }
+        }
+    }
+    if m.dead-code-open: ScrollView {
+        height: min(dead-panel.min-height + 8px, root.max-panel);
+        dead-panel := VerticalLayout {
+            padding-right: 4px;
+            CallsDeadCodePanel { data: m.dead-code; }
+        }
+    }
     // Like the web's .calls-description (a max-height, then scrolls).
     if m.analysis-open: ScrollView {
         // The content's min-height is the height the ScrollView scrolls

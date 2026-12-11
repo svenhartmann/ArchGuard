@@ -39,6 +39,9 @@ mod goals;
 #[cfg(test)]
 mod goals_tests;
 mod health;
+mod hotspot_profiles;
+#[cfg(test)]
+mod hotspot_profiles_tests;
 mod lakos;
 mod layer_drift;
 mod layers;
@@ -93,6 +96,7 @@ pub use fitness_deps::{
 pub use fitness_encapsulation::check_fitness_encapsulation_rules;
 pub use goals::{assess_goals, finding_attribute, goal_evidence_sources};
 pub use health::health_index;
+pub use hotspot_profiles::{HotspotInput, classify_hotspots};
 pub use lakos::{lakos_metrics, lakos_metrics_with_sccs};
 pub use layer_drift::layer_drift;
 pub use layers::{check_layer_pairs, check_layers, layer_assignment};

@@ -11,7 +11,8 @@ use slint::ComponentHandle;
 
 use crate::context::Loaded;
 use crate::model_sync::sync_rows;
-use crate::tab_support::{self, TabState};
+use crate::start_ui::hotspot_profiles::{HOTSPOT_PAGE, HotspotProfilesState};
+use crate::tab_support::{self, TabState, Texts};
 use crate::ui::{AppWindow, CoChangeItem, InsightsData, IntentItem, OwnerDepItem};
 
 /// Pairs and dependencies the section lists, as the web viewer.
@@ -20,7 +21,9 @@ const SHOWN: usize = 20;
 pub struct Insights {
     co_change: Option<CoChangeReport>,
     ownership: Option<OwnershipReport>,
+    hotspots: HotspotProfilesState,
     architecture: ArchitectureConfig,
+    texts: Texts,
     /// Whether the section is open, for every Graph of the document.
     pub open: bool,
 }
@@ -43,13 +46,26 @@ impl Insights {
                 &config.ownership_rules,
             )
             .ok(),
+            hotspots: HotspotProfilesState::compute(
+                data.root,
+                &data.run.graph,
+                &data.run.source_names,
+                config,
+                data.sources,
+                None,
+            ),
             architecture: config.architecture.clone(),
+            texts: Texts::default(),
             open: false,
         }
     }
 }
 
 impl TabState for Insights {
+    fn arrive(&mut self, ui: &AppWindow) {
+        self.texts = Texts::of(ui);
+    }
+
     /// The Graphs read it while they are shown, which re-enters this
     /// state; so they are shown again after it is released.
     fn push(&mut self, ui: &AppWindow) {
@@ -88,6 +104,7 @@ fn insights_data(s: &Insights, old: &InsightsData) -> InsightsData {
         ready: true,
         open: s.open,
         intent: sync_rows(&old.intent, intent(&s.architecture)),
+        hotspots: s.hotspots.model(&s.texts, HOTSPOT_PAGE),
         ..Default::default()
     };
     co_change(&mut d, s.co_change.as_ref(), old);

@@ -89,18 +89,7 @@ impl Session {
             return Ok(());
         };
         if form.kind == DecisionKind::AcceptRisk {
-            if f.id.starts_with("fitness-unmeasured:") || f.id.starts_with("fitness-empty-scope:") {
-                return Err(
-                    "Unmeasured or empty-scope fitness diagnostics cannot be suppressed with accept-risk."
-                        .into(),
-                );
-            }
-            if f.id.starts_with("fitness:") && form.adr.trim().is_empty() {
-                return Err(
-                    "Accepting risk on a fitness rule requires a non-empty ADR link (adr_link)."
-                        .into(),
-                );
-            }
+            crate::review_findings::validate_accept_risk(f, &form.adr).map_err(str::to_string)?;
         }
         Ok(())
     }

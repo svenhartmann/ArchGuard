@@ -1,0 +1,8 @@
+services:
+  orders:
+    build: ./orders
+    environment:
+      ORDERS_RPC_ADDR: orders:5000
+      BILLING_URL: http://billing:8080
+  billing:
+    build: ./billing

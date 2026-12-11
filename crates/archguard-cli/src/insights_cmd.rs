@@ -17,6 +17,16 @@ fn output(cli: &Cli, value: serde_json::Value, label: &str) -> i32 {
     }
     EXIT_OK
 }
+pub(crate) fn hotspot_profiles(
+    cli: &Cli,
+    root: &Path,
+    top: usize,
+    since: Option<&str>,
+    with_complexity: bool,
+) -> i32 {
+    crate::deep_analysis_cmd::hotspot_profiles(cli, root, top, since, with_complexity)
+}
+
 pub(crate) fn calls(cli: &Cli, root: &Path, loaded: &LoadedConfig) -> i32 {
     if !matches!(cli.format, Format::Json | Format::Text) {
         return usage("calls supports text and json");

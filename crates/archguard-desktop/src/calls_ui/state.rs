@@ -95,6 +95,7 @@ pub struct State {
     pub open_suggestions: HashSet<usize>,
     evidence_relation: Option<String>,
     pub analysis_open: bool,
+    pub deep: super::deep::DeepState,
     pub view: Derived,
     /// The base connections and their tree, see [`State::base`].
     base: Option<(BaseKey, Arc<Vec<Relation>>, Arc<CallTree>)>,
@@ -143,6 +144,7 @@ impl State {
             open_suggestions: HashSet::new(),
             evidence_relation: None,
             analysis_open: false,
+            deep: super::deep::DeepState::default(),
             view: Derived::default(),
             base: None,
         };

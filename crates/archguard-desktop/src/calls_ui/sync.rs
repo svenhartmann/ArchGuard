@@ -32,6 +32,18 @@ pub fn keep(old: &CallsModel, new: &mut CallsModel) {
         n.methods = sync_rows(&o.methods, n.methods.iter());
         n.ids = sync_rows(&o.ids, n.ids.iter());
     });
+    keep_deep(old, new);
+}
+
+fn keep_deep(old: &CallsModel, new: &mut CallsModel) {
+    new.loops.hotspots = sync_rows(&old.loops.hotspots, new.loops.hotspots.iter());
+    new.loops.n_plus_one = sync_rows(&old.loops.n_plus_one, new.loops.n_plus_one.iter());
+    new.loops.coverage = sync_rows(&old.loops.coverage, new.loops.coverage.iter());
+    new.loops.limitations = sync_rows(&old.loops.limitations, new.loops.limitations.iter());
+    new.dead_code.rows = sync_rows(&old.dead_code.rows, new.dead_code.rows.iter());
+    new.dead_code.coverage = sync_rows(&old.dead_code.coverage, new.dead_code.coverage.iter());
+    new.dead_code.limitations =
+        sync_rows(&old.dead_code.limitations, new.dead_code.limitations.iter());
 }
 
 #[cfg(test)]

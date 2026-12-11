@@ -147,6 +147,85 @@ export struct CallsDeclaration {
     groups: [CallsCohesionGroup],
 }
 
+export struct CallsLoopHotspot {
+    method: string,
+    location: string,
+    file: string,
+    line: int,
+    local-depth: int,
+    transitive-depth: int,
+    recursive: bool,
+    call-chain: string,
+}
+
+export struct CallsNPlusOneRow {
+    kind: string,
+    target: string,
+    location: string,
+    file: string,
+    line: int,
+    effective-depth: int,
+    call-chain: string,
+    reason: string,
+}
+
+export struct CallsLoopCoverageRow {
+    language: string,
+    status: string,
+    measured: bool,
+    methods: int,
+    reason: string,
+}
+
+export struct CallsLoopsModel {
+    ready: bool,
+    hotspot-count: int,
+    n-plus-one-count: int,
+    hotspots: [CallsLoopHotspot],
+    hotspots-more: bool,
+    n-plus-one: [CallsNPlusOneRow],
+    n-plus-one-more: bool,
+    coverage: [CallsLoopCoverageRow],
+    has-unmeasured: bool,
+    unmeasured-languages: string,
+    limitations: [string],
+}
+
+export struct CallsUnrefRow {
+    name: string,
+    kind: string,
+    module: string,
+    location: string,
+    file: string,
+    line: int,
+    exported: bool,
+    reason: string,
+}
+
+export struct CallsDeadCoverageRow {
+    language: string,
+    status: string,
+    measured: bool,
+    total-symbols: int,
+    unresolved-calls: int,
+    internal-count: int,
+    exported-count: int,
+    reason: string,
+}
+
+export struct CallsDeadCodeModel {
+    ready: bool,
+    show-exported: bool,
+    internal-count: int,
+    exported-count: int,
+    excluded-entry-points: int,
+    rows: [CallsUnrefRow],
+    more: bool,
+    coverage: [CallsDeadCoverageRow],
+    has-unmeasured: bool,
+    limitations: [string],
+}
+
 export struct CallsModel {
     // 0 analyzing, 1 ready.
     state: int,
@@ -243,6 +322,11 @@ export struct CallsModel {
     declaration: CallsDeclaration,
     // The selected method's calls between classes; id "" when none.
     sequence: ArcFigure,
+    // Deep analysis: interprocedural loop depth / N+1 & dead-code screening (ADR 0035).
+    loops-open: bool,
+    dead-code-open: bool,
+    loops: CallsLoopsModel,
+    dead-code: CallsDeadCodeModel,
 }
 
 export global CallsData {
@@ -252,8 +336,20 @@ export global CallsData {
         if status == "ready" { return @tr("ready"); }
         if status == "partial" { return @tr("partial"); }
         if status == "unavailable" { return @tr("unavailable"); }
+        if status == "unmeasured" { return @tr("unmeasured"); }
         if status == "not_applicable" { return @tr("not applicable"); }
         return status;
+    }
+    pure public function n-plus-one-kind(k: string) -> string {
+        if k == "sql" { return "SQL"; }
+        if k == "http" { return "HTTP"; }
+        if k == "grpc" { return "gRPC"; }
+        return k;
+    }
+    pure public function symbol-kind(k: string) -> string {
+        if k == "method" { return @tr("method"); }
+        if k == "type" { return @tr("type"); }
+        return k;
     }
     // What an analyzer's coverage means and what it needs (Note in
     // src/calls_ui/notes.rs); the engine's own text is the detail.
@@ -321,4 +417,11 @@ export global CallsData {
     callback sites-more();
     callback toggle-suggestion(int);
     callback select-method(string);
+    callback toggle-loops();
+    callback loops-more-hotspots();
+    callback loops-more-n-plus-one();
+    callback toggle-dead-code();
+    callback set-dead-code-exported(bool);
+    callback dead-code-more();
+    callback open-source(string, int);
 }

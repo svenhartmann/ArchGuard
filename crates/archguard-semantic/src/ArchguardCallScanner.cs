@@ -26,8 +26,10 @@ sealed class ArchguardCallScanner
     readonly Dictionary<string, Dictionary<string, object?>> classes = new(StringComparer.Ordinal);
     readonly Dictionary<string, Dictionary<string, object?>> methods = new(StringComparer.Ordinal);
     readonly List<Dictionary<string, object?>> calls = new();
+    readonly List<Dictionary<string, object?>> callLoops = new();
     readonly List<Dictionary<string, object?>> typeUses = new();
     readonly Dictionary<string, Dictionary<string, object?>> classStates = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Dictionary<string, object?>> methodLoops = new(StringComparer.Ordinal);
     string root = "", dotnetRoot = "", configuration = "Debug", sdkVersion = "";
     string? requestedFramework;
     bool partial;
@@ -189,7 +191,9 @@ sealed class ArchguardCallScanner
             "files", analyzed.Sum(p => p.Trees.Count), "classes", classes.Values.OrderBy(c => (string)c["id"]!, StringComparer.Ordinal),
             "methods", methods.Values.OrderBy(m => (string)m["id"]!, StringComparer.Ordinal),
             "calls", calls.OrderBy(c => (string)c["file"]!, StringComparer.Ordinal).ThenBy(c => (int)c["line"]!).ThenBy(c => (int)c["column"]!),
-            "details", Map("enumeration_complete", calls.Count<MaxCalls && typeUses.Count<MaxCalls, "definition", "source-types-state/v1", "type_uses", typeUses, "class_states", classStates.Values, "method_metrics", sourceMetrics.Values, "inheritance", inheritance.Values),
+            "details", Map("enumeration_complete", calls.Count<MaxCalls && typeUses.Count<MaxCalls, "definition", "source-types-state/v1", "type_uses", typeUses, "class_states", classStates.Values, "method_metrics", sourceMetrics.Values, "inheritance", inheritance.Values,
+                "method_loops", methodLoops.Values.OrderBy(m => (string)m["method_id"]!, StringComparer.Ordinal),
+                "call_loops", callLoops.OrderBy(c => (string)c["file"]!, StringComparer.Ordinal).ThenBy(c => (int)c["line"]!).ThenBy(c => (string)c["from_method"]!, StringComparer.Ordinal).ThenBy(c => (string?)c["to_method"] ?? "", StringComparer.Ordinal).ThenBy(c => (int)c["loop_depth"]!)),
             "diagnostics", diagnostics, "analyzers", analyzers)));
     }
     Project LoadProject(string path)
@@ -532,7 +536,9 @@ sealed class ArchguardCallScanner
                     var complexity = MethodComplexity(node);
                     if (complexity != null) {
                         declaration["complexity"] = complexity;
-                        var measured=new SourceMetrics();measured.Visit(MethodBody(node));sourceMetrics[id]=measured.Value(id);
+                        var body = MethodBody(node);
+                        var measured=new SourceMetrics();measured.Visit(body);sourceMetrics[id]=measured.Value(id);
+                        var loops=new LoopDepthWalker();loops.Visit(body);methodLoops[id]=Map("method_id", id, "max_loop_depth", loops.MaxDepth);
                     }
                     // A partial definition without a body must not replace the
                     // measured implementation's source location and metrics.
@@ -590,6 +596,82 @@ sealed class ArchguardCallScanner
             if(node is GotoStatementSyntax)cognitive++;
             base.Visit(node);if(nested)depth--;
         }
+    }
+    sealed class LoopDepthWalker : CSharpSyntaxWalker
+    {
+        public int MaxDepth;
+        int depth;
+        public override void Visit(SyntaxNode? node)
+        {
+            if (node == null || node is LocalFunctionStatementSyntax or BaseTypeDeclarationSyntax) return;
+            base.Visit(node);
+        }
+        public override void VisitForStatement(ForStatementSyntax node)
+        {
+            if (node.Declaration != null) Visit(node.Declaration);
+            foreach (var init in node.Initializers) Visit(init);
+            depth++;
+            MaxDepth = Math.Max(MaxDepth, depth);
+            if (node.Condition != null) Visit(node.Condition);
+            foreach (var inc in node.Incrementors) Visit(inc);
+            Visit(node.Statement);
+            depth--;
+        }
+        public override void VisitForEachStatement(ForEachStatementSyntax node)
+        {
+            Visit(node.Expression);
+            depth++;
+            MaxDepth = Math.Max(MaxDepth, depth);
+            Visit(node.Statement);
+            depth--;
+        }
+        public override void VisitForEachVariableStatement(ForEachVariableStatementSyntax node)
+        {
+            Visit(node.Expression);
+            depth++;
+            MaxDepth = Math.Max(MaxDepth, depth);
+            Visit(node.Statement);
+            depth--;
+        }
+        public override void VisitWhileStatement(WhileStatementSyntax node)
+        {
+            depth++;
+            MaxDepth = Math.Max(MaxDepth, depth);
+            Visit(node.Condition);
+            Visit(node.Statement);
+            depth--;
+        }
+        public override void VisitDoStatement(DoStatementSyntax node)
+        {
+            depth++;
+            MaxDepth = Math.Max(MaxDepth, depth);
+            Visit(node.Statement);
+            Visit(node.Condition);
+            depth--;
+        }
+    }
+    static int CallLoopDepth(SyntaxNode callNode, SyntaxNode? methodNode)
+    {
+        if (methodNode == null) return 0;
+        int depth = 0;
+        SyntaxNode child = callNode;
+        for (var current = callNode.Parent; current != null && current != methodNode; child = current, current = current.Parent)
+        {
+            if (current is BaseTypeDeclarationSyntax or BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax) break;
+            if (current is ForStatementSyntax forStmt)
+            {
+                if (child == forStmt.Statement || child == forStmt.Condition || forStmt.Incrementors.Any(inc => inc == child)) depth++;
+            }
+            else if (current is CommonForEachStatementSyntax foreachStmt)
+            {
+                if (child == foreachStmt.Statement) depth++;
+            }
+            else if (current is WhileStatementSyntax or DoStatementSyntax)
+            {
+                depth++;
+            }
+        }
+        return depth;
     }
     // Same source-rule contract as javac, with C#'s additional conditional
     // expressions. Nested function bodies have their own executable scope.
@@ -746,10 +828,19 @@ sealed class ArchguardCallScanner
                 if (resolution == "unresolved") Problem(p.Id + ": some call targets are dynamic, ambiguous or unresolved", p);
                 var location = node.GetLocation().GetLineSpan();
                 var dispatch = target == null ? "unknown" : target.MethodKind == MethodKind.Constructor ? "constructor" : target.IsStatic ? "static" : target.ContainingType.TypeKind == TypeKind.Interface ? "interface" : "instance";
-                calls.Add(Map("from_class", ClassId(owner), "from_method", caller != null ? MethodId(caller) : null,
-                    "to_class", targetClass, "to_method", target != null ? MethodId(target) : null, "target_label", target != null ? TypeName(target.ContainingType) + "." + MethodSignature(target) : node.ToString(),
-                    "dispatch", dispatch, "resolution", resolution, "file", source.File, "line", location.StartLinePosition.Line + 1, "column", location.StartLinePosition.Character + 1,
+                var callerId = caller != null ? MethodId(caller) : null;
+                var targetId = target != null ? MethodId(target) : null;
+                var callLine = location.StartLinePosition.Line + 1;
+                calls.Add(Map("from_class", ClassId(owner), "from_method", callerId,
+                    "to_class", targetClass, "to_method", targetId, "target_label", target != null ? TypeName(target.ContainingType) + "." + MethodSignature(target) : node.ToString(),
+                    "dispatch", dispatch, "resolution", resolution, "file", source.File, "line", callLine, "column", location.StartLinePosition.Character + 1,
                     "code", node.ToString().Length > 1000 ? node.ToString()[..1000] : node.ToString()));
+                if (callerId != null)
+                {
+                    var loopDepth = CallLoopDepth(node, methodNode);
+                    if (loopDepth > 0)
+                        callLoops.Add(Map("from_method", callerId, "to_method", targetId, "file", source.File, "line", callLine, "loop_depth", loopDepth));
+                }
             }
         }
     }

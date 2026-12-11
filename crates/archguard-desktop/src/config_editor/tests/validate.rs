@@ -57,3 +57,29 @@ fn engine_checks_name_the_field() {
     let loaded = editor.validate().unwrap();
     assert_eq!(loaded.config.layers[0].name, "core");
 }
+
+#[test]
+fn deep_analysis_validation_rejects_bad_cypher_thresholds_and_service_globs() {
+    let (path, msg) =
+        error("[[rules.cypher]]\nid = \"bad-write\"\nquery = \"CREATE (n:Module {name: 'x'})\"\n");
+    assert_eq!(path, "rules.cypher[0].query", "{msg}");
+    assert!(catalogue::resolve(&path).is_some(), "{path}");
+
+    let (path, msg) = error("[review.hotspot_thresholds]\ncritical = 50.0\nhigh = 60.0\n");
+    assert_eq!(path, "review.hotspot_thresholds", "{msg}");
+    assert!(msg.contains("critical must be >= high"), "{msg}");
+
+    let (path, msg) = error("[services]\nshared_libraries = [\"[unclosed\"]\n");
+    assert_eq!(path, "services.shared_libraries[0]", "{msg}");
+    assert_eq!(
+        catalogue::resolve(&path).unwrap().path,
+        "services.shared_libraries"
+    );
+
+    let (path, msg) = error("[services.module_mappings]\n\"[unclosed\" = \"platform\"\n");
+    assert_eq!(path, "services.module_mappings[[unclosed]", "{msg}");
+    assert_eq!(
+        catalogue::resolve(&path).unwrap().path,
+        "services.module_mappings"
+    );
+}

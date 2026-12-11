@@ -16,6 +16,9 @@ mod details;
 mod evidence;
 mod follow_place;
 mod history_job;
+pub(crate) mod hotspot_profiles;
+#[cfg(test)]
+mod hotspot_profiles_check;
 mod hover;
 mod keys;
 mod kpis;
@@ -43,7 +46,8 @@ mod view;
 
 use std::path::PathBuf;
 
-use archguard_engine::core::{Config, Finding, Graph};
+use archguard_engine::SourceNames;
+use archguard_engine::core::{Config, Finding, Graph, ReviewSources};
 use slint::ComponentHandle;
 
 use crate::context::Loaded;
@@ -66,6 +70,8 @@ struct Inputs {
     root: PathBuf,
     config: Config,
     graph: Graph,
+    source_names: SourceNames,
+    sources: ReviewSources,
     findings: Vec<Finding>,
     /// The document's topology, read once (the Services tab shares it).
     topology: Shared<Topology>,
@@ -84,6 +90,8 @@ impl Inputs {
             root: data.root.to_path_buf(),
             config: data.run.config.clone(),
             graph: data.run.graph.clone(),
+            source_names: data.run.source_names.clone(),
+            sources: data.sources.clone(),
             findings: data.run.report.findings.clone(),
             topology: Shared::<Topology>::active(),
             set: crate::documents_set::active_set(),
@@ -101,6 +109,8 @@ impl Inputs {
             root,
             config,
             graph,
+            source_names,
+            sources,
             findings,
             topology,
             set,
@@ -117,8 +127,17 @@ impl Inputs {
         let roots = &config.project.source_roots;
         let services = ServicesWorld::new(tab_support::topology(&topology, &root, set.as_deref()))
             .map(|w| w.with_packages(&graph, roots));
+        let hotspots = hotspot_profiles::HotspotProfilesState::compute(
+            &root,
+            &graph,
+            &source_names,
+            &config,
+            &sources,
+            Some(&calls),
+        );
         let mut state = from_evidence(Evidence::new(graph, findings, &calls, world), services);
         state.glance = glance;
+        state.hotspots = hotspots;
         state.files = coverage_detail::Files::new(&coverage, &review);
         state.root = root.display().to_string();
         state.config_hash = archguard_engine::history_config_hash(&config, false);
@@ -271,6 +290,16 @@ fn wire_selection(ui: &AppWindow, d: &StartData<'_>) {
         });
         if let Some(Some(n)) = node {
             crate::panes_ui::reveal(ui, n);
+        }
+    }));
+    d.on_open_hotspot_file(tab_support::with_ui(ui, |ui, file: slint::SharedString| {
+        let Some(root) = crate::documents::with_store(|s| s.active().map(|d| d.root.clone()))
+        else {
+            return;
+        };
+        if let Err(err) = crate::editor::open(&root, &file, 1) {
+            ui.set_notice_kind(16);
+            ui.set_notice(err.into());
         }
     }));
 }

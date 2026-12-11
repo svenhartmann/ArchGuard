@@ -66,7 +66,7 @@ type analysis struct {
 	byImport                                                           map[string]*pkgGroup
 	units                                                              []*unit
 	methods                                                            []method
-	classes, methodRows, calls, typeUses, states, metrics, inheritance []object
+	classes, methodRows, calls, typeUses, states, metrics, inheritance, methodLoops, callLoops []object
 	classByID                                                          map[string]object
 	stateByID                                                          map[string]object
 	functions                                                          map[*types.Func]method
@@ -101,7 +101,7 @@ func failed(message string) object {
 	return a.report()
 }
 func newAnalysis() *analysis {
-	return &analysis{fset: token.NewFileSet(), standard: importer.Default(), ambiguous: map[string]bool{}, groups: map[string]*pkgGroup{}, byImport: map[string]*pkgGroup{}, classByID: map[string]object{}, stateByID: map[string]object{}, functions: map[*types.Func]method{}, fields: map[*types.Var]string{}, complete: true, diagnostics: []string{}, classes: []object{}, methodRows: []object{}, calls: []object{}, typeUses: []object{}, states: []object{}, metrics: []object{}, inheritance: []object{}}
+	return &analysis{fset: token.NewFileSet(), standard: importer.Default(), ambiguous: map[string]bool{}, groups: map[string]*pkgGroup{}, byImport: map[string]*pkgGroup{}, classByID: map[string]object{}, stateByID: map[string]object{}, functions: map[*types.Func]method{}, fields: map[*types.Var]string{}, complete: true, diagnostics: []string{}, classes: []object{}, methodRows: []object{}, calls: []object{}, typeUses: []object{}, states: []object{}, metrics: []object{}, inheritance: []object{}, methodLoops: []object{}, callLoops: []object{}}
 }
 func (a *analysis) note(s string) {
 	a.partial = true
@@ -471,6 +471,7 @@ func (a *analysis) registerMethods(u *unit) {
 			complexity, metrics := a.measure(m)
 			row["complexity"] = complexity
 			a.metrics = append(a.metrics, metrics)
+			a.methodLoops = append(a.methodLoops, object{"method_id": id, "max_loop_depth": maxLoopDepth(d.Body, 0)})
 		}
 		a.methodRows = append(a.methodRows, row)
 	}
@@ -588,7 +589,72 @@ func (a *analysis) body(m method) {
 	}
 	a.walkBody(m, m.decl.Body)
 }
+func maxLoopDepth(node ast.Node, depth int) int {
+	if node == nil {
+		return depth
+	}
+	best := depth
+	ast.Inspect(node, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ForStmt:
+			if n.Init != nil {
+				if d := maxLoopDepth(n.Init, depth); d > best {
+					best = d
+				}
+			}
+			if depth+1 > best {
+				best = depth + 1
+			}
+			if n.Cond != nil {
+				if d := maxLoopDepth(n.Cond, depth+1); d > best {
+					best = d
+				}
+			}
+			if n.Post != nil {
+				if d := maxLoopDepth(n.Post, depth+1); d > best {
+					best = d
+				}
+			}
+			if n.Body != nil {
+				if d := maxLoopDepth(n.Body, depth+1); d > best {
+					best = d
+				}
+			}
+			return false
+		case *ast.RangeStmt:
+			if n.Key != nil {
+				if d := maxLoopDepth(n.Key, depth); d > best {
+					best = d
+				}
+			}
+			if n.Value != nil {
+				if d := maxLoopDepth(n.Value, depth); d > best {
+					best = d
+				}
+			}
+			if n.X != nil {
+				if d := maxLoopDepth(n.X, depth); d > best {
+					best = d
+				}
+			}
+			if depth+1 > best {
+				best = depth + 1
+			}
+			if n.Body != nil {
+				if d := maxLoopDepth(n.Body, depth+1); d > best {
+					best = d
+				}
+			}
+			return false
+		}
+		return true
+	})
+	return best
+}
 func (a *analysis) walkBody(m method, node ast.Node) {
+	a.walkBodyDepth(m, node, 0)
+}
+func (a *analysis) walkBodyDepth(m method, node ast.Node, loopDepth int) {
 	if node == nil {
 		return
 	}
@@ -596,6 +662,34 @@ func (a *analysis) walkBody(m method, node ast.Node) {
 	info := u.group.info
 	ast.Inspect(node, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.ForStmt:
+			if n.Init != nil {
+				a.walkBodyDepth(m, n.Init, loopDepth)
+			}
+			if n.Cond != nil {
+				a.walkBodyDepth(m, n.Cond, loopDepth+1)
+			}
+			if n.Post != nil {
+				a.walkBodyDepth(m, n.Post, loopDepth+1)
+			}
+			if n.Body != nil {
+				a.walkBodyDepth(m, n.Body, loopDepth+1)
+			}
+			return false
+		case *ast.RangeStmt:
+			if n.Key != nil {
+				a.walkBodyDepth(m, n.Key, loopDepth)
+			}
+			if n.Value != nil {
+				a.walkBodyDepth(m, n.Value, loopDepth)
+			}
+			if n.X != nil {
+				a.walkBodyDepth(m, n.X, loopDepth)
+			}
+			if n.Body != nil {
+				a.walkBodyDepth(m, n.Body, loopDepth+1)
+			}
+			return false
 		case *ast.SelectorExpr:
 			if sel := info.Selections[n]; sel != nil && sel.Kind() == types.FieldVal {
 				if field, ok := sel.Obj().(*types.Var); ok {
@@ -632,12 +726,12 @@ func (a *analysis) walkBody(m method, node ast.Node) {
 		case *ast.CompositeLit:
 			a.use(u, m.owner, m.id, "local", n.Type)
 		case *ast.CallExpr:
-			a.call(m, n)
+			a.call(m, n, loopDepth)
 		}
 		return true
 	})
 }
-func (a *analysis) call(m method, c *ast.CallExpr) {
+func (a *analysis) call(m method, c *ast.CallExpr, loopDepth int) {
 	if !a.allow() {
 		return
 	}
@@ -711,6 +805,9 @@ func (a *analysis) call(m method, c *ast.CallExpr) {
 		fromMethod = m.id
 	}
 	a.calls = append(a.calls, object{"from_class": m.owner, "from_method": fromMethod, "to_class": targetClass, "to_method": targetMethod, "target_label": a.code(c.Fun), "dispatch": dispatch, "resolution": resolution, "file": u.Path, "line": line, "column": col, "code": a.code(c)})
+	if loopDepth > 0 && m.id != "" {
+		a.callLoops = append(a.callLoops, object{"from_method": m.id, "to_method": targetMethod, "file": u.Path, "line": line, "loop_depth": loopDepth})
+	}
 }
 
 // ast-decisions-v1: baseline one plus if/for/range, non-default switch/select
@@ -815,7 +912,28 @@ func (a *analysis) report() object {
 	if a.partial && len(a.diagnostics) == 0 {
 		a.diagnostics = append(a.diagnostics, "Dynamic interface or function-value calls remain unresolved; runtime targets are not inferred")
 	}
-	details := object{"enumeration_complete": a.complete, "definition": "source-types-state/v1", "type_uses": a.typeUses, "class_states": a.states, "cohesion": []object{}, "method_metrics": a.metrics, "inheritance": a.inheritance}
+	sort.Slice(a.methodLoops, func(i, j int) bool {
+		return a.methodLoops[i]["method_id"].(string) < a.methodLoops[j]["method_id"].(string)
+	})
+	sort.Slice(a.callLoops, func(i, j int) bool {
+		ci, cj := a.callLoops[i], a.callLoops[j]
+		if ci["file"].(string) != cj["file"].(string) {
+			return ci["file"].(string) < cj["file"].(string)
+		}
+		if ci["line"].(int) != cj["line"].(int) {
+			return ci["line"].(int) < cj["line"].(int)
+		}
+		if ci["from_method"].(string) != cj["from_method"].(string) {
+			return ci["from_method"].(string) < cj["from_method"].(string)
+		}
+		ti, _ := ci["to_method"].(string)
+		tj, _ := cj["to_method"].(string)
+		if ti != tj {
+			return ti < tj
+		}
+		return ci["loop_depth"].(int) < cj["loop_depth"].(int)
+	})
+	details := object{"enumeration_complete": a.complete, "definition": "source-types-state/v1", "type_uses": a.typeUses, "class_states": a.states, "cohesion": []object{}, "method_metrics": a.metrics, "inheritance": a.inheritance, "method_loops": a.methodLoops, "call_loops": a.callLoops}
 	analyzer := object{"language": "go", "backend": "go-ast-types", "status": status, "files": len(a.units), "version": runtime.Version(), "project": nil, "diagnostics": a.diagnostics}
 	return object{"status": status, "java_release": 0, "analyzers": []object{analyzer}, "files": len(a.units), "classes": a.classes, "methods": a.methodRows, "calls": a.calls, "diagnostics": a.diagnostics, "details": details}
 }

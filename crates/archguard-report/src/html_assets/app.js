@@ -6,7 +6,8 @@
     { id: "overview", labelKey: "tabOverview" },
     { id: "graph", labelKey: "tabGraph" },
     { id: "dsm", labelKey: "tabDsm" },
-    { id: "services", labelKey: "tabServices" }
+    { id: "services", labelKey: "tabServices" },
+    { id: "deep", labelKey: "tabDeepAnalysis" }
   ];
 
   function createState(data) {
@@ -22,7 +23,21 @@
       graphFilter: { query: "", scc: "all", violationsOnly: false, focusNode: null },
       graphZoom: { tx: 0, ty: 0, scale: 1 },
       dsmState: { cellSize: 22, query: "", collapseMode: "none", collapsed: {} },
-      servicesFilter: { query: "", focusId: null }
+      servicesFilter: { query: "", focusId: null },
+      deepFilter: {
+        hotspotArchetype: "",
+        hotspotSeverity: "",
+        hotspotSort: "score",
+        hotspotQuery: "",
+        loopKind: "",
+        loopSort: "depth",
+        loopQuery: "",
+        deadExposure: "internal",
+        deadSort: "location",
+        deadQuery: "",
+        couplingSort: "self_calls",
+        couplingQuery: ""
+      }
     };
   }
 
@@ -150,8 +165,15 @@
     for (var i = 0; i < TABS.length; i += 1) {
       (function (tab, index) {
         var emptySvc = tab.id === "services" && !(state.data.services && state.data.services.present);
+        var emptyDeep = tab.id === "deep" && !(
+          state.data.hotspot_profiles ||
+          state.data.loop_depth ||
+          state.data.dead_code ||
+          state.data.service_coupling
+        );
+        var isEmpty = emptySvc || emptyDeep;
         var btn = core.el("button", {
-          className: "tab-btn" + (state.tab === tab.id ? " active" : "") + (emptySvc ? " is-empty" : ""),
+          className: "tab-btn" + (state.tab === tab.id ? " active" : "") + (isEmpty ? " is-empty" : ""),
           type: "button",
           role: "tab",
           "aria-selected": state.tab === tab.id ? "true" : "false",

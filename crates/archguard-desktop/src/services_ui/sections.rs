@@ -7,6 +7,7 @@ use archguard_engine::AnalysisRun;
 use archguard_engine::core::{CallAnalysis, ServiceTopology};
 
 use super::contracts;
+use super::coupling;
 use super::patterns;
 use super::state::ServicesState;
 
@@ -24,4 +25,14 @@ pub fn read(s: &mut ServicesState, root: &Path, run: &AnalysisRun, calls: &CallA
         topology,
     ));
     s.contracts = contracts::Contracts::new(archguard_engine::read_api_contracts(root, topology));
+    s.coupling = coupling::Coupling::from_result(
+        archguard_engine::analyze_service_coupling_with_inputs(
+            root,
+            &run.config,
+            &run.graph,
+            topology,
+            Some(calls),
+        )
+        .map_err(|e| e.to_string()),
+    );
 }

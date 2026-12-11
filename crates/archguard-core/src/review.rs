@@ -16,6 +16,49 @@ pub enum OrphanPolicy {
     Error,
 }
 
+/// `[review.hotspot_thresholds]` — configurable severity tiers and 5D archetype
+/// cutoffs for correlated hotspot profiles (ADR 0035).
+///
+/// Severity tiers are monotonic (`critical >= high >= medium >= low >= 0.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HotspotThresholdsConfig {
+    /// Composite score threshold for `Critical` hotspot severity.
+    pub critical: f64,
+    /// Composite score threshold for `High` hotspot severity.
+    pub high: f64,
+    /// Composite score threshold for `Medium` hotspot severity.
+    pub medium: f64,
+    /// Composite score threshold for `Low` hotspot severity.
+    pub low: f64,
+    /// Minimum complexity score to qualify as high complexity.
+    pub min_complexity: f64,
+    /// Minimum source line count (LOC) to qualify as a large module.
+    pub min_lines: u64,
+    /// Minimum commit touches within the Git window to qualify as high churn.
+    pub min_churn: u32,
+    /// Minimum active span in days between first and last commit for chronic hotspots.
+    pub min_active_days: u32,
+    /// Maximum bus-factor-50 author count to flag a bus-factor risk.
+    pub max_bus_factor: u32,
+}
+
+impl Default for HotspotThresholdsConfig {
+    fn default() -> Self {
+        Self {
+            critical: 80.0,
+            high: 60.0,
+            medium: 40.0,
+            low: 20.0,
+            min_complexity: 25.0,
+            min_lines: 500,
+            min_churn: 10,
+            min_active_days: 90,
+            max_bus_factor: 1,
+        }
+    }
+}
+
 /// Optional review settings. Candidates are not proof of dead code.
 ///
 /// The KPI gates (R30) are `None` = off by default: an unconfigured gate
@@ -43,6 +86,9 @@ pub struct ReviewConfig {
     pub max_propagation_cost: Option<f64>,
     /// Gate: `accept-risk` decisions must carry an ADR link.
     pub adr_required_on_accept_risk: bool,
+    /// Configurable severity tiers and 5D archetype thresholds (ADR 0035).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotspot_thresholds: Option<HotspotThresholdsConfig>,
 }
 
 impl Default for ReviewConfig {
@@ -74,6 +120,7 @@ impl Default for ReviewConfig {
             max_tangledness: None,
             max_propagation_cost: None,
             adr_required_on_accept_risk: false,
+            hotspot_thresholds: None,
         }
     }
 }
@@ -118,6 +165,15 @@ pub struct SourceEvidence {
     pub lines: Option<u64>,
     /// Number of commits touching this file, not lines changed.
     pub changes: Option<u32>,
+    /// Unix timestamp (seconds) of the earliest commit touching this file in the Git window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_commit_ts: Option<i64>,
+    /// Unix timestamp (seconds) of the latest commit touching this file in the Git window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_commit_ts: Option<i64>,
+    /// Active days span (or distinct commit days) for this file in the Git window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

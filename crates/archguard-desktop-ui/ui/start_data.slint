@@ -1,6 +1,7 @@
 // Data of the Start tab, set from src/start_ui.rs as one StartModel.
 import { Theme } from "theme.slint";
 import { KpiItem } from "widgets.slint";
+import { HotspotProfilesData } from "review_insights.slint";
 
 // tone: 0 accent, 1 muted, 2 test gap, 3 covered, 4 low, 5 medium, 6 high,
 // 7 rgb (measured complexity). shade > 0 lightens, < 0 darkens.
@@ -196,6 +197,7 @@ export struct StartGlance {
     history-status: string,
     reveal: bool,
     profile: bool,
+    hotspots: HotspotProfilesData,
 }
 
 export struct StartModel {
@@ -332,6 +334,8 @@ export global StartData {
     callback detail-action(int);
     // "Open in source graph" for a node of the source dependencies.
     callback open-source(string);
+    // Open a project-relative source file from 5D Hotspot Profiles in the editor.
+    callback open-hotspot-file(string);
     // 0 architecture, 1 services.
     callback set-mode(int);
     // which: 0 deployment, 1 source, 2 kind, 3 direction (StartServices).

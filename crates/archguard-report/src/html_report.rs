@@ -21,6 +21,7 @@ const OVERVIEW_JS: &str = include_str!("html_assets/overview.js");
 const GRAPH_JS: &str = include_str!("html_assets/graph.js");
 const DSM_JS: &str = include_str!("html_assets/dsm.js");
 const SERVICES_JS: &str = include_str!("html_assets/services.js");
+const DEEP_ANALYSIS_JS: &str = include_str!("html_assets/deep_analysis.js");
 const APP_JS: &str = include_str!("html_assets/app.js");
 
 /// All embedded asset files with their repository-relative labels (for static lint tests).
@@ -34,6 +35,7 @@ pub(crate) const ALL_ASSETS: &[(&str, &str)] = &[
     ("graph.js", GRAPH_JS),
     ("dsm.js", DSM_JS),
     ("services.js", SERVICES_JS),
+    ("deep_analysis.js", DEEP_ANALYSIS_JS),
     ("app.js", APP_JS),
 ];
 
@@ -116,6 +118,7 @@ pub(crate) fn script_bundle() -> String {
         GRAPH_JS,
         DSM_JS,
         SERVICES_JS,
+        DEEP_ANALYSIS_JS,
         APP_JS,
     ] {
         out.push_str(chunk);

@@ -162,6 +162,7 @@ export component ReviewList inherits VerticalLayout {
         vertical-stretch: 1;
         data: root.data.insights;
         reveal(name) => { root.action("review-reveal", name); }
+        open-source(file) => { root.action("review-open-file", file); }
     }
     if !root.data.insights.open && root.data.available && root.data.items.length == 0: Text {
         text: root.data.orphans-only ? @tr("No orphan candidates in this view.") : @tr("No review candidates in this view.");

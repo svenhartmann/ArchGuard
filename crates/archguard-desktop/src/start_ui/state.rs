@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::coverage_detail::Files;
 use super::evidence::{self, Evidence, Scope};
+use super::hotspot_profiles::HotspotProfilesState;
 use super::kpis::Glance;
 use super::layout::{self, Layout, Region};
 use super::scene::{self, Camera};
@@ -96,6 +97,8 @@ pub struct StartState {
     pub(super) sections: BTreeMap<String, bool>,
     /// The project's review KPIs below the World (independent of scope).
     pub(super) glance: Glance,
+    /// Correlated 5D hotspot archetypes for the project (ADR 0035, R5).
+    pub(super) hotspots: HotspotProfilesState,
     /// Imported test coverage per source file.
     pub(super) files: Files,
     // Derived from the above by `refresh`.
@@ -135,6 +138,7 @@ pub(super) fn from_evidence(ev: Evidence, services: Option<ServicesWorld>) -> St
         open_connections: BTreeSet::new(),
         sections: BTreeMap::new(),
         glance: Glance::default(),
+        hotspots: HotspotProfilesState::default(),
         files: Files::default(),
         scope: Scope::default(),
         layout: Layout::default(),

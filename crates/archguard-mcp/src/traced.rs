@@ -36,6 +36,7 @@ impl ArchguardTools {
         router.merge(Self::boundary_router());
         router.merge(Self::history_router());
         router.merge(Self::impact_router());
+        router.merge(Self::deep_analysis_router());
         #[cfg(feature = "db")]
         router.merge(Self::db_router());
         router

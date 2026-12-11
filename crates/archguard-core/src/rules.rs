@@ -195,7 +195,7 @@ pub enum MetricLevel {
     File,
 }
 
-/// The nine declarative fitness rule kinds (ADR 0032).
+/// Declarative fitness rule kinds (ADR 0032, ADR 0035).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FitnessRuleKind {
@@ -205,6 +205,7 @@ pub enum FitnessRuleKind {
     ForbidSharedTable,
     ForbidDirectTableAccess,
     ForbidSyncCallFromEventHandler,
+    ForbidServiceSelfCall,
     RequireOwner,
     OnlyDependOnPublicApi,
     NamingConvention,
@@ -219,11 +220,27 @@ impl FitnessRuleKind {
             Self::ForbidSharedTable => "forbid_shared_table",
             Self::ForbidDirectTableAccess => "forbid_direct_table_access",
             Self::ForbidSyncCallFromEventHandler => "forbid_sync_call_from_event_handler",
+            Self::ForbidServiceSelfCall => "forbid_service_self_call",
             Self::RequireOwner => "require_owner",
             Self::OnlyDependOnPublicApi => "only_depend_on_public_api",
             Self::NamingConvention => "naming_convention",
         }
     }
+}
+
+/// One `[[rules.cypher]]` declarative read-only openCypher constraint (ADR 0035).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CypherRule {
+    pub id: String,
+    pub severity: FitnessSeverity,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub message: String,
+    pub query: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rich_graph: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_unmeasured: Option<OnUnmeasured>,
 }
 
 /// One `[[rules.custom]]` declarative fitness rule (or an expanded built-in pack rule).

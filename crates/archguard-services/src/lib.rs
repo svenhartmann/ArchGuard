@@ -21,6 +21,9 @@ mod ossie_parse;
 pub(crate) mod ossie_scan;
 #[cfg(test)]
 mod ossie_tests;
+pub mod service_coupling;
+#[cfg(test)]
+mod service_coupling_tests;
 pub mod service_data_classification;
 #[cfg(test)]
 mod service_data_classification_tests;
@@ -38,4 +41,4 @@ pub use graphql_model::{
 };
 pub use odcs_changes::{compare_odcs_baseline, save_odcs_baseline};
 pub use service_data_classification::{finalize_classifications, scan_custom_annotations};
-pub use services::{analyze_service_set, analyze_services};
+pub use services::{analyze_service_set, analyze_services, analyze_services_with_config};

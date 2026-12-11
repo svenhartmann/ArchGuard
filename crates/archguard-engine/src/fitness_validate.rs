@@ -10,6 +10,9 @@ use archguard_core::{
     RulesConfig, StringOrList, builtin_packs, find_pack, resolve_pack,
 };
 
+#[path = "fitness_validate_deep.rs"]
+pub(crate) mod deep;
+
 pub const MAX_CUSTOM_RULES: usize = 500;
 pub const MAX_PATTERNS_PER_LIST: usize = 100;
 pub const MAX_PATTERN_BYTES: usize = 1024;
@@ -24,6 +27,7 @@ pub fn validate_fitness_rules(rules: &RulesConfig) -> Result<(), ArchguardError>
     validate_pack_mapping(&rules.pack_mapping, &active_packs)?;
     validate_pack_overrides(&rules.pack_overrides, &active_packs)?;
     validate_custom_rules(&rules.custom, &active_packs)?;
+    deep::validate_cypher_rules(&rules.cypher, &rules.custom, &active_packs)?;
     Ok(())
 }
 
@@ -198,7 +202,8 @@ fn validate_kind_fields(
             &["scope", "unless", "unless_contracted", "access_mode"]
         }
         FitnessRuleKind::ForbidDirectTableAccess => &["scope", "unless", "access_mode"],
-        FitnessRuleKind::ForbidSyncCallFromEventHandler => &["scope", "unless"],
+        FitnessRuleKind::ForbidSyncCallFromEventHandler
+        | FitnessRuleKind::ForbidServiceSelfCall => &["scope", "unless"],
         FitnessRuleKind::RequireOwner => &["scope", "unless", "on_unmeasured"],
         FitnessRuleKind::OnlyDependOnPublicApi => &["modules", "public_api", "unless"],
         FitnessRuleKind::NamingConvention => &["scope", "must_match", "must_not_match", "unless"],

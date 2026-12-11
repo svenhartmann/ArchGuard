@@ -513,3 +513,84 @@ msgstr "Ziel: {}"
 
 msgid "Caller and target: {}"
 msgstr "Aufrufer und Ziel: {}"
+
+msgid "unmeasured"
+msgstr "nicht gemessen"
+
+msgid "type"
+msgstr "Typ"
+
+msgid "Loop depth & N+1"
+msgstr "Schleifentiefe & N+1"
+
+msgid "Loop depth & N+1 ({})"
+msgstr "Schleifentiefe & N+1 ({})"
+
+msgid "Unreferenced symbols"
+msgstr "Unreferenzierte Symbole"
+
+msgid "Unreferenced symbols ({})"
+msgstr "Unreferenzierte Symbole ({})"
+
+msgid "Computing loop depth and static N+1 candidates …"
+msgstr "Schleifentiefe und statische N+1-Kandidaten werden berechnet …"
+
+msgid "{} nested loop hotspots · {} static N+1 candidates. Static screening from call-graph loop nesting and SQL/HTTP/gRPC sites, not runtime traces."
+msgstr "{} verschachtelte Schleifen-Hotspots · {} statische N+1-Kandidaten. Statisches Screening aus Call-Graph-Schleifentiefe und SQL-/HTTP-/gRPC-Stellen, keine Laufzeit-Traces."
+
+msgid "Unmeasured languages: {}. Loop depth is not instrumented for those languages and stays unmeasured, never zero."
+msgstr "Nicht gemessene Sprachen: {}. Die Schleifentiefe ist für diese Sprachen nicht instrumentiert und bleibt ungemessen, niemals null."
+
+msgid "Static N+1 candidates ({})"
+msgstr "Statische N+1-Kandidaten ({})"
+
+msgid "No static N+1 candidates detected in measured languages."
+msgstr "Keine statischen N+1-Kandidaten in gemessenen Sprachen erkannt."
+
+msgid "loop depth {}"
+msgstr "Schleifentiefe {}"
+
+msgid "Call chain: {}"
+msgstr "Aufrufkette: {}"
+
+msgid "Nested loop hotspots ({})"
+msgstr "Verschachtelte Schleifen-Hotspots ({})"
+
+msgid "No nested loop hotspots detected in measured languages."
+msgstr "Keine verschachtelten Schleifen-Hotspots in gemessenen Sprachen erkannt."
+
+msgid "local {} · transitive {}"
+msgstr "lokal {} · transitiv {}"
+
+msgid "recursive loop cycle"
+msgstr "rekursiver Schleifenzyklus"
+
+msgid "Language coverage"
+msgstr "Sprachabdeckung"
+
+msgid "{} methods analyzed"
+msgstr "{} Methoden analysiert"
+
+msgid "Screening call graph for unreferenced symbols …"
+msgstr "Aufrufgraph wird auf unreferenzierte Symbole geprüft …"
+
+msgid "Static dead-code screening only: reflection, dependency injection, dynamic dispatch and external callers are not statically visible. Verify references before removing any symbol."
+msgstr "Nur statisches Dead-Code-Screening: Reflection, Dependency Injection, dynamischer Dispatch und externe Aufrufer sind statisch nicht sichtbar. Referenzen vor dem Entfernen eines Symbols prüfen."
+
+msgid "Internal ({})"
+msgstr "Intern ({})"
+
+msgid "Exported ({})"
+msgstr "Exportiert ({})"
+
+msgid "{} entry points excluded"
+msgstr "{} Einstiegspunkte ausgeschlossen"
+
+msgid "No unreferenced exported symbols in this screening scope."
+msgstr "Keine unreferenzierten exportierten Symbole in diesem Screening-Bereich."
+
+msgid "No unreferenced internal symbols in this screening scope."
+msgstr "Keine unreferenzierten internen Symbole in diesem Screening-Bereich."
+
+msgid "{} symbols · {} unresolved calls"
+msgstr "{} Symbole · {} unaufgelöste Aufrufe"

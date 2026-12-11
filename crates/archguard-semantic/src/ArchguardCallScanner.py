@@ -62,6 +62,8 @@ class Measure(ast.NodeVisitor):
         self.cognitive = 0
         self.depth = 0
         self.max_nesting = 0
+        self.loop_depth = 0
+        self.max_loop_depth = 0
         self.operators = set()
         self.operands = set()
         self.operator_count = 0
@@ -95,9 +97,25 @@ class Measure(ast.NodeVisitor):
         if isinstance(node, (ast.stmt, ast.expr)):
             self.operator(type(node).__name__, node)
         if isinstance(node, COMPREHENSIONS):
-            for generator in node.generators:
-                self.cyclomatic += 1 + len(generator.ifs)
+            return self.visit_comprehension(node)
         self.generic_visit(node)
+
+    def visit_comprehension(self, node):
+        added = 0
+        for generator in node.generators:
+            self.cyclomatic += 1 + len(generator.ifs)
+            self.visit(generator.iter)
+            self.loop_depth += 1
+            added += 1
+            self.max_loop_depth = max(self.max_loop_depth, self.loop_depth)
+            self.visit(generator.target)
+            self.all(generator.ifs)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.loop_depth -= added
 
     def branch(self, node, ladder):
         self.operator("If", node)
@@ -117,20 +135,32 @@ class Measure(ast.NodeVisitor):
     def visit_If(self, node):
         self.branch(node, False)
 
-    def loop(self, node, header):
+    def loop(self, node, header, header_in_loop=False):
         self.operator(type(node).__name__, node)
         self.cyclomatic += 1
         self.cognitive += 1 + self.depth
-        self.all(header)
-        self.nested(node.body + node.orelse)
+        if header_in_loop:
+            self.loop_depth += 1
+            self.max_loop_depth = max(self.max_loop_depth, self.loop_depth)
+            self.all(header)
+            self.nested(node.body)
+            self.loop_depth -= 1
+        else:
+            self.all(header)
+            self.loop_depth += 1
+            self.max_loop_depth = max(self.max_loop_depth, self.loop_depth)
+            self.nested(node.body)
+            self.loop_depth -= 1
+        if node.orelse:
+            self.nested(node.orelse)
 
     def visit_For(self, node):
-        self.loop(node, [node.target, node.iter])
+        self.loop(node, [node.target, node.iter], False)
 
     visit_AsyncFor = visit_For
 
     def visit_While(self, node):
-        self.loop(node, [node.test])
+        self.loop(node, [node.test], True)
 
     def visit_Try(self, node):
         self.operator("Try", node)
@@ -383,6 +413,9 @@ class Collector:
             "distinct_operands": len(measure.operands), "operators": measure.operator_count,
             "operands": measure.operand_count, "source_lines": len(measure.lines),
         })
+        self.out["method_loops"].append({
+            "method_id": identity, "max_loop_depth": measure.max_loop_depth,
+        })
         return identity
 
     def table(self, class_id):
@@ -468,6 +501,47 @@ class Collector:
         return text if len(text) <= CODE_LIMIT else text[:CODE_LIMIT - 3] + "..."
 
 
+def iter_calls_with_depth(nodes):
+    """Yield `(ast.Call, loop_depth)` in pre-order while tracking lexical loop depth."""
+    def walk(node, depth):
+        if isinstance(node, ast.Call):
+            yield (node, depth)
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            yield from walk(node.target, depth)
+            yield from walk(node.iter, depth)
+            for stmt in node.body:
+                yield from walk(stmt, depth + 1)
+            for stmt in node.orelse:
+                yield from walk(stmt, depth)
+            return
+        if isinstance(node, ast.While):
+            yield from walk(node.test, depth + 1)
+            for stmt in node.body:
+                yield from walk(stmt, depth + 1)
+            for stmt in node.orelse:
+                yield from walk(stmt, depth)
+            return
+        if isinstance(node, COMPREHENSIONS):
+            d = depth
+            for generator in node.generators:
+                yield from walk(generator.iter, d)
+                d += 1
+                yield from walk(generator.target, d)
+                for cond in generator.ifs:
+                    yield from walk(cond, d)
+            if isinstance(node, ast.DictComp):
+                yield from walk(node.key, d)
+                yield from walk(node.value, d)
+            else:
+                yield from walk(node.elt, d)
+            return
+        for child in ast.iter_child_nodes(node):
+            yield from walk(child, depth)
+
+    for part in nodes:
+        yield from walk(part, 0)
+
+
 class Resolver:
     def __init__(self, collectors, diagnostics):
         self.collectors = collectors
@@ -490,6 +564,7 @@ class Resolver:
                     self.resolve_scope(collector, *scope)
             except RecursionError:
                 collector.out["calls"].clear()
+                collector.out["call_loops"].clear()
                 self.diagnostics.append(f"{collector.path}: calls nested too deeply; none reported")
         if self.count > CALL_LIMIT:
             self.diagnostics.append(f"Call budget of {CALL_LIMIT} sites reached; later call sites are omitted.")
@@ -498,7 +573,7 @@ class Resolver:
         ctx = {"module": collector, "class_id": class_id, "self": None, "locals": set(), "imports": {}}
         if func is not None:
             ctx.update(function_names(collector, func, class_id))
-        for node in (n for part in nodes for n in ast.walk(part) if isinstance(n, ast.Call)):
+        for node, loop_depth in iter_calls_with_depth(nodes):
             self.count += 1
             if self.count > CALL_LIMIT:
                 return
@@ -510,6 +585,11 @@ class Resolver:
                 "resolution": resolution, "file": collector.path, "line": node.lineno,
                 "column": node.col_offset + 1, "code": collector.text(node),
             })
+            if loop_depth > 0 and from_method is not None:
+                collector.out["call_loops"].append({
+                    "from_method": from_method, "to_method": to_method,
+                    "file": collector.path, "line": node.lineno, "loop_depth": loop_depth,
+                })
 
     def lookup(self, ctx, name):
         if name in ctx["imports"]:
@@ -612,7 +692,9 @@ def parse(file, diagnostics):
     path = file["path"]
     try:
         tree = ast.parse(file["content"], filename=path)
-        collector = Collector(path, file["content"], {"classes": [], "methods": [], "metrics": [], "calls": []})
+        collector = Collector(path, file["content"], {
+            "classes": [], "methods": [], "metrics": [], "calls": [], "method_loops": [], "call_loops": []
+        })
         collector.walk(tree.body, "", None)
         return collector
     except SyntaxError as error:
@@ -625,13 +707,17 @@ def parse(file, diagnostics):
 def main():
     files = json.load(sys.stdin)["files"]
     out = {"version": sys.version.split()[0], "classes": [], "methods": [], "metrics": [], "calls": [],
-           "diagnostics": []}
+           "method_loops": [], "call_loops": [], "diagnostics": []}
     collectors = [c for c in (parse(file, out["diagnostics"]) for file in files) if c]
     Resolver(collectors, out["diagnostics"]).run()
     for collector in collectors:
         collector.out["calls"].sort(key=lambda call: (call["line"], call["column"]))
         for key, values in collector.out.items():
             out[key].extend(values)
+    out["method_loops"].sort(key=lambda entry: entry["method_id"])
+    out["call_loops"].sort(key=lambda site: (
+        site["file"], site["line"], site["from_method"], site["to_method"] or "", site["loop_depth"]
+    ))
     json.dump(out, sys.stdout)
 
 
