@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::cells::{Lines, cell, text, vcell};
 use super::snapshot::{Snapshot, add_filters, base, extend};
-use crate::start_ui::coverage_detail::share;
+use crate::coverage_detail::share;
 
 /// The Quality tab's reports (`quality_ui::inputs::Inputs`).
 pub struct QualityInput<'a> {

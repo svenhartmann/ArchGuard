@@ -20,6 +20,7 @@ mod compare;
 mod compare_ui;
 mod config_editor;
 mod context;
+mod coverage_detail;
 mod db_ui;
 mod deferred;
 mod diagram;
@@ -72,6 +73,7 @@ mod screens_ui;
 #[cfg(test)]
 mod security_check;
 mod security_ui;
+mod sequence_diagram;
 mod services_ui;
 mod settings;
 mod settings_file;

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use archguard_engine::{CoverageCounter, CoverageReview, TestCoverageReport};
 
 use super::lines::{kind, line};
+pub(crate) use crate::coverage_detail::share;
 use crate::format::{Locale, UNKNOWN};
 use crate::ui::StartLine;
 
@@ -74,12 +75,6 @@ impl Files {
         f.score
             .filter(|s| usable && fresh && measured && s.is_finite())
     }
-}
-
-/// The covered share of a valid counter, 0 to 1: the one rule for a
-/// usable coverage count everywhere (`total > 0`, `covered <= total`).
-pub(crate) fn share(c: &CoverageCounter) -> Option<f64> {
-    (c.total > 0 && c.covered <= c.total).then(|| c.covered as f64 / c.total as f64)
 }
 
 /// `coverageCounterText`: `75.0% (3 / 4)`, `—` without a valid count.

@@ -14,37 +14,7 @@ pub fn layout(nodes: usize, edges: &[(usize, usize)]) -> Layout {
     place::layout(&layered::grid(nodes, edges))
 }
 
-/// The card's label in at most two lines of 24 characters, as
-/// `arc42NameLines`: the first ends after its last "/" when it has one,
-/// the second ends in "…" when the label is longer.
-pub fn name_lines(label: &str) -> (String, String) {
-    let chars: Vec<char> = label.chars().collect();
-    if chars.len() <= 24 {
-        return (label.to_string(), String::new());
-    }
-    // After the last "/", else before the last capital that starts a word
-    // (`AbstractSerializableSet|Decorator`), else after 24 characters.
-    let word = (1..24)
-        .rev()
-        .find(|&i| chars[i].is_uppercase() && chars[i - 1].is_lowercase());
-    let cut = chars[..24]
-        .iter()
-        .rposition(|&c| c == '/')
-        .filter(|&i| i > 0)
-        .map(|i| i + 1)
-        .or(word)
-        .unwrap_or(24);
-    let skip = chars[cut..]
-        .iter()
-        .take_while(|c| c.is_whitespace())
-        .count();
-    let rest = &chars[cut + skip..];
-    let mut second: String = rest.iter().take(24).collect();
-    if rest.len() > 24 {
-        second.push('…');
-    }
-    (chars[..cut].iter().collect(), second)
-}
+pub(crate) use crate::sequence_diagram::name_lines;
 
 /// What a PlantUML node is drawn as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

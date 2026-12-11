@@ -9,7 +9,7 @@ use archguard_engine::{DuplicateGroup, QualityHistoryReport};
 use super::card::{Builder, Card, Kind, Line};
 use super::lang::{self, number, percent};
 use super::rows::{HistoryRow, MutationRow, TestRow};
-use crate::start_ui::coverage_detail::share;
+use crate::coverage_detail::share;
 use crate::tab_support::Texts;
 
 fn opt<T: ToString>(v: Option<T>) -> String {

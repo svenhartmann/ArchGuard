@@ -62,7 +62,7 @@ fn sequence(s: &State, texts: &Texts) -> ArcFigure {
     let method = s.element.as_ref().filter(|e| e.kind == ElementKind::Method);
     method
         .and_then(|e| archguard_engine::report::class_sequence(texts.doc_lang(), &s.idx.a, &e.id))
-        .map(|d| crate::architecture_ui::sequence::figure(&d, String::new(), String::new(), texts))
+        .map(|d| crate::sequence_diagram::figure(&d, String::new(), String::new(), texts))
         .unwrap_or_default()
 }
 
