@@ -1,6 +1,6 @@
 //! Routers, routes, the interpreter state and the route access fold.
 use super::text::*;
-use archguard_core::{AccessState, DiagnosticSeverity, EndpointAccess, UiFlow, UiFlowDiagnostic};
+use archguard_core::{AccessState, DiagnosticSeverity, UiFlowDiagnostic};
 use archguard_flow_common::extract_ctx::{ExtractContext, gap};
 use std::collections::HashMap;
 
@@ -110,11 +110,19 @@ pub(super) struct Frame {
     pub(super) ret: Option<usize>,
 }
 
+/// Dispatch hooks breaking mutual recursion between `chain`, `walk` and `stmt`.
+#[derive(Clone, Copy)]
+pub(super) struct Hooks<'a> {
+    pub(super) eval: fn(&mut Interp<'a>, &mut Frame, usize, (usize, usize)) -> Option<usize>,
+    pub(super) block: fn(&mut Interp<'a>, &mut Frame, usize, (usize, usize)),
+}
+
 pub(super) struct Interp<'a> {
     pub(super) ctx: &'a ExtractContext<'a>,
     pub(super) srcs: &'a [Src],
     pub(super) mine: &'a [usize],
     pub(super) module: &'a Module,
+    pub(super) hooks: Hooks<'a>,
     pub(super) funcs: Vec<Func>,
     pub(super) consts: HashMap<String, String>,
     pub(super) routers: Vec<Router>,
@@ -165,36 +173,13 @@ pub(super) fn const_of(s: &Src, line: &str) -> Option<(String, String)> {
     Some((name.to_string(), s.lit((off, off + rest.len()))?))
 }
 
-/// Whether `name(` is called somewhere in `all` (not its own declaration).
-pub(super) fn is_called(all: &str, name: &str) -> bool {
-    all.match_indices(&format!("{name}(")).any(|(p, _)| {
-        let before = &all[..p];
-        let line = &before[before.rfind('\n').map_or(0, |x| x + 1)..];
-        !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
-            && !(line.trim_start().starts_with("func ") && !line.contains('{'))
-    })
-}
-
-pub(super) fn takes_router(params: &str) -> bool {
-    const TYPES: [&str; 8] = [
-        "Router",
-        "RouterGroup",
-        "Echo",
-        "Group",
-        "ServeMux",
-        "Engine",
-        "IRoutes",
-        "IRouter",
-    ];
-    TYPES.iter().any(|t| params.contains(t))
-}
-
 impl<'a> Interp<'a> {
     pub(super) fn new(
         ctx: &'a ExtractContext<'a>,
         srcs: &'a [Src],
         mine: &'a [usize],
         module: &'a Module,
+        hooks: Hooks<'a>,
     ) -> Self {
         let mut funcs = Vec::new();
         let mut consts = HashMap::new();
@@ -207,6 +192,7 @@ impl<'a> Interp<'a> {
             srcs,
             mine,
             module,
+            hooks,
             funcs,
             consts,
             routers: vec![],
@@ -218,6 +204,19 @@ impl<'a> Interp<'a> {
             depth: 0,
             seen: Default::default(),
         }
+    }
+
+    pub(super) fn eval_expr(
+        &mut self,
+        fr: &mut Frame,
+        src: usize,
+        range: (usize, usize),
+    ) -> Option<usize> {
+        (self.hooks.eval)(self, fr, src, range)
+    }
+
+    pub(super) fn run_block(&mut self, fr: &mut Frame, src: usize, range: (usize, usize)) {
+        (self.hooks.block)(self, fr, src, range);
     }
 
     pub(super) fn note(&mut self, src: usize, off: usize, m: impl Into<String>) {
@@ -243,29 +242,6 @@ impl<'a> Interp<'a> {
     pub(super) fn at(&self, src: usize, off: usize) -> (String, u32) {
         let s = &self.srcs[src];
         (s.rel.clone(), lines_before(&s.raw, off))
-    }
-
-    /// Functions never called by name are the roots (`main`, `init`).
-    pub(super) fn run(&mut self) {
-        let all: String = self
-            .mine
-            .iter()
-            .map(|&i| format!("{}\n", self.srcs[i].code))
-            .collect();
-        for f in self.funcs.clone() {
-            if is_called(&all, &f.name) && f.name != "main" && f.name != "init" {
-                continue;
-            }
-            if takes_router(&self.srcs[f.src].code[f.params.0..f.params.1]) {
-                let m = format!(
-                    "Function {} takes a router but is not called; its routes are not read.",
-                    f.name
-                );
-                self.gap(f.src, f.body.0, m);
-                continue;
-            }
-            self.block(&mut Frame::default(), f.src, f.body);
-        }
     }
 
     pub(super) fn default_mux_id(&mut self) -> usize {
@@ -403,43 +379,45 @@ impl<'a> Interp<'a> {
         wraps.chain(lates).chain(rt.chain.iter()).cloned().collect()
     }
 
-    /// The access of a route: all layers must hold; a layer that skips the
-    /// route's literal path is left out and, alone, makes it open.
-    pub(super) fn route_state(&mut self, rt: &Route) -> AccessState {
-        let (mut state, mut skipped) = (AccessState::Undeclared, false);
-        for cx in self.layers(rt) {
-            if cx.skip.contains(&rt.path) {
-                skipped = true;
-                continue;
-            }
-            let st = match cx.casbin {
-                Some(e) => self.casbin_state(e, &rt.method, &rt.path),
-                None => cx.state,
-            };
-            state = state.and(st);
-        }
-        if skipped && state == AccessState::Undeclared {
-            return AccessState::Open;
-        }
-        state
+    pub(super) fn apply_server(&mut self, (id, wrappers): (usize, Vec<Cx>)) {
+        self.routers[id].wrap.splice(0..0, wrappers);
     }
 
-    pub(super) fn finish_into(mut self, flow: &mut UiFlow) {
-        for rt in std::mem::take(&mut self.routes) {
-            let access = self.route_state(&rt);
-            let source = self.routers[rt.router].kind.label().into();
-            flow.endpoints.push(EndpointAccess {
-                method: rt.method,
-                path: rt.path,
-                access,
-                application: Some(self.module.name.clone()),
-                file: rt.file,
-                line: rt.line,
-                source,
-                handler: rt.handler,
-                sends: vec![],
-            });
+    /// A route path: literals, constants of the package, `+` joins. The text
+    /// holds `{name}` for a part that is not a literal (a gap).
+    pub(super) fn path_arg(
+        &mut self,
+        src: usize,
+        r: Option<(usize, usize)>,
+        at: usize,
+    ) -> (String, bool) {
+        let Some(r) = r else {
+            return (String::new(), true);
+        };
+        let srcs = self.srcs;
+        let s = &srcs[src];
+        let mut out = String::new();
+        let mut ok = true;
+        for part in split_top(&s.code, r.0, r.1, b'+') {
+            if let Some(l) = s.lit(part) {
+                out.push_str(&l);
+            } else if let Some(c) = self.consts.get(s.code[part.0..part.1].trim()) {
+                out.push_str(c);
+            } else {
+                ok = false;
+                out.push_str(&format!("{{{}}}", collapse(&s.raw[part.0..part.1])));
+            }
         }
-        flow.diagnostics.append(&mut self.diags);
+        if !ok {
+            self.gap(
+                src,
+                at,
+                format!(
+                    "Route path {} is not a literal; the endpoint path is a placeholder.",
+                    collapse(&s.raw[r.0..r.1])
+                ),
+            );
+        }
+        (out, ok)
     }
 }

@@ -79,6 +79,12 @@ run() {
     fi
 }
 
+run_dogfood() {
+    local target_dir=${CARGO_TARGET_DIR:-./target}
+    cargo build -p archguard-cli --all-features --locked || return $?
+    ARCHGUARD_TRUST_PROJECT_COMPILER=1 "${target_dir%/}/debug/archguard" check . --format text
+}
+
 run fmt cargo fmt --all -- --check
 if [ "$mode" = full ]; then
     run clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -109,6 +115,7 @@ if [ "$mode" = full ]; then
     run checks-benchmarks python3 -m unittest discover -s scripts/benchmarks -p 'test_*.py'
     run audit cargo audit --file Cargo.lock
     run deny cargo deny check licenses sources
+    run dogfood run_dogfood
 fi
 
 echo "gate=$failed logs=$logs"

@@ -18,7 +18,6 @@ mod model;
 #[path = "pattern_structure.rs"]
 mod structure;
 pub use contracts::pattern_inputs_fingerprint;
-const PATTERN_DEFINITION: &str = "architecture-patterns/v3";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArchitecturePatternReport {
     pub schema_version: u32,
@@ -433,7 +432,7 @@ pub fn analyze_architecture_patterns(
         finish(p);
     }
     assessments.sort_by(|a, b| (&a.pattern, &a.scope).cmp(&(&b.pattern, &b.scope)));
-    ArchitecturePatternReport {schema_version:1,definition:PATTERN_DEFINITION.into(),status:"assessed".into(),coverage:json!({"source_files":files.len(),"source_dependencies":edges.len(),"excluded_symbolic_or_unmapped_edges":graph.edges.len()-edges.len(),"import_resolution":"not_measured","semantic_status":calls.status,"semantic_analyzers":calls.analyzers,"service_status":if services.complete{"configured_scope_read"}else{"partial"},"asyncapi_status":contract_status}),assessments_total:assessments.len(),assessments,diagnostics,limitations:vec![
+    ArchitecturePatternReport {schema_version:1,definition:model::PATTERN_DEFINITION.into(),status:"assessed".into(),coverage:json!({"source_files":files.len(),"source_dependencies":edges.len(),"excluded_symbolic_or_unmapped_edges":graph.edges.len()-edges.len(),"import_resolution":"not_measured","semantic_status":calls.status,"semantic_analyzers":calls.analyzers,"service_status":if services.complete{"configured_scope_read"}else{"partial"},"asyncapi_status":contract_status}),assessments_total:assessments.len(),assessments,diagnostics,limitations:vec![
         "These are reproducible hypotheses, not proof of architecture intent, quality or conformance. Several patterns can coexist; no percentage probability is inferred.".into(),
         "Original file dependencies, compiler relationships, deployment configuration and messaging contracts remain distinct evidence types. Display depth and graph simulation do not change this assessment.".into(),
         "At most 256 nodes, services and evidence records per assessment are retained; exact totals expose omissions. Missing evidence is not evidence of absence.".into(),

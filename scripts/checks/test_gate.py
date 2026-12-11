@@ -12,7 +12,10 @@ GATE = ROOT / "scripts/checks/gate.sh"
 # call prefix in $STUB_FAIL.
 STUB = r"""#!/bin/sh
 call="$(basename "$0") $*"
-echo "$call" >> "$STUB_LOG"
+case "$call" in
+  "archguard "*) echo "ARCHGUARD_TRUST_PROJECT_COMPILER=${ARCHGUARD_TRUST_PROJECT_COMPILER:-} $call" >> "$STUB_LOG" ;;
+  *) echo "$call" >> "$STUB_LOG" ;;
+esac
 case "$call" in
   "sysctl -n vm.loadavg") echo "{ 1.00 1.00 1.00 }" ;;
   "sysctl -n hw.ncpu") echo 16 ;;
@@ -34,11 +37,17 @@ class GateTest(unittest.TestCase):
             stub = bin_dir / tool
             stub.write_text(STUB)
             stub.chmod(0o755)
+        target_debug = self.dir / "target" / "debug"
+        target_debug.mkdir(parents=True)
+        archguard_stub = target_debug / "archguard"
+        archguard_stub.write_text(STUB)
+        archguard_stub.chmod(0o755)
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "STUB_LOG": str(self.dir / "calls"),
             "GATE_LOCK": str(self.dir / "lock"),
             "GATE_LOG_DIR": str(self.dir / "logs"),
+            "CARGO_TARGET_DIR": str(self.dir / "target"),
         }
 
     def tearDown(self):
@@ -54,7 +63,7 @@ class GateTest(unittest.TestCase):
     def test_full_green_reports_every_step_and_frees_the_slot(self):
         result = self.gate("full")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for step in ("fmt", "clippy", "test", "test-db", "checks", "architecture", "audit", "deny"):
+        for step in ("fmt", "clippy", "test", "test-db", "checks", "architecture", "audit", "deny", "dogfood"):
             self.assertRegex(result.stdout, rf"(?m)^{step}=0 ")
         self.assertIn("cargo clippy --workspace --all-targets --all-features --locked -- -D warnings", self.calls())
         self.assertEqual(list(self.dir.glob("lock.*")), [])
@@ -120,6 +129,31 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.dir / "lock.1.lock").is_dir())
         self.assertFalse((self.dir / "lock.2.lock").exists())
+
+    def test_full_dogfood_builds_cli_and_enables_project_compiler(self):
+        result = self.gate("full")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^dogfood=0 ")
+        calls = self.calls()
+        build_call = "cargo build -p archguard-cli --all-features --locked"
+        check_call = "ARCHGUARD_TRUST_PROJECT_COMPILER=1 archguard check . --format text"
+        self.assertIn(build_call, calls)
+        self.assertIn(check_call, calls)
+        self.assertLess(calls.index(build_call), calls.index(check_call))
+
+        red_check = self.gate("full", fail="archguard check")
+        self.assertEqual(red_check.returncode, 1)
+        self.assertRegex(red_check.stdout, r"(?m)^dogfood=1 ")
+
+        (self.dir / "calls").unlink()
+        red_build = self.gate("full", fail="cargo build")
+        self.assertEqual(red_build.returncode, 1)
+        self.assertRegex(red_build.stdout, r"(?m)^dogfood=1 ")
+        self.assertNotIn(check_call, self.calls())
+
+        crate_result = self.gate("crate", "integ/x")
+        self.assertEqual(crate_result.returncode, 0, crate_result.stdout + crate_result.stderr)
+        self.assertNotIn("dogfood=", crate_result.stdout)
 
 
 if __name__ == "__main__":

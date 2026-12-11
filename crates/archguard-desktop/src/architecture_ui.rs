@@ -19,7 +19,7 @@ mod follow;
 mod markdown;
 mod mermaid;
 mod rich;
-pub mod sequence;
+mod sequence;
 mod state;
 mod sync;
 mod target;

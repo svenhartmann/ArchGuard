@@ -1,71 +1,25 @@
-//! Where a sequence figure puts its participants (columns) and messages
-//! (rows): evenly for generated sequences; for own Mermaid wide enough for
-//! the message texts, with room for block frames, their dividers and notes.
+//! Where an own-Mermaid sequence figure puts its participants (columns) and
+//! messages (rows): wide enough for the message texts, with room for block
+//! frames, their dividers and notes.
 
 use archguard_engine::core::{Diagram, DiagramRelation};
 
 use crate::architecture_ui::mermaid::Item;
+use crate::sequence_diagram::{CARD_W, COLUMN, Lanes, MARGIN, ROW, dashes};
 use crate::ui::{ArcFrame, ArcLine};
 
-pub const COLUMN: f32 = 170.0;
-pub const CARD_W: f32 = 150.0;
-pub const MARGIN: f32 = 20.0;
-pub const TOP: f32 = 14.0;
-pub const ROW: f32 = 34.0;
-/// Message labels in px before zoom (other diagrams use 9).
-pub const LABEL: f32 = 12.0;
 /// shortcut: a guessed mean glyph width of `LABEL` text; measure the text
 /// if labels end up too tight or too loose.
 const GLYPH: f32 = 6.6;
 /// How far a nested frame sits inside its parent.
 const INSET: f32 = 7.0;
 
-/// Participant centres, row lines (the last one the bottom lifeline end),
-/// card height and figure width.
-pub struct Lanes {
-    pub xs: Vec<f32>,
-    pub ys: Vec<f32>,
-    pub card: f32,
-    pub width: f32,
-}
-
-impl Lanes {
-    pub fn centre(&self, i: usize) -> f32 {
-        self.xs[i]
-    }
-    pub fn row(&self, k: usize) -> f32 {
-        self.ys[k]
-    }
-    pub fn bottom(&self) -> f32 {
-        *self.ys.last().unwrap_or(&0.0)
-    }
-}
-
-fn first_row(card: f32) -> f32 {
-    TOP + card + 30.0
-}
-
-/// `n` participants a column apart, `rows` rows a row apart.
-pub fn even(n: usize, rows: usize, card: f32) -> Lanes {
-    let xs: Vec<f32> = (0..n)
-        .map(|i| MARGIN + i as f32 * COLUMN + CARD_W / 2.0)
-        .collect();
-    Lanes {
-        width: xs.last().map_or(CARD_W, |x| x + CARD_W / 2.0) + MARGIN,
-        ys: (0..=rows)
-            .map(|k| first_row(card) + k as f32 * ROW)
-            .collect(),
-        xs,
-        card,
-    }
-}
-
 /// Own Mermaid: columns as wide as their messages need, rows with the
 /// frames of blocks and notes between them, and the blocks' dividers.
 pub fn own(d: &Diagram, items: &[Item], card: f32) -> (Lanes, Vec<ArcFrame>, Vec<ArcLine>) {
     let (xs, width) = columns(d);
     let mut rows = Rows {
-        top: first_row(card) - 20.0,
+        top: Lanes::first_row(card) - 20.0,
         ys: Vec::new(),
         frames: Vec::new(),
         lines: Vec::new(),
@@ -206,19 +160,6 @@ fn divider(from: f32, to: f32, y: f32, label: &str) -> ArcLine {
         size: 11.0,
         ..Default::default()
     }
-}
-
-/// A dashed horizontal line from `from` to `to`, either way.
-pub fn dashes(from: f32, to: f32, y: f32) -> String {
-    let (dir, len) = (if to > from { 1.0 } else { -1.0 }, (to - from).abs());
-    let mut path = String::new();
-    let mut pos = 0.0;
-    while pos < len {
-        let end = (pos + 6.0).min(len);
-        path += &format!("M {} {y} H {} ", from + dir * pos, from + dir * end);
-        pos += 10.0;
-    }
-    path
 }
 
 #[cfg(test)]

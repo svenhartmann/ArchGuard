@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const DETAIL_LIMIT: usize = 256;
+pub(crate) const PATTERN_DEFINITION: &str = "architecture-patterns/v3";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatternEvidence {
     pub kind: String,
