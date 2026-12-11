@@ -453,4 +453,29 @@ mod tests {
         assert_eq!(result.analyzers[1].status, "unavailable");
         assert_eq!(result.analyzers[1].files, 3);
     }
+
+    #[test]
+    fn call_support_leaf_helpers_are_accessible_outside_semantic_calls() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(crate::call_support::disk::hex(&[0x0a, 0xbc]), "0abc");
+        let key_a = crate::call_support::disk::key(root.path(), "alpha");
+        assert_eq!(key_a, crate::call_support::disk::key(root.path(), "alpha"));
+        assert_ne!(key_a, crate::call_support::disk::key(root.path(), "beta"));
+        assert!(crate::call_support::disk::keepable(&CallAnalysis::default()));
+        assert!(!crate::call_support::disk::transient_failure(
+            &CallAnalysis::default()
+        ));
+
+        std::fs::write(root.path().join("demo.php"), "<?php\nclass Demo {}\n").unwrap();
+        let report = crate::call_support::token_calls::token_calls(
+            root.path(),
+            &Config::default(),
+            (Lang::Php, "php", "test limitation"),
+            |_, _, _| (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+        );
+        assert_eq!(report.files, 1);
+        assert_eq!(report.status, "partial");
+        assert_eq!(report.analyzers[0].language, "php");
+        assert!(report.diagnostics.iter().any(|d| d == "test limitation"));
+    }
 }
