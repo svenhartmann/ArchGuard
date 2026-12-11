@@ -784,6 +784,29 @@ pub(crate) fn analyze_with(root: &Path, config: &Config, analyzer: Option<&OsStr
 mod tests {
     use super::*;
 
+    #[test]
+    fn compound_cfg_test_and_inner_cfg_test_are_skipped_while_not_test_stays() {
+        let report = analyze(
+            r#"
+#[cfg(all(test, unix))]
+mod unix_tests {
+    fn unix_only_test() {}
+}
+#[cfg(not(test))]
+fn prod_only() {}
+"#,
+        );
+        let names: Vec<_> = report.methods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["prod_only"]);
+
+        let inner = analyze("#![cfg(test)]\nfn whole_file_test_helper() {}\n");
+        assert!(
+            inner.methods.is_empty(),
+            "inner #![cfg(test)] file should have no measured methods: {:?}",
+            inner.methods
+        );
+    }
+
     fn analyze(source: &str) -> CallAnalysis {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.rs"), source).unwrap();
