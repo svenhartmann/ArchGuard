@@ -34,7 +34,6 @@
 
 #[path = "cpp_includes.rs"]
 mod cpp_includes;
-pub(crate) use cpp_includes::cpp_include_dirs;
 #[path = "pipeline_paths.rs"]
 mod paths;
 use paths::{join_module, parent_dir, stem_path};
@@ -113,6 +112,16 @@ fn warning_line(warning: &str) -> String {
         }
     }
     line
+}
+
+/// Include directories of the C/C++ files among `files`, echoing any
+/// build-file warnings to stderr via [`warning_line`].
+pub(crate) fn cpp_include_dirs(root: &Path, files: &[SourceFile]) -> BTreeSet<String> {
+    let (dirs, warnings) = cpp_includes::cpp_include_dirs(root, files);
+    for warning in warnings {
+        eprintln!("{}", warning_line(&warning));
+    }
+    dirs
 }
 
 /// Kap. 6 step 3 alone: the walk with the configured exclude globs.
@@ -796,6 +805,36 @@ mod tests {
             line,
             "warning: unresolved import `x\\u{1b}]0;X\\u{7}\\u{1b}[31m\ny\\u{9b}`"
         );
+    }
+
+    #[test]
+    fn cpp_include_warnings_flow_from_cpp_includes_to_warning_line() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("build")).unwrap();
+        let file = fs::File::create(root.path().join("build/compile_commands.json")).unwrap();
+        file.set_len(64 * 1024 * 1024 + 1).unwrap();
+        let files = [SourceFile {
+            path: root.path().join("src/a.cpp"),
+            rel_path: "src/a.cpp".into(),
+            lang: archguard_extract::Lang::Cpp,
+            project: String::new(),
+        }];
+
+        let (dirs, warnings) = cpp_includes::cpp_include_dirs(root.path(), &files);
+        assert!(dirs.is_empty(), "{dirs:?}");
+        assert_eq!(
+            warnings,
+            ["build/compile_commands.json exceeds 64 MiB; not read"]
+        );
+        assert_eq!(
+            warning_line(&warnings[0]),
+            "warning: build/compile_commands.json exceeds 64 MiB; not read"
+        );
+        assert_eq!(
+            warning_line(&format!("{}\x1b[31m\x07", warnings[0])),
+            "warning: build/compile_commands.json exceeds 64 MiB; not read\\u{1b}[31m\\u{7}"
+        );
+        assert!(cpp_include_dirs(root.path(), &files).is_empty());
     }
 
     #[test]

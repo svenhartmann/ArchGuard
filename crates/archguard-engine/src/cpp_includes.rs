@@ -78,9 +78,12 @@ fn normalize(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Include directories of the C/C++ files among `files`; empty, and no
-/// build file read, without any.
-pub(crate) fn cpp_include_dirs(root: &Path, files: &[SourceFile]) -> BTreeSet<String> {
+/// Include directories of the C/C++ files among `files` plus any build-file
+/// warnings; both empty, and no build file read, without any C/C++ files.
+pub(super) fn cpp_include_dirs(
+    root: &Path,
+    files: &[SourceFile],
+) -> (BTreeSet<String>, Vec<String>) {
     let mut cpp = files
         .iter()
         .filter(|file| file.lang == Lang::Cpp)
@@ -89,12 +92,9 @@ pub(crate) fn cpp_include_dirs(root: &Path, files: &[SourceFile]) -> BTreeSet<St
         Some(_) => {
             let mut warnings = Vec::new();
             let dirs = include_dirs(root, cpp.map(|file| file.rel_path.as_str()), &mut warnings);
-            for warning in warnings {
-                eprintln!("{}", super::warning_line(&warning));
-            }
-            dirs
+            (dirs, warnings)
         }
-        None => BTreeSet::new(),
+        None => (BTreeSet::new(), Vec::new()),
     }
 }
 
@@ -436,6 +436,44 @@ mod tests {
         let mut warnings = Vec::new();
         let dirs = include_dirs(root.path(), ["a.cpp"].into_iter(), &mut warnings);
         assert!(dirs.is_empty(), "{dirs:?}");
+        assert_eq!(
+            warnings,
+            ["build/compile_commands.json exceeds 64 MiB; not read"]
+        );
+    }
+
+    #[test]
+    fn cpp_include_dirs_returns_dirs_and_warnings_without_parent_dependency() {
+        let root = tempfile::tempdir().unwrap();
+        let root_dir = root.path().canonical().unwrap();
+        fs::create_dir_all(root_dir.join("inc")).unwrap();
+        fs::create_dir_all(root_dir.join("build")).unwrap();
+        fs::write(
+            root_dir.join("CMakeLists.txt"),
+            "include_directories(inc)\n",
+        )
+        .unwrap();
+        let oversized = fs::File::create(root_dir.join("build/compile_commands.json")).unwrap();
+        oversized.set_len(COMPILE_COMMANDS_LIMIT + 1).unwrap();
+
+        let non_cpp = [SourceFile {
+            path: root_dir.join("src/main.rs"),
+            rel_path: "src/main.rs".into(),
+            lang: Lang::Rust,
+            project: String::new(),
+        }];
+        let (dirs, warnings) = cpp_include_dirs(&root_dir, &non_cpp);
+        assert!(dirs.is_empty(), "{dirs:?}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let cpp = [SourceFile {
+            path: root_dir.join("src/main.cpp"),
+            rel_path: "src/main.cpp".into(),
+            lang: Lang::Cpp,
+            project: String::new(),
+        }];
+        let (dirs, warnings) = cpp_include_dirs(&root_dir, &cpp);
+        assert_eq!(dirs, BTreeSet::from(["inc".to_string()]));
         assert_eq!(
             warnings,
             ["build/compile_commands.json exceeds 64 MiB; not read"]
