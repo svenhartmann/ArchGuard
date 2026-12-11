@@ -1452,3 +1452,299 @@ mod ejb {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    use std::path::Path;
+
+    use archguard_core::{
+        AccessState, CallAnalysis, CallClass, CallMethod, Condition, Config, EndpointAccess,
+        MethodCall, ServiceHow,
+    };
+    use archguard_flow_backend::ui_flow_backend::{Index, Out, Project};
+    use archguard_flow_clike::source::Source;
+    use archguard_flow_common::extract_ctx::ExtractContext;
+
+    use super::{bean, body, ejb, walk};
+
+    fn call_class(id: &str, name: &str, file: &str, line: u32) -> CallClass {
+        CallClass {
+            language: Some("java".into()),
+            id: id.into(),
+            name: name.into(),
+            package: "app".into(),
+            file: file.into(),
+            graph_node: file.into(),
+            line,
+            kind: "class".into(),
+            is_abstract: Some(false),
+            visibility: Some("public".into()),
+            supertypes: vec![],
+            supertype_sites: None,
+            declaration_files: None,
+        }
+    }
+
+    fn call_method(id: &str, cls: &str, name: &str, file: &str, lines: (u32, u32)) -> CallMethod {
+        CallMethod {
+            id: id.into(),
+            class_id: cls.into(),
+            name: name.into(),
+            signature: format!("{name}()"),
+            file: file.into(),
+            line: lines.0,
+            end_line: Some(lines.1),
+            is_static: false,
+            complexity: None,
+        }
+    }
+
+    fn project_call(from_m: Option<&str>, file: &str, line: u32) -> MethodCall {
+        MethodCall {
+            from_class: "Ctl".into(),
+            from_method: from_m.map(str::to_string),
+            to_class: Some("Svc".into()),
+            to_method: Some("Svc#run".into()),
+            target_label: "svc.run".into(),
+            dispatch: "instance".into(),
+            resolution: "project".into(),
+            file: file.into(),
+            line,
+            column: 1,
+            code: "svc.run()".into(),
+        }
+    }
+
+    #[test]
+    fn bean_submodule_classifies_beans_plain_and_advisability() {
+        let spring_src = Source::new(
+            "Svc.java".into(),
+            "import org.springframework.stereotype.Service;\n@Service\nclass Svc {\n  private void secret() {}\n}\n",
+        );
+        let ejb_src = Source::new(
+            "EjbSvc.java".into(),
+            "import jakarta.ejb.Stateless;\nimport jakarta.annotation.security.*;\n@Stateless\n@RolesAllowed(\"USER\")\nclass EjbSvc {\n  @DenyAll\n  public void stop() {}\n}\n",
+        );
+        let cdi_src = Source::new(
+            "CdiSvc.java".into(),
+            "import jakarta.enterprise.context.ApplicationScoped;\n@ApplicationScoped\nclass CdiSvc {}\n",
+        );
+        let plain_src = Source::new("Plain.java".into(), "class Plain {}\n");
+        let index = Index::new(
+            [&spring_src, &ejb_src, &cdi_src, &plain_src].into_iter(),
+            Default::default(),
+        );
+
+        let svc_decl = index.type_in(&spring_src, "Svc").unwrap();
+        let ejb_decl = index.type_in(&ejb_src, "EjbSvc").unwrap();
+        assert!(bean::bean_of(&spring_src, svc_decl, &index) == bean::Bean::Spring);
+        assert!(bean::bean_of(&ejb_src, ejb_decl, &index) == bean::Bean::Ejb);
+        assert!(
+            bean::bean_of(&cdi_src, index.type_in(&cdi_src, "CdiSvc").unwrap(), &index)
+                == bean::Bean::Cdi
+        );
+        assert!(
+            bean::bean_of(
+                &plain_src,
+                index.type_in(&plain_src, "Plain").unwrap(),
+                &index
+            ) == bean::Bean::None
+        );
+
+        let stop_decl = index.methods_in(&ejb_src, "EjbSvc")[0];
+        let mut gaps = vec![];
+        assert_eq!(
+            bean::plain(&mut gaps, &ejb_src, ejb_decl, stop_decl),
+            Some(AccessState::Protected(Condition::Never))
+        );
+        assert!(gaps.is_empty());
+
+        let secret = call_method("Svc#secret", "Svc", "secret", "Svc.java", (4, 4));
+        assert!(
+            bean::unadvisable(&spring_src, svc_decl, &secret)
+                .is_some_and(|w| w.contains("private"))
+        );
+        assert_eq!(bean::simple("proj::pkg.Outer$Inner"), "Inner");
+        assert_eq!(bean::arity_of("run(int,String)"), 2);
+    }
+
+    #[test]
+    fn body_submodule_distinguishes_unconditional_and_guarded_calls() {
+        let code = "class Ctl {\n  String ok() {\n    return svc.run();\n  }\n  String cond(boolean f) {\n    if (f) { return svc.run(); }\n    return \"\";\n  }\n  String afterReturn(boolean f) {\n    if (f) return \"\";\n    return svc.run();\n  }\n}\n";
+        let src = Source::new("Ctl.java".into(), code);
+        let mk = |n: &str, l: (u32, u32)| call_method(n, "Ctl", n, "Ctl.java", l);
+        assert!(body::unconditional(
+            &src,
+            &mk("ok", (2, 4)),
+            &project_call(None, "Ctl.java", 3)
+        ));
+        assert!(!body::unconditional(
+            &src,
+            &mk("cond", (5, 8)),
+            &project_call(None, "Ctl.java", 6)
+        ));
+        assert!(!body::unconditional(
+            &src,
+            &mk("afterReturn", (9, 12)),
+            &project_call(None, "Ctl.java", 11)
+        ));
+    }
+
+    #[test]
+    fn ejb_submodule_reads_descriptor_permissions_and_exclusions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let xml = "<ejb-jar><assembly-descriptor><method-permission><role-name>ADMIN</role-name><method><ejb-name>OrdersBean</ejb-name><method-name>*</method-name></method></method-permission><exclude-list><method><ejb-name>OrdersBean</ejb-name><method-name>purge</method-name></method></exclude-list></assembly-descriptor></ejb-jar>";
+        let rel = "mod-a/META-INF/ejb-jar.xml".to_string();
+        let path = tmp.path().join(&rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, xml).unwrap();
+
+        let jars = ejb::Jars::read(tmp.path(), &[rel], &["mod-a"]);
+        assert!(jars.has("mod-a") && !jars.has("mod-b"));
+        let names = vec!["OrdersBean".to_string()];
+        assert!(matches!(
+            jars.decide("mod-a", &names, "list"),
+            ejb::Decision::State(AccessState::Protected(Condition::Role(ref r))) if r == "ADMIN"
+        ));
+        assert!(matches!(
+            jars.decide("mod-a", &names, "purge"),
+            ejb::Decision::State(AccessState::Protected(Condition::Never))
+        ));
+        assert!(matches!(
+            jars.decide("mod-a", &["Other".into()], "list"),
+            ejb::Decision::NoEntry
+        ));
+    }
+
+    #[test]
+    fn walk_submodule_resolves_enforced_and_conditional_service_layers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conf = Source::new(
+            "Conf.java".into(),
+            "import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;\n@EnableMethodSecurity\nclass Conf {}\n",
+        );
+        let ctl = Source::new(
+            "Ctl.java".into(),
+            "import org.springframework.web.bind.annotation.RestController;\n@RestController\nclass Ctl {\n  String direct() {\n    return svc.run();\n  }\n  String guarded(boolean f) {\n    if (f) { return svc.run(); }\n    return \"\";\n  }\n}\n",
+        );
+        let svc = Source::new(
+            "Svc.java".into(),
+            "import org.springframework.stereotype.Service;\nimport org.springframework.security.access.prepost.PreAuthorize;\n@Service\nclass Svc {\n  @PreAuthorize(\"hasRole('ADMIN')\")\n  public String run() { return \"\"; }\n}\n",
+        );
+        let projects: BTreeMap<String, Project> =
+            BTreeMap::from([(String::new(), (None, vec![conf, ctl, svc], false))]);
+        let analysis = CallAnalysis {
+            status: "ready".into(),
+            classes: vec![
+                call_class("Ctl", "app.Ctl", "Ctl.java", 3),
+                call_class("Svc", "app.Svc", "Svc.java", 4),
+            ],
+            methods: vec![
+                call_method("Ctl#direct", "Ctl", "direct", "Ctl.java", (4, 6)),
+                call_method("Ctl#guarded", "Ctl", "guarded", "Ctl.java", (7, 10)),
+                call_method("Svc#run", "Svc", "run", "Svc.java", (6, 6)),
+            ],
+            calls: vec![
+                project_call(Some("Ctl#direct"), "Ctl.java", 5),
+                project_call(Some("Ctl#guarded"), "Ctl.java", 8),
+            ],
+            ..Default::default()
+        };
+        let cfg = Config::default();
+        let ctx = ExtractContext::new(tmp.path(), &cfg);
+        let mut scratch = Out::scratch();
+        let mut world = walk::World::new(&ctx, &projects, &analysis, (&[], &mut scratch));
+        let ep = |handler: &str, line: u32| EndpointAccess {
+            method: "GET".into(),
+            path: "/orders".into(),
+            access: AccessState::Open,
+            application: None,
+            file: "Ctl.java".into(),
+            line,
+            source: "spring".into(),
+            handler: Some(handler.into()),
+            sends: vec![],
+        };
+        let direct = world.endpoint(&ep("Ctl.direct", 4), None);
+        assert_eq!(direct.len(), 1, "{direct:?}");
+        assert_eq!(direct[0].how, ServiceHow::Enforced);
+        assert_eq!(
+            direct[0].state,
+            AccessState::Protected(Condition::Role("ROLE_ADMIN".into()))
+        );
+        let guarded = world.endpoint(&ep("Ctl.guarded", 7), None);
+        assert_eq!(guarded.len(), 1, "{guarded:?}");
+        assert_eq!(guarded[0].how, ServiceHow::PathOnly);
+    }
+
+    fn submodule_edges(files: &BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
+        let mut edges: BTreeMap<String, BTreeSet<String>> =
+            files.keys().map(|f| (f.clone(), BTreeSet::new())).collect();
+        for (file, text) in files {
+            for raw in text.lines() {
+                let line = raw.split("//").next().unwrap_or("").trim();
+                let Some(rest) = line.strip_prefix("use super::") else {
+                    continue;
+                };
+                let target = format!(
+                    "{}.rs",
+                    rest.split([':', ';', '{', ' ']).next().unwrap_or("").trim()
+                );
+                assert!(
+                    files.contains_key(&target),
+                    "{file} imports parent via `{line}`"
+                );
+                if target != *file {
+                    edges.get_mut(file).unwrap().insert(target);
+                }
+            }
+        }
+        edges
+    }
+
+    #[test]
+    fn submodules_are_extracted_and_acyclic() {
+        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let facade = std::fs::read_to_string(src_dir.join("ui_flow_service.rs")).unwrap();
+        assert!(
+            facade.lines().count() < 500,
+            "ui_flow_service.rs has {} LOC",
+            facade.lines().count()
+        );
+
+        let sub_dir = src_dir.join("ui_flow_service");
+        let mut files = BTreeMap::new();
+        for name in ["apps.rs", "bean.rs", "body.rs", "ejb.rs", "walk.rs"] {
+            let path = sub_dir.join(name);
+            assert!(path.is_file(), "missing submodule {}", path.display());
+            files.insert(name.to_string(), std::fs::read_to_string(&path).unwrap());
+        }
+        let edges = submodule_edges(&files);
+        let mut indeg: BTreeMap<String, usize> = files.keys().map(|f| (f.clone(), 0)).collect();
+        for to in edges.values().flatten() {
+            *indeg.get_mut(to).unwrap() += 1;
+        }
+        let mut q: VecDeque<String> = indeg
+            .iter()
+            .filter(|(_, d)| **d == 0)
+            .map(|(f, _)| f.clone())
+            .collect();
+        let mut visited = 0;
+        while let Some(u) = q.pop_front() {
+            visited += 1;
+            for v in &edges[&u] {
+                let d = indeg.get_mut(v).unwrap();
+                *d -= 1;
+                if *d == 0 {
+                    q.push_back(v.clone());
+                }
+            }
+        }
+        assert_eq!(
+            visited,
+            files.len(),
+            "cycle in ui_flow_service/: {edges:#?}"
+        );
+    }
+}
