@@ -36,6 +36,11 @@ crate|rdeps-lib)
             die "cargo tree failed for $crate"
         pkgs="$pkgs $(printf '%s\n' "$tree" | awk '{print $1}')"
     done
+    # archguard-desktop contract tests (help_ui.rs, quality_ui/empty.rs) read
+    # archguard-cli/src/args.rs and archguard-mcp/src directly without a Cargo edge.
+    if printf '%s\n' "$touched" | grep -qxE 'archguard-cli|archguard-mcp'; then
+        pkgs="$pkgs archguard-desktop"
+    fi
     pkgs=$(printf '%s\n' $pkgs | sort -u)
     # Without a crate, clippy and test are skipped only for paths no crate reads.
     if [ -z "$pkgs" ] && printf '%s\n' "$files" | grep -qvE '^(docs/|scripts/|\.github/|[^/]*\.md$|$)'; then

@@ -88,6 +88,13 @@ class GateTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"(?m)^test-lib=0 ")
         self.assertRegex(result.stdout, r"(?m)^architecture=0 ")
 
+    def test_cli_or_mcp_diff_includes_desktop_contract_tests(self):
+        for diff in ("crates/archguard-cli/src/args.rs\n", "crates/archguard-mcp/src/tools.rs\n"):
+            result = self.gate("crate", "integ/x", diff=diff)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = self.calls()
+            self.assertTrue(any("-p archguard-desktop" in c for c in calls), diff)
+
     def test_unknown_base_or_crate_stops_before_any_check(self):
         for fail in ("git diff", "cargo tree"):
             result = self.gate("crate", "integ/x", fail=fail)
