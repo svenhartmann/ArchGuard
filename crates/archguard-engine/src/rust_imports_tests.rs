@@ -17,6 +17,18 @@ fn linked(graph: &archguard_core::Graph, from: &str, to: &str) -> bool {
         graph.node_name(edge.from) == Some(from) && graph.node_name(edge.to) == Some(to)
     })
 }
+fn edge_lines(graph: &archguard_core::Graph, from: &str, to: &str) -> Vec<u32> {
+    let mut lines: Vec<u32> = graph
+        .edges
+        .iter()
+        .filter(|edge| {
+            graph.node_name(edge.from) == Some(from) && graph.node_name(edge.to) == Some(to)
+        })
+        .flat_map(|edge| edge.refs.iter().map(|r| r.line))
+        .collect();
+    lines.sort_unstable();
+    lines
+}
 #[test]
 fn bare_paths_resolve_in_the_current_module_since_edition_2018() {
     // Default source_roots strip `src/`, so nodes are named `lib.rs`, `kinds.rs`, …
@@ -200,4 +212,116 @@ fn local_glob_reexports_preserve_the_exporting_file_boundary() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(linked(&g, "client.rs", "lib.rs"));
     assert!(linked(&g, "lib.rs", "types.rs"));
+}
+#[test]
+fn macro_invocations_resolve_local_and_nested_paths_with_line_numbers() {
+    let (g, warnings) = graph(&[
+        ("src/lib.rs", "mod helper; mod parent;"),
+        (
+            "src/helper.rs",
+            "pub fn fmt_val() -> &'static str { \"ok\" }",
+        ),
+        (
+            "src/parent.rs",
+            "mod child;\npub fn warning_line(w: &str) -> &str { w }\n",
+        ),
+        (
+            "src/parent/child.rs",
+            concat!(
+                "mod inner;\n",
+                "pub fn run(w: &str) {\n",
+                "    eprintln!(\n",
+                "        \"{}\",\n",
+                "        super::warning_line(w)\n",
+                "    );\n",
+                "    let _ = format!(\"{}\", crate::helper::fmt_val());\n",
+                "    let _ = vec![format!(\n",
+                "        \"{}\",\n",
+                "        self::inner::deep::id()\n",
+                "    )];\n",
+                "}\n",
+            ),
+        ),
+        ("src/parent/child/inner.rs", "pub mod deep;"),
+        ("src/parent/child/inner/deep.rs", "pub fn id() -> u32 { 1 }"),
+    ]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(edge_lines(&g, "parent/child.rs", "parent.rs"), vec![5]);
+    assert_eq!(edge_lines(&g, "parent/child.rs", "helper.rs"), vec![7]);
+    assert_eq!(
+        edge_lines(&g, "parent/child.rs", "parent/child/inner/deep.rs"),
+        vec![10]
+    );
+}
+#[test]
+fn macro_invocations_resolve_workspace_crate_paths() {
+    let (g, warnings) = graph(&[
+        ("core/Cargo.toml", "[package]\nname = \"app-core\"\n"),
+        ("core/src/lib.rs", "pub mod model;"),
+        (
+            "core/src/model.rs",
+            "pub struct Other;\npub fn label() -> &'static str { \"other\" }\n",
+        ),
+        (
+            "cli/Cargo.toml",
+            "[package]\nname = \"app-cli\"\n[dependencies]\napp-core = { path = \"../core\" }\n",
+        ),
+        (
+            "cli/src/lib.rs",
+            concat!(
+                "pub fn log() {\n",
+                "    eprintln!(\n",
+                "        \"{:?}\",\n",
+                "        std::any::type_name::<app_core::model::Other>()\n",
+                "    );\n",
+                "    let _ = format!(\"{}\", app_core::model::label());\n",
+                "}\n",
+            ),
+        ),
+    ]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        edge_lines(&g, "cli/src/lib.rs", "core/src/model.rs"),
+        vec![4, 6]
+    );
+}
+#[test]
+fn macro_lookalikes_strings_macro_rules_and_external_paths_create_no_edge() {
+    let (g, warnings) = graph(&[
+        ("src/lib.rs", "mod helper; mod parent;"),
+        (
+            "src/helper.rs",
+            "pub fn fmt_val() -> &'static str { \"ok\" }",
+        ),
+        (
+            "src/parent.rs",
+            "mod child;\npub fn warning_line(w: &str) -> &str { w }\n",
+        ),
+        (
+            "src/parent/child.rs",
+            concat!(
+                "macro_rules! log_warn {\n",
+                "    ($w:expr) => {\n",
+                "        eprintln!(\"{}\", super::warning_line($w));\n",
+                "        let _ = $crate::helper::fmt_val();\n",
+                "    };\n",
+                "}\n",
+                "pub fn lookalikes() {\n",
+                "    macro_rules! inner_def {\n",
+                "        () => {\n",
+                "            let _ = super::warning_line(\"x\");\n",
+                "        };\n",
+                "    }\n",
+                "    eprintln!(\"super::warning_line\");\n",
+                "    let _ = format!(\"crate::helper::fmt_val\");\n",
+                "    let _ = format!(\"{}\", std::any::type_name::<dyn std::fmt::Display>());\n",
+                "    // super::warning_line(\"comment\")\n",
+                "}\n",
+            ),
+        ),
+    ]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(!linked(&g, "parent/child.rs", "parent.rs"));
+    assert!(!linked(&g, "parent/child.rs", "helper.rs"));
+    assert!(!linked(&g, "parent/child.rs", "lib.rs"));
 }

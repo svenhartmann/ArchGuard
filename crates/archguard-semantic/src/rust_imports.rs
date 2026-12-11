@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use archguard_core::{ArchguardError, Ref};
+use proc_macro2::{Spacing, TokenStream, TokenTree};
 use sha2::{Digest, Sha256};
 use syn::{Item, UseTree, spanned::Spanned, visit::Visit};
 
@@ -147,6 +148,97 @@ impl Scanner<'_, '_> {
             }
         }
     }
+    fn record_path(&mut self, path: Vec<String>, line: usize) {
+        let raw = self
+            .lines
+            .get(line.saturating_sub(1))
+            .copied()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        self.unit.crate_paths.push(Import {
+            file: self.file.clone(),
+            module: self.module.clone(),
+            path,
+            line: line as u32,
+            raw,
+        });
+    }
+    fn scan_macro_tokens(&mut self, tokens: TokenStream) {
+        let mut stack = vec![tokens];
+        while let Some(stream) = stack.pop() {
+            self.scan_token_stream(stream, &mut stack);
+        }
+    }
+    fn scan_token_stream(&mut self, stream: TokenStream, groups: &mut Vec<TokenStream>) {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            if Self::is_macro_rules_def(&tokens, i) {
+                i += 4;
+                continue;
+            }
+            match &tokens[i] {
+                TokenTree::Group(group) => {
+                    groups.push(group.stream());
+                    i += 1;
+                }
+                TokenTree::Ident(ident) => {
+                    let dollar = i > 0
+                        && matches!(&tokens[i - 1], TokenTree::Punct(p) if p.as_char() == '$');
+                    i = self.scan_path_at(&tokens, i, ident, dollar);
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    fn scan_path_at(
+        &mut self,
+        tokens: &[TokenTree],
+        start: usize,
+        first: &proc_macro2::Ident,
+        dollar_prefixed: bool,
+    ) -> usize {
+        let mut path = vec![first.to_string()];
+        let mut next = start + 1;
+        while Self::is_double_colon(tokens, next) {
+            let Some(TokenTree::Ident(seg)) = tokens.get(next + 2) else {
+                break;
+            };
+            path.push(seg.to_string());
+            next += 3;
+        }
+        if !dollar_prefixed && path.len() > 1 {
+            self.record_path(path, first.span().start().line);
+        }
+        next
+    }
+    fn is_double_colon(tokens: &[TokenTree], pos: usize) -> bool {
+        matches!(
+            (tokens.get(pos), tokens.get(pos + 1)),
+            (Some(TokenTree::Punct(a)), Some(TokenTree::Punct(b)))
+                if a.as_char() == ':'
+                    && a.spacing() == Spacing::Joint
+                    && b.as_char() == ':'
+                    && b.spacing() == Spacing::Alone
+        )
+    }
+    fn is_macro_rules_def(tokens: &[TokenTree], pos: usize) -> bool {
+        matches!(
+            (
+                tokens.get(pos),
+                tokens.get(pos + 1),
+                tokens.get(pos + 2),
+                tokens.get(pos + 3),
+            ),
+            (
+                Some(TokenTree::Ident(kw)),
+                Some(TokenTree::Punct(bang)),
+                Some(TokenTree::Ident(_)),
+                Some(TokenTree::Group(_)),
+            ) if kw == "macro_rules" && bang.as_char() == '!'
+        )
+    }
 }
 impl<'ast> Visit<'ast> for Scanner<'_, '_> {
     fn visit_item(&mut self, item: &'ast Item) {
@@ -169,23 +261,17 @@ impl<'ast> Visit<'ast> for Scanner<'_, '_> {
     }
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if path.segments.len() > 1 {
-            let line = path.span().start().line;
-            let raw = self
-                .lines
-                .get(line.saturating_sub(1))
-                .copied()
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-            self.unit.crate_paths.push(Import {
-                file: self.file.clone(),
-                module: self.module.clone(),
-                path: path.segments.iter().map(|s| s.ident.to_string()).collect(),
-                line: line as u32,
-                raw,
-            });
+            let segments = path.segments.iter().map(|s| s.ident.to_string()).collect();
+            self.record_path(segments, path.span().start().line);
         }
         syn::visit::visit_path(self, path);
+    }
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.is_ident("macro_rules") {
+            return;
+        }
+        self.scan_macro_tokens(mac.tokens.clone());
+        syn::visit::visit_macro(self, mac);
     }
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         let start = item.span().start().line;
