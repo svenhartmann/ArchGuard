@@ -44,7 +44,14 @@ mod tests {
 
     #[test]
     fn tab_names_come_from_the_module() {
-        assert_eq!(tab_name::<crate::quality_ui::QualityState>(), "quality");
+        assert_eq!(
+            tab_name_from_type("archguard_desktop::quality_ui::QualityState"),
+            "quality"
+        );
+        assert_eq!(
+            tab_name_from_type("archguard_desktop::screens_ui::state::ScreensState"),
+            "screens"
+        );
         assert_eq!(tab_name::<Demo>(), "tab_support");
     }
 }

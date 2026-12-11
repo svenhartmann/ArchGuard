@@ -252,4 +252,12 @@ mod tests {
             "saved v1 reviews must not reuse a fingerprint that omits the new detector rules"
         );
     }
+
+    #[test]
+    fn pattern_definition_lives_in_pattern_model() {
+        assert_eq!(
+            super::super::model::PATTERN_DEFINITION,
+            "architecture-patterns/v3"
+        );
+    }
 }
