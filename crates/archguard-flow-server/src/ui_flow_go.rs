@@ -607,4 +607,141 @@ mod tests {
                 .any(|d| d.message.contains("anonymous fallback"))
         );
     }
+
+    #[test]
+    fn composed_chi_route_mount_helper_casbin_and_server_wrapper() {
+        let main = "package main\n\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n\
+            \t\"github.com/casbin/casbin/v2\"\n\t\"github.com/gin-contrib/authz\"\n)\n\n\
+            func subRouter(e *casbin.Enforcer) chi.Router {\n\ts := chi.NewRouter()\n\
+            \ts.Use(authz.NewAuthorizer(e))\n\ts.Delete(\"/items/:id\", del)\n\treturn s\n}\n\n\
+            func main() {\n\te, _ := casbin.NewEnforcer(\"model.conf\", \"policy.csv\")\n\
+            \tr := chi.NewRouter()\n\tr.Route(\"/api\", func(r chi.Router) {\n\
+            \t\tr.Mount(\"/sub\", subRouter(e))\n\t})\n\
+            \tsrv := &http.Server{Handler: outer(r)}\n\t_ = srv\n}\n";
+        let model = "[request_definition]\nr = sub, obj, act\n[policy_definition]\np = sub, obj, act\n\
+            [role_definition]\ng = _, _\n[policy_effect]\ne = some(where (p.eft == allow))\n\
+            [matchers]\nm = g(r.sub, p.sub) && keyMatch2(r.obj, p.obj) && r.act == p.act\n";
+        let policy = "p, admin, /api/sub/items/:id, DELETE\ng, alice, admin\n";
+        let flow = run(
+            &[
+                ("main.go", main),
+                ("model.conf", model),
+                ("policy.csv", policy),
+            ],
+            "",
+        );
+        assert_eq!(
+            ep(&flow, "DELETE", "/api/sub/items/:id").access,
+            prot(Condition::All(vec![
+                unknown("outer"),
+                Condition::Role("admin".into())
+            ]))
+        );
+    }
+
+    #[test]
+    fn ui_flow_go_submodules_form_acyclic_dag() {
+        use std::collections::{BTreeMap, BTreeSet, VecDeque};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui_flow_go");
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let name = path.file_name().unwrap().to_str().unwrap().to_string();
+                files.insert(name, std::fs::read_to_string(&path).unwrap());
+            }
+        }
+        let mut method_owner: BTreeMap<String, String> = BTreeMap::new();
+        for (file, src) in &files {
+            let mut in_interp = false;
+            for line in src.lines() {
+                let t = line.trim();
+                if t.starts_with("impl") && t.contains("Interp") {
+                    in_interp = true;
+                } else if line == "}" {
+                    in_interp = false;
+                } else if in_interp
+                    && (t.starts_with("fn ") || t.starts_with("pub"))
+                    && let Some(rest) = t.split_once("fn ").map(|(_, r)| r)
+                {
+                    let name: String = rest
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    if !name.is_empty() {
+                        method_owner.insert(name, file.clone());
+                    }
+                }
+            }
+        }
+        let mut edges: BTreeMap<String, BTreeSet<String>> =
+            files.keys().map(|f| (f.clone(), BTreeSet::new())).collect();
+        for (file, src) in &files {
+            for raw in src.lines() {
+                let line = raw.split("//").next().unwrap_or("");
+                if let Some(rest) = line.trim().strip_prefix("use super::") {
+                    let target_mod = rest.split("::").next().unwrap_or("").trim_end_matches(';');
+                    let target = format!("{target_mod}.rs");
+                    if files.contains_key(&target) && target != *file {
+                        edges.get_mut(file).unwrap().insert(target);
+                    }
+                }
+                for pat in ["self.", "Self::", "Interp::"] {
+                    let mut rest = line;
+                    while let Some(i) = rest.find(pat) {
+                        rest = &rest[i + pat.len()..];
+                        let ident: String = rest
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        let after = &rest[ident.len()..];
+                        let is_call = pat != "self." || after.trim_start().starts_with('(');
+                        if is_call
+                            && let Some(owner) = method_owner.get(&ident)
+                            && owner != file
+                        {
+                            edges.get_mut(file).unwrap().insert(owner.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let model_deps = &edges["model.rs"];
+        assert!(
+            model_deps.iter().all(|d| d == "text.rs"),
+            "model.rs must only depend on text.rs, found outgoing edges: {model_deps:?}"
+        );
+        let mut indeg: BTreeMap<String, usize> = files.keys().map(|f| (f.clone(), 0)).collect();
+        for deps in edges.values() {
+            for to in deps {
+                *indeg.get_mut(to).unwrap() += 1;
+            }
+        }
+        let mut q: VecDeque<String> = indeg
+            .iter()
+            .filter(|(_, d)| **d == 0)
+            .map(|(f, _)| f.clone())
+            .collect();
+        let mut visited = 0;
+        while let Some(u) = q.pop_front() {
+            visited += 1;
+            for v in &edges[&u] {
+                let d = indeg.get_mut(v).unwrap();
+                *d -= 1;
+                if *d == 0 {
+                    q.push_back(v.clone());
+                }
+            }
+        }
+        let cyclic: Vec<_> = indeg
+            .into_iter()
+            .filter(|(_, d)| *d > 0)
+            .map(|(f, _)| format!("{f} -> {:?}", edges[&f]))
+            .collect();
+        assert_eq!(
+            visited,
+            files.len(),
+            "ui_flow_go submodules contain file cycle(s): {cyclic:#?}"
+        );
+    }
 }
