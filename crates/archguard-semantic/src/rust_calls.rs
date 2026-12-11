@@ -303,10 +303,46 @@ impl<'ast> Visit<'ast> for Measure {
 
 fn test_only(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
-        attr.path().is_ident("test")
+        attr.path()
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "test")
             || (attr.path().is_ident("cfg")
-                && attr.to_token_stream().to_string().replace(' ', "") == "#[cfg(test)]")
+                && attr
+                    .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                    .is_ok_and(|metas| metas.iter().any(cfg_requires_test)))
     })
+}
+
+fn cfg_requires_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test") || path.is_ident("doctest"),
+        syn::Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .is_ok_and(|metas| metas.iter().any(cfg_requires_test)),
+        syn::Meta::List(list) if list.path.is_ident("any") => list
+            .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .is_ok_and(|metas| !metas.is_empty() && metas.iter().all(cfg_requires_test)),
+        _ => false,
+    }
+}
+
+fn has_conditional_cfg(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .is_ok_and(|metas| metas.iter().any(meta_is_conditional_cfg))
+    })
+}
+
+fn meta_is_conditional_cfg(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(_) | syn::Meta::NameValue(_) => true,
+        syn::Meta::List(list) => list
+            .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .is_ok_and(|metas| metas.iter().any(meta_is_conditional_cfg)),
+    }
 }
 
 struct Collector<'a> {
@@ -641,18 +677,20 @@ fn collect(
                 continue;
             }
         };
-        Collector {
-            file: &stripped,
-            rel_path: &file.rel_path,
-            package: &package,
-            report,
-            metrics: &mut collected.metrics,
-            method_loops: &mut collected.method_loops,
-            site_loops: &mut collected.site_loops,
-            sites: &mut collected.sites,
-            types: &mut collected.types,
+        if !test_only(&syntax.attrs) {
+            Collector {
+                file: &stripped,
+                rel_path: &file.rel_path,
+                package: &package,
+                report,
+                metrics: &mut collected.metrics,
+                method_loops: &mut collected.method_loops,
+                site_loops: &mut collected.site_loops,
+                sites: &mut collected.sites,
+                types: &mut collected.types,
+            }
+            .items(&syntax.items, "");
         }
-        .items(&syntax.items, "");
         let parsed = &mut collected.parsed;
         parsed
             .stripped
@@ -778,6 +816,529 @@ pub(crate) fn analyze_with(root: &Path, config: &Config, analyzer: Option<&OsStr
     crate::loop_normalize::normalize_loops(&mut details);
     report.details = Some(details);
     report
+}
+
+/// Rust-specific dead-code exclusions extracted from syntax (`impl Trait for Type`,
+/// `#[serde(...)]` hooks, `#[cfg(test)]` modules, and `#[cfg(...)]`-gated items/files).
+#[derive(Default)]
+pub(crate) struct RustDeadCodeExclusions {
+    pub(crate) scanned: bool,
+    pub(crate) handler_symbols: BTreeSet<String>,
+    pub(crate) structural_sites: BTreeSet<(String, u32)>,
+    pub(crate) excluded_sites: BTreeSet<(String, u32)>,
+    pub(crate) excluded_files: BTreeSet<String>,
+    pub(crate) file_scoped_symbols: BTreeSet<(String, String)>,
+}
+
+/// Collect Rust-specific dead-code exclusions (`impl Trait for Type` methods,
+/// `#[serde(...)]` hooks, `#[cfg(test)]` modules, and `#[cfg(...)]`-gated items/files).
+pub(crate) fn collect_rust_dead_code_exclusions(
+    root: &Path,
+    config: &Config,
+) -> RustDeadCodeExclusions {
+    let mut out = RustDeadCodeExclusions::default();
+    let Ok(files) = archguard_extract::walk_files(root, config) else {
+        return out;
+    };
+    let rust_files: Vec<&archguard_extract::SourceFile> =
+        files.iter().filter(|f| f.lang == Lang::Rust).collect();
+    if rust_files.is_empty() {
+        return out;
+    }
+    out.scanned = true;
+    let known: std::collections::HashSet<String> = rust_files
+        .iter()
+        .map(|f| normalize_rel(&f.rel_path))
+        .collect();
+    let mut scanner = RustExclusionScanner {
+        root,
+        source_roots: &config.project.source_roots,
+        known,
+        mod_children: HashMap::new(),
+        gated_files: BTreeSet::new(),
+        out: &mut out,
+    };
+    for file in rust_files {
+        scanner.scan_file(&file.rel_path);
+    }
+    scanner.propagate_gated_files();
+    out
+}
+
+struct RustExclusionScanner<'a> {
+    root: &'a Path,
+    source_roots: &'a [String],
+    known: std::collections::HashSet<String>,
+    mod_children: HashMap<String, Vec<String>>,
+    gated_files: BTreeSet<String>,
+    out: &'a mut RustDeadCodeExclusions,
+}
+
+impl RustExclusionScanner<'_> {
+    fn scan_file(&mut self, rel_path: &str) {
+        let Ok(bytes) = archguard_flow_common::project_files::read_repo_file(
+            self.root,
+            Path::new(rel_path),
+            SOURCE_LIMIT,
+        ) else {
+            return;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            return;
+        };
+        let Ok(syntax) = syn::parse_file(&text) else {
+            return;
+        };
+        let norm_rel = normalize_rel(rel_path);
+        let stripped = normalize_rel(&strip_root(rel_path, self.source_roots));
+        if has_conditional_cfg(&syntax.attrs) {
+            self.gated_files.insert(norm_rel.clone());
+        }
+        let mut local_fns = std::collections::HashSet::new();
+        let mut imports = HashMap::new();
+        Self::index_file_scope(&syntax.items, &mut local_fns, &mut imports);
+        let mut mod_stack = Vec::new();
+        let ctx = FileScanCtx {
+            rel: &norm_rel,
+            stripped: &stripped,
+            local_fns: &local_fns,
+            imports: &imports,
+        };
+        self.scan_items(&syntax.items, &ctx, &mut mod_stack, false);
+    }
+
+    fn index_file_scope(
+        items: &[Item],
+        local_fns: &mut std::collections::HashSet<String>,
+        imports: &mut HashMap<String, Vec<String>>,
+    ) {
+        for item in items {
+            match item {
+                Item::Fn(func) => {
+                    local_fns.insert(func.sig.ident.to_string());
+                }
+                Item::Use(node) => {
+                    let mut prefix = Vec::new();
+                    Self::collect_use_tree(&node.tree, &mut prefix, imports);
+                }
+                Item::Mod(node) => {
+                    if let Some((_, inner)) = &node.content {
+                        Self::index_file_scope(inner, local_fns, imports);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_use_tree(
+        tree: &syn::UseTree,
+        prefix: &mut Vec<String>,
+        imports: &mut HashMap<String, Vec<String>>,
+    ) {
+        match tree {
+            syn::UseTree::Path(node) => {
+                prefix.push(node.ident.to_string());
+                Self::collect_use_tree(&node.tree, prefix, imports);
+                prefix.pop();
+            }
+            syn::UseTree::Name(node) => {
+                let mut full = prefix.clone();
+                let name = node.ident.to_string();
+                full.push(name.clone());
+                imports.insert(name, full);
+            }
+            syn::UseTree::Rename(node) => {
+                let mut full = prefix.clone();
+                full.push(node.ident.to_string());
+                imports.insert(node.rename.to_string(), full);
+            }
+            syn::UseTree::Group(group) => {
+                for inner in &group.items {
+                    Self::collect_use_tree(inner, prefix, imports);
+                }
+            }
+            syn::UseTree::Glob(_) => {}
+        }
+    }
+
+    fn add_excluded_site(&mut self, ctx: &FileScanCtx<'_>, line: u32) {
+        if line == 0 {
+            return;
+        }
+        self.out.excluded_sites.insert((ctx.rel.to_owned(), line));
+        if ctx.stripped != ctx.rel {
+            self.out
+                .excluded_sites
+                .insert((ctx.stripped.to_owned(), line));
+        }
+    }
+
+    fn add_structural_site(&mut self, ctx: &FileScanCtx<'_>, line: u32) {
+        if line == 0 {
+            return;
+        }
+        self.out.structural_sites.insert((ctx.rel.to_owned(), line));
+        if ctx.stripped != ctx.rel {
+            self.out
+                .structural_sites
+                .insert((ctx.stripped.to_owned(), line));
+        }
+    }
+
+    fn scan_items(
+        &mut self,
+        items: &[Item],
+        ctx: &FileScanCtx<'_>,
+        mod_stack: &mut Vec<String>,
+        in_cfg: bool,
+    ) {
+        for item in items {
+            match item {
+                Item::Fn(func) => {
+                    if in_cfg || has_conditional_cfg(&func.attrs) {
+                        self.add_excluded_site(ctx, func.sig.span().start().line as u32);
+                    }
+                }
+                Item::Struct(node) => self.scan_struct(node, ctx, in_cfg),
+                Item::Enum(node) => self.scan_enum(node, ctx, in_cfg),
+                Item::Union(node) => {
+                    if in_cfg || has_conditional_cfg(&node.attrs) {
+                        self.add_excluded_site(ctx, node.span().start().line as u32);
+                    }
+                }
+                Item::Trait(node) => self.scan_trait(node, ctx, in_cfg),
+                Item::Impl(node) => self.scan_impl(node, ctx, in_cfg),
+                Item::Mod(node) => self.scan_mod(node, ctx, mod_stack, in_cfg),
+                _ => {}
+            }
+        }
+    }
+
+    fn scan_struct(&mut self, node: &syn::ItemStruct, ctx: &FileScanCtx<'_>, in_cfg: bool) {
+        if in_cfg || has_conditional_cfg(&node.attrs) {
+            self.add_excluded_site(ctx, node.span().start().line as u32);
+        }
+        self.record_serde_attrs(&node.attrs, ctx);
+        for field in &node.fields {
+            self.record_serde_attrs(&field.attrs, ctx);
+        }
+    }
+
+    fn scan_enum(&mut self, node: &syn::ItemEnum, ctx: &FileScanCtx<'_>, in_cfg: bool) {
+        if in_cfg || has_conditional_cfg(&node.attrs) {
+            self.add_excluded_site(ctx, node.span().start().line as u32);
+        }
+        self.record_serde_attrs(&node.attrs, ctx);
+        for variant in &node.variants {
+            self.record_serde_attrs(&variant.attrs, ctx);
+            for field in &variant.fields {
+                self.record_serde_attrs(&field.attrs, ctx);
+            }
+        }
+    }
+
+    fn scan_trait(&mut self, node: &syn::ItemTrait, ctx: &FileScanCtx<'_>, in_cfg: bool) {
+        let trait_cfg = in_cfg || has_conditional_cfg(&node.attrs);
+        if trait_cfg {
+            self.add_excluded_site(ctx, node.span().start().line as u32);
+        }
+        for member in &node.items {
+            if let TraitItem::Fn(func) = member
+                && func.default.is_some()
+                && (trait_cfg || has_conditional_cfg(&func.attrs))
+            {
+                self.add_excluded_site(ctx, func.sig.span().start().line as u32);
+            }
+        }
+    }
+
+    fn scan_impl(&mut self, node: &syn::ItemImpl, ctx: &FileScanCtx<'_>, in_cfg: bool) {
+        let impl_cfg = in_cfg || has_conditional_cfg(&node.attrs);
+        let is_trait = node.trait_.is_some();
+        for member in &node.items {
+            if let ImplItem::Fn(func) = member {
+                let line = func.sig.span().start().line as u32;
+                if impl_cfg || has_conditional_cfg(&func.attrs) {
+                    self.add_excluded_site(ctx, line);
+                } else if is_trait {
+                    self.add_structural_site(ctx, line);
+                }
+            }
+        }
+    }
+
+    fn scan_mod(
+        &mut self,
+        node: &syn::ItemMod,
+        ctx: &FileScanCtx<'_>,
+        mod_stack: &mut Vec<String>,
+        in_cfg: bool,
+    ) {
+        let mod_cfg = in_cfg || has_conditional_cfg(&node.attrs);
+        if let Some((_, inner)) = &node.content {
+            mod_stack.push(node.ident.to_string());
+            self.scan_items(inner, ctx, mod_stack, mod_cfg);
+            mod_stack.pop();
+            return;
+        }
+        if let Some(child) = self.resolve_out_of_line_mod(ctx.rel, mod_stack, node) {
+            self.mod_children
+                .entry(ctx.rel.to_owned())
+                .or_default()
+                .push(child.clone());
+            if mod_cfg {
+                self.gated_files.insert(child);
+            }
+        }
+    }
+
+    fn resolve_out_of_line_mod(
+        &self,
+        parent_rel: &str,
+        mod_stack: &[String],
+        node: &syn::ItemMod,
+    ) -> Option<String> {
+        let (dir, filename) = parent_rel.rsplit_once('/').unwrap_or(("", parent_rel));
+        if let Some(explicit) = path_attr_value(&node.attrs) {
+            let joined = join_rel_path(dir, &explicit);
+            return self.known.contains(&joined).then_some(joined);
+        }
+        let stem = filename.strip_suffix(".rs").unwrap_or(filename);
+        let mut base = if dir.is_empty() {
+            String::new()
+        } else {
+            dir.to_owned()
+        };
+        if !matches!(filename, "lib.rs" | "main.rs" | "mod.rs") {
+            base = join_rel_path(&base, stem);
+        }
+        for seg in mod_stack {
+            base = join_rel_path(&base, seg);
+        }
+        let mod_name = node.ident.to_string();
+        let file_cand = join_rel_path(&base, &format!("{mod_name}.rs"));
+        if self.known.contains(&file_cand) {
+            return Some(file_cand);
+        }
+        let dir_cand = join_rel_path(&base, &format!("{mod_name}/mod.rs"));
+        self.known.contains(&dir_cand).then_some(dir_cand)
+    }
+
+    fn propagate_gated_files(&mut self) {
+        let mut queue: std::collections::VecDeque<String> =
+            self.gated_files.iter().cloned().collect();
+        while let Some(file) = queue.pop_front() {
+            if let Some(children) = self.mod_children.get(&file) {
+                for child in children {
+                    if self.gated_files.insert(child.clone()) {
+                        queue.push_back(child.clone());
+                    }
+                }
+            }
+        }
+        for file in &self.gated_files {
+            self.out.excluded_files.insert(file.clone());
+            let stripped = normalize_rel(&strip_root(file, self.source_roots));
+            if &stripped != file {
+                self.out.excluded_files.insert(stripped);
+            }
+        }
+    }
+
+    fn record_serde_attrs(&mut self, attrs: &[Attribute], ctx: &FileScanCtx<'_>) {
+        for attr in attrs {
+            if attr.path().is_ident("serde") {
+                self.record_serde_attr_args(attr, ctx);
+            } else if attr.path().is_ident("cfg_attr") {
+                self.record_cfg_attr_serde(attr, ctx);
+            }
+        }
+    }
+
+    fn record_serde_attr_args(&mut self, attr: &Attribute, ctx: &FileScanCtx<'_>) {
+        let Ok(metas) =
+            attr.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        else {
+            return;
+        };
+        for meta in &metas {
+            self.record_serde_meta(meta, ctx);
+        }
+    }
+
+    fn record_cfg_attr_serde(&mut self, attr: &Attribute, ctx: &FileScanCtx<'_>) {
+        let Ok(metas) =
+            attr.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        else {
+            return;
+        };
+        for meta in metas.iter().skip(1) {
+            let syn::Meta::List(list) = meta else {
+                continue;
+            };
+            if !list.path.is_ident("serde") {
+                continue;
+            }
+            if let Ok(inner) =
+                list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            {
+                for item in &inner {
+                    self.record_serde_meta(item, ctx);
+                }
+            }
+        }
+    }
+
+    fn record_serde_meta(&mut self, meta: &syn::Meta, ctx: &FileScanCtx<'_>) {
+        let syn::Meta::NameValue(nv) = meta else {
+            return;
+        };
+        let Some(raw) = meta_lit_str(&nv.value) else {
+            return;
+        };
+        let Some(ident) = nv.path.get_ident() else {
+            return;
+        };
+        match ident.to_string().as_str() {
+            "default"
+            | "skip_serializing_if"
+            | "serialize_with"
+            | "deserialize_with"
+            | "getter" => {
+                self.record_serde_fn_path(&raw, ctx);
+            }
+            "with" => {
+                let trimmed = raw.trim().trim_end_matches("::");
+                if !trimmed.is_empty() {
+                    self.record_serde_fn_path(&format!("{trimmed}::serialize"), ctx);
+                    self.record_serde_fn_path(&format!("{trimmed}::deserialize"), ctx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn record_serde_fn_path(&mut self, raw: &str, ctx: &FileScanCtx<'_>) {
+        let trimmed = raw.trim().trim_start_matches("::");
+        if trimmed.is_empty() || is_stdlib_serde_path(trimmed) {
+            return;
+        }
+        let segments: Vec<&str> = trimmed
+            .split("::")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if segments.len() == 1 {
+            let name = segments[0];
+            if !ctx.local_fns.contains(name)
+                && let Some(imported) = ctx.imports.get(name)
+                && imported.len() >= 2
+            {
+                let normalized = strip_rust_path_roots(imported).join(".");
+                if normalized.contains('.') {
+                    self.out.handler_symbols.insert(normalized);
+                    return;
+                }
+            }
+            self.out
+                .file_scoped_symbols
+                .insert((ctx.rel.to_owned(), name.to_owned()));
+            if ctx.stripped != ctx.rel {
+                self.out
+                    .file_scoped_symbols
+                    .insert((ctx.stripped.to_owned(), name.to_owned()));
+            }
+            return;
+        }
+        let owned: Vec<String> = segments.into_iter().map(str::to_owned).collect();
+        let trimmed_segs = strip_rust_path_roots(&owned);
+        if trimmed_segs.len() == 1 {
+            self.out
+                .file_scoped_symbols
+                .insert((ctx.rel.to_owned(), trimmed_segs[0].to_owned()));
+            if ctx.stripped != ctx.rel {
+                self.out
+                    .file_scoped_symbols
+                    .insert((ctx.stripped.to_owned(), trimmed_segs[0].to_owned()));
+            }
+        } else if trimmed_segs.len() >= 2 {
+            self.out.handler_symbols.insert(trimmed_segs.join("."));
+        }
+    }
+}
+
+struct FileScanCtx<'a> {
+    rel: &'a str,
+    stripped: &'a str,
+    local_fns: &'a std::collections::HashSet<String>,
+    imports: &'a HashMap<String, Vec<String>>,
+}
+
+fn normalize_rel(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("./").to_owned()
+}
+
+fn join_rel_path(base: &str, rel: &str) -> String {
+    let norm = rel.replace('\\', "/");
+    let mut parts: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in norm.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+fn meta_lit_str(expr: &Expr) -> Option<String> {
+    if let Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(s),
+        ..
+    }) = expr
+    {
+        Some(s.value())
+    } else {
+        None
+    }
+}
+
+fn path_attr_value(attrs: &[Attribute]) -> Option<String> {
+    attrs.iter().find_map(|attr| {
+        if !attr.path().is_ident("path") {
+            return None;
+        }
+        let syn::Meta::NameValue(nv) = &attr.meta else {
+            return None;
+        };
+        meta_lit_str(&nv.value)
+    })
+}
+
+fn strip_rust_path_roots(segments: &[String]) -> Vec<&str> {
+    let mut start = 0;
+    while start < segments.len() && matches!(segments[start].as_str(), "crate" | "self" | "super") {
+        start += 1;
+    }
+    segments[start..].iter().map(String::as_str).collect()
+}
+
+fn is_stdlib_serde_path(path: &str) -> bool {
+    matches!(
+        path,
+        "Option::is_none"
+            | "Vec::is_empty"
+            | "String::is_empty"
+            | "BTreeMap::is_empty"
+            | "BTreeSet::is_empty"
+            | "HashMap::is_empty"
+            | "HashSet::is_empty"
+    ) || path.starts_with("std::")
+        || path.starts_with("core::")
+        || path.starts_with("alloc::")
 }
 
 #[cfg(test)]
