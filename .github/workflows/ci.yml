@@ -193,6 +193,11 @@ jobs:
         # non-zero on any gate breach; review proves the full review
         # pipeline runs on the product. Fixtures keep their intentional
         # cycles by design and are excluded from this gate.
+        # Opt into rust-analyzer (installed via rust-toolchain above) so
+        # compiler-resolved Rust file cycles block CI instead of silently
+        # falling back to syntax-only analysis.
+        env:
+          ARCHGUARD_TRUST_PROJECT_COMPILER: '1'
         run: |
           ./target/debug/archguard check . --format text
           ./target/debug/archguard review . --format text
