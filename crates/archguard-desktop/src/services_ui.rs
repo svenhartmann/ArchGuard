@@ -306,3 +306,82 @@ fn snapshot_overrides(s: &mut ServicesState) {
 
 #[cfg(not(feature = "snapshot"))]
 fn snapshot_overrides(_: &mut ServicesState) {}
+
+#[cfg(test)]
+mod bridge_tests {
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use archguard_engine::analysis::SimOp;
+
+    use super::simulated;
+    use crate::documents;
+    use crate::navigation_bridge::{
+        Handlers, dispatch_graph_node_named, dispatch_mark_graph, graph_node_named, on_graph,
+    };
+    use crate::tree::simulation::Simulation;
+
+    #[test]
+    fn navigation_bridge_dispatches_graph_mark_and_node_lookup() {
+        let bridge = RefCell::new(Handlers::<()>::default());
+        assert!(!dispatch_mark_graph(&bridge, &(), &[], &[]));
+        assert_eq!(dispatch_graph_node_named(&bridge, "src/orders.rs"), None);
+
+        let recorded = Rc::new(RefCell::new(
+            Vec::<(Vec<String>, Vec<(String, String)>)>::new(),
+        ));
+        let recorded_mark = Rc::clone(&recorded);
+        bridge.borrow_mut().register_graph(
+            move |_, files, pairs| {
+                recorded_mark
+                    .borrow_mut()
+                    .push((files.to_vec(), pairs.to_vec()));
+            },
+            |name| (name == "src/orders.rs").then_some(42),
+        );
+
+        assert_eq!(
+            dispatch_graph_node_named(&bridge, "src/orders.rs"),
+            Some(42)
+        );
+        assert_eq!(dispatch_graph_node_named(&bridge, "src/other.rs"), None);
+
+        let files = vec!["src/orders.rs".to_string()];
+        let pairs = vec![("src/orders.rs".to_string(), "src/db.rs".to_string())];
+        assert!(dispatch_mark_graph(&bridge, &(), &files, &pairs));
+        assert!(dispatch_mark_graph(&bridge, &(), &[], &[]));
+        assert_eq!(
+            *recorded.borrow(),
+            vec![(files, pairs), (Vec::new(), Vec::new())]
+        );
+
+        on_graph(|_, _, _| {}, |name| (name == "pkg/orders.rs").then_some(7));
+        assert_eq!(graph_node_named("pkg/orders.rs"), Some(7));
+        assert_eq!(graph_node_named("pkg/missing.rs"), None);
+    }
+
+    #[test]
+    fn simulated_reads_tree_simulation_from_active_document() {
+        let doc = documents::with_store(|s| {
+            *s = documents::Store::default();
+            let (id, _) = s.open(Path::new("/services-sim-test"));
+            id
+        });
+        assert!(!simulated());
+
+        documents::set_state(doc, Simulation::default());
+        assert!(!simulated());
+
+        documents::with_active_state(|s: &mut Simulation| {
+            s.ops.push(SimOp::CutEdge {
+                from: "svc-a".into(),
+                to: "svc-b".into(),
+            });
+        });
+        assert!(simulated());
+
+        documents::with_active_state(|s: &mut Simulation| s.ops.clear());
+        assert!(!simulated());
+    }
+}
