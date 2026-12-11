@@ -695,3 +695,60 @@ async fn check_with_changed_detects_new_cycle_and_enforces_root_confinement() {
     assert_eq!(value["semantic_status"], "skipped_fast_hook");
     assert!(value["counts"]["new"].as_u64().unwrap() >= 1);
 }
+
+#[tokio::test]
+async fn development_guide_project_scope_matches_tool_path_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+    let schemas: std::collections::HashMap<String, bool> = ArchguardTools::full_router()
+        .list_all()
+        .into_iter()
+        .map(|t| {
+            let has_path = t
+                .input_schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|p| p.contains_key("path"));
+            (t.name.into_owned(), has_path)
+        })
+        .collect();
+    for profile in [McpProfile::Full, McpProfile::Compact] {
+        let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), profile);
+        let mut offset = 0;
+        loop {
+            let reply = handler
+                .development_guide(Parameters(DevelopmentGuideParams {
+                    page: crate::engineering_tools::EngineeringParams {
+                        offset: Some(offset),
+                        limit: Some(20),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }))
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_str(&reply).unwrap();
+            let routes = value["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|row| row["tools"].as_array().unwrap());
+            for route in routes {
+                let name = route["name"].as_str().unwrap();
+                let has_path = *schemas
+                    .get(name)
+                    .unwrap_or_else(|| panic!("unknown {name}"));
+                let scoped = route["project_scope"] == "selected_project";
+                assert_eq!(
+                    has_path, scoped,
+                    "{profile:?} route `{name}` project_scope mismatch: {route}"
+                );
+            }
+            match value["next_offset"].as_u64() {
+                Some(next) => offset = next as usize,
+                None => break,
+            }
+        }
+    }
+}

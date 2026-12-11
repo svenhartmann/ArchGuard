@@ -25,6 +25,7 @@ class CiWorkflow(unittest.TestCase):
         body = job[1].split("\n  java21-complexity:", 1)[0]
         self.assertIn("cargo build -p archguard-desktop --locked", body)
         self.assertIn("cargo clippy -p archguard-desktop-ui -p archguard-desktop --all-targets --locked", body)
+        self.assertIn("CARGO_BUILD_JOBS: '1'", step("Clippy compiled UI"))
         self.assertNotIn("ui-live", body)
         self.assertIn("swapon", body)
 

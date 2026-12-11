@@ -121,13 +121,7 @@ fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<
 }
 
 fn full_tools_for_route(route: &Value, root: &std::path::Path) -> Value {
-    let server_only = [
-        "cycles_list",
-        "edge_evidence",
-        "dsm",
-        "suggest_cuts",
-        "simulate",
-    ];
+    let server_only = ["cycles_list", "edge_evidence", "dsm", "suggest_cuts"];
     let mut tools = route["tools"].clone();
     for tool in tools.as_array_mut().unwrap() {
         let scoped = !server_only.contains(&tool["name"].as_str().unwrap());

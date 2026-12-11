@@ -237,6 +237,10 @@ jobs:
         run: cargo build -p archguard-desktop --locked
 
       - name: Clippy compiled UI
+        # Serialize clippy-driver across targets so two ~10 GB compiles of the
+        # generated app.rs never run concurrently and starve the 16 GB runner.
+        env:
+          CARGO_BUILD_JOBS: '1'
         run: cargo clippy -p archguard-desktop-ui -p archguard-desktop --all-targets --locked -- -D warnings
 
   java21-complexity:

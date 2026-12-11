@@ -90,12 +90,26 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("lang");
     merge_translations(Path::new("lang"), &out);
-    let config = slint_build::CompilerConfiguration::new()
-        .with_style(style())
-        .with_bundled_translations(out)
-        .with_default_translation_context(slint_build::DefaultTranslationContext::None)
-        // Element ids and types for the testing backend's element search
-        // (`src/app_check.rs`); debug builds only, so release stays lean.
-        .with_debug_info(std::env::var("PROFILE").as_deref() == Ok("debug"));
-    slint_build::compile_with_config("ui/app.slint", config).expect("ui/app.slint compiles");
+    let ui_style = style();
+    let debug_info = std::env::var("PROFILE").as_deref() == Ok("debug");
+    // Windows MSVC gives the main thread only a 1 MiB stack; compiling the
+    // full Slint UI tree needs more recursion headroom (STATUS_STACK_OVERFLOW).
+    const SLINT_COMPILER_STACK_BYTES: usize = 16 * 1024 * 1024;
+    std::thread::Builder::new()
+        .name("slint-compile".into())
+        .stack_size(SLINT_COMPILER_STACK_BYTES)
+        .spawn(move || {
+            let config = slint_build::CompilerConfiguration::new()
+                .with_style(ui_style)
+                .with_bundled_translations(out)
+                .with_default_translation_context(slint_build::DefaultTranslationContext::None)
+                // Element ids and types for the testing backend's element search
+                // (`src/app_check.rs`); debug builds only, so release stays lean.
+                .with_debug_info(debug_info);
+            slint_build::compile_with_config("ui/app.slint", config)
+                .expect("ui/app.slint compiles");
+        })
+        .expect("spawn slint-compile thread")
+        .join()
+        .expect("slint-compile thread panicked");
 }
