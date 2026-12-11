@@ -48,6 +48,8 @@ mod deep_analysis_tools_tests;
 mod plan_tools;
 pub use plan_tools::ValidatePlanParams;
 #[cfg(test)]
+mod lib_tests;
+#[cfg(test)]
 mod plan_tool_tests;
 mod profile;
 #[cfg(test)]
