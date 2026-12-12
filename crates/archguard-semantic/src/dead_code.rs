@@ -1026,6 +1026,13 @@ impl SymbolRules {
                     SymbolExposure::Exported
                 }
             }
+            "rust" => {
+                if method.signature.trim_start().starts_with("pub ") {
+                    SymbolExposure::Exported
+                } else {
+                    SymbolExposure::Internal
+                }
+            }
             _ => Self::classify_default_method_exposure(method, owner, lang),
         }
     }
