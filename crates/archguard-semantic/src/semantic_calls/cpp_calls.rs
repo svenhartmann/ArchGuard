@@ -12,7 +12,7 @@ const LIMITATION: &str = archguard_core::CallAnalyzer::CPP_TOKENS;
 
 #[tracing::instrument(skip_all)]
 pub(crate) fn analyze_cpp_calls(root: &Path, config: &Config) -> CallAnalysis {
-    let mut report = super::token_calls::token_calls(
+    let mut report = crate::call_support::token_calls::token_calls(
         root,
         config,
         (Lang::Cpp, "cpp", LIMITATION),

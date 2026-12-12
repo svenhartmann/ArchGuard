@@ -70,7 +70,7 @@ const TRANSIENT: &[&str] = &[
 
 /// Whether any analyzer ended unavailable due to a transient failure: keep
 /// the result neither in memory nor on disk so a retry can succeed.
-pub(super) fn transient_failure(calls: &CallAnalysis) -> bool {
+pub(crate) fn transient_failure(calls: &CallAnalysis) -> bool {
     calls.analyzers.iter().any(|a| {
         a.status == "unavailable"
             && a.diagnostics.iter().any(|d| {
@@ -84,7 +84,7 @@ pub(super) fn transient_failure(calls: &CallAnalysis) -> bool {
 /// processes: not while a rust-analyzer index is still being built, not when
 /// an analyzer hit a transient failure. A tool that is not installed is
 /// kept; installing it changes the key ([`tool_stamp`]).
-pub(super) fn keepable(calls: &CallAnalysis) -> bool {
+pub(crate) fn keepable(calls: &CallAnalysis) -> bool {
     let pending = crate::rust_scip::background::PENDING;
     let notes = || {
         calls
@@ -157,7 +157,7 @@ fn dir() -> Option<PathBuf> {
 }
 
 /// The kept result for `root` when it was stored under `key`.
-pub(super) fn load(root: &Path, key: &str) -> Option<CallAnalysis> {
+pub(crate) fn load(root: &Path, key: &str) -> Option<CallAnalysis> {
     load_in(&dir()?, root, key)
 }
 
@@ -188,7 +188,7 @@ fn read(path: &Path, key: &str) -> Option<CallAnalysis> {
 
 /// Keep `calls` for `root` under `key`, replacing the file atomically. A
 /// failed write only costs the next process an analysis run.
-pub(super) fn store(root: &Path, key: &str, calls: &CallAnalysis) {
+pub(crate) fn store(root: &Path, key: &str, calls: &CallAnalysis) {
     if let Some(dir) = dir() {
         let _ = store_in(&dir, root, key, calls);
     }

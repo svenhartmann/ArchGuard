@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::cells::{Lines, cell, text, vcell};
 use super::snapshot::{Snapshot, add_filters, base, extend};
-use crate::start_ui::coverage_detail::share;
+use crate::coverage_detail::share;
 
 /// The Quality tab's reports (`quality_ui::inputs::Inputs`).
 pub struct QualityInput<'a> {
@@ -585,5 +585,14 @@ mod tests {
         assert_eq!(number(&json!(2.5)), "2.5");
         assert_eq!(number(&Value::Null), "—");
         assert_eq!(percent(Some(12.345)), "12.3%");
+    }
+
+    #[test]
+    fn coverage_detail_leaf_computes_valid_share() {
+        let c = |covered, total| CoverageCounter { covered, total };
+        assert_eq!(crate::coverage_detail::share(&c(3, 4)), Some(0.75));
+        assert_eq!(crate::coverage_detail::share(&c(4, 4)), Some(1.0));
+        assert_eq!(crate::coverage_detail::share(&c(0, 0)), None);
+        assert_eq!(crate::coverage_detail::share(&c(5, 4)), None);
     }
 }

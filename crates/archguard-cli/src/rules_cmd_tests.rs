@@ -23,7 +23,10 @@ fn rules_list_and_explain_parse_and_return_expected_exit_codes() {
         dir.path().to_str().unwrap(),
     ])
     .unwrap();
-    assert_eq!(crate::run(&list_cli), EXIT_OK);
+    assert_eq!(
+        crate::rules_cmd::standalone(&list_cli, dir.path()),
+        Some(EXIT_OK)
+    );
 
     let explain_pack = Cli::try_parse_from([
         "archguard",
@@ -33,7 +36,10 @@ fn rules_list_and_explain_parse_and_return_expected_exit_codes() {
         dir.path().to_str().unwrap(),
     ])
     .unwrap();
-    assert_eq!(crate::run(&explain_pack), EXIT_OK);
+    assert_eq!(
+        crate::rules_cmd::standalone(&explain_pack, dir.path()),
+        Some(EXIT_OK)
+    );
 
     let explain_rule = Cli::try_parse_from([
         "archguard",
@@ -45,7 +51,10 @@ fn rules_list_and_explain_parse_and_return_expected_exit_codes() {
         dir.path().to_str().unwrap(),
     ])
     .unwrap();
-    assert_eq!(crate::run(&explain_rule), EXIT_OK);
+    assert_eq!(
+        crate::rules_cmd::standalone(&explain_rule, dir.path()),
+        Some(EXIT_OK)
+    );
 
     let unknown = Cli::try_parse_from([
         "archguard",
@@ -55,7 +64,10 @@ fn rules_list_and_explain_parse_and_return_expected_exit_codes() {
         dir.path().to_str().unwrap(),
     ])
     .unwrap();
-    assert_eq!(crate::run(&unknown), EXIT_USAGE);
+    assert_eq!(
+        crate::rules_cmd::standalone(&unknown, dir.path()),
+        Some(EXIT_USAGE)
+    );
 }
 
 #[test]

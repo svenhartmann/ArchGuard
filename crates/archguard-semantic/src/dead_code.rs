@@ -24,6 +24,22 @@ pub struct DeadCodeEntryPoints {
     /// Handler symbol names such as `OrdersController.List`, `api.list_orders`,
     /// or `OrderPaidHandler`.
     pub handler_symbols: BTreeSet<String>,
+    /// `(normalized_file, line)` declaration sites excluded structurally
+    /// (for example Rust `impl Trait for Type` methods) without marking an
+    /// unreferenced owning type alive.
+    pub structural_sites: BTreeSet<(String, u32)>,
+    /// `(normalized_file, line)` declaration sites excluded unconditionally
+    /// (for example `#[cfg(...)]`-gated items).
+    pub excluded_sites: BTreeSet<(String, u32)>,
+    /// Normalized file paths wholly excluded (for example `#[cfg(...)]` or
+    /// `#[cfg(test)]`-gated Rust module files).
+    pub excluded_files: BTreeSet<String>,
+    /// `(normalized_file, symbol_name)` hooks scoped to their declaring file
+    /// (for example bare `#[serde(default = "fn_name")]` helpers).
+    pub file_scoped_symbols: BTreeSet<(String, String)>,
+    /// True when Rust AST scanning populated `structural_sites` so inherent
+    /// methods on structs implementing external traits are not masked.
+    pub rust_ast_scanned: bool,
 }
 
 impl DeadCodeEntryPoints {
@@ -43,15 +59,57 @@ impl DeadCodeEntryPoints {
         }
     }
 
-    /// True when neither handler sites nor handler symbols were provided.
+    /// Register a structural method exclusion site (`file:line`, e.g. trait impl method).
+    pub fn add_structural_site(&mut self, file: impl AsRef<str>, line: u32) {
+        let norm = normalize_path(file.as_ref());
+        if !norm.is_empty() && line > 0 {
+            self.structural_sites.insert((norm, line));
+        }
+    }
+
+    /// Register an excluded declaration site (`file:line`, e.g. `#[cfg(...)]`-gated item).
+    pub fn add_excluded_site(&mut self, file: impl AsRef<str>, line: u32) {
+        let norm = normalize_path(file.as_ref());
+        if !norm.is_empty() && line > 0 {
+            self.excluded_sites.insert((norm, line));
+        }
+    }
+
+    /// Register a wholly excluded source file path.
+    pub fn add_excluded_file(&mut self, file: impl AsRef<str>) {
+        let norm = normalize_path(file.as_ref());
+        if !norm.is_empty() {
+            self.excluded_files.insert(norm);
+        }
+    }
+
+    /// Register a file-scoped hook symbol (`(file, fn_name)`).
+    pub fn add_file_scoped_symbol(&mut self, file: impl AsRef<str>, name: impl AsRef<str>) {
+        let norm = normalize_path(file.as_ref());
+        let trimmed = name.as_ref().trim();
+        if !norm.is_empty() && !trimmed.is_empty() {
+            self.file_scoped_symbols.insert((norm, trimmed.to_owned()));
+        }
+    }
+
+    /// True when no entry points or exclusions were provided.
     pub fn is_empty(&self) -> bool {
-        self.handler_sites.is_empty() && self.handler_symbols.is_empty()
+        self.handler_sites.is_empty()
+            && self.handler_symbols.is_empty()
+            && self.structural_sites.is_empty()
+            && self.excluded_sites.is_empty()
+            && self.excluded_files.is_empty()
+            && self.file_scoped_symbols.is_empty()
     }
 
     fn matches_class(&self, class: &CallClass, norm_file: &str) -> bool {
-        if self
-            .handler_sites
-            .contains(&(norm_file.to_owned(), class.line))
+        if self.excluded_files.contains(norm_file)
+            || self
+                .excluded_sites
+                .contains(&(norm_file.to_owned(), class.line))
+            || self
+                .handler_sites
+                .contains(&(norm_file.to_owned(), class.line))
         {
             return true;
         }
@@ -79,6 +137,16 @@ impl DeadCodeEntryPoints {
         })
     }
 
+    fn matches_structural_method(&self, method: &CallMethod, norm_file: &str) -> bool {
+        self.excluded_files.contains(norm_file)
+            || self
+                .structural_sites
+                .contains(&(norm_file.to_owned(), method.line))
+            || self
+                .excluded_sites
+                .contains(&(norm_file.to_owned(), method.line))
+    }
+
     fn matches_method(
         &self,
         method: &CallMethod,
@@ -88,6 +156,9 @@ impl DeadCodeEntryPoints {
         if self
             .handler_sites
             .contains(&(norm_file.to_owned(), method.line))
+            || self
+                .file_scoped_symbols
+                .contains(&(norm_file.to_owned(), method.name.clone()))
         {
             return true;
         }
@@ -124,6 +195,10 @@ impl DeadCodeEntryPoints {
                 Some((prefix, member)) if member == method.name => {
                     if is_container {
                         file_matches_module_prefix(norm_file, prefix)
+                            || owner.is_some_and(|c| {
+                                c.name != "(module)"
+                                    && (prefix == c.name || prefix == short_type_name(&c.name))
+                            })
                     } else {
                         prefix == owner_name
                             || prefix == owner_short
@@ -133,6 +208,35 @@ impl DeadCodeEntryPoints {
                 None if sym == &method.name => is_container || self.handler_sites.is_empty(),
                 _ => false,
             })
+    }
+}
+
+/// Collect Rust-specific dead-code exclusions (`impl Trait for Type` methods,
+/// `#[serde(...)]` hooks, `#[cfg(test)]` modules, and `#[cfg(...)]`-gated items/files).
+pub fn collect_rust_exclusions(
+    root: &std::path::Path,
+    config: &archguard_core::Config,
+    entry_points: &mut DeadCodeEntryPoints,
+) {
+    let found = crate::rust_calls::collect_rust_dead_code_exclusions(root, config);
+    if !found.scanned {
+        return;
+    }
+    entry_points.rust_ast_scanned = true;
+    for sym in found.handler_symbols {
+        entry_points.add_symbol(sym);
+    }
+    for (file, line) in found.structural_sites {
+        entry_points.add_structural_site(file, line);
+    }
+    for (file, line) in found.excluded_sites {
+        entry_points.add_excluded_site(file, line);
+    }
+    for file in found.excluded_files {
+        entry_points.add_excluded_file(file);
+    }
+    for (file, name) in found.file_scoped_symbols {
+        entry_points.add_file_scoped_symbol(file, name);
     }
 }
 
@@ -288,6 +392,9 @@ impl<'a> ScreeningIndex<'a> {
     }
 
     fn resolve_supertype_id(&self, sup: &str, lang: &str) -> Option<&'a str> {
+        if sup.starts_with("external:") || sup.starts_with("unresolved:") {
+            return None;
+        }
         if let Some(cls) = self.class_by_id.get(sup) {
             return Some(cls.id.as_str());
         }
@@ -299,6 +406,14 @@ impl<'a> ScreeningIndex<'a> {
         let candidates = self
             .classes_by_short
             .get(&(lang.to_owned(), short.to_owned()))?;
+        if lang == "rust" {
+            let traits: Vec<&'a str> = candidates
+                .iter()
+                .copied()
+                .filter(|id| self.class_by_id.get(id).is_some_and(|c| c.kind == "trait"))
+                .collect();
+            return (traits.len() == 1).then(|| traits[0]);
+        }
         (candidates.len() == 1).then(|| candidates[0])
     }
 
@@ -348,6 +463,9 @@ impl<'a> ScreeningIndex<'a> {
     }
 
     fn is_method_override(&self, method: &CallMethod, owner: &'a CallClass, lang: &str) -> bool {
+        if lang == "rust" && self.extra.rust_ast_scanned {
+            return false;
+        }
         if owner.supertypes.is_empty() || method.is_static {
             return false;
         }
@@ -386,6 +504,7 @@ impl<'a> ScreeningIndex<'a> {
             return MethodExclusion::EntryPoint;
         }
         if SymbolRules::is_constructor_or_dunder(&method.name, owner, lang)
+            || self.extra.matches_structural_method(method, norm_file)
             || owner.is_some_and(|cls| self.is_method_override(method, cls, lang))
         {
             return MethodExclusion::Structural;
@@ -725,7 +844,8 @@ impl SymbolRules {
         }
         let file = norm_path.rsplit('/').next().unwrap_or(norm_path);
         let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-        stem.starts_with("test_")
+        matches!(stem, "test" | "tests")
+            || stem.starts_with("test_")
             || stem.ends_with("_test")
             || stem.ends_with("_tests")
             || stem.ends_with(".test")
@@ -906,6 +1026,13 @@ impl SymbolRules {
                     SymbolExposure::Exported
                 }
             }
+            "rust" => {
+                if method.signature.trim_start().starts_with("pub ") {
+                    SymbolExposure::Exported
+                } else {
+                    SymbolExposure::Internal
+                }
+            }
             _ => Self::classify_default_method_exposure(method, owner, lang),
         }
     }
@@ -1032,7 +1159,10 @@ fn file_matches_module_prefix(norm_file: &str, prefix: &str) -> bool {
     let no_ext = norm_file
         .rsplit_once('.')
         .map_or(norm_file, |(stem, _)| stem);
-    let no_init = no_ext.strip_suffix("/__init__").unwrap_or(no_ext);
+    let no_init = no_ext
+        .strip_suffix("/__init__")
+        .or_else(|| no_ext.strip_suffix("/mod"))
+        .unwrap_or(no_ext);
     let dotted = no_init.replace('/', ".");
     dotted == prefix
         || dotted.ends_with(&format!(".{prefix}"))

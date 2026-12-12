@@ -205,6 +205,7 @@ pub fn wire(ui: &AppWindow) {
     wire_cycles(ui);
     wire_evidence(ui);
     wire_deep(ui);
+    crate::navigation_bridge::on_show_calls(show_name);
     follow::wire();
 }
 

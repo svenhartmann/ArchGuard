@@ -21,6 +21,8 @@ impl ArchguardTools {
     /// Complete ArchGuard tool surface (`--profile full`, default).
     pub(crate) fn full_router() -> ToolRouter<Self> {
         let mut router = Self::base_router();
+        router.merge(Self::base_review_router());
+        router.merge(Self::base_engineering_router());
         router.merge(Self::inspect_router());
         router.merge(Self::plan_router());
         router.merge(Self::brief_router());
@@ -45,6 +47,8 @@ impl ArchguardTools {
     /// Compact agent-loop tool surface (`--profile compact`, ADR 0031).
     pub(crate) fn compact_router() -> ToolRouter<Self> {
         let mut router = Self::base_router();
+        router.merge(Self::base_review_router());
+        router.merge(Self::base_engineering_router());
         router.merge(Self::inspect_router());
         router.merge(Self::plan_router());
         router.merge(Self::brief_router());

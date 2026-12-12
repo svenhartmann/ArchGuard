@@ -244,8 +244,7 @@ pub fn wire(ui: &AppWindow) {
             follow::marks_open(&s.g.tree, &marks(&s.g))
         })
     });
-    let select = on(ui, |g, r: i32| g.select_row(index(r)));
-    ui.on_select_row(link(ui, select));
+    ui.on_select_row(link(ui, on(ui, |g, r: i32| g.select_row(index(r)))));
     let reveal = on(ui, |g, n: i32| g.reveal(index(n).unwrap_or(0)));
     ui.on_reveal(link(ui, reveal));
     ui.on_toggle_row(on(ui, |g, r: i32| g.toggle_row(index(r).unwrap_or(0))));
@@ -280,8 +279,7 @@ pub fn wire(ui: &AppWindow) {
             return;
         }
         if let Some(f) = state_action(&action, &arg) {
-            let layout = panes_ui::layout();
-            instances::update(&ui, &layout, id, |s: &mut Graph| f(&mut s.g));
+            instances::update(&ui, &panes_ui::layout(), id, |s: &mut Graph| f(&mut s.g));
             return;
         }
         if action == "cycle" {
@@ -290,8 +288,7 @@ pub fn wire(ui: &AppWindow) {
             let (Ok(i), Some(depth)) = (arg.parse::<usize>(), depth) else {
                 return;
             };
-            let layout = panes_ui::layout();
-            instances::update(&ui, &layout, id, |s: &mut Graph| {
+            instances::update(&ui, &panes_ui::layout(), id, |s: &mut Graph| {
                 s.choose_cycle(i, depth as usize)
             });
             return;
@@ -305,6 +302,7 @@ pub fn wire(ui: &AppWindow) {
             panes_ui::sync(&ui);
         }
     });
+    crate::navigation_bridge::on_graph(mark, node_named);
     wire_search(ui);
 }
 

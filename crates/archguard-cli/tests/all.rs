@@ -44,6 +44,7 @@ mod report_cli;
 mod review_cli;
 mod review_decision_cli;
 mod review_session_cli;
+mod rules_cmd_cli;
 mod runtime_cli;
 mod sarif_paths;
 mod sbom_cli;

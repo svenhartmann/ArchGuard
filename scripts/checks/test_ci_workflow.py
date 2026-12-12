@@ -33,6 +33,12 @@ class CiWorkflow(unittest.TestCase):
         check = CI.split("\n  native-ui:", 1)[0]
         self.assertNotIn("swapon", check)
 
+    def test_dogfood_step_enables_project_compiler(self):
+        dogfood = step("Source analysis (dogfooding with R30 review gates)")
+        self.assertIn("ARCHGUARD_TRUST_PROJECT_COMPILER: '1'", dogfood)
+        self.assertIn("./target/debug/archguard check . --format text", dogfood)
+        self.assertIn("./target/debug/archguard review . --format text", dogfood)
+
 
 if __name__ == "__main__":
     unittest.main()

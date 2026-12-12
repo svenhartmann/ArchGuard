@@ -413,4 +413,14 @@ mod tests {
             "hat damit auch USER · Policy CanPurge erfüllt"
         );
     }
+
+    #[test]
+    fn the_details_section_reflects_state_across_screen_selection() {
+        let mut s = super::super::state::build_from(Ok(shop()));
+        let texts = Texts::default();
+        assert!(build(&s, &texts).details_open, "open by default");
+        s.details_open = false;
+        s.select_screen(1);
+        assert!(!build(&s, &texts).details_open, "kept");
+    }
 }

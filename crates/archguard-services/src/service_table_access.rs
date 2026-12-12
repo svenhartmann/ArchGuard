@@ -3,6 +3,7 @@
 //! their text to [`Reader`]; the tables and modes come from the parsed statement.
 //! Literals elsewhere become candidates that count only when they name a table the
 //! project is known to have ([`finish`]). Nothing here looks at the shape of a sentence.
+use super::access_pending::{LimitNotes, OVER_SLOT};
 use super::objects::relations;
 use super::sql_ddl::{Dialect, Note};
 use archguard_core::{AccessMode, ServiceEvidence, ServiceTable, TableAccess};
@@ -29,7 +30,6 @@ const TOO_MANY: &str =
 const BUILT: &str = "SQL string is built at run time; the tables it names are unknown.";
 const NOT_READ: &str = "SQL string not read: it does not parse as one statement, or it is too large or nested; the tables it names are unknown.";
 const OVER: &str = "line {line}: More SQL-like strings than the limit of 200 in this file; the {n} later ones are not checked.";
-pub(super) const MORE: &str = "Further SQL strings in this file were not read or are built at run time; {n} diagnostics are not listed.";
 /// The parameter marker of an interpolation hole in `FromSql($"…")`; as a table it is no
 /// table but a diagnostic; a valid identifier in every dialect, so the statement still parses.
 pub(super) const HOLE: &str = "ag_hole_0";
@@ -38,19 +38,6 @@ pub(super) const INTERPOLATED: &str =
 
 /// (schema, table, mode) of one statement.
 pub(super) type Touch = (Option<String>, String, AccessMode);
-
-/// Slot of the per-file diagnostic cap in [`Reader::tally`].
-pub(super) const CAP: usize = 0;
-/// Slot of the limit of kept candidates in [`Reader::tally`].
-pub(super) const OVER_SLOT: usize = 1;
-
-/// One limit's diagnostic: where it stands in the notes, its first line, the cases so far.
-#[derive(Default)]
-pub(super) struct Tally {
-    pub(super) at: Option<usize>,
-    pub(super) line: u32,
-    pub(super) n: usize,
-}
 
 /// A literal outside an SQL position that parsed: only its tables, never its text.
 pub(super) struct Candidate {
@@ -75,6 +62,11 @@ pub(super) struct Accesses {
 }
 
 impl Accesses {
+    /// Whether the file's SQL positions gave an access (candidates from any literal do not count).
+    pub(crate) fn any(&self) -> bool {
+        !self.map.is_empty()
+    }
+
     #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = (&Touch, &Vec<ServiceEvidence>)> {
         self.map.iter()
@@ -98,18 +90,14 @@ impl Accesses {
 
 /// Reads the literals of one file into a service's accesses and diagnostics.
 pub(super) struct Reader<'a> {
-    pub(super) file: &'a str,
+    file: &'a str,
     dialect: Dialect,
     found: &'a mut Accesses,
-    pub(super) notes: &'a mut Vec<(String, Note)>,
-    pub(super) budget: usize,
+    limits: LimitNotes<'a>,
     /// Candidates kept for this file (at most [`MAX_CANDIDATES`]).
     kept: usize,
     /// Parse attempts of this file (at most [`MAX_ATTEMPTS`]).
     attempts: usize,
-    /// The diagnostics of the file's limits that count what they leave out: the cap
-    /// ([`CAP`]) and the limit of kept candidates ([`OVER_SLOT`]).
-    pub(super) tally: [Tally; 2],
 }
 
 impl<'a> Reader<'a> {
@@ -123,25 +111,14 @@ impl<'a> Reader<'a> {
             file,
             dialect,
             found,
-            notes,
-            budget: MAX_NOTES,
+            limits: LimitNotes::new(file, notes, MAX_NOTES),
             kept: 0,
             attempts: 0,
-            tally: Default::default(),
         }
     }
 
     pub(super) fn note(&mut self, line: u32, message: &str) {
-        if self.budget <= 1 {
-            return self.count(CAP, line, MORE);
-        }
-        self.budget -= 1;
-        // SQL that was not read may name any table: the service's tables stay incomplete.
-        let note = Note {
-            message: format!("line {line}: {message}"),
-            gap: true,
-        };
-        self.notes.push((self.file.to_owned(), note));
+        self.limits.note(line, message);
     }
 
     /// Parses `sql`; the statement kinds and tables come from the syntax tree.
@@ -201,7 +178,7 @@ impl<'a> Reader<'a> {
             return;
         };
         if self.kept == MAX_CANDIDATES {
-            return self.count(OVER_SLOT, line, OVER);
+            return self.limits.count(OVER_SLOT, line, OVER);
         }
         self.kept += 1;
         let file = self.file.to_owned();

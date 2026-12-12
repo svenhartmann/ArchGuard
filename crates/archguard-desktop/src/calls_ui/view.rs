@@ -62,7 +62,7 @@ fn sequence(s: &State, texts: &Texts) -> ArcFigure {
     let method = s.element.as_ref().filter(|e| e.kind == ElementKind::Method);
     method
         .and_then(|e| archguard_engine::report::class_sequence(texts.doc_lang(), &s.idx.a, &e.id))
-        .map(|d| crate::architecture_ui::sequence::figure(&d, String::new(), String::new(), texts))
+        .map(|d| crate::sequence_diagram::figure(&d, String::new(), String::new(), texts))
         .unwrap_or_default()
 }
 
@@ -540,5 +540,53 @@ mod tests {
         select_element(&mut s, ElementKind::Class, "blue.Util");
         s.refresh();
         assert_eq!(fill(&s, &labels).sequence.id, "", "a class has no sequence");
+    }
+
+    #[test]
+    fn sequence_diagram_leaf_renders_class_sequence() {
+        use archguard_engine::core::{
+            Diagram, DiagramElement, DiagramKind, DiagramRelation,
+            ElementKind as DiagramElementKind, RelationKind,
+        };
+        use slint::Model;
+
+        let element = |id: &str, name: &str| DiagramElement {
+            id: id.into(),
+            name: name.into(),
+            kind: DiagramElementKind::Package,
+            technology: None,
+            detail: None,
+            group: None,
+            cycle: false,
+        };
+        let d = Diagram {
+            id: "runtime-scenario-classes-leaf".into(),
+            chapter: 6,
+            title: "Leaf check".into(),
+            kind: DiagramKind::Sequence,
+            note: String::new(),
+            unit: String::new(),
+            elements: vec![element("a", "pkg.Alpha"), element("b", "pkg.Beta")],
+            relations: vec![DiagramRelation {
+                from: "a".into(),
+                to: "b".into(),
+                kind: RelationKind::Call,
+                count: 1,
+                cycle: false,
+                label: Some("run()".into()),
+                error: false,
+                caller: None,
+                reply: false,
+            }],
+            shown: true,
+        };
+        let fig =
+            crate::sequence_diagram::figure(&d, String::new(), String::new(), &Texts::default());
+        assert!(fig.sequence);
+        assert_eq!(fig.id, "runtime-scenario-classes-leaf");
+        let names: Vec<_> = fig.cards.iter().map(|c| c.name1.to_string()).collect();
+        assert_eq!(names, ["Alpha", "Beta", "Alpha", "Beta"]);
+        assert_eq!(crate::sequence_diagram::tone(RelationKind::Call), 0);
+        assert_eq!(crate::sequence_diagram::tone(RelationKind::Http), 2);
     }
 }

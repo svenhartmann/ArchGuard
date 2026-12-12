@@ -33,6 +33,9 @@ pub fn analyze_dead_code_with_calls(
 
     collect_ui_flow_handlers(&ctx, config, &mut entry_points, &mut extra_limitations);
     collect_domain_event_handlers(&ctx, config, &mut entry_points, &mut extra_limitations);
+    if has_rust_symbols(calls) {
+        archguard_semantic::dead_code::collect_rust_exclusions(root, config, &mut entry_points);
+    }
 
     let globs = expanded_entry_point_globs(config);
     let mut report =
@@ -112,6 +115,12 @@ fn collect_domain_event_handlers(
             "Domain/integration event handler discovery skipped due to extractor error: {err}"
         )),
     }
+}
+
+fn has_rust_symbols(calls: &CallAnalysis) -> bool {
+    calls.analyzers.iter().any(|a| a.language == "rust")
+        || calls.methods.iter().any(|m| m.file.ends_with(".rs"))
+        || calls.classes.iter().any(|c| c.file.ends_with(".rs"))
 }
 
 fn expanded_entry_point_globs(config: &Config) -> Vec<String> {
