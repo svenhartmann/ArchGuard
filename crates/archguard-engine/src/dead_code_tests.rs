@@ -517,3 +517,132 @@ struct UnusedInternal;
         );
     }
 }
+
+#[test]
+fn rust_dead_code_distinguishes_exported_pub_from_internal_and_restricted_items() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            (
+                "src/lib.rs",
+                r#"
+pub mod api;
+mod split_impl;
+"#,
+            ),
+            (
+                "src/api.rs",
+                r#"
+pub fn exported_api() {}
+pub async fn exported_async_api() {}
+pub(crate) fn crate_only() {}
+pub(super) fn super_only() {}
+fn private_dead() {}
+
+pub struct ExportedStruct;
+impl ExportedStruct {
+    pub fn exported_method(&self) {}
+    pub(crate) fn crate_method(&self) {}
+    fn private_method(&self) {}
+}
+
+pub(crate) struct CrateStruct;
+impl CrateStruct {
+    pub fn pub_on_crate_struct(&self) {}
+}
+
+struct PrivateStruct;
+impl PrivateStruct {
+    pub fn pub_on_private_struct(&self) {}
+}
+
+pub enum ExportedEnum { A }
+pub(crate) enum CrateEnum { A }
+enum PrivateEnum { A }
+
+pub trait ExportedTrait {
+    fn default_exported(&self) {}
+}
+trait PrivateTrait {
+    fn default_private(&self) {}
+}
+"#,
+            ),
+            (
+                "src/split_impl.rs",
+                r#"
+use crate::api::ExportedStruct;
+
+impl ExportedStruct {
+    pub fn split_exported_method(&self) {}
+    pub(crate) fn split_crate_method(&self) {}
+    fn split_private_method(&self) {}
+}
+"#,
+            ),
+        ],
+    );
+
+    let report = analyze_dead_code(dir.path(), &Config::default()).expect("dead-code report");
+    let internal: Vec<(&str, &str)> = report
+        .internal_unreferenced
+        .iter()
+        .map(|s| (s.file.as_str(), s.name.as_str()))
+        .collect();
+    let exported: Vec<(&str, &str)> = report
+        .exported_unreferenced
+        .iter()
+        .map(|s| (s.file.as_str(), s.name.as_str()))
+        .collect();
+
+    // Unrestricted `pub` items (free functions, async fns, methods on pub types,
+    // split-file pub impl methods, pub types/traits/default methods) are Exported.
+    for sym in [
+        ("api.rs", "exported_api"),
+        ("api.rs", "exported_async_api"),
+        ("api.rs", "ExportedStruct"),
+        ("api.rs", "exported_method"),
+        ("api.rs", "ExportedEnum"),
+        ("api.rs", "ExportedTrait"),
+        ("api.rs", "default_exported"),
+        ("split_impl.rs", "split_exported_method"),
+    ] {
+        assert!(
+            exported.contains(&sym),
+            "expected exported symbol {sym:?} in exported_unreferenced, got exported={exported:?}"
+        );
+        assert!(
+            !internal.contains(&sym),
+            "exported symbol {sym:?} must NOT appear in internal_unreferenced, got internal={internal:?}"
+        );
+    }
+
+    // Private, pub(crate), pub(super), and methods on private/restricted types are Internal.
+    for sym in [
+        ("api.rs", "crate_only"),
+        ("api.rs", "super_only"),
+        ("api.rs", "private_dead"),
+        ("api.rs", "crate_method"),
+        ("api.rs", "private_method"),
+        ("api.rs", "CrateStruct"),
+        ("api.rs", "pub_on_crate_struct"),
+        ("api.rs", "PrivateStruct"),
+        ("api.rs", "pub_on_private_struct"),
+        ("api.rs", "CrateEnum"),
+        ("api.rs", "PrivateEnum"),
+        ("api.rs", "PrivateTrait"),
+        ("api.rs", "default_private"),
+        ("split_impl.rs", "split_crate_method"),
+        ("split_impl.rs", "split_private_method"),
+    ] {
+        assert!(
+            internal.contains(&sym),
+            "expected internal symbol {sym:?} in internal_unreferenced, got internal={internal:?}"
+        );
+        assert!(
+            !exported.contains(&sym),
+            "internal symbol {sym:?} must NOT appear in exported_unreferenced, got exported={exported:?}"
+        );
+    }
+}
