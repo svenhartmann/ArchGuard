@@ -445,7 +445,14 @@ impl Collector<'_> {
         });
     }
     /// `typed` records the signature and body as type-reference regions of the class.
-    fn function(&mut self, class_id: &str, signature: &Signature, block: &syn::Block, typed: bool) {
+    fn function(
+        &mut self,
+        class_id: &str,
+        visibility: Option<&Visibility>,
+        signature: &Signature,
+        block: &syn::Block,
+        typed: bool,
+    ) {
         let line = signature.span().start().line as u32;
         let id = format!("{class_id}#{}@{line}", signature.ident);
         let mut measure = Measure {
@@ -478,11 +485,16 @@ impl Collector<'_> {
             }
             self.region(class_id, Some(&id), "local", block.span());
         }
+        let sig_text = if matches!(visibility, Some(Visibility::Public(_))) {
+            format!("pub {}", signature.to_token_stream())
+        } else {
+            signature.to_token_stream().to_string()
+        };
         self.report.methods.push(CallMethod {
             id: id.clone(),
             class_id: class_id.into(),
             name: signature.ident.to_string(),
-            signature: signature.to_token_stream().to_string(),
+            signature: sig_text,
             file: self.file.into(),
             line,
             end_line: Some(block.span().end().line as u32),
@@ -532,7 +544,7 @@ impl Collector<'_> {
                 && let Some(block) = &function.default
                 && !test_only(&function.attrs)
             {
-                self.function(&class, &function.sig, block, true);
+                self.function(&class, Some(&node.vis), &function.sig, block, true);
             }
         }
     }
@@ -560,7 +572,8 @@ impl Collector<'_> {
             if let ImplItem::Fn(function) = member
                 && !test_only(&function.attrs)
             {
-                self.function(&class, &function.sig, &function.block, !blanket);
+                let vis = node.trait_.is_none().then_some(&function.vis);
+                self.function(&class, vis, &function.sig, &function.block, !blanket);
             }
         }
     }
@@ -575,7 +588,13 @@ impl Collector<'_> {
                         prefix.trim_end_matches("::").to_owned()
                     };
                     let class = self.class(&name, "module", 1, None);
-                    self.function(&class, &function.sig, &function.block, false);
+                    self.function(
+                        &class,
+                        Some(&function.vis),
+                        &function.sig,
+                        &function.block,
+                        false,
+                    );
                 }
                 Item::Struct(node) if !test_only(&node.attrs) => {
                     let fields = (!node.fields.is_empty()).then(|| node.fields.span());
