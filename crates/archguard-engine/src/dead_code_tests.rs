@@ -262,3 +262,258 @@ fn invalid_entry_point_glob_returns_config_error() {
         analyze_dead_code_with_calls(dir.path(), &config, &CallAnalysis::default()).unwrap_err();
     assert!(matches!(err, ArchguardError::Config(_)), "{err:?}");
 }
+
+fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
+    for (rel, content) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+}
+
+#[test]
+fn rust_dead_code_excludes_trait_impls_serde_hooks_cfg_and_tests_but_keeps_truly_dead() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            (
+                "src/lib.rs",
+                r#"
+mod worker;
+mod other;
+mod wire;
+mod inner_cfg;
+mod compare;
+mod incremental_check;
+
+#[cfg(feature = "db")]
+mod db;
+
+#[cfg(target_os = "linux")]
+#[path = "sandbox_linux.rs"]
+mod linux;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod app_check;
+"#,
+            ),
+            (
+                "src/worker.rs",
+                r#"
+use crate::wire;
+
+// Unrelated project struct with the same short name as external `syn::visit::Visit`.
+struct Visit;
+
+struct OnlyVisit;
+
+impl syn::visit::Visit for OnlyVisit {
+    fn visit_expr(&mut self, _n: u32) {}
+}
+
+struct MyMeasure;
+
+impl syn::visit::Visit for MyMeasure {
+    fn visit_item(&mut self, _n: u32) {}
+}
+
+impl Default for MyMeasure {
+    fn default() -> Self {
+        Self
+    }
+}
+
+trait LocalPort {
+    fn default_op(&self) {}
+    fn required_op(&self);
+}
+
+impl LocalPort for MyMeasure {
+    fn required_op(&self) {}
+}
+
+impl<T> ExternalMarker for T {
+    fn blanket_op(&self) {}
+}
+
+impl MyMeasure {
+    fn truly_dead_inherent(&self) {}
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Settings {
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    count: usize,
+    #[serde(serialize_with = "ser_val", deserialize_with = "de_val")]
+    token: String,
+    #[serde(with = "wire_fmt")]
+    raw: u32,
+    #[serde(default, skip_serializing_if = "NestedCfg::is_empty")]
+    nested: NestedCfg,
+    #[serde(default, skip_serializing_if = "wire::is_false")]
+    flag: bool,
+}
+
+struct NestedCfg;
+impl NestedCfg {
+    fn is_empty(&self) -> bool {
+        true
+    }
+}
+
+mod wire_fmt {
+    pub fn serialize() {}
+    pub fn deserialize() {}
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+fn ser_val() {}
+fn de_val() {}
+
+#[cfg(feature = "db")]
+fn feature_gated_fn() {}
+
+#[cfg(target_os = "linux")]
+fn linux_gated_fn() {}
+
+#[cfg(windows)]
+mod windows_impl {
+    pub fn win_launch() {}
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    fn unix_test_helper() {}
+}
+
+fn truly_dead_helper() {}
+struct UnusedInternal;
+"#,
+            ),
+            ("src/wire.rs", "pub fn is_false(v: &bool) -> bool { !*v }\n"),
+            (
+                "src/other.rs",
+                "// Lookalike: NOT referenced by any serde attribute in this file.\nfn default_true() -> bool { false }\n",
+            ),
+            (
+                "src/db.rs",
+                "mod db_child;\npub struct DbStore;\npub fn sync_db() {}\nfn db_internal_helper() {}\n",
+            ),
+            ("src/db/db_child.rs", "fn transitive_db_child_fn() {}\n"),
+            (
+                "src/sandbox_linux.rs",
+                "pub fn landlock_setup() {}\nfn linux_internal_helper() {}\n",
+            ),
+            (
+                "src/inner_cfg.rs",
+                "#![cfg(target_family = \"unix\")]\nfn unix_only_fn() {}\n",
+            ),
+            ("src/tests.rs", "fn fixture_builder() {}\n"),
+            (
+                "src/compare.rs",
+                "#[cfg(test)]\nmod tests;\nfn compare_dead_prod() {}\n",
+            ),
+            ("src/compare/tests.rs", "fn compare_test_helper() {}\n"),
+            ("src/app_check.rs", "fn check_helper() {}\n"),
+            (
+                "src/incremental_check.rs",
+                "// Production module whose name ends with `_check`: must NOT be treated as test.\nfn dead_in_prod_check() {}\n",
+            ),
+        ],
+    );
+
+    let report = analyze_dead_code(dir.path(), &Config::default()).expect("dead-code report");
+    let internal: Vec<(&str, &str)> = report
+        .internal_unreferenced
+        .iter()
+        .map(|s| (s.file.as_str(), s.name.as_str()))
+        .collect();
+    let all_unreferenced: Vec<(&str, &str)> = report
+        .internal_unreferenced
+        .iter()
+        .chain(report.exported_unreferenced.iter())
+        .map(|s| (s.file.as_str(), s.name.as_str()))
+        .collect();
+
+    // (a) Trait impl methods (external, colliding short name Visit, static Default, local required, blanket) excluded.
+    for excluded in [
+        ("worker.rs", "visit_expr"),
+        ("worker.rs", "visit_item"),
+        ("worker.rs", "default"),
+        ("worker.rs", "required_op"),
+        ("worker.rs", "blanket_op"),
+    ] {
+        assert!(
+            !all_unreferenced.contains(&excluded),
+            "trait impl method {excluded:?} must be excluded: {all_unreferenced:?}"
+        );
+    }
+
+    // (b) Serde hooks (bare, skip_serializing_if, serialize_with, deserialize_with, with, type-qualified, module-qualified) excluded.
+    for excluded in [
+        ("worker.rs", "default_true"),
+        ("worker.rs", "is_zero"),
+        ("worker.rs", "ser_val"),
+        ("worker.rs", "de_val"),
+        ("worker.rs", "serialize"),
+        ("worker.rs", "deserialize"),
+        ("worker.rs", "is_empty"),
+        ("wire.rs", "is_false"),
+    ] {
+        assert!(
+            !all_unreferenced.contains(&excluded),
+            "serde helper {excluded:?} must be excluded: {all_unreferenced:?}"
+        );
+    }
+
+    // (c) #[cfg(test)] modules/files and #[cfg(feature/target_os/windows/target_family)] items/modules/files excluded.
+    for excluded in [
+        ("worker.rs", "feature_gated_fn"),
+        ("worker.rs", "linux_gated_fn"),
+        ("worker.rs", "win_launch"),
+        ("worker.rs", "unix_test_helper"),
+        ("db.rs", "DbStore"),
+        ("db.rs", "sync_db"),
+        ("db.rs", "db_internal_helper"),
+        ("db/db_child.rs", "transitive_db_child_fn"),
+        ("sandbox_linux.rs", "landlock_setup"),
+        ("sandbox_linux.rs", "linux_internal_helper"),
+        ("inner_cfg.rs", "unix_only_fn"),
+        ("tests.rs", "fixture_builder"),
+        ("compare/tests.rs", "compare_test_helper"),
+        ("app_check.rs", "check_helper"),
+    ] {
+        assert!(
+            !all_unreferenced.contains(&excluded),
+            "cfg/test-gated symbol {excluded:?} must be excluded: {all_unreferenced:?}"
+        );
+    }
+
+    // (d) Control & lookalike cases: unconditional dead code MUST still be reported in internal_unreferenced.
+    for expected in [
+        ("worker.rs", "truly_dead_helper"),
+        ("worker.rs", "truly_dead_inherent"),
+        ("worker.rs", "UnusedInternal"),
+        ("other.rs", "default_true"),
+        ("compare.rs", "compare_dead_prod"),
+        ("incremental_check.rs", "dead_in_prod_check"),
+    ] {
+        assert!(
+            internal.contains(&expected),
+            "expected dead internal symbol {expected:?} to be reported, got {internal:?}"
+        );
+    }
+}
