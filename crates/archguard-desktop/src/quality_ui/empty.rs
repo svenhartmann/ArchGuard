@@ -105,19 +105,47 @@ mod tests {
     }
 
     /// The field names of subcommand `variant` (`TestEvidence`), or
-    /// `None` when `args.rs` declares no such variant.
+    /// `None` when `args.rs` declares no such variant. Supports unit
+    /// variants (`Doctor,`), inline struct variants (`Mutations { ... },`),
+    /// and extracted `#[derive(clap::Args)]` structs (`Metrics(MetricsArgs),`,
+    /// `Quality(Box<QualityArgs>),`).
     fn fields(args: &str, variant: &str) -> Option<Vec<String>> {
         let mut lines = args.lines().map(str::trim);
         if lines.clone().any(|l| l == format!("{variant},")) {
             return Some(Vec::new());
         }
+        if let Some(struct_name) = lines.clone().find_map(|l| {
+            let inner = l.strip_prefix(&format!("{variant}("))?.strip_suffix("),")?;
+            let ty = inner
+                .strip_prefix("Box<")
+                .and_then(|s| s.strip_suffix('>'))
+                .unwrap_or(inner);
+            Some(ty.to_string())
+        }) {
+            return struct_fields(args, &struct_name);
+        }
         lines.find(|l| *l == format!("{variant} {{"))?;
-        let names = lines
-            .take_while(|l| *l != "},")
-            .filter_map(|l| l.split_once(':').map(|(name, _)| name.to_string()))
-            .filter(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-            .collect();
-        Some(names)
+        Some(collect_field_names(lines.take_while(|l| *l != "},")))
+    }
+
+    fn struct_fields(args: &str, struct_name: &str) -> Option<Vec<String>> {
+        let mut lines = args.lines().map(str::trim);
+        let suffix = format!("struct {struct_name} {{");
+        lines.find(|l| *l == suffix || l.ends_with(&format!(" {suffix}")))?;
+        Some(collect_field_names(lines.take_while(|l| *l != "}")))
+    }
+
+    fn collect_field_names<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+        lines
+            .filter_map(|l| {
+                let raw = l
+                    .strip_prefix("pub(crate) ")
+                    .or_else(|| l.strip_prefix("pub "))
+                    .unwrap_or(l);
+                raw.split_once(':').map(|(name, _)| name.to_string())
+            })
+            .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            .collect()
     }
 
     /// `test-evidence` → `TestEvidence`.
@@ -157,6 +185,10 @@ mod tests {
         assert_eq!(fields(&args, "Doctor"), Some(Vec::new()));
         let mutations = fields(&args, "Mutations").expect("Mutations");
         assert_eq!(mutations, ["path", "report", "source_root"]);
+        let metrics = fields(&args, "Metrics").expect("Metrics");
+        assert!(metrics.contains(&"extended".to_string()));
+        let quality = fields(&args, "Quality").expect("Quality");
+        assert!(quality.contains(&"report".to_string()));
         assert_eq!(fields(&args, "NoSuchCommand"), None);
     }
 
