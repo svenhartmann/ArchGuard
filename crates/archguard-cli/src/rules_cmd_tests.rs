@@ -99,3 +99,17 @@ fn rules_list_renders_builtin_packs_in_alphabetical_order() {
         .collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "{text}");
 }
+
+#[test]
+fn cli_parsing_fits_within_one_mib_thread_stack() {
+    // Linux debug test threads default to 2 MiB; parsing must stay well below 1 MiB
+    // so debug builds on x86_64/arm64 never overflow the stack in clap's Command builder.
+    let handle = std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            Cli::try_parse_from(["archguard", "--format", "json", "rules", "list"])
+                .expect("parse rules list");
+        })
+        .expect("spawn bounded-stack thread");
+    handle.join().expect("parse must not overflow 1 MiB stack");
+}

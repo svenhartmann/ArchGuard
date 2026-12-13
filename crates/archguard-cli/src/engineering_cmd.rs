@@ -83,24 +83,12 @@ fn save_baselines(
     root: &Path,
     topology: &archguard_engine::core::ServiceTopology,
 ) -> Result<(), i32> {
-    if matches!(
-        cli.command,
-        Command::Contracts {
-            graphql_baseline: true,
-            ..
-        }
-    ) {
+    if matches!(&cli.command, Command::Contracts(args) if args.graphql_baseline) {
         archguard_engine::save_graphql_baseline(root, topology)
             .and_then(|_| ignore(root).map_err(Into::into))
             .map_err(analysis_error)?;
     }
-    if matches!(
-        cli.command,
-        Command::Contracts {
-            odcs_baseline: true,
-            ..
-        }
-    ) {
+    if matches!(&cli.command, Command::Contracts(args) if args.odcs_baseline) {
         archguard_engine::save_odcs_baseline(root, topology)
             .and_then(|_| ignore(root).map_err(Into::into))
             .map_err(analysis_error)?;
@@ -114,7 +102,8 @@ pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) 
     }
     let config = &loaded.config;
     match &cli.command {
-        Command::Metrics { report, .. } => {
+        Command::Metrics(args) => {
+            let report = &args.report;
             let measurements = if let Some(path) = report {
                 match archguard_engine::import_measurement_runs(root, path) {
                     Ok(value) => {
@@ -184,28 +173,23 @@ pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) 
             }
             history(cli, root)
         }
-        Command::TestEvidence {
-            report,
-            mapping,
-            source_root,
-            target,
-            ..
-        } => {
-            if target.len() > 256
-                || target
+        Command::TestEvidence(args) => {
+            if args.target.len() > 256
+                || args
+                    .target
                     .iter()
                     .any(|t| t.trim().is_empty() || t.contains('\0'))
             {
                 return usage("test-evidence accepts at most 256 nonempty --target values");
             }
-            let report = if let Some(path) = report {
+            let report = if let Some(path) = &args.report {
                 match archguard_engine::import_test_evidence(
                     root,
                     config,
                     graph,
                     path,
-                    mapping.as_deref(),
-                    source_root.as_deref(),
+                    args.mapping.as_deref(),
+                    args.source_root.as_deref(),
                 ) {
                     Ok(v) => {
                         if let Err(e) = ignore(root) {
@@ -218,7 +202,7 @@ pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) 
             } else {
                 archguard_engine::read_test_evidence(root, config, graph)
             };
-            let impact = archguard_engine::test_impact(graph, &report, target);
+            let impact = archguard_engine::test_impact(graph, &report, &args.target);
             output(
                 cli,
                 "Test evidence",
@@ -251,7 +235,7 @@ pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) 
             };
             output(cli, "Mutation evidence", json!(report))
         }
-        Command::Duplicates { .. } => duplicates(cli, root, config, graph),
+        Command::Duplicates(_) => duplicates(cli, root, config, graph),
         _ => unreachable!("engineering handler requires an engineering command"),
     }
 }
@@ -262,7 +246,10 @@ fn duplicates(
     config: &archguard_engine::core::Config,
     graph: &Graph,
 ) -> i32 {
-    let Command::Duplicates {
+    let Command::Duplicates(args) = &cli.command else {
+        unreachable!("duplicates handler requires the duplicates command")
+    };
+    let crate::args::DuplicatesArgs {
         report,
         source_root,
         scan,
@@ -270,10 +257,7 @@ fn duplicates(
         normalize,
         replace,
         ..
-    } = &cli.command
-    else {
-        unreachable!("duplicates handler requires the duplicates command")
-    };
+    } = args.as_ref();
     let saved = if *scan {
         let options = archguard_engine::DuplicateScanOptions {
             min_tokens: *min_tokens as usize,

@@ -14,15 +14,12 @@ use std::path::{Path, PathBuf};
 /// `asciidoc` and `docx` to `doc --arc42`), and `graph --format structurizr`.
 pub(crate) fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
     let home = match (&cli.command, cli.format) {
-        (Command::Graph { format, .. }, _) if *format == Format::Structurizr => {
+        (Command::Graph(args), _) if args.format == Format::Structurizr => {
             return Some(graph(cli, root));
         }
-        (
-            Command::Graph {
-                service: Some(_), ..
-            },
-            _,
-        ) => return Some(usage("--service applies to --format structurizr only")),
+        (Command::Graph(args), _) if args.service.is_some() => {
+            return Some(usage("--service applies to --format structurizr only"));
+        }
         (
             Command::UiFlow {
                 action: Some(crate::ui_flow_run_cmd::UiFlowAction::Matrix { .. }),
@@ -35,8 +32,8 @@ pub(crate) fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
                 "invalid value 'csv' for '--format': csv is a `ui-flow matrix` format",
             ));
         }
-        (command, Format::Structurizr) => matches!(command, Command::Graph { .. }),
-        (command, Format::Asciidoc | Format::Docx) => matches!(command, Command::Doc { .. }),
+        (command, Format::Structurizr) => matches!(command, Command::Graph(_)),
+        (command, Format::Asciidoc | Format::Docx) => matches!(command, Command::Doc(_)),
         (command, Format::Html) => matches!(command, Command::Report { .. }),
         _ => return None,
     };
@@ -50,16 +47,16 @@ pub(crate) fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
 
 /// `graph --format structurizr`: the whole topology, no graph cut.
 fn graph(cli: &Cli, root: &Path) -> i32 {
-    let Command::Graph {
+    let Command::Graph(args) = &cli.command else {
+        unreachable!("dispatched for graph only")
+    };
+    let crate::args::GraphArgs {
         focus,
         depth,
         expand,
         service,
         ..
-    } = &cli.command
-    else {
-        unreachable!("dispatched for graph only")
-    };
+    } = args.as_ref();
     if focus.is_some() || depth.is_some() || !expand.is_empty() {
         return usage(
             "structurizr exports the whole service topology; --focus, --depth and --expand do not apply",
@@ -90,17 +87,17 @@ pub(crate) fn doc(
     if let Some(code) = crate::diagram_cmd::dispatch(cli, root, loaded, graph, report) {
         return code;
     }
-    let Command::Doc {
+    let Command::Doc(args) = &cli.command else {
+        unreachable!("dispatched for doc only")
+    };
+    let crate::args::DocArgs {
         out,
         check,
         arc42,
         chapter,
         stdout,
         ..
-    } = &cli.command
-    else {
-        unreachable!("dispatched for doc only")
-    };
+    } = args.as_ref();
     if !matches!(cli.format, Format::Asciidoc | Format::Docx) {
         let options = crate::insights_cmd::DocOptions {
             out: out.as_deref(),

@@ -28,15 +28,9 @@ pub(crate) fn dispatch(
     report: &Report,
 ) -> Option<i32> {
     match &cli.command {
-        Command::Diagram { .. } => Some(run(cli, root, loaded, graph, report)),
-        Command::Doc {
-            out,
-            arc42: true,
-            check: false,
-            chapter,
-            ..
-        } if cli.format == Format::Json => {
-            let target = (out.as_deref(), *chapter);
+        Command::Diagram(_) => Some(run(cli, root, loaded, graph, report)),
+        Command::Doc(args) if args.arc42 && !args.check && cli.format == Format::Json => {
+            let target = (args.out.as_deref(), args.chapter);
             Some(doc_json(cli, root, loaded, graph, report, target))
         }
         _ => None,
@@ -84,15 +78,15 @@ fn open(
 }
 
 fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph, report: &Report) -> i32 {
-    let Command::Diagram {
+    let Command::Diagram(args) = &cli.command else {
+        unreachable!("dispatched for diagram only")
+    };
+    let crate::args::DiagramArgs {
         path,
         id,
         level,
         ascii,
-    } = &cli.command
-    else {
-        unreachable!("dispatched for diagram only")
-    };
+    } = args.as_ref();
     if !matches!(cli.format, Format::Text | Format::Json) {
         return usage("diagram prints text or json");
     }

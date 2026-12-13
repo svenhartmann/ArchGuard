@@ -74,7 +74,10 @@ fn extract_args(
     Option<std::path::PathBuf>,
     DecomposeOpsMode,
 ) {
-    let Command::Decompose {
+    let Command::Decompose(args) = &cli.command else {
+        unreachable!("decompose_cmd::run only dispatches Command::Decompose");
+    };
+    let crate::args::DecomposeArgs {
         resolution,
         since,
         min_shared,
@@ -92,10 +95,7 @@ fn extract_args(
         emit_ops,
         ops_mode,
         ..
-    } = &cli.command
-    else {
-        unreachable!("decompose_cmd::run only dispatches Command::Decompose");
-    };
+    } = args.as_ref();
     let opts = DecomposeOptions {
         clustering: ClusteringConfig {
             resolution: *resolution,

@@ -16,16 +16,16 @@ use crate::view_util::{effective_layers, module_cut};
 
 /// Handler for `Command::Simulate`.
 pub(crate) fn run(cli: &Cli, root: &Path, loaded: &LoadedConfig, graph: &Graph) -> i32 {
-    let Command::Simulate {
+    let Command::Simulate(args) = &cli.command else {
+        unreachable!("dispatched for simulate only");
+    };
+    let crate::args::SimulateArgs {
         sim_ops,
         format,
         brief,
         out,
         ..
-    } = &cli.command
-    else {
-        unreachable!("dispatched for simulate only");
-    };
+    } = args.as_ref();
     if !*brief && !matches!(format, Format::Text | Format::Json) {
         return usage(format!(
             "invalid value '{}' for '--format': simulate supports text and json",

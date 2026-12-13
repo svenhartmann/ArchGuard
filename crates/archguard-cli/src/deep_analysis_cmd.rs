@@ -378,8 +378,8 @@ pub(crate) fn service_coupling(cli: &Cli, root: &Path) -> i32 {
     if let Some(code) = check_text_or_json(cli, "services --coupling") {
         return code;
     }
-    if let Command::Services { paths, .. } = &cli.command
-        && paths.len() > 1
+    if let Command::Services(args) = &cli.command
+        && args.paths.len() > 1
     {
         return usage("services --coupling supports a single project path");
     }

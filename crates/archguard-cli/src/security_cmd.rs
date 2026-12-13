@@ -17,17 +17,17 @@ pub(crate) struct SecurityFlags {
 }
 
 pub(crate) fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
-    let Command::Security {
+    let Command::Security(args) = &cli.command else {
+        return None;
+    };
+    let crate::args::SecurityArgs {
         cached,
         offline,
         cache_dir,
         fail_on_found,
         include_boundaries,
         ..
-    } = &cli.command
-    else {
-        return None;
-    };
+    } = args.as_ref();
     Some(run(
         cli,
         root,

@@ -136,28 +136,18 @@ fn tool_command(cli: &Cli) -> Option<i32> {
         Command::Mcp { root, profile } => Some(mcp(root, *profile)),
         Command::Doctor => Some(doctor_cmd::run(cli)),
         Command::Update { check } => Some(update_cmd::run(cli, *check)),
-        Command::Impact {
-            args,
-            path,
-            paths,
-            set,
-            base,
-            direction,
-            depth,
-            layers,
-            max_nodes,
-        } => Some(impact_cmd::run(
+        Command::Impact(args) => Some(impact_cmd::run(
             cli,
             &impact_cmd::ImpactCliArgs {
-                args,
-                path: path.as_deref(),
-                paths,
-                set: set.as_deref(),
-                base: base.as_deref(),
-                direction,
-                depth: *depth,
-                layers: layers.as_deref(),
-                max_nodes: *max_nodes,
+                args: &args.args,
+                path: args.path.as_deref(),
+                paths: &args.paths,
+                set: args.set.as_deref(),
+                base: args.base.as_deref(),
+                direction: &args.direction,
+                depth: args.depth,
+                layers: args.layers.as_deref(),
+                max_nodes: args.max_nodes,
             },
         )),
         _ => None,
@@ -174,10 +164,8 @@ fn run(cli: &Cli) -> i32 {
         Ok(root) => root,
         Err(err) => return analysis_error(err),
     };
-    if let Command::Diff {
-        base, to, format, ..
-    } = &cli.command
-    {
+    if let Command::Diff(args) = &cli.command {
+        let (base, to, format) = (&args.base, &args.to, &args.format);
         if !matches!(format, Format::Json | Format::Text) {
             eprintln!("diff supports text or json");
             return EXIT_USAGE;
@@ -252,67 +240,50 @@ fn run(cli: &Cli) -> i32 {
     let loaded = run.effective_config();
     let (graph, report) = (run.graph, run.report);
     match &cli.command {
-        Command::Scan { out, .. } => scan(cli, &root, out.as_deref(), &graph, &report, &loaded),
-        Command::Cycles {
-            max_cycles,
-            fail_on_found,
-            ..
-        } => cycles(
+        Command::Scan(args) => scan(cli, &root, args.out.as_deref(), &graph, &report, &loaded),
+        Command::Cycles(args) => cycles(
             cli,
             &root,
-            *max_cycles,
-            *fail_on_found,
+            args.max_cycles,
+            args.fail_on_found,
             &graph,
             &report,
             &loaded,
         ),
-        Command::Check {
-            baseline,
-            base,
-            fail_on_acd_regression,
-            ..
-        } => check_cmd::run(
+        Command::Check(args) => check_cmd::run(
             cli,
             &root,
             &loaded,
             &graph,
             &report,
-            baseline.as_ref().map(Option::as_deref),
-            base.as_deref(),
-            *fail_on_acd_regression,
+            args.baseline.as_ref().map(Option::as_deref),
+            args.base.as_deref(),
+            args.fail_on_acd_regression,
         ),
-        Command::Metrics { extended: true, .. } => {
+        Command::Metrics(args::MetricsArgs { extended: true, .. }) => {
             engineering_cmd::run(cli, &root, &loaded, &graph)
         }
-        Command::Metrics { module, top, .. } => {
-            metrics(cli, &root, module.as_deref(), *top, &report)
+        Command::Metrics(args) => metrics(cli, &root, args.module.as_deref(), args.top, &report),
+        Command::Hotspots(args) => {
+            review_cmd::run(cli, &root, &graph, &loaded, args.top, args.since.as_deref())
         }
-        Command::Hotspots { top, since, .. } => {
-            review_cmd::run(cli, &root, &graph, &loaded, *top, since.as_deref())
-        }
-        Command::CoChange {
-            since,
-            min_shared,
-            min_ratio,
-            top,
-            ..
-        } => insights_cmd::co_change(
+        Command::CoChange(args) => insights_cmd::co_change(
             cli,
             &root,
             &loaded,
             &graph,
-            since.as_deref(),
-            *min_shared,
-            *min_ratio,
-            *top,
+            args.since.as_deref(),
+            args.min_shared,
+            args.min_ratio,
+            args.top,
         ),
         Command::Ownership { .. } => insights_cmd::ownership(cli, &root, &loaded, &graph),
         Command::Performance { .. } => insights_cmd::performance(cli, &root, &loaded, &graph),
         Command::Calls { .. } => insights_cmd::calls(cli, &root, &loaded),
         Command::Cohesion { .. }
         | Command::QualityHistory { .. }
-        | Command::TestEvidence { .. }
-        | Command::Duplicates { .. }
+        | Command::TestEvidence(_)
+        | Command::Duplicates(_)
         | Command::Mutations { .. } => engineering_cmd::run(cli, &root, &loaded, &graph),
         Command::Coverage {
             report,
@@ -326,58 +297,46 @@ fn run(cli: &Cli) -> i32 {
             report.as_deref(),
             source_root.as_deref(),
         ),
-        Command::Quality {
-            report,
-            source_root,
-            base,
-            min_changed_coverage,
-            max_complexity,
-            max_nesting,
-            ..
-        } => quality_cmd::run(
+        Command::Quality(args) => quality_cmd::run(
             cli,
             &root,
             &loaded,
             &graph,
             quality_cmd::QualityRequest {
-                report: report.as_deref(),
-                source_root: source_root.as_deref(),
-                base: base.as_deref(),
+                report: args.report.as_deref(),
+                source_root: args.source_root.as_deref(),
+                base: args.base.as_deref(),
                 thresholds: archguard_engine::QualityGateOptions {
-                    min_changed_coverage: *min_changed_coverage,
-                    max_complexity: *max_complexity,
-                    max_nesting: *max_nesting,
+                    min_changed_coverage: args.min_changed_coverage,
+                    max_complexity: args.max_complexity,
+                    max_nesting: args.max_nesting,
                 },
             },
         ),
         Command::Architecture { .. } => architecture_cmd::run(cli, &loaded, &graph),
         Command::Patterns { .. } => architecture_cmd::patterns(cli, &root, &loaded, &graph),
-        Command::Doc { .. } | Command::Diagram { .. } => doc(cli, &root, &loaded, &graph, &report),
-        Command::Graph {
-            format,
-            focus,
-            depth,
-            expand,
-            ..
-        } => graph_export(
+        Command::Doc(_) | Command::Diagram(_) => doc(cli, &root, &loaded, &graph, &report),
+        Command::Graph(args) => graph_export(
             cli,
             &root,
-            *format,
-            focus.as_deref(),
-            *depth,
-            expand,
+            args.format,
+            args.focus.as_deref(),
+            args.depth,
+            &args.expand,
             &loaded,
             &graph,
             &report,
         ),
-        Command::Dsm {
-            expand,
-            within,
-            format,
-            ..
-        } => dsm_cmd::run(cli, *format, expand, within.as_deref(), &loaded, &graph),
-        Command::Simulate { .. } => simulate_cmd::run(cli, &root, &loaded, &graph),
-        Command::Suggest { .. } => suggest_cmd::run(cli, &root, &loaded, &graph, &report),
+        Command::Dsm(args) => dsm_cmd::run(
+            cli,
+            args.format,
+            &args.expand,
+            args.within.as_deref(),
+            &loaded,
+            &graph,
+        ),
+        Command::Simulate(_) => simulate_cmd::run(cli, &root, &loaded, &graph),
+        Command::Suggest(_) => suggest_cmd::run(cli, &root, &loaded, &graph, &report),
         Command::Baseline { action } => baseline(cli, &root, &loaded, action, &graph, &report),
         Command::Config { .. } => config(cli, &report, &loaded),
         Command::Snapshot { tag, .. } => {
@@ -400,27 +359,22 @@ fn pre_analysis(cli: &Cli, root: &Path) -> Option<i32> {
         Command::DeadCode {
             include_exported, ..
         } => deep_analysis_cmd::dead_code(cli, root, *include_exported),
-        Command::Hotspots {
-            profiles: true,
-            top,
-            since,
-            with_complexity,
-            ..
-        } => insights_cmd::hotspot_profiles(cli, root, *top, since.as_deref(), *with_complexity),
+        Command::Hotspots(args) if args.profiles => insights_cmd::hotspot_profiles(
+            cli,
+            root,
+            args.top,
+            args.since.as_deref(),
+            args.with_complexity,
+        ),
         Command::Db { action } => db::dispatch(action, cli, root),
         Command::Init { defaults, .. } => init(cli, root, *defaults),
         Command::Agent { action } => agent_cmd::run(cli, root, action),
-        Command::Check {
-            baseline,
-            changed,
-            budget_ms,
-            ..
-        } if !changed.is_empty() => check_cmd::run_changed_standalone(
+        Command::Check(args) if !args.changed.is_empty() => check_cmd::run_changed_standalone(
             cli,
             root,
-            changed,
-            baseline.as_ref().map(|b| b.as_deref()),
-            *budget_ms,
+            &args.changed,
+            args.baseline.as_ref().map(|b| b.as_deref()),
+            args.budget_ms,
         ),
         _ => return None,
     })
@@ -430,19 +384,13 @@ fn pre_analysis(cli: &Cli, root: &Path) -> Option<i32> {
 /// analysis (or none) instead of the shared analysis path.
 fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
     Some(match &cli.command {
-        Command::Review {
-            base,
-            decisions,
-            save,
-            out,
-            ..
-        } => assessment_cmd::run(
+        Command::Review(args) => assessment_cmd::run(
             cli,
             root,
-            base.as_deref(),
-            decisions.as_deref(),
-            *save,
-            out.as_deref(),
+            args.base.as_deref(),
+            args.decisions.as_deref(),
+            args.save,
+            args.out.as_deref(),
         ),
         Command::Evaluate {
             assessment, init, ..
@@ -450,7 +398,7 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
         // The register needs no analysis; run before the analysis path.
         Command::ReviewDecision { action } => review_session_cmd::run(cli, root, action),
         Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
-        Command::Decompose { .. } => decompose_cmd::run_project(cli, root),
+        Command::Decompose(_) => decompose_cmd::run_project(cli, root),
         Command::ValidatePlan { .. } => validate_plan_cmd::run(cli, root),
         _ => return None,
     })
@@ -468,11 +416,7 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
         return Some(code);
     }
     Some(match &cli.command {
-        Command::Services {
-            fail_on_found,
-            coupling,
-            ..
-        } => service_cmd::run(cli, root, *fail_on_found, *coupling),
+        Command::Services(args) => service_cmd::run(cli, root, args.fail_on_found, args.coupling),
         Command::Runtime { .. } => runtime_cmd::run(cli, root),
         Command::AccessLayers { from, only, .. } => {
             access_layers_cmd::run(cli, root, *from, only.is_some())
@@ -484,35 +428,24 @@ fn standalone(cli: &Cli, root: &Path) -> Option<i32> {
         Command::UiFlow {
             role, anonymous, ..
         } => ui_flow_cmd::run(cli, root, role, *anonymous),
-        Command::Domain {
-            entity,
-            chain,
-            state,
-            role,
-            anonymous,
-            ..
-        } => {
-            let simulated = (*anonymous || !role.is_empty()).then_some(role.as_slice());
+        Command::Domain(args) => {
+            let simulated =
+                (args.anonymous || !args.role.is_empty()).then_some(args.role.as_slice());
             domain_cmd::run(
                 cli,
                 root,
-                entity.as_deref(),
-                *chain,
-                state.as_deref(),
+                args.entity.as_deref(),
+                args.chain,
+                args.state.as_deref(),
                 simulated,
             )
         }
-        Command::Contracts {
-            report,
-            service,
-            usage,
-            ..
-        } => engineering_cmd::contracts(
+        Command::Contracts(args) => engineering_cmd::contracts(
             cli,
             root,
-            report.as_deref(),
-            service.as_deref(),
-            usage.as_deref(),
+            args.report.as_deref(),
+            args.service.as_deref(),
+            args.usage.as_deref(),
         ),
         Command::Sbom { .. } => sbom_cmd::run(cli, root),
         Command::Report { out, .. } => report_cmd::run(cli, root, out.as_deref()),

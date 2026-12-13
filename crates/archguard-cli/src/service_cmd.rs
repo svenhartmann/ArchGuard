@@ -23,12 +23,12 @@ macro_rules! line {
 
 fn load(cli: &Cli, root: &Path) -> Result<ServiceTopology, ArchguardError> {
     match &cli.command {
-        Command::Services {
-            set: Some(file), ..
-        } => archguard_engine::read_project_set(file)
-            .and_then(|set| archguard_engine::analyze_service_set(&set.projects)),
-        Command::Services { paths, .. } if paths.len() > 1 => {
-            archguard_engine::analyze_service_set(paths)
+        Command::Services(args) if args.set.is_some() => {
+            archguard_engine::read_project_set(args.set.as_deref().expect("checked"))
+                .and_then(|set| archguard_engine::analyze_service_set(&set.projects))
+        }
+        Command::Services(args) if args.paths.len() > 1 => {
+            archguard_engine::analyze_service_set(&args.paths)
         }
         _ => {
             let config = if cli.config.is_some() {

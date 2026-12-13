@@ -25,16 +25,16 @@ pub(crate) fn run(
     graph: &Graph,
     report: &Report,
 ) -> i32 {
-    let Command::Suggest {
+    let Command::Suggest(args) = &cli.command else {
+        unreachable!("dispatched for suggest only");
+    };
+    let crate::args::SuggestArgs {
         cycle,
         max,
         plans: with_plans,
         brief,
         ..
-    } = &cli.command
-    else {
-        unreachable!("dispatched for suggest only");
-    };
+    } = args.as_ref();
     if *brief {
         return brief_from_plan(cli, root, loaded, graph, report);
     }
@@ -52,12 +52,12 @@ fn brief_from_plan(
     graph: &Graph,
     report: &Report,
 ) -> i32 {
-    let Command::Suggest {
-        cycle, plan, out, ..
-    } = &cli.command
-    else {
+    let Command::Suggest(args) = &cli.command else {
         unreachable!("dispatched for suggest only");
     };
+    let crate::args::SuggestArgs {
+        cycle, plan, out, ..
+    } = args.as_ref();
     let cycle_id = cycle.as_deref().unwrap_or("");
     let plan_index = *plan;
     if let Err(code) = brief_cmd::resolve_brief_format(cli, cli.format) {
