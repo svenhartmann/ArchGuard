@@ -130,16 +130,29 @@ pub fn risk_coverage_gaps(
     graph: &Graph,
     top: usize,
 ) -> Result<Vec<RiskCoverageGap>, ArchguardError> {
+    Ok(risk_coverage_summary(root, config, graph, top)?.0)
+}
+
+/// Top-`top` risk-weighted coverage gaps alongside the overall measured
+/// line coverage (`covered_lines / total_lines`) across all mapped file
+/// nodes in `graph` (`None` when no executable lines were measured).
+pub(crate) fn risk_coverage_summary(
+    root: &Path,
+    config: &Config,
+    graph: &Graph,
+    top: usize,
+) -> Result<(Vec<RiskCoverageGap>, Option<f64>), ArchguardError> {
     let report = read_test_coverage(root, config, graph);
-    let mut coverage_by_node: BTreeMap<&str, Option<f64>> = BTreeMap::new();
+    let mut coverage_by_node: BTreeMap<&str, Option<(u64, u64)>> = BTreeMap::new();
     for file in &report.files {
-        let ratio = file
+        let counts = file
             .lines
             .as_ref()
-            .and_then(|counter| line_coverage(counter.covered, counter.total));
+            .filter(|counter| counter.total > 0)
+            .map(|counter| (counter.covered, counter.total));
         // First entry wins: the importer already maps one report file per
         // graph node; a duplicate must not silently double-count.
-        coverage_by_node.entry(file.node.as_str()).or_insert(ratio);
+        coverage_by_node.entry(file.node.as_str()).or_insert(counts);
     }
 
     let (outgoing, incoming) = build_adjacency(graph);
@@ -155,6 +168,8 @@ pub fn risk_coverage_gaps(
     let mut seen = vec![0u32; graph.nodes.len()];
     let mut queue = Vec::with_capacity(MAX_IMPACT_DEPENDENTS * 2);
     let mut stamp = 0u32;
+    let mut covered_lines = 0u64;
+    let mut total_lines = 0u64;
     let mut gaps: Vec<RiskCoverageGap> = graph
         .nodes
         .iter()
@@ -170,7 +185,12 @@ pub fn risk_coverage_gaps(
                 degree,
                 dependents,
             );
-            let coverage = coverage_by_node.get(node.name.as_str()).copied().flatten();
+            let counts = coverage_by_node.get(node.name.as_str()).copied().flatten();
+            if let Some((covered, total)) = counts {
+                covered_lines = covered_lines.saturating_add(covered);
+                total_lines = total_lines.saturating_add(total);
+            }
+            let coverage = counts.and_then(|(covered, total)| line_coverage(covered, total));
             RiskCoverageGap {
                 gap: risk_gap(hotspot, coverage),
                 path: node.name.clone(),
@@ -190,7 +210,8 @@ pub fn risk_coverage_gaps(
         .then_with(|| a.path.cmp(&b.path))
     });
     gaps.truncate(top);
-    Ok(gaps)
+    let overall_coverage = line_coverage(covered_lines, total_lines);
+    Ok((gaps, overall_coverage))
 }
 
 #[cfg(test)]

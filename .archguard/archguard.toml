@@ -19,6 +19,8 @@ exclude = [
     "**/fixtures/**",
     "**/examples/**",
     "**/target/**",
+    # Cargo build scripts run at build time, not as runtime architecture modules.
+    "**/build.rs",
 ]
 
 # The crate layers of ARCHITECTURE.md Kap. 3.2, bottom to top, as declared

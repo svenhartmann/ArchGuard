@@ -129,7 +129,9 @@
     },
     "layer_drift": {
       "agreement": 0.0,
-      "declared_only": [
+      "declared_only": [],
+      "derived_only": [],
+      "violated": [
         "api/http.py",
         "api/rest.py",
         "app/report.py",
@@ -138,9 +140,7 @@
         "domain/ledger.py",
         "domain/money.py",
         "domain/order.py"
-      ],
-      "derived_only": [],
-      "violated": []
+      ]
     },
     "leaks": [],
     "propagation_cost": [],

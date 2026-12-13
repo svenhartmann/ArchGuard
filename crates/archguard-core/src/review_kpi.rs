@@ -236,6 +236,9 @@ pub struct Visibility {
     pub file: String,
     /// Names reachable from outside the file.
     pub exported: std::collections::BTreeSet<String>,
+    /// Names explicitly scoped to the enclosing crate/package (e.g. Rust `pub(crate)` / `pub(super)`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub crate_internal: std::collections::BTreeSet<String>,
     /// Names hidden behind a language-private marker.
     pub internal: std::collections::BTreeSet<String>,
 }

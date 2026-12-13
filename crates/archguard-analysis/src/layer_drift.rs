@@ -64,6 +64,9 @@ pub fn layer_drift(declared: &[LayerConfig], derived: &[LayerConfig], graph: &Gr
 }
 
 /// One [`GlobSet`] per layer (empty `contains` matches nothing).
+///
+/// A `<prefix>/**` glob (as emitted by [`crate::derive::infer_layers`]) also
+/// matches the module root `<prefix>` itself so view-level nodes are assigned.
 fn compile(layers: &[LayerConfig]) -> Vec<GlobSet> {
     layers
         .iter()
@@ -71,6 +74,12 @@ fn compile(layers: &[LayerConfig]) -> Vec<GlobSet> {
             let mut builder = GlobSetBuilder::new();
             for pattern in &layer.contains {
                 if let Ok(glob) = Glob::new(pattern) {
+                    builder.add(glob);
+                }
+                if let Some(prefix) = pattern.strip_suffix("/**")
+                    && !prefix.is_empty()
+                    && let Ok(glob) = Glob::new(prefix)
+                {
                     builder.add(glob);
                 }
             }
@@ -136,6 +145,31 @@ mod tests {
         assert!(drift.violated.is_empty());
         // Only a/x agrees out of three considered nodes.
         assert!((drift.agreement.unwrap() - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn inferred_layers_match_module_nodes_in_layer_drift() {
+        // `infer_layers` emits `<member>/**` globs; `layer_drift` runs on the
+        // same module view where node names are `<member>` without a trailing `/`.
+        let g = graph(
+            &["domain", "app", "api"],
+            &[("api", "app"), ("app", "domain")],
+        );
+        let declared = vec![
+            layer("domain", &["domain", "domain/**"]),
+            layer("app", &["app", "app/**"]),
+            layer("api", &["api", "api/**"]),
+        ];
+        let derived = crate::derive::infer_layers(&g, &[]).layers;
+        let drift = layer_drift(&declared, &derived, &g);
+        assert_eq!(
+            drift.agreement,
+            Some(1.0),
+            "derived layers must match view nodes themselves, not leave them declared_only: {drift:?}"
+        );
+        assert!(drift.declared_only.is_empty());
+        assert!(drift.derived_only.is_empty());
+        assert!(drift.violated.is_empty());
     }
 
     #[test]

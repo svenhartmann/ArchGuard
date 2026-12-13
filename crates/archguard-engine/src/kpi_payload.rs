@@ -155,7 +155,8 @@ pub(crate) fn compute_review_kpis_with_view(
     let drift = (!declared.is_empty())
         .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
 
-    let risk_gaps = crate::risk_gap::risk_coverage_gaps(root, config, full, RISK_TOP)?;
+    let (risk_gaps, overall_coverage) =
+        crate::risk_gap::risk_coverage_summary(root, config, full, RISK_TOP)?;
     let inventory = crate::dep_inventory::dependency_inventory(root);
     let dependencies = (inventory.total > 0).then_some(inventory);
 
@@ -173,7 +174,7 @@ pub(crate) fn compute_review_kpis_with_view(
         &tangled.quote,
         &hubs.gini,
         &sdp_violation_share(view, &sdp),
-        &risk_gaps,
+        overall_coverage,
         &weights,
     );
 
@@ -234,7 +235,7 @@ pub(crate) fn compute_review_kpis_historical(
         &tangled.quote,
         &hubs.gini,
         &sdp_violation_share(view, &sdp),
-        &[],
+        None,
         &weights,
     );
     ReviewKpis {
@@ -309,7 +310,7 @@ fn health_parts(
     tangled_quote: &f64,
     hub_gini: &f64,
     sdp_share: &Option<f64>,
-    risk_gaps: &[archguard_core::RiskCoverageGap],
+    overall_coverage: Option<f64>,
     weights: &HealthWeights,
 ) -> HealthIndex {
     let mut parts: BTreeMap<String, f64> = BTreeMap::new();
@@ -318,10 +319,8 @@ fn health_parts(
     if let Some(share) = sdp_share {
         parts.insert("sdp".to_string(), 1.0 - share);
     }
-    let known: Vec<f64> = risk_gaps.iter().filter_map(|gap| gap.coverage).collect();
-    if !known.is_empty() {
-        let mean = known.iter().sum::<f64>() / known.len() as f64;
-        parts.insert("coverage".to_string(), mean);
+    if let Some(coverage) = overall_coverage {
+        parts.insert("coverage".to_string(), coverage);
     }
     health_index(&parts, weights, None)
 }
@@ -376,16 +375,19 @@ mod tests {
             Visibility {
                 file: "src/app/a.ts".to_string(),
                 exported: ["A", "B"].iter().map(|s| s.to_string()).collect(),
+                crate_internal: Default::default(),
                 internal: Default::default(),
             },
             Visibility {
                 file: "src/app/b.ts".to_string(),
                 exported: ["C"].iter().map(|s| s.to_string()).collect(),
+                crate_internal: Default::default(),
                 internal: Default::default(),
             },
             Visibility {
                 file: "src/lib/c.ts".to_string(),
                 exported: Default::default(),
+                crate_internal: Default::default(),
                 internal: ["x"].iter().map(|s| s.to_string()).collect(),
             },
         ];
@@ -400,7 +402,7 @@ mod tests {
 
     #[test]
     fn health_stays_none_without_a_single_measurable_part() {
-        let index = health_parts(&0.0, &0.0, &None, &[], &HealthWeights::default());
+        let index = health_parts(&0.0, &0.0, &None, None, &HealthWeights::default());
         // tangledness and hubs are always computable → score exists;
         // the honest None case is exercised in the analysis crate.
         assert!(index.score.is_some());
@@ -411,10 +413,10 @@ mod tests {
         // tangledness part = 1.0 (quote 0.0), hubs part = 0.0 (gini 1.0):
         // equal weights halve the score, a dominant tangledness weight
         // pulls it towards 100.
-        let equal = health_parts(&0.0, &1.0, &None, &[], &HealthWeights::default());
+        let equal = health_parts(&0.0, &1.0, &None, None, &HealthWeights::default());
         let mut weights = BTreeMap::new();
         weights.insert("tangledness".to_string(), 10.0);
-        let weighted = health_parts(&0.0, &1.0, &None, &[], &HealthWeights { weights });
+        let weighted = health_parts(&0.0, &1.0, &None, None, &HealthWeights { weights });
         assert_eq!(equal.score, Some(50.0));
         assert!(
             weighted.score.is_some_and(|score| score > 80.0),
@@ -478,6 +480,104 @@ mod tests {
         assert_eq!(back, ReviewKpis::default());
         let legacy: ReviewKpis = serde_json::from_str("{}").expect("missing fields default");
         assert_eq!(legacy, ReviewKpis::default());
+    }
+
+    #[test]
+    fn health_coverage_uses_overall_measured_lines_not_top_worst_gaps() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ag = dir.path().join(".archguard");
+        std::fs::create_dir_all(&ag).expect("create .archguard");
+
+        let mut nodes = Vec::new();
+        let mut files = Vec::new();
+        let sha = "0".repeat(64);
+        // 10 tiny uncovered files fill RISK_TOP = 10, while 2 large files cover 190/200 lines.
+        // Overall measured line coverage = 190 / 210 (~90.5%), NOT the 0% mean of the 10 worst gaps.
+        for i in 0..10u32 {
+            let name = format!("src/uncovered_{i}.rs");
+            nodes.push(Node {
+                id: NodeId(i),
+                name: name.clone(),
+                kind: NodeKind::File,
+                parent: None,
+                lang: None,
+            });
+            files.push(serde_json::json!({
+                "node": name,
+                "path": name,
+                "lines": { "covered": 0, "total": 1 },
+                "branches": null,
+                "source_sha256": sha,
+                "status": "unchanged_since_import"
+            }));
+        }
+        for i in 0..2u32 {
+            let name = format!("src/covered_{i}.rs");
+            nodes.push(Node {
+                id: NodeId(10 + i),
+                name: name.clone(),
+                kind: NodeKind::File,
+                parent: None,
+                lang: None,
+            });
+            files.push(serde_json::json!({
+                "node": name,
+                "path": name,
+                "lines": { "covered": 95, "total": 100 },
+                "branches": null,
+                "source_sha256": sha,
+                "status": "unchanged_since_import"
+            }));
+        }
+        let edges: Vec<archguard_core::Edge> = (0..10u32)
+            .map(|i| archguard_core::Edge {
+                from: NodeId(10),
+                to: NodeId(i),
+                refs: Vec::new(),
+                count: None,
+            })
+            .collect();
+        let report = serde_json::json!({
+            "schema_version": 1,
+            "status": "ready",
+            "format": "lcov",
+            "report_path": "lcov.info",
+            "imported_at_unix": 1,
+            "report_modified_unix": 1,
+            "files": files,
+            "unmatched_files": 0,
+            "diagnostics": []
+        });
+        std::fs::write(
+            ag.join("coverage.json"),
+            serde_json::to_string(&report).expect("json"),
+        )
+        .expect("write coverage.json");
+
+        let graph = Graph {
+            nodes,
+            edges,
+            ..empty_graph()
+        };
+        let kpis = compute_review_kpis_from_scans(
+            dir.path(),
+            &Config::default(),
+            &graph,
+            FileScans::default(),
+        )
+        .expect("computes");
+        let cov = kpis
+            .health
+            .expect("health")
+            .parts
+            .get("coverage")
+            .copied()
+            .expect("coverage part");
+        let expected = 190.0 / 210.0;
+        assert!(
+            (cov - expected).abs() < 1e-6,
+            "expected overall line coverage {expected:.4}, got {cov:.4}"
+        );
     }
 
     #[test]

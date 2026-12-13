@@ -12,11 +12,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use archguard_core::{Graph, Leak, Visibility};
 
+struct TargetPrivate<'a> {
+    file_private: HashSet<&'a str>,
+    crate_internal: HashSet<&'a str>,
+}
+
 /// References that reach past a file's exported surface.
 ///
 /// Deterministic: results sorted by `(from_file, in_file, symbol)`,
 /// evidence sorted and deduplicated. Self-references (a file reaching
-/// into its own internals) are not leaks.
+/// into its own internals) are not leaks. Rust `pub(crate)` / `pub(super)`
+/// symbols (`crate_internal`) only leak across crate boundaries.
 pub fn leaky_encapsulation(graph: &Graph, visibility: &[Visibility]) -> Vec<Leak> {
     let private_by_file = build_private_index(visibility);
     if private_by_file.is_empty() {
@@ -28,14 +34,14 @@ pub fn leaky_encapsulation(graph: &Graph, visibility: &[Visibility]) -> Vec<Leak
         let (Some(from), Some(to)) = (graph.node_name(edge.from), graph.node_name(edge.to)) else {
             continue;
         };
-        let Some(private) = (from != to).then(|| private_by_file.get(to)).flatten() else {
+        let Some(target) = (from != to).then(|| private_by_file.get(to)).flatten() else {
             continue;
         };
         record_edge_leaks(
             from,
             to,
             &edge.refs,
-            private,
+            target,
             &mut matched_in_ref,
             &mut leaks,
         );
@@ -55,33 +61,68 @@ pub fn leaky_encapsulation(graph: &Graph, visibility: &[Visibility]) -> Vec<Leak
         .collect()
 }
 
-fn build_private_index(visibility: &[Visibility]) -> HashMap<&str, HashSet<&str>> {
-    let mut by_file: HashMap<&str, HashSet<&str>> = HashMap::with_capacity(visibility.len());
+fn build_private_index(visibility: &[Visibility]) -> HashMap<&str, TargetPrivate<'_>> {
+    let mut by_file: HashMap<&str, TargetPrivate<'_>> = HashMap::with_capacity(visibility.len());
     for entry in visibility {
-        let private: HashSet<&str> = entry
+        let file_private: HashSet<&str> = entry
             .internal
             .iter()
             .filter(|sym| !sym.is_empty() && !entry.exported.contains(*sym))
             .map(String::as_str)
             .collect();
-        if !private.is_empty() {
-            by_file.insert(entry.file.as_str(), private);
+        let crate_internal: HashSet<&str> = entry
+            .crate_internal
+            .iter()
+            .filter(|sym| !sym.is_empty() && !entry.exported.contains(*sym))
+            .map(String::as_str)
+            .collect();
+        if !file_private.is_empty() || !crate_internal.is_empty() {
+            by_file.insert(
+                entry.file.as_str(),
+                TargetPrivate {
+                    file_private,
+                    crate_internal,
+                },
+            );
         }
     }
     by_file
+}
+
+fn same_rust_crate(from: &str, to: &str) -> bool {
+    if !from.ends_with(".rs") || !to.ends_with(".rs") {
+        return false;
+    }
+    match (from.split_once("/src/"), to.split_once("/src/")) {
+        (Some((fc, _)), Some((tc, _))) => fc == tc,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn record_edge_leaks<'a>(
     from: &'a str,
     to: &'a str,
     refs: &'a [archguard_core::Ref],
-    private: &HashSet<&'a str>,
+    target: &TargetPrivate<'a>,
     matched: &mut HashSet<&'a str>,
     leaks: &mut BTreeMap<(&'a str, &'a str, &'a str), Vec<String>>,
 ) {
+    let check_crate_internal = !target.crate_internal.is_empty() && !same_rust_crate(from, to);
+    let is_rust = from.ends_with(".rs") && to.ends_with(".rs");
     for reference in refs {
         matched.clear();
-        scan_private_identifiers(&reference.raw, private, matched);
+        if is_rust {
+            scan_rust_path_identifiers(&reference.raw, &target.file_private, matched);
+            if check_crate_internal {
+                scan_rust_path_identifiers(&reference.raw, &target.crate_internal, matched);
+            }
+        } else {
+            scan_private_identifiers(&reference.raw, &target.file_private, matched);
+            if check_crate_internal {
+                scan_private_identifiers(&reference.raw, &target.crate_internal, matched);
+            }
+        }
         if matched.is_empty() {
             continue;
         }
@@ -92,6 +133,66 @@ fn record_edge_leaks<'a>(
                 .or_default()
                 .push(site.clone());
         }
+    }
+}
+
+fn is_rust_use_statement(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("use ") || trimmed.starts_with("pub use ") || trimmed.contains(") use ")
+}
+
+fn ident_end(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && is_ident_byte(bytes[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn update_brace_depth(byte: u8, depth: usize) -> Option<usize> {
+    match byte {
+        b'{' => Some(depth + 1),
+        b'}' => Some(depth.saturating_sub(1)),
+        _ => None,
+    }
+}
+
+/// Scan identifiers referenced through Rust path segments (`::ident` or inside
+/// `use ... { ... }`), ignoring unrelated local variables and `.field` accesses.
+fn scan_rust_path_identifiers<'a>(
+    text: &'a str,
+    private: &HashSet<&'a str>,
+    matched: &mut HashSet<&'a str>,
+) {
+    if private.is_empty() {
+        return;
+    }
+    let is_use_stmt = is_rust_use_statement(text);
+    let bytes = text.as_bytes();
+    let (mut brace_depth, mut after_colons, mut i) = (0usize, false, 0usize);
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"::") {
+            after_colons = true;
+            i += 2;
+            continue;
+        }
+        if is_use_stmt && let Some(next_depth) = update_brace_depth(bytes[i], brace_depth) {
+            brace_depth = next_depth;
+            after_colons = false;
+            i += 1;
+            continue;
+        }
+        if is_ident_byte(bytes[i]) {
+            let end = ident_end(bytes, i);
+            let eligible = after_colons || (is_use_stmt && brace_depth > 0);
+            if eligible && let Some(&sym) = private.get(&text[i..end]) {
+                matched.insert(sym);
+            }
+            after_colons = false;
+            i = end;
+            continue;
+        }
+        after_colons &= bytes[i].is_ascii_whitespace();
+        i += 1;
     }
 }
 
@@ -132,6 +233,7 @@ mod tests {
         Visibility {
             file: file.to_string(),
             exported: exported.iter().map(|s| s.to_string()).collect(),
+            crate_internal: Default::default(),
             internal: internal.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -213,6 +315,77 @@ mod tests {
             raw: "import { _x } from './b';".to_string(),
         });
         assert!(leaky_encapsulation(&g2, &[own]).is_empty());
+    }
+
+    #[test]
+    fn rust_inline_path_ignores_unrelated_field_and_local_identifiers() {
+        let mut g = graph(
+            &["archguard-cli/src/cmd.rs", "archguard-engine/src/lib.rs"],
+            &[("archguard-cli/src/cmd.rs", "archguard-engine/src/lib.rs")],
+        );
+        g.edges[0].refs.push(archguard_core::Ref {
+            file: "archguard-cli/src/cmd.rs".to_string(),
+            line: 16,
+            raw: "let loaded = archguard_engine::load_config(cli.config.as_deref(), root);"
+                .to_string(),
+        });
+        let vis = vec![visibility(
+            "archguard-engine/src/lib.rs",
+            &["load_config"],
+            &["config"],
+        )];
+        assert!(
+            leaky_encapsulation(&g, &vis).is_empty(),
+            "`cli.config` is a field access, not `archguard_engine::config`"
+        );
+
+        // Positive counterpart: an actual qualified path segment `::config` MUST leak.
+        let mut g2 = graph(
+            &["archguard-cli/src/cmd.rs", "archguard-engine/src/lib.rs"],
+            &[("archguard-cli/src/cmd.rs", "archguard-engine/src/lib.rs")],
+        );
+        g2.edges[0].refs.push(archguard_core::Ref {
+            file: "archguard-cli/src/cmd.rs".to_string(),
+            line: 20,
+            raw: "archguard_engine::config::load();".to_string(),
+        });
+        let leaks = leaky_encapsulation(&g2, &vis);
+        assert_eq!(leaks.len(), 1);
+        assert_eq!(leaks[0].symbol, "config");
+    }
+
+    #[test]
+    fn rust_crate_internal_is_allowed_within_same_crate_and_leaks_across_crates() {
+        let mut vis = visibility("archguard-analysis/src/b.rs", &[], &["secret"]);
+        vis.crate_internal.insert("helper".to_string());
+
+        // Same crate: `pub(crate)` helper is clean, file-private `secret` still leaks.
+        let mut intra = graph(
+            &["archguard-analysis/src/a.rs", "archguard-analysis/src/b.rs"],
+            &[("archguard-analysis/src/a.rs", "archguard-analysis/src/b.rs")],
+        );
+        intra.edges[0].refs.push(archguard_core::Ref {
+            file: "archguard-analysis/src/a.rs".to_string(),
+            line: 5,
+            raw: "use crate::b::{helper, secret};".to_string(),
+        });
+        let intra_leaks = leaky_encapsulation(&intra, std::slice::from_ref(&vis));
+        assert_eq!(intra_leaks.len(), 1);
+        assert_eq!(intra_leaks[0].symbol, "secret");
+
+        // Cross crate: `pub(crate)` helper leaks across crate boundary.
+        let mut cross = graph(
+            &["archguard-cli/src/main.rs", "archguard-analysis/src/b.rs"],
+            &[("archguard-cli/src/main.rs", "archguard-analysis/src/b.rs")],
+        );
+        cross.edges[0].refs.push(archguard_core::Ref {
+            file: "archguard-cli/src/main.rs".to_string(),
+            line: 9,
+            raw: "use archguard_analysis::b::helper;".to_string(),
+        });
+        let cross_leaks = leaky_encapsulation(&cross, &[vis]);
+        assert_eq!(cross_leaks.len(), 1);
+        assert_eq!(cross_leaks[0].symbol, "helper");
     }
 
     #[test]

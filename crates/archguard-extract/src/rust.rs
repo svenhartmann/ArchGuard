@@ -26,34 +26,40 @@ impl Extractor for RustExtractor {
     }
 }
 
-/// Exported/internal symbol split of one file (WP-02).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RustVis {
+    Private,
+    CrateInternal,
+    Exported,
+}
+
+/// Strip leading `pub` / `pub(...)` visibility prefix; returns `None` on malformed `pub(`.
+fn strip_rust_vis(line: &str) -> Option<(RustVis, &str)> {
+    let Some(after) = strip_word(line, "pub") else {
+        return Some((RustVis::Private, line));
+    };
+    if !after.starts_with('(') {
+        return Some((RustVis::Exported, after));
+    }
+    let close = after.find(')')?;
+    Some((RustVis::CrateInternal, after[close + 1..].trim_start()))
+}
+
+/// Exported / crate-internal / file-private symbol split of one file (WP-02).
 ///
-/// Rule (R13): `pub` → exported, everything else (including
-/// crate-visible) is internal.
+/// Rule: `pub` → exported, `pub(...)` → crate-internal, private declarations → internal.
+/// Plain private `use` statements are imports, not declarations owned by the file.
 pub fn scan_visibility(content: &str) -> archguard_core::Visibility {
     let clean = crate::lex::code_only(content, crate::lex::Flavor::Rust);
-    let content = clean.as_str();
     let mut visibility = archguard_core::Visibility::default();
-    for raw in content.lines() {
+    for raw in clean.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with("//") || line.starts_with("/*") {
             continue;
         }
-        let mut rest = line;
-        let mut exported = false;
-        if let Some(after) = strip_word(rest, "pub") {
-            if after.starts_with('(') {
-                // Restricted `pub(…)` stays crate-visible → internal.
-                match after.find(')') {
-                    Some(close) => rest = after[close + 1..].trim_start(),
-                    None => continue, // malformed line, no claim
-                }
-            } else {
-                exported = true;
-                rest = after;
-            }
-        }
-        // Prefix keywords that carry no visibility of their own.
+        let Some((vis, mut rest)) = strip_rust_vis(line) else {
+            continue;
+        };
         while let Some(after) = ["unsafe", "default", "async", "extern"]
             .into_iter()
             .find_map(|prefix| strip_word(rest, prefix))
@@ -65,35 +71,40 @@ pub fn scan_visibility(content: &str) -> archguard_core::Visibility {
         {
             rest = after;
         }
-        for keyword in [
-            "fn", "struct", "enum", "trait", "const", "static", "type", "mod", "use", "union",
-        ] {
-            let Some(after) = strip_word(rest, keyword) else {
-                continue;
-            };
-            let name = if keyword == "use" {
-                // A re-export publishes the last path segment or the
-                // `as` alias, not the module path it starts from.
-                let tail = after.split(';').next().unwrap_or(after);
-                let tail = tail
-                    .rsplit_once(" as ")
-                    .map(|(_, alias)| alias)
-                    .unwrap_or(tail.rsplit("::").next().unwrap_or(tail));
-                first_identifier_with_dollar(tail)
-            } else {
-                first_identifier_with_dollar(after)
-            };
-            if let Some(name) = name {
-                if exported {
-                    visibility.exported.insert(name);
-                } else {
-                    visibility.internal.insert(name);
-                }
-            }
-            break;
-        }
+        record_rust_item(rest, vis, &mut visibility);
     }
     visibility
+}
+
+fn record_rust_item(rest: &str, vis: RustVis, visibility: &mut archguard_core::Visibility) {
+    for keyword in [
+        "fn", "struct", "enum", "trait", "const", "static", "type", "mod", "use", "union",
+    ] {
+        let Some(after) = strip_word(rest, keyword) else {
+            continue;
+        };
+        if keyword == "use" && vis == RustVis::Private {
+            break;
+        }
+        let name = if keyword == "use" {
+            let tail = after.split(';').next().unwrap_or(after);
+            let tail = tail
+                .rsplit_once(" as ")
+                .map(|(_, alias)| alias)
+                .unwrap_or(tail.rsplit("::").next().unwrap_or(tail));
+            first_identifier_with_dollar(tail)
+        } else {
+            first_identifier_with_dollar(after)
+        };
+        if let Some(name) = name {
+            match vis {
+                RustVis::Exported => visibility.exported.insert(name),
+                RustVis::CrateInternal => visibility.crate_internal.insert(name),
+                RustVis::Private => visibility.internal.insert(name),
+            };
+        }
+        break;
+    }
 }
 
 /// The rest of the line after `keyword`, only when it is a whole word.
@@ -119,9 +130,10 @@ mod visibility_tests {
         assert!(visibility.exported.contains("Config"));
         assert!(visibility.exported.contains("Runner"));
         assert!(
-            visibility.internal.contains("helper"),
+            visibility.crate_internal.contains("helper"),
             "pub(...) is crate-visible"
         );
+        assert!(!visibility.internal.contains("helper"));
         assert!(visibility.internal.contains("secret"));
         assert!(visibility.internal.contains("Impl"));
         assert_eq!(visibility.exported.len(), 3, "{:?}", visibility.exported);
@@ -138,19 +150,36 @@ mod visibility_tests {
     #[test]
     fn use_re_exports_publish_the_last_segment_or_alias() {
         let visibility = scan_visibility(
-            "pub use crate::thing::Thing;\npub use crate::a::b as c;\nuse crate::other;\n",
+            "pub use crate::thing::Thing;\npub use crate::a::b as c;\npub(crate) use crate::mid::Mid;\nuse crate::other;\n",
         );
         assert!(visibility.exported.contains("Thing"));
         assert!(
             visibility.exported.contains("c"),
             "the `as` alias is published"
         );
-        assert!(visibility.internal.contains("other"));
+        assert!(visibility.crate_internal.contains("Mid"));
+        assert!(!visibility.internal.contains("other"));
         assert!(
             !visibility.exported.contains("crate"),
             "the path root is not a symbol: {:?}",
             visibility.exported
         );
+    }
+
+    #[test]
+    fn private_use_imports_do_not_pollute_internal_symbols() {
+        let visibility = scan_visibility(
+            "use std::collections::BTreeMap;\nuse crate::other::Helper;\nfn real_private() {}\n",
+        );
+        assert!(
+            !visibility.internal.contains("BTreeMap"),
+            "imported std type is not a private symbol of this file"
+        );
+        assert!(
+            !visibility.internal.contains("Helper"),
+            "private `use` import is not an internal declaration"
+        );
+        assert!(visibility.internal.contains("real_private"));
     }
 }
 

@@ -1,14 +1,15 @@
-//! Tangledness quote and hub concentration (R07).
+//! Tangledness quote and hub concentration (R07, ADR 0036).
 //!
 //! * Tangledness: share of nodes inside a cyclic SCC (> 1 member).
-//! * Hub-Gini: Gini coefficient of the fan-in distribution plus the edge
-//!   share of the five biggest hubs.
+//! * Hub-Gini: Gini coefficient of the module-edge fan-in distribution
+//!   plus the edge share of the five biggest hubs.
 //!
-//! Edge weights are taken from [`Edge::weight`]: where the graph carries
-//! the total reference count the measure is exact, otherwise the sample
-//! length is a lower bound — reported as-is, never inflated.
+//! Fan-in counts distinct directed edges (`(from, to)` with `from != to`,
+//! matching `compute_metrics` and `sdp_violations`), not raw import
+//! reference counts — import verbosity does not skew structural hub
+//! concentration (ADR 0036).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use archguard_core::{Graph, HubGini, NodeId, Tangledness};
 
@@ -37,10 +38,10 @@ pub fn tangledness_with_sccs(graph: &Graph, sccs: &[Scc]) -> Tangledness {
     }
 }
 
-/// Fan-in inequality (Gini) and the share of all incoming edge weight
+/// Fan-in inequality (Gini) and the share of all incoming module edges
 /// ending in the five biggest hubs.
 pub fn hub_gini(graph: &Graph) -> HubGini {
-    let fan_in = incoming_weight(graph);
+    let fan_in = incoming_degree(graph);
     let mut sorted: Vec<f64> = graph
         .nodes
         .iter()
@@ -66,16 +67,17 @@ pub fn hub_gini(graph: &Graph) -> HubGini {
     HubGini { gini, top_share }
 }
 
-/// Incoming edge weight per node; edges to unknown ids are skipped.
-///
-/// An edge always represents at least one dependency reference, so the
-/// lower-bound [`Edge::weight`] of hand-assembled edges (no refs, no
-/// count) is floored at 1 instead of silently counting zero.
-fn incoming_weight(graph: &Graph) -> HashMap<NodeId, f64> {
+/// Distinct incoming module-edge degree per node; self-loops and edges
+/// to unknown target ids are skipped (ADR 0036).
+fn incoming_degree(graph: &Graph) -> HashMap<NodeId, f64> {
+    let mut seen: HashSet<(NodeId, NodeId)> = HashSet::with_capacity(graph.edges.len());
     let mut fan_in: HashMap<NodeId, f64> = HashMap::with_capacity(graph.nodes.len());
     for edge in &graph.edges {
-        if graph.node_name(edge.to).is_some() {
-            *fan_in.entry(edge.to).or_insert(0.0) += edge.weight().max(1) as f64;
+        if edge.from != edge.to
+            && graph.node_name(edge.to).is_some()
+            && seen.insert((edge.from, edge.to))
+        {
+            *fan_in.entry(edge.to).or_insert(0.0) += 1.0;
         }
     }
     fan_in
@@ -135,6 +137,51 @@ mod tests {
         assert_eq!((h.gini, h.top_share), (0.0, 0.0));
         let t = tangledness(&g);
         assert_eq!((t.tangled_nodes, t.total, t.quote), (0, 0, 0.0));
+    }
+
+    #[test]
+    fn gini_counts_distinct_module_edges_not_raw_reference_counts() {
+        // Two identical 4-node graphs where one edge carries 500 raw references
+        // and another carries 1 reference must yield the same hub_gini (ADR 0036).
+        let base = graph(&["a", "b", "c", "d"], &[("a", "b"), ("c", "d")]);
+        let mut verbose = graph(&["a", "b", "c", "d"], &[("a", "b"), ("c", "d")]);
+        verbose.edges[0].count = Some(500);
+        verbose.edges[1].count = Some(1);
+        let h_base = hub_gini(&base);
+        let h_verbose = hub_gini(&verbose);
+        assert!(
+            (h_base.gini - h_verbose.gini).abs() < 1e-9,
+            "reference verbosity must not skew hub_gini: base={} verbose={}",
+            h_base.gini,
+            h_verbose.gini
+        );
+        assert!(
+            (h_base.top_share - h_verbose.top_share).abs() < 1e-9,
+            "top_share must follow distinct module edges"
+        );
+    }
+
+    #[test]
+    fn gini_deduplicates_parallel_and_self_edges() {
+        // Two equal sinks (`b` and `d`): a self-loop and duplicate edge into `b`
+        // must not break symmetry or inflate `b`'s fan-in degree.
+        let mut g = graph(&["a", "b", "c", "d"], &[("a", "b"), ("c", "d")]);
+        let clean = hub_gini(&g);
+        g.edges.push(archguard_core::Edge {
+            from: archguard_core::NodeId(0),
+            to: archguard_core::NodeId(1),
+            refs: Vec::new(),
+            count: Some(99),
+        });
+        g.edges.push(archguard_core::Edge {
+            from: archguard_core::NodeId(1),
+            to: archguard_core::NodeId(1),
+            refs: Vec::new(),
+            count: Some(50),
+        });
+        let noisy = hub_gini(&g);
+        assert!((clean.gini - noisy.gini).abs() < 1e-9);
+        assert!((clean.top_share - noisy.top_share).abs() < 1e-9);
     }
 
     #[test]
