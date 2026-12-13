@@ -17,11 +17,18 @@ pub fn sums_text(bytes: Vec<u8>, sums_name: &str) -> Result<String, String> {
 
 /// The digest `sums` (a file named `sums_name`) lists for the file `name`.
 pub fn expected(sums: &str, sums_name: &str, name: &str) -> Result<String, String> {
-    sums.lines()
+    let mut matches = sums
+        .lines()
         .filter_map(|line| line.split_once("  "))
-        .find(|(_, file)| *file == name)
-        .map(|(digest, _)| digest.to_string())
-        .ok_or_else(|| format!("{sums_name} lists no {name}"))
+        .filter(|(_, file)| *file == name)
+        .map(|(digest, _)| digest);
+    let Some(digest) = matches.next() else {
+        return Err(format!("{sums_name} lists no {name}"));
+    };
+    if matches.next().is_some() {
+        return Err(format!("{sums_name} lists {name} more than once"));
+    }
+    Ok(digest.to_string())
 }
 
 #[cfg(test)]
