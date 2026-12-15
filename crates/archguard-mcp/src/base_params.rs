@@ -17,10 +17,13 @@ pub struct ScanParams {
 }
 
 /// Input of the `cycles_list` tool (Kap. 10.2:
-/// `{ level?, within?, limit?, offset? }`).
+/// `{ path?, level?, within?, limit?, offset? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CyclesListParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// `"module"` (default) or `"file"`.
     pub level: Option<String>,
     /// Keep only cycles with at least one node inside this module (zoom).
@@ -31,10 +34,13 @@ pub struct CyclesListParams {
     pub offset: Option<usize>,
 }
 
-/// Input of the `cycle_get` tool (Kap. 10.2: `{ cycle_id }`).
+/// Input of the `cycle_get` tool (Kap. 10.2: `{ path?, cycle_id, level? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CycleGetParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// The `scc-N` id from `cycles_list`.
     pub cycle_id: Option<String>,
     /// `"module"` (default) or `"file"`: the `cycles_list` level the id
@@ -42,10 +48,13 @@ pub struct CycleGetParams {
     pub level: Option<String>,
 }
 
-/// Input of the `metrics` tool (Kap. 10.2: `{ module?, top? }`).
+/// Input of the `metrics` tool (Kap. 10.2: `{ path?, module?, top? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct MetricsParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Return only this module's row (error when unknown).
     pub module: Option<String>,
     /// Number of rows; defaults to [`crate::server::DEFAULT_LIMIT`].
@@ -86,10 +95,13 @@ pub struct CoChangeParams {
 }
 
 /// Input of the `module_neighborhood` tool (Kap. 10.2:
-/// `{ module, depth?, direction? }`).
+/// `{ path?, module, depth?, direction? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct NeighborhoodParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Center of the BFS (module name as in the view).
     pub module: Option<String>,
     /// Maximum hops; defaults to `1`, capped at `5`.
@@ -98,20 +110,26 @@ pub struct NeighborhoodParams {
     pub direction: Option<String>,
 }
 
-/// Input of the `edge_evidence` tool (Kap. 10.2: `{ from, to }`).
+/// Input of the `edge_evidence` tool (Kap. 10.2: `{ path?, from, to }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct EdgeEvidenceParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Source module of the edge.
     pub from: Option<String>,
     /// Target module of the edge.
     pub to: Option<String>,
 }
 
-/// Input of the `suggest_cuts` tool (Kap. 10.2: `{ cycle_id, max? }`).
+/// Input of the `suggest_cuts` tool (Kap. 10.2: `{ path?, cycle_id, max? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SuggestCutsParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// The `scc-N` id from `cycles_list`.
     pub cycle_id: Option<String>,
     /// `"module"` (default) or `"file"`: the `cycles_list` level the id
@@ -137,19 +155,25 @@ pub struct BaselineDiffParams {
     pub file: Option<String>,
 }
 
-/// Input of the `config_view` tool (Kap. 10.2: `{ section? }`).
+/// Input of the `config_view` tool (Kap. 10.2: `{ path?, section? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ConfigViewParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Show only this section's provenance (`project`, `modules`,
     /// `layers`, `rules`, `review`, `store`, `services`).
     pub section: Option<String>,
 }
 
-/// Input of the `graph_expand` tool (T40: `{ node, expanded? }`).
+/// Input of the `graph_expand` tool (T40: `{ path?, node, expanded? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct GraphExpandParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// The module to open (drill down one level).
     pub node: Option<String>,
     /// Module names the client has already expanded; the tool is
@@ -158,10 +182,13 @@ pub struct GraphExpandParams {
     pub expanded: Vec<String>,
 }
 
-/// Input of the `dsm` tool (T40: `{ expanded?, within? }`).
+/// Input of the `dsm` tool (T40: `{ path?, expanded?, within? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct DsmParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Module names to zoom in on top of the effective view.
     pub expanded: Vec<String>,
     /// Show exactly the direct children of this module instead of the
@@ -169,12 +196,14 @@ pub struct DsmParams {
     pub within: Option<String>,
 }
 
-/// Input of the `trend` tool (T41: `{ last? }`) — the history read
-/// needs no analysis, so there is no `path`/`level`, like the T40
-/// drill-down trio.
+/// Input of the `trend` tool (T41: `{ path?, last? }`) — reads
+/// `<path>/.archguard/history` without running an analysis.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct TrendParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Keep only the N newest snapshots; `0` or absent means all.
     pub last: Option<usize>,
 }
