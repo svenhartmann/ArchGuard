@@ -323,4 +323,184 @@ mod tests {
                 .expect("tool answer is JSON");
         assert_eq!(answer["columns"], json!(["m.name"]));
     }
+
+    fn create_mirror_with_module(path: &std::path::Path, module_name: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("mkdir mirror parent");
+        }
+        let mut store = LadybugStore::open(path).expect("create mirror");
+        let graph = archguard_engine::core::Graph {
+            semantic: None,
+            review_kpis: None,
+            schema_version: 1,
+            root: ".".to_string(),
+            nodes: vec![archguard_engine::core::Node {
+                id: archguard_engine::core::NodeId(1),
+                name: module_name.to_string(),
+                kind: archguard_engine::core::NodeKind::Module,
+                parent: None,
+                lang: Some("ts".to_string()),
+            }],
+            edges: Vec::new(),
+        };
+        let report = archguard_engine::core::Report {
+            semantic: None,
+            review_kpis: None,
+            schema_version: 1,
+            summary: archguard_engine::core::Summary {
+                nodes: 1,
+                edges: 0,
+                sccs: 0,
+                largest_scc: 0,
+                layer_violations: 0,
+                status: archguard_engine::core::Status::Pass,
+                ccd: 0,
+                acd: 0.0,
+                nccd: 0.0,
+            },
+            config: Default::default(),
+            findings: Vec::new(),
+            metrics: Default::default(),
+        };
+        store.sync(&graph, &report).expect("sync mirror");
+    }
+
+    #[test]
+    fn graph_query_params_deserializes_path_and_schema_exposes_it() {
+        let params: GraphQueryParams = serde_json::from_value(json!({
+            "cypher": "MATCH (m:module) RETURN m.name",
+            "path": "proj-b",
+            "db": "custom/mirror.db"
+        }))
+        .expect("deserialize GraphQueryParams");
+        assert_eq!(params.path.as_deref(), Some("proj-b"));
+        assert_eq!(params.db.as_deref(), Some("custom/mirror.db"));
+
+        let tools = crate::server::ArchguardTools::full_router().list_all();
+        let tool = tools
+            .iter()
+            .find(|t| t.name == "graph_query")
+            .expect("graph_query registered under db feature");
+        let schema = serde_json::to_value(&tool.input_schema).expect("graph_query schema");
+        assert!(
+            schema["properties"].get("path").is_some(),
+            "graph_query schema must expose `path`: {schema}"
+        );
+    }
+
+    #[tokio::test]
+    async fn graph_query_with_path_targets_subproject_default_and_relative_db() {
+        let base = tempdir().expect("tempdir");
+        let workspace = base.path().join("workspace");
+        let proj_a = workspace.join("proj-a");
+        let proj_b = workspace.join("proj-b");
+        create_mirror_with_module(&workspace.join(".archguard/graph.db"), "root_default");
+        create_mirror_with_module(&proj_a.join(".archguard/graph.db"), "alpha_default");
+        create_mirror_with_module(&proj_b.join(".archguard/graph.db"), "beta_default");
+        create_mirror_with_module(&proj_b.join("custom/mirror.db"), "beta_custom");
+
+        let default_reply: Value = serde_json::from_str(
+            &graph_query(
+                &workspace,
+                GraphQueryParams {
+                    cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
+                    path: Some("proj-b".to_string()),
+                    db: None,
+                    limit: None,
+                },
+            )
+            .expect("graph_query(path=proj-b) default db ok"),
+        )
+        .unwrap();
+        assert_eq!(default_reply["rows"], json!([["beta_default"]]));
+
+        let relative_reply: Value = serde_json::from_str(
+            &graph_query(
+                &workspace,
+                GraphQueryParams {
+                    cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
+                    path: Some("proj-b".to_string()),
+                    db: Some("custom/mirror.db".to_string()),
+                    limit: None,
+                },
+            )
+            .expect("graph_query(path=proj-b, relative db) ok"),
+        )
+        .unwrap();
+        assert_eq!(relative_reply["rows"], json!([["beta_custom"]]));
+
+        let handler = crate::server::ArchguardTools::new(workspace);
+        let routed: Value = serde_json::from_str(
+            &handler
+                .graph_query(rmcp::handler::server::wrapper::Parameters(
+                    GraphQueryParams {
+                        cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
+                        path: Some("proj-b".to_string()),
+                        db: None,
+                        limit: None,
+                    },
+                ))
+                .await
+                .expect("MCP router graph_query(path=proj-b) ok"),
+        )
+        .unwrap();
+        assert_eq!(routed["rows"], json!([["beta_default"]]));
+    }
+
+    #[test]
+    fn graph_query_with_path_rejects_traversal_in_path_or_db() {
+        let base = tempdir().expect("tempdir");
+        let workspace = base.path().join("workspace");
+        let proj_b = workspace.join("proj-b");
+        let outside = base.path().join("outside");
+        std::fs::create_dir_all(&proj_b).expect("mkdir proj-b");
+        create_mirror_with_module(&outside.join(".archguard/graph.db"), "outside_default");
+        create_mirror_with_module(&outside.join("mirror.db"), "outside_mirror");
+
+        for (label, params) in [
+            (
+                "escaping path",
+                GraphQueryParams {
+                    cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
+                    path: Some("../outside".to_string()),
+                    db: None,
+                    limit: None,
+                },
+            ),
+            (
+                "relative db escaping server root from subproject path",
+                GraphQueryParams {
+                    cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
+                    path: Some("proj-b".to_string()),
+                    db: Some("../../outside/mirror.db".to_string()),
+                    limit: None,
+                },
+            ),
+            (
+                "absolute db outside server root with subproject path",
+                GraphQueryParams {
+                    cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
+                    path: Some("proj-b".to_string()),
+                    db: Some(outside.join("mirror.db").display().to_string()),
+                    limit: None,
+                },
+            ),
+        ] {
+            let err = match graph_query(&workspace, params) {
+                Ok(val) => panic!("{label} must be rejected by F02 sandbox, got ok: {val}"),
+                Err(err) => err,
+            };
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: {}",
+                err.message
+            );
+            assert!(
+                err.message.contains("outside the server root"),
+                "{label}: {}",
+                err.message
+            );
+        }
+    }
 }
