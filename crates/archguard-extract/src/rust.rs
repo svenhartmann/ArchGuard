@@ -181,6 +181,186 @@ mod visibility_tests {
         );
         assert!(visibility.internal.contains("real_private"));
     }
+
+    #[test]
+    fn trait_impl_and_trait_definition_methods_are_not_internal() {
+        let source = r##"
+pub struct Settings {
+    pub name: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let brace_in_str = "opening { brace in string";
+        let raw_brace = r#"another { brace in raw string"#;
+        // comment with { and } braces
+        /* block comment with { nested /* { */ braces */
+        if !brace_in_str.is_empty() && !raw_brace.is_empty() {
+            let nested = { 1usize };
+            let _ = nested;
+        }
+        Self { name: String::new() }
+    }
+}
+
+pub trait MyTrait {
+    fn do_work(&self);
+    fn default_impl(&self) {
+        let s = "{ still inside trait }";
+        let _ = s;
+    }
+}
+
+trait PrivateTrait {
+    fn hidden_contract(&self);
+}
+"##;
+        let visibility = scan_visibility(source);
+        assert!(visibility.exported.contains("Settings"));
+        assert!(visibility.exported.contains("MyTrait"));
+        assert!(visibility.internal.contains("PrivateTrait"));
+        assert!(
+            !visibility.internal.contains("default"),
+            "impl Trait method `default` must not be internal: {:?}",
+            visibility.internal
+        );
+        assert!(
+            !visibility.internal.contains("do_work"),
+            "trait required method must not be internal: {:?}",
+            visibility.internal
+        );
+        assert!(
+            !visibility.internal.contains("default_impl"),
+            "trait default method must not be internal: {:?}",
+            visibility.internal
+        );
+        assert!(
+            !visibility.internal.contains("hidden_contract"),
+            "private trait method must not be internal: {:?}",
+            visibility.internal
+        );
+    }
+
+    #[test]
+    fn inherent_impl_private_methods_and_top_level_fns_stay_internal() {
+        let source = r#"
+pub struct Settings;
+
+impl Default for Settings {
+    fn default() -> Self {
+        let s = "{"; // {
+        let _ = s;
+        Self
+    }
+}
+
+impl Settings {
+    pub fn public_api(&self) {}
+    fn private_helper(&self) {}
+}
+
+fn secret_fn() {}
+"#;
+        let visibility = scan_visibility(source);
+        assert!(visibility.exported.contains("Settings"));
+        assert!(visibility.exported.contains("public_api"));
+        assert!(
+            !visibility.internal.contains("default"),
+            "trait impl method `default` must not be internal: {:?}",
+            visibility.internal
+        );
+        assert!(
+            visibility.internal.contains("private_helper"),
+            "inherent impl private method must remain internal: {:?}",
+            visibility.internal
+        );
+        assert!(
+            visibility.internal.contains("secret_fn"),
+            "top-level private fn must remain internal: {:?}",
+            visibility.internal
+        );
+    }
+
+    #[test]
+    fn grouped_and_multiline_pub_use_export_all_reexported_symbols() {
+        let source = "\
+mod sbom;
+pub use sbom::{
+    Sbom, sbom, to_cyclonedx as export_cdx,
+};
+pub use single::{Alpha, beta as gamma};
+pub(crate) use internal_mod::{
+    CrateHelper,
+    raw_helper as crate_alias,
+};
+";
+        let visibility = scan_visibility(source);
+        assert!(
+            visibility.exported.contains("Sbom"),
+            "grouped pub use must export Sbom: {:?}",
+            visibility.exported
+        );
+        assert!(
+            visibility.exported.contains("sbom"),
+            "grouped pub use must export sbom: {:?}",
+            visibility.exported
+        );
+        assert!(
+            visibility.exported.contains("export_cdx"),
+            "grouped pub use must export `as` alias export_cdx: {:?}",
+            visibility.exported
+        );
+        assert!(
+            !visibility.exported.contains("to_cyclonedx"),
+            "renamed original identifier must not be exported: {:?}",
+            visibility.exported
+        );
+        assert!(
+            visibility.exported.contains("Alpha"),
+            "single-line grouped pub use must export Alpha: {:?}",
+            visibility.exported
+        );
+        assert!(
+            visibility.exported.contains("gamma"),
+            "single-line grouped pub use must export `as` alias gamma: {:?}",
+            visibility.exported
+        );
+        assert!(
+            visibility.crate_internal.contains("CrateHelper"),
+            "grouped pub(crate) use must record CrateHelper: {:?}",
+            visibility.crate_internal
+        );
+        assert!(
+            visibility.crate_internal.contains("crate_alias"),
+            "grouped pub(crate) use must record alias crate_alias: {:?}",
+            visibility.crate_internal
+        );
+        assert!(
+            !visibility.internal.contains("sbom"),
+            "bare `mod sbom;` must not remain in file-private internal: {:?}",
+            visibility.internal
+        );
+    }
+
+    #[test]
+    fn bare_mod_declaration_is_crate_internal_not_file_private() {
+        let source =
+            "mod editor;\npub mod api;\npub(crate) mod internal_mod;\nfn file_secret() {}\n";
+        let visibility = scan_visibility(source);
+        assert!(
+            visibility.crate_internal.contains("editor"),
+            "bare `mod editor;` must be crate_internal: {:?}",
+            visibility.crate_internal
+        );
+        assert!(
+            !visibility.internal.contains("editor"),
+            "bare `mod editor;` must not be file-private internal: {:?}",
+            visibility.internal
+        );
+        assert!(visibility.exported.contains("api"));
+        assert!(visibility.crate_internal.contains("internal_mod"));
+        assert!(visibility.internal.contains("file_secret"));
+    }
 }
 
 #[cfg(test)]
