@@ -3,6 +3,8 @@
 //! registered extractor reports no imports or declarations of its own;
 //! strings, nested comments and raw-string bodies never create symbols.
 
+use std::collections::HashSet;
+
 use crate::extract::{Extraction, Extractor};
 use crate::walk::Lang;
 
@@ -85,6 +87,7 @@ enum UseAlias<'a> {
 
 struct UseTreeState<'a> {
     parents: Vec<Option<&'a str>>,
+    emitted_self_parents: HashSet<(usize, usize)>,
     last_seg: Option<&'a str>,
     alias: UseAlias<'a>,
     after_as: bool,
@@ -95,6 +98,7 @@ impl<'a> UseTreeState<'a> {
     fn new() -> Self {
         Self {
             parents: Vec::new(),
+            emitted_self_parents: HashSet::new(),
             last_seg: None,
             alias: UseAlias::None,
             after_as: false,
@@ -109,14 +113,19 @@ impl<'a> UseTreeState<'a> {
         self.is_glob = false;
     }
 
+    fn resolve_self_parent(&mut self) -> Option<&'a str> {
+        let parent = self.parents.last().copied().flatten()?;
+        self.emitted_self_parents
+            .insert((parent.as_ptr() as usize, parent.len()))
+            .then_some(parent)
+    }
+
     fn flush(&mut self, scanner: &mut VisibilityScanner<'a>, vis: RustVis) {
         if !self.is_glob {
             let candidate = match self.alias {
                 UseAlias::Underscore => None,
                 UseAlias::Named(name) => Some(name),
-                UseAlias::None if self.last_seg == Some("self") => {
-                    self.parents.last().copied().flatten()
-                }
+                UseAlias::None if self.last_seg == Some("self") => self.resolve_self_parent(),
                 UseAlias::None => self.last_seg,
             };
             if let Some(name) =
@@ -818,6 +827,34 @@ pub use aliased::{self as renamed_mod};
         assert!(vis.exported.contains("a"));
         let _ = scan_visibility(&"pub(".repeat(500));
         let _ = scan_visibility(&"impl Foo { ".repeat(2_000));
+    }
+
+    #[test]
+    fn repeated_self_in_pub_use_deduplicates_parent_in_o1() {
+        let mut state = UseTreeState::new();
+        state.accept_ident("large_parent");
+        state.push_group();
+        assert_eq!(state.resolve_self_parent(), Some("large_parent"));
+        assert_eq!(state.resolve_self_parent(), None);
+        state.push_group();
+        assert_eq!(state.resolve_self_parent(), None);
+
+        let large_a = "a".repeat(20_000);
+        let flat = format!("pub use {large_a}::{{{}}};", "self,".repeat(4_000));
+        let flat_vis = scan_visibility(&flat);
+        assert_eq!(flat_vis.exported.len(), 1);
+        assert!(flat_vis.exported.contains(&large_a));
+
+        let large_b = "b".repeat(20_000);
+        let nested = format!("pub use {large_b}::{{{}}};", "{self},".repeat(2_000));
+        let nested_vis = scan_visibility(&nested);
+        assert_eq!(nested_vis.exported.len(), 1);
+        assert!(nested_vis.exported.contains(&large_b));
+
+        let multi = scan_visibility("pub use outer::{inner::{self, self}, self, {self}};");
+        assert!(multi.exported.contains("outer"));
+        assert!(multi.exported.contains("inner"));
+        assert_eq!(multi.exported.len(), 2);
     }
 }
 
