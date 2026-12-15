@@ -139,7 +139,8 @@ impl ArchguardTools {
         let root = crate::tools::resolve_root(&self.root, params.path.as_deref())?;
         let loaded = crate::tools::load_config_at(&root)?;
         let policy = &loaded.config.licenses;
-        let sbom = archguard_engine::sbom(&root, policy);
+        let sbom =
+            archguard_engine::sbom_with_excludes(&root, policy, &loaded.config.project.exclude);
         Ok(sbom_value(&sbom, policy, &params).to_string())
     }
 }

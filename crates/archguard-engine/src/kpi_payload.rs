@@ -22,6 +22,7 @@ use std::path::Path;
 // re-exported so engine consumers keep a single import site.
 pub use archguard_core::ReviewKpis;
 
+use crate::dep_inventory::dependency_inventory_with_excludes as dep_inventory;
 use archguard_analysis::{
     Scc, find_sccs, health_index, hub_gini, infer_layers, layer_drift, leaky_encapsulation,
     propagation_cost_with_sccs, sdp_violations, tangledness_with_sccs,
@@ -157,7 +158,7 @@ pub(crate) fn compute_review_kpis_with_view(
 
     let (risk_gaps, overall_coverage) =
         crate::risk_gap::risk_coverage_summary(root, config, full, RISK_TOP)?;
-    let inventory = crate::dep_inventory::dependency_inventory(root);
+    let inventory = dep_inventory(root, &config.project.exclude);
     let dependencies = (inventory.total > 0).then_some(inventory);
 
     // Declared `[review] health_weights` drive the index; unconfigured

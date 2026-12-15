@@ -2,7 +2,7 @@
 use archguard_engine::core::CanonicalPath;
 use std::path::Path;
 
-use archguard_engine::{Sbom, load_config, sbom, to_cyclonedx};
+use archguard_engine::{Sbom, load_config, sbom_with_excludes, to_cyclonedx};
 
 use crate::args::{Cli, Format};
 use crate::output::{EXIT_OK, analysis_error, emit, usage};
@@ -16,7 +16,7 @@ pub(crate) fn run(cli: &Cli, root: &Path) -> i32 {
         Err(error) => return analysis_error(error),
     };
     let policy = &loaded.config.licenses;
-    let sbom = sbom(root, policy);
+    let sbom = sbom_with_excludes(root, policy, &loaded.config.project.exclude);
     if !cli.quiet {
         match cli.format {
             Format::Cyclonedx => {

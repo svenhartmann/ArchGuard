@@ -15,7 +15,7 @@ use archguard_core::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::dep_inventory::{manifest_deps, pep503};
+use crate::dep_inventory::{manifest_deps_with_excludes, pep503};
 
 /// One third-party package, deduplicated by purl across manifests (pypi:
 /// by PEP 503 name, the first spelling found names it).
@@ -118,9 +118,15 @@ fn scope_rank(scope: Option<&str>) -> u8 {
 
 /// Build the SBOM for `root` and evaluate every component against `policy`.
 pub fn sbom(root: &Path, policy: &LicensesConfig) -> Sbom {
+    sbom_with_excludes(root, policy, &[])
+}
+
+/// Like [`sbom`], skipping directories and manifests matched by `exclude`
+/// (`[project].exclude` globs).
+pub fn sbom_with_excludes(root: &Path, policy: &LicensesConfig, exclude: &[String]) -> Sbom {
     let mut by_purl: BTreeMap<String, SbomComponent> = BTreeMap::new();
     let mut result = Sbom::default();
-    for (ecosystem, path, deps) in manifest_deps(root) {
+    for (ecosystem, path, deps) in manifest_deps_with_excludes(root, exclude) {
         let third_party: Vec<_> = deps.into_iter().filter(|d| !d.local).collect();
         if third_party.is_empty() {
             result.notes.push(format!(
@@ -133,34 +139,7 @@ pub fn sbom(root: &Path, policy: &LicensesConfig) -> Sbom {
             components: third_party.len(),
         });
         for dep in third_party {
-            // pypi: one package under several spellings is one component.
-            let key = match ecosystem.as_str() {
-                "pypi" => purl(&ecosystem, &pep503(&dep.name), dep.version.as_deref()),
-                _ => purl(&ecosystem, &dep.name, dep.version.as_deref()),
-            };
-            let purl = purl(&ecosystem, &dep.name, dep.version.as_deref());
-            let license = license_expression(&dep.licenses);
-            let component = by_purl.entry(key).or_insert_with(|| SbomComponent {
-                ecosystem: ecosystem.clone(),
-                name: dep.name.clone(),
-                version: dep.version.clone(),
-                purl,
-                license: None,
-                license_state: LicenseState::Unknown,
-                scope: dep.scope.map(str::to_string),
-                manifests: Vec::new(),
-            });
-            // The first manifest that states a licence wins.
-            if component.license.is_none() {
-                component.license = license;
-            }
-            // Required anywhere beats unknown beats optional everywhere.
-            if scope_rank(dep.scope) > scope_rank(component.scope.as_deref()) {
-                component.scope = dep.scope.map(str::to_string);
-            }
-            if !component.manifests.contains(&path) {
-                component.manifests.push(path.clone());
-            }
+            merge_component(&mut by_purl, &ecosystem, &path, dep);
         }
     }
     if result.manifests.is_empty() {
@@ -183,6 +162,42 @@ pub fn sbom(root: &Path, policy: &LicensesConfig) -> Sbom {
         result.components.push(component);
     }
     result
+}
+
+fn merge_component(
+    by_purl: &mut BTreeMap<String, SbomComponent>,
+    ecosystem: &str,
+    path: &str,
+    dep: crate::lockfiles::Dep,
+) {
+    // pypi: one package under several spellings is one component.
+    let key = match ecosystem {
+        "pypi" => purl(ecosystem, &pep503(&dep.name), dep.version.as_deref()),
+        _ => purl(ecosystem, &dep.name, dep.version.as_deref()),
+    };
+    let purl = purl(ecosystem, &dep.name, dep.version.as_deref());
+    let license = license_expression(&dep.licenses);
+    let component = by_purl.entry(key).or_insert_with(|| SbomComponent {
+        ecosystem: ecosystem.to_string(),
+        name: dep.name.clone(),
+        version: dep.version.clone(),
+        purl,
+        license: None,
+        license_state: LicenseState::Unknown,
+        scope: dep.scope.map(str::to_string),
+        manifests: Vec::new(),
+    });
+    // The first manifest that states a licence wins.
+    if component.license.is_none() {
+        component.license = license;
+    }
+    // Required anywhere beats unknown beats optional everywhere.
+    if scope_rank(dep.scope) > scope_rank(component.scope.as_deref()) {
+        component.scope = dep.scope.map(str::to_string);
+    }
+    if !component.manifests.iter().any(|m| m == path) {
+        component.manifests.push(path.to_string());
+    }
 }
 
 fn finding(id: String, severity: Severity, message: String, evidence: Vec<Ref>) -> Finding {
