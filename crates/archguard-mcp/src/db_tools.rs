@@ -16,19 +16,22 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::server::DEFAULT_LIMIT;
-use crate::tools::{guarded, invalid_params, required_str, resolve_file_in_root};
+use crate::tools::{guarded, invalid_params, required_str, resolve_file_in_root, resolve_root};
 
 /// Default location of the mirror relative to the server root — the same
 /// path the CLI's `db sync` writes to by default (Kap. 8).
 const DEFAULT_DB_PATH: &str = ".archguard/graph.db";
 
-/// Input of the `graph_query` tool: `{ cypher, limit?, db? }`. The
+/// Input of the `graph_query` tool: `{ path?, cypher, limit?, db? }`. The
 /// optional `db` path is an addition beyond Kap. 10.2 that lets callers
 /// (and the tests) point at a mirror other than
-/// `<root>/.archguard/graph.db`.
+/// `<project_root>/.archguard/graph.db`.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct GraphQueryParams {
+    /// Project root; defaults to the root given to the server. Relative
+    /// paths resolve against that root and must stay inside it (F02).
+    pub path: Option<String>,
     /// Read-only openCypher statement; must start with MATCH or RETURN.
     /// Statements additionally obey a server-owned size budget and a
     /// denylist of unbounded list/string functions (F05).
@@ -39,8 +42,8 @@ pub struct GraphQueryParams {
     /// statement runs under a query timeout — a larger caller value
     /// never lifts them, it only lowers them.
     pub limit: Option<usize>,
-    /// Database path; defaults to `<root>/.archguard/graph.db`. Relative
-    /// paths resolve against the server root and must stay inside it (F02).
+    /// Database path; defaults to `<project_root>/.archguard/graph.db`. Relative
+    /// paths resolve against the resolved project root and must stay inside it (F02).
     /// The mirror must already exist (created by `archguard db sync`) —
     /// a query never creates a database, schema or files (F04).
     pub db: Option<String>,
@@ -56,12 +59,14 @@ pub fn graph_query(root: &Path, params: GraphQueryParams) -> Result<String, Erro
     // re-runs the guard with `limit + 1` and needs that spare row to
     // flag `truncated` (a pre-capped `LIMIT n` would hide the note).
     sanitize_query(cypher, limit).map_err(|err| invalid_params(format!("{err}")))?;
-    // F02: the mirror path (parameter or the in-root default) goes through
-    // the server-root policy as an *existing* file — nothing is created
-    // before or after. F04: the open is read-only (no schema ensure, no
-    // lbug aux files); a missing mirror is an error, never a creation.
+    // F02: resolve optional `path` inside the server root, then resolve the
+    // mirror path (parameter or the in-root default) against that project
+    // root as an *existing* file — nothing is created before or after.
+    // F04: the open is read-only (no schema ensure, no lbug aux files); a
+    // missing mirror is an error, never a creation.
+    let project_root = resolve_root(root, params.path.as_deref())?;
     let db_arg = params.db.as_deref().unwrap_or(DEFAULT_DB_PATH);
-    let db_path = resolve_file_in_root(root, Path::new(db_arg), false)?;
+    let db_path = resolve_file_in_root(&project_root, Path::new(db_arg), false)?;
     let store = LadybugStore::open_for_query(&db_path)
         .map_err(|err| ErrorData::internal_error(format!("graph db error: {err}"), None))?;
     let result = store
@@ -141,6 +146,7 @@ mod tests {
         std::fs::create_dir_all(&root).expect("mkdir root");
         create_mirror(&root.join("graph.db"));
         let params = GraphQueryParams {
+            path: None,
             cypher: Some("MATCH (m:module) RETURN m.name".to_string()),
             limit: Some(usize::MAX),
             db: Some(root.join("graph.db").display().to_string()),
@@ -169,6 +175,7 @@ mod tests {
         // — but the column definitions must survive untouched.
         let big = "a".repeat(2048);
         let params = GraphQueryParams {
+            path: None,
             cypher: Some(format!("RETURN '{big}' AS a, '{big}' AS b")),
             limit: None,
             db: Some(root.join("graph.db").display().to_string()),

@@ -906,6 +906,7 @@ links = ["docs/adr/1.md"]
         assert_eq!(value["summary"]["edges"], 0);
         let detail = handler
             .cycle_get(Parameters(CycleGetParams {
+                path: None,
                 cycle_id: Some("file-scc-1".into()),
                 level: None,
             }))
@@ -973,6 +974,7 @@ links = ["docs/adr/1.md"]
             let detail: Value = serde_json::from_str(
                 &handler
                     .cycle_get(Parameters(CycleGetParams {
+                        path: None,
                         cycle_id: Some(cycle["id"].as_str().unwrap().into()),
                         level: Some("file".into()),
                     }))
@@ -997,6 +999,7 @@ links = ["docs/adr/1.md"]
         let cuts: Value = serde_json::from_str(
             &handler
                 .suggest_cuts(Parameters(SuggestCutsParams {
+                    path: None,
                     cycle_id: Some(id),
                     level: Some("file".into()),
                     max: None,
@@ -2378,7 +2381,10 @@ message = "Keep adapters out of domain"
         let plain_tools = ArchguardTools::new(plain_dir.path().to_path_buf());
         let plain_val: Value = serde_json::from_str(
             &plain_tools
-                .config_view(Parameters(ConfigViewParams { section: None }))
+                .config_view(Parameters(ConfigViewParams {
+                    path: None,
+                    section: None,
+                }))
                 .await
                 .unwrap(),
         )
@@ -2391,6 +2397,7 @@ message = "Keep adapters out of domain"
         let fit_tools = ArchguardTools::new(fit_dir.path().to_path_buf());
         let raw = fit_tools
             .config_view(Parameters(ConfigViewParams {
+                path: None,
                 section: Some("rules".into()),
             }))
             .await

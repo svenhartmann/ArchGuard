@@ -18,7 +18,7 @@ impl ArchguardTools {
     /// Read-only openCypher query against the graph-DB mirror
     /// (Kap. 8/10.2 `graph_query`).
     #[tool(
-        description = "Run one read-only openCypher statement (MATCH/RETURN) against the graph-DB mirror written by `archguard db sync`, through the query guard; {cypher, limit?, db?}, db defaults to <root>/.archguard/graph.db. Example: {\"cypher\": \"MATCH (m:module) RETURN m.name LIMIT 5\"}."
+        description = "Run one read-only openCypher statement (MATCH/RETURN) against the graph-DB mirror written by `archguard db sync`, through the query guard; {path?, cypher, limit?, db?}, db defaults to <path>/.archguard/graph.db. Example: {\"cypher\": \"MATCH (m:module) RETURN m.name LIMIT 5\"}."
     )]
     pub(crate) async fn graph_query(
         &self,

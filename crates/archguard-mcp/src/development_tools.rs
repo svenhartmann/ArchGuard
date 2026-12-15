@@ -121,21 +121,13 @@ fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<
 }
 
 fn full_tools_for_route(route: &Value, root: &std::path::Path) -> Value {
-    let server_only = ["cycles_list", "edge_evidence", "dsm", "suggest_cuts"];
     let mut tools = route["tools"].clone();
     for tool in tools.as_array_mut().unwrap() {
-        let scoped = !server_only.contains(&tool["name"].as_str().unwrap());
-        tool["project_scope"] = json!(if scoped {
-            "selected_project"
-        } else {
-            "server_root_only"
-        });
-        if scoped {
-            if tool["arguments"].is_null() {
-                tool["arguments"] = json!({});
-            }
-            tool["arguments"]["path"] = json!(root);
+        tool["project_scope"] = json!("selected_project");
+        if tool["arguments"].is_null() {
+            tool["arguments"] = json!({});
         }
+        tool["arguments"]["path"] = json!(root);
     }
     tools
 }
@@ -160,7 +152,7 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
                 {"step":"check after editing and running project tests","tool":"check"},
                 {"step":"compare the result","tool":"compare","requires":["base"]}
             ],
-            "limitations": "Guidance and static observations, not a successful build or test run. Read source evidence, use project tests, then re-analyze. Server-root-only tools do not inherit path; rebind before using them on a nested project. Unknown or stale evidence is not a pass."
+            "limitations": "Guidance and static observations, not a successful build or test run. Read source evidence, use project tests, then re-analyze. Unknown or stale evidence is not a pass."
         }),
         McpProfile::Compact => json!({
             "profile": "compact",
