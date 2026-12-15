@@ -139,7 +139,8 @@ impl ArchguardTools {
         let root = crate::tools::resolve_root(&self.root, params.path.as_deref())?;
         let loaded = crate::tools::load_config_at(&root)?;
         let policy = &loaded.config.licenses;
-        let sbom = archguard_engine::sbom(&root, policy);
+        let sbom =
+            archguard_engine::sbom_with_excludes(&root, policy, &loaded.config.project.exclude);
         Ok(sbom_value(&sbom, policy, &params).to_string())
     }
 }
@@ -254,6 +255,118 @@ mod tests {
                 ..Default::default()
             })
             .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn sbom_tool_respects_project_exclude_from_archguard_toml() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!(
+                "[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+            )
+        };
+        write(
+            ".archguard/archguard.toml",
+            "[project]\nexclude = [\"**/examples/**\"]\n\n[licenses]\ndeny = [\"GPL-3.0-only\"]\n",
+        );
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write("examples/demo/Cargo.lock", &lock("demo-cargo", "0.1.0"));
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let tools = ArchguardTools::new(dir.path().to_path_buf());
+        let raw = tools
+            .sbom(Parameters(SbomParams::default()))
+            .await
+            .expect("sbom tool");
+        let reply: Value = serde_json::from_str(&raw).expect("valid json");
+        let purls: Vec<&str> = reply["components"]
+            .as_array()
+            .expect("components")
+            .iter()
+            .map(|c| c["purl"].as_str().expect("purl"))
+            .collect();
+        assert_eq!(
+            purls,
+            ["pkg:cargo/lookalike-cargo@0.2.0", "pkg:cargo/serde@1.0.219"],
+            "{reply}"
+        );
+        assert_eq!(reply["components_total"], 2);
+        assert_eq!(reply["manifests_total"], 2);
+        assert_eq!(reply["violations"], 0);
+        assert!(reply["by_ecosystem"].get("npm").is_none());
+    }
+
+    #[test]
+    fn check_gate_respects_project_exclude_for_licenses() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry\"\n")
+        };
+        write(
+            ".archguard/archguard.toml",
+            "[project]\nexclude = [\"**/examples/**\"]\n\n[licenses]\ndeny = [\"GPL-3.0-only\"]\n",
+        );
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let loaded = archguard_engine::load_config(None, dir.path()).expect("load config");
+        let graph = archguard_engine::core::Graph {
+            semantic: None,
+            review_kpis: None,
+            schema_version: 1,
+            root: String::new(),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        };
+        let report = archguard_engine::core::Report {
+            schema_version: 1,
+            summary: archguard_engine::core::Summary {
+                nodes: 0,
+                edges: 0,
+                sccs: 0,
+                largest_scc: 0,
+                layer_violations: 0,
+                status: archguard_engine::core::Status::Pass,
+                ccd: 0,
+                acd: 0.0,
+                nccd: 0.0,
+            },
+            config: std::collections::BTreeMap::new(),
+            findings: Vec::new(),
+            metrics: std::collections::BTreeMap::new(),
+            semantic: None,
+            review_kpis: None,
+        };
+        let findings =
+            archguard_engine::check_gate_findings(dir.path(), &loaded.config, &graph, &report);
+        assert!(
+            findings.is_empty(),
+            "excluded GPL dependency must not trigger license finding: {findings:?}"
         );
     }
 }

@@ -22,6 +22,7 @@ use std::path::Path;
 // re-exported so engine consumers keep a single import site.
 pub use archguard_core::ReviewKpis;
 
+use crate::dep_inventory::dependency_inventory_with_excludes as dep_inventory;
 use archguard_analysis::{
     Scc, find_sccs, health_index, hub_gini, infer_layers, layer_drift, leaky_encapsulation,
     propagation_cost_with_sccs, sdp_violations, tangledness_with_sccs,
@@ -157,7 +158,7 @@ pub(crate) fn compute_review_kpis_with_view(
 
     let (risk_gaps, overall_coverage) =
         crate::risk_gap::risk_coverage_summary(root, config, full, RISK_TOP)?;
-    let inventory = crate::dep_inventory::dependency_inventory(root);
+    let inventory = dep_inventory(root, &config.project.exclude);
     let dependencies = (inventory.total > 0).then_some(inventory);
 
     // Declared `[review] health_weights` drive the index; unconfigured
@@ -591,5 +592,49 @@ mod tests {
             lang: None,
         };
         assert_eq!(node.name, "x");
+    }
+
+    #[test]
+    fn review_kpis_dependencies_respects_project_exclude() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry\"\n")
+        };
+        write(
+            ".archguard/archguard.toml",
+            "[project]\nexclude = [\"**/examples/**\"]\n",
+        );
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write("examples/demo/Cargo.lock", &lock("demo-cargo", "0.1.0"));
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let loaded = crate::config::load_config(None, dir.path()).expect("load config");
+        let kpis = compute_review_kpis_from_scans(
+            dir.path(),
+            &loaded.config,
+            &empty_graph(),
+            FileScans::default(),
+        )
+        .expect("computes");
+        let deps = kpis
+            .dependencies
+            .as_ref()
+            .expect("root and lookalike manifests counted");
+        let names: Vec<&str> = deps.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["lookalike-cargo", "serde"]);
+        assert_eq!(deps.total, 2);
+        assert!(!deps.by_ecosystem.contains_key("npm"));
     }
 }

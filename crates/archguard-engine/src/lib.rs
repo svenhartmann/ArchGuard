@@ -253,7 +253,10 @@ pub use comparison::{Comparison, compare_to_ref};
 pub use config::{DEFAULT_CONFIG_PATH, LoadedConfig, default_config_string, load_config};
 pub use coverage_review::{CoverageReview, CoverageReviewFile, test_coverage_review};
 pub use dead_code::{analyze_dead_code, analyze_dead_code_with_calls};
-pub use dep_inventory::{DependencyInventory, ExternalDependency, dependency_inventory};
+pub use dep_inventory::{
+    DependencyInventory, ExternalDependency, dependency_inventory,
+    dependency_inventory_with_excludes,
+};
 pub use duplicates::{
     DuplicateGroup, DuplicateOccurrence, DuplicateScanOptions, DuplicationReport,
     duplication_fingerprint, import_duplicates, read_duplicates, scan_duplicates,
@@ -348,7 +351,10 @@ pub use review_session::{
 pub use review_sources::collect_review_sources;
 pub use risk_gap::risk_coverage_gaps;
 pub use runtime_traces::runtime_profile;
-pub use sbom::{Sbom, SbomComponent, SbomManifest, license_findings, purl, sbom, to_cyclonedx};
+pub use sbom::{
+    Sbom, SbomComponent, SbomManifest, license_findings, purl, sbom, sbom_with_excludes,
+    to_cyclonedx,
+};
 pub use security::{
     ConfigurationFinding, SecurityFinding, SecurityReport, SecurityScanOptions, SecurityTarget,
     read_security, scan_security, security_fingerprint,
