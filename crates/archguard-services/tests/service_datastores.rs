@@ -705,3 +705,103 @@ fn a_sqlalchemy_spring_url_is_read_without_a_diagnostic() {
     );
     assert!(!diag_texts(&report).iter().any(|m| m.contains("not read")));
 }
+
+#[test]
+fn tnsnames_scanner_respects_project_exclude_for_broken_and_oversize_files() {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        ".archguard/archguard.toml",
+        "[project]\nexclude = [\"**/fixtures/**\", \"**/ignored_tns/**\"]\n",
+    );
+    put(
+        dir.path(),
+        "compose.yaml",
+        "services:\n  app_cfg:\n    image: demo/app\n    environment:\n      ORA_URL: jdbc:oracle:thin:@CFG_DB\n  app_lookalike:\n    image: demo/app\n    environment:\n      ORA_URL: jdbc:oracle:thin:@LOOKALIKE_DB\n",
+    );
+    put(
+        dir.path(),
+        "config/tnsnames.ora",
+        "CFG_DB = (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=cfghost)(PORT=1531))(CONNECT_DATA=(SERVICE_NAME=cfgsvc)))\n",
+    );
+    put(
+        dir.path(),
+        "my_fixtures_cfg/tnsnames.ora",
+        "LOOKALIKE_DB = (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=lookalikehost)(PORT=1532))(CONNECT_DATA=(SERVICE_NAME=looksvc)))\n",
+    );
+    put(
+        dir.path(),
+        "fixtures/sub/tnsnames.ora",
+        "BROKEN_FIXTURE = not-a-descriptor\n",
+    );
+    put(
+        dir.path(),
+        "fixtures/oversize/tnsnames.ora",
+        &"# padding\n".repeat(7000),
+    );
+    put(
+        dir.path(),
+        "ignored_tns/sub/tnsnames.ora",
+        &"# padding\n".repeat(7000),
+    );
+
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(
+        report.diagnostics.is_empty(),
+        "excluded tnsnames.ora files must not yield diagnostics: {:?}",
+        report.diagnostics
+    );
+    let usage = |service: &str| {
+        let u = report
+            .datastores
+            .usages
+            .iter()
+            .find(|u| u.service.ends_with(service))
+            .unwrap_or_else(|| panic!("{service}: {:?}", report.datastores.usages));
+        (u.datastore.clone(), u.database.clone())
+    };
+    assert_eq!(
+        usage("app_cfg"),
+        ("external:cfghost:1531".into(), Some("cfgsvc".into()))
+    );
+    assert_eq!(
+        usage("app_lookalike"),
+        ("external:lookalikehost:1532".into(), Some("looksvc".into()))
+    );
+}
+
+#[test]
+fn tnsnames_scanner_does_not_load_aliases_from_excluded_files() {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        ".archguard/archguard.toml",
+        "[project]\nexclude = [\"**/fixtures/**\", \"**/ignored_tns/**\"]\n",
+    );
+    put(
+        dir.path(),
+        "compose.yaml",
+        "services:\n  from_fixture:\n    image: demo/from_fixture\n    environment:\n      ORA_URL: jdbc:oracle:thin:@FIXTURE_ONLY\n  from_ignored:\n    image: demo/from_ignored\n    environment:\n      ORA_URL: jdbc:oracle:thin:@IGNORED_ONLY\n",
+    );
+    put(
+        dir.path(),
+        "fixtures/sub/tnsnames.ora",
+        "FIXTURE_ONLY = (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=fixturehost)(PORT=1599))(CONNECT_DATA=(SERVICE_NAME=fixdb)))\nBROKEN_LINE = not-a-descriptor\n",
+    );
+    put(
+        dir.path(),
+        "ignored_tns/sub/tnsnames.ora",
+        "IGNORED_ONLY = (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=ignoredhost)(PORT=1598))(CONNECT_DATA=(SERVICE_NAME=igndb)))\n",
+    );
+
+    let report = analyze_services(dir.path()).unwrap();
+    assert!(
+        report.diagnostics.is_empty(),
+        "excluded tnsnames.ora files must not be counted or yield diagnostics: {:?}",
+        report.diagnostics
+    );
+    assert_eq!(
+        node_ids(&report),
+        ["external:fixture_only:1521", "external:ignored_only:1521"]
+    );
+}

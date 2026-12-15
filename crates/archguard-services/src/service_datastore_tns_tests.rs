@@ -44,3 +44,40 @@ fn entries_are_case_insensitive_and_skip_comments() {
     assert!(broken.is_empty());
     assert!(map.contains_key("a.world") && map.contains_key("b") && map.contains_key("c"));
 }
+
+#[test]
+fn load_respects_discovery_excludes_and_keeps_unexcluded_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        ".archguard/archguard.toml",
+        "[project]\nexclude = [\"**/ignored_tns/**\"]\n",
+    );
+    write(
+        "config/tnsnames.ora",
+        "CFG_DB = (DESCRIPTION=(ADDRESS=(HOST=cfghost)(PORT=1531)))\n",
+    );
+    write(
+        "ignored_tns/sub/tnsnames.ora",
+        "IGNORED_DB = (DESCRIPTION=(ADDRESS=(HOST=ignoredhost)(PORT=1532)))\nBROKEN = nope\n",
+    );
+    write(
+        "fixtures/sub/tnsnames.ora",
+        "FIXTURE_DB = (DESCRIPTION=(ADDRESS=(HOST=fixturehost)(PORT=1533)))\n",
+    );
+
+    let mut report = archguard_core::ServiceTopology::default();
+    let discovery = archguard_flow_common::support::Discovery::new(root, &mut report).unwrap();
+    let tns = load(root, &discovery);
+
+    assert_eq!(tns.files, 1);
+    assert!(tns.problems.is_empty(), "{:?}", tns.problems);
+    assert!(tns.aliases.contains_key("cfg_db"));
+    assert!(!tns.aliases.contains_key("ignored_db"));
+    assert!(!tns.aliases.contains_key("fixture_db"));
+}
