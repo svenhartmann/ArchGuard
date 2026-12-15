@@ -772,4 +772,67 @@ version = "1.0.219"
     fn signature_is_stable() {
         let _: fn(&Path) -> DependencyInventory = dependency_inventory;
     }
+
+    #[test]
+    fn dependency_inventory_with_excludes_skips_excluded_dirs_and_manifests() {
+        let _: fn(&Path) -> DependencyInventory = dependency_inventory;
+        let _: fn(&Path, &[String]) -> DependencyInventory = dependency_inventory_with_excludes;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = |name: &str, ver: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry\"\n")
+        };
+        write(dir.path(), "Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            dir.path(),
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-npm":{"version":"1.0.0"}}}"#,
+        );
+        write(
+            dir.path(),
+            "examples/demo/Cargo.lock",
+            &lock("demo-cargo", "0.1.0"),
+        );
+        write(
+            dir.path(),
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+        write(
+            dir.path(),
+            "extra/package-lock.json",
+            r#"{"packages":{"":{"name":"extra"},"node_modules/ignored-npm":{"version":"1.0.0"}}}"#,
+        );
+        write(
+            dir.path(),
+            "extra/Cargo.lock",
+            &lock("sibling-cargo", "0.3.0"),
+        );
+
+        assert_eq!(dependency_inventory(dir.path()).total, 6);
+
+        let exclude = vec!["**/examples/**".into(), "extra/package-lock.json".into()];
+        let inv = dependency_inventory_with_excludes(dir.path(), &exclude);
+        let names: Vec<&str> = inv.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["lookalike-cargo", "serde", "sibling-cargo"]);
+        assert_eq!(inv.total, 3);
+        assert!(!inv.by_ecosystem.contains_key("npm"));
+        assert!(
+            !inv.notes
+                .iter()
+                .any(|n| n.contains("examples/") || n.contains("extra/package-lock.json"))
+        );
+
+        let manifests: Vec<String> = manifest_deps_with_excludes(dir.path(), &exclude)
+            .into_iter()
+            .map(|(_, rel, _)| rel)
+            .collect();
+        assert_eq!(
+            manifests,
+            [
+                "Cargo.lock",
+                "extra/Cargo.lock",
+                "my_examples_pkg/Cargo.lock"
+            ]
+        );
+    }
 }

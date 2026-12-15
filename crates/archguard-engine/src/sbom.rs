@@ -588,4 +588,57 @@ mod tests {
             sbom.notes
         );
     }
+
+    #[test]
+    fn sbom_signatures_are_stable() {
+        let _: fn(&Path, &LicensesConfig) -> Sbom = sbom;
+        let _: fn(&Path, &LicensesConfig, &[String]) -> Sbom = sbom_with_excludes;
+    }
+
+    #[test]
+    fn sbom_with_excludes_skips_excluded_manifests_and_keeps_root_and_lookalike() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!(
+                "[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+            )
+        };
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write("examples/demo/Cargo.lock", &lock("demo-cargo", "0.1.0"));
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let policy = LicensesConfig {
+            deny: vec!["GPL-3.0-only".into()],
+            ..LicensesConfig::default()
+        };
+        assert_eq!(sbom(dir.path(), &policy).violations, 1);
+
+        let exclude = vec!["**/examples/**".to_string()];
+        let filtered = sbom_with_excludes(dir.path(), &policy, &exclude);
+        let purls: Vec<&str> = filtered
+            .components
+            .iter()
+            .map(|c| c.purl.as_str())
+            .collect();
+        assert_eq!(
+            purls,
+            ["pkg:cargo/lookalike-cargo@0.2.0", "pkg:cargo/serde@1.0.219"]
+        );
+        let manifests: Vec<&str> = filtered.manifests.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!(manifests, ["Cargo.lock", "my_examples_pkg/Cargo.lock"]);
+        assert_eq!(filtered.violations, 0);
+        assert!(license_findings(&filtered, &policy).is_empty());
+    }
 }

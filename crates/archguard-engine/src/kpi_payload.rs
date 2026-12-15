@@ -592,4 +592,48 @@ mod tests {
         };
         assert_eq!(node.name, "x");
     }
+
+    #[test]
+    fn review_kpis_dependencies_respects_project_exclude() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry\"\n")
+        };
+        write(
+            ".archguard/archguard.toml",
+            "[project]\nexclude = [\"**/examples/**\"]\n",
+        );
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write("examples/demo/Cargo.lock", &lock("demo-cargo", "0.1.0"));
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let loaded = crate::config::load_config(None, dir.path()).expect("load config");
+        let kpis = compute_review_kpis_from_scans(
+            dir.path(),
+            &loaded.config,
+            &empty_graph(),
+            FileScans::default(),
+        )
+        .expect("computes");
+        let deps = kpis
+            .dependencies
+            .as_ref()
+            .expect("root and lookalike manifests counted");
+        let names: Vec<&str> = deps.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["lookalike-cargo", "serde"]);
+        assert_eq!(deps.total, 2);
+        assert!(!deps.by_ecosystem.contains_key("npm"));
+    }
 }
