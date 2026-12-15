@@ -701,3 +701,323 @@ fn empty_call_analysis_returns_honest_empty_report() {
     assert_eq!(report.excluded_entry_points, 0);
     assert!(!report.limitations.is_empty());
 }
+
+fn analyzer_with_backend(
+    language: &str,
+    backend: &str,
+    status: &str,
+    files: usize,
+    diagnostics: Vec<String>,
+) -> CallAnalyzer {
+    CallAnalyzer {
+        language: language.into(),
+        backend: backend.into(),
+        status: status.into(),
+        files,
+        version: None,
+        project: None,
+        diagnostics,
+    }
+}
+
+fn syn_only_rust_calls(diagnostics: Vec<String>) -> CallAnalysis {
+    let mut pub_fn = make_method(
+        "rust:core.rs::(module)#public_fn",
+        "rust:core.rs::(module)",
+        "public_fn",
+        "src/core.rs",
+        10,
+        true,
+    );
+    pub_fn.signature = "pub fn public_fn()".into();
+    CallAnalysis {
+        status: "partial".into(),
+        analyzers: vec![analyzer_with_backend(
+            "rust",
+            "syn",
+            "partial",
+            1,
+            diagnostics,
+        )],
+        files: 1,
+        classes: vec![
+            make_class(
+                "rust",
+                "rust:core.rs::(module)",
+                "src/core.rs",
+                "module",
+                None,
+                &[],
+            ),
+            make_class(
+                "rust",
+                "rust:core.rs::InternalType",
+                "src/core.rs",
+                "struct",
+                Some("private"),
+                &[],
+            ),
+            make_class(
+                "rust",
+                "rust:core.rs::ExportedType",
+                "src/core.rs",
+                "struct",
+                Some("public"),
+                &[],
+            ),
+        ],
+        methods: vec![
+            make_method(
+                "rust:core.rs::(module)#private_fn",
+                "rust:core.rs::(module)",
+                "private_fn",
+                "src/core.rs",
+                4,
+                true,
+            ),
+            pub_fn,
+        ],
+        calls: vec![],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn rust_syn_only_without_call_resolution_is_unmeasured_with_zero_candidates() {
+    let cases = [
+        vec![
+            CallAnalyzer::RUST_SYNTAX.into(),
+            CallAnalyzer::RUST_UNTRUSTED.into(),
+        ],
+        vec![],
+    ];
+    for diagnostics in cases {
+        let calls = syn_only_rust_calls(diagnostics);
+        let report =
+            analyze_dead_code(&calls, &[], &DeadCodeEntryPoints::default()).expect("dead code");
+        let rust = report
+            .language_coverage
+            .iter()
+            .find(|c| c.language == "rust")
+            .expect("rust language coverage");
+
+        assert_eq!(
+            rust.status, "unmeasured",
+            "syn-only rust must be unmeasured"
+        );
+        assert!(!rust.measured, "syn-only rust must have measured == false");
+        assert!(
+            rust.reason.contains("ARCHGUARD_TRUST_PROJECT_COMPILER=1"),
+            "reason must hint ARCHGUARD_TRUST_PROJECT_COMPILER=1, got: {:?}",
+            rust.reason
+        );
+        assert_eq!(rust.unreferenced_internal, 0);
+        assert_eq!(rust.unreferenced_exported, 0);
+        assert!(report.internal_unreferenced.is_empty());
+        assert!(report.exported_unreferenced.is_empty());
+        assert!(
+            report
+                .limitations
+                .iter()
+                .any(|l| l.to_ascii_lowercase().contains("rust")),
+            "limitations should mention unmeasured rust: {:?}",
+            report.limitations
+        );
+    }
+}
+
+#[test]
+fn rust_with_call_resolver_still_screens_unreferenced_symbols() {
+    for backend in ["syn + rust-analyzer scip", "rust-analyzer", "scip"] {
+        let calls = CallAnalysis {
+            status: "partial".into(),
+            analyzers: vec![analyzer_with_backend("rust", backend, "partial", 1, vec![])],
+            files: 1,
+            classes: vec![
+                make_class(
+                    "rust",
+                    "rust:core.rs::(module)",
+                    "src/core.rs",
+                    "module",
+                    None,
+                    &[],
+                ),
+                make_class(
+                    "rust",
+                    "rust:core.rs::UnusedInternal",
+                    "src/core.rs",
+                    "struct",
+                    Some("private"),
+                    &[],
+                ),
+                make_class(
+                    "rust",
+                    "rust:core.rs::ExportedApi",
+                    "src/core.rs",
+                    "struct",
+                    Some("public"),
+                    &[],
+                ),
+            ],
+            methods: vec![
+                make_method(
+                    "rust:core.rs::(module)#main",
+                    "rust:core.rs::(module)",
+                    "main",
+                    "src/core.rs",
+                    1,
+                    true,
+                ),
+                make_method(
+                    "rust:core.rs::(module)#used_helper",
+                    "rust:core.rs::(module)",
+                    "used_helper",
+                    "src/core.rs",
+                    6,
+                    true,
+                ),
+                make_method(
+                    "rust:core.rs::(module)#dead_helper",
+                    "rust:core.rs::(module)",
+                    "dead_helper",
+                    "src/core.rs",
+                    12,
+                    true,
+                ),
+            ],
+            calls: vec![make_call(
+                "rust:core.rs::(module)",
+                Some("rust:core.rs::(module)#main"),
+                Some("rust:core.rs::(module)"),
+                Some("rust:core.rs::(module)#used_helper"),
+                "project",
+                "src/core.rs",
+            )],
+            ..Default::default()
+        };
+
+        let report =
+            analyze_dead_code(&calls, &[], &DeadCodeEntryPoints::default()).expect("dead code");
+        let rust = report
+            .language_coverage
+            .iter()
+            .find(|c| c.language == "rust")
+            .expect("rust language coverage");
+        let internal = symbol_ids(&report.internal_unreferenced);
+        let exported = symbol_ids(&report.exported_unreferenced);
+
+        assert!(rust.measured, "backend {backend} must be measured");
+        assert_eq!(rust.status, "partial", "backend {backend}");
+        assert_eq!(rust.unreferenced_internal, 2, "backend {backend}");
+        assert_eq!(rust.unreferenced_exported, 1, "backend {backend}");
+        assert!(internal.contains(&"rust:core.rs::(module)#dead_helper"));
+        assert!(internal.contains(&"rust:core.rs::UnusedInternal"));
+        assert!(!internal.contains(&"rust:core.rs::(module)#used_helper"));
+        assert!(!internal.contains(&"rust:core.rs::(module)#main"));
+        assert!(exported.contains(&"rust:core.rs::ExportedApi"));
+    }
+}
+
+#[test]
+fn mixed_language_syn_only_rust_unmeasured_while_other_language_screened() {
+    let mut calls = syn_only_rust_calls(vec![
+        CallAnalyzer::RUST_SYNTAX.into(),
+        CallAnalyzer::RUST_UNTRUSTED.into(),
+    ]);
+    calls
+        .analyzers
+        .push(analyzer_with_backend("java", "javac", "ready", 2, vec![]));
+    calls.files = 3;
+    calls.classes.extend([
+        make_class(
+            "java",
+            "com.acme.Caller",
+            "src/Caller.java",
+            "class",
+            Some("package"),
+            &[],
+        ),
+        make_class(
+            "java",
+            "com.acme.InternalHelper",
+            "src/InternalHelper.java",
+            "class",
+            Some("package"),
+            &[],
+        ),
+        make_class(
+            "java",
+            "com.acme.PublicApi",
+            "src/PublicApi.java",
+            "class",
+            Some("public"),
+            &[],
+        ),
+    ]);
+    calls.methods.extend([
+        make_method(
+            "com.acme.Caller#main()",
+            "com.acme.Caller",
+            "main",
+            "src/Caller.java",
+            3,
+            true,
+        ),
+        make_method(
+            "com.acme.Caller#usedHelper()",
+            "com.acme.Caller",
+            "usedHelper",
+            "src/Caller.java",
+            8,
+            false,
+        ),
+        make_method(
+            "com.acme.InternalHelper#dead()",
+            "com.acme.InternalHelper",
+            "dead",
+            "src/InternalHelper.java",
+            5,
+            false,
+        ),
+    ]);
+    calls.calls.push(make_call(
+        "com.acme.Caller",
+        Some("com.acme.Caller#main()"),
+        Some("com.acme.Caller"),
+        Some("com.acme.Caller#usedHelper()"),
+        "project",
+        "src/Caller.java",
+    ));
+
+    let report =
+        analyze_dead_code(&calls, &[], &DeadCodeEntryPoints::default()).expect("dead code");
+    let by_lang: std::collections::BTreeMap<_, _> = report
+        .language_coverage
+        .iter()
+        .map(|c| (c.language.as_str(), c))
+        .collect();
+    let internal = symbol_ids(&report.internal_unreferenced);
+    let exported = symbol_ids(&report.exported_unreferenced);
+
+    assert_eq!(by_lang["rust"].status, "unmeasured");
+    assert!(!by_lang["rust"].measured);
+    assert!(
+        by_lang["rust"]
+            .reason
+            .contains("ARCHGUARD_TRUST_PROJECT_COMPILER=1")
+    );
+    assert_eq!(by_lang["rust"].unreferenced_internal, 0);
+    assert_eq!(by_lang["rust"].unreferenced_exported, 0);
+
+    assert_eq!(by_lang["java"].status, "ready");
+    assert!(by_lang["java"].measured);
+    assert_eq!(by_lang["java"].unreferenced_internal, 2);
+    assert_eq!(by_lang["java"].unreferenced_exported, 1);
+
+    assert!(internal.contains(&"com.acme.InternalHelper"));
+    assert!(internal.contains(&"com.acme.InternalHelper#dead()"));
+    assert!(!internal.contains(&"com.acme.Caller#usedHelper()"));
+    assert!(exported.contains(&"com.acme.PublicApi"));
+    assert!(!internal.iter().any(|id| id.starts_with("rust:")));
+    assert!(!exported.iter().any(|id| id.starts_with("rust:")));
+}
