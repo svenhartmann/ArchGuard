@@ -184,7 +184,7 @@ impl TopologyPipeline {
         let spring_datasources = service_spring::augment(root, report);
         let mapper = crate::service_coupling::ServiceMapper::new(report, services_config)?;
         service_clients::augment(root, report, &deployments, &mapper, file_graph);
-        service_datastores::augment(report, &deployments, &spring_datasources, root);
+        service_datastores::augment(report, &deployments, &spring_datasources, root, discovery);
         let exposure_views: Vec<_> = deployments.iter().map(|d| d.exposure_view()).collect();
         service_trust_boundaries::augment(report, &exposure_views);
         service_tables::augment(root, discovery, report);

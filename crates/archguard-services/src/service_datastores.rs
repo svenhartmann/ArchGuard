@@ -8,7 +8,7 @@ use archguard_core::{
     Datastore, DatastoreUsage, ServiceEvidence, ServiceTopology, SharedDatastore,
     SharedDatastoreScope as Scope,
 };
-use archguard_flow_common::support::diagnostic;
+use archguard_flow_common::support::{Discovery, diagnostic};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -307,12 +307,13 @@ pub(super) fn augment(
     deployments: &[Deployment],
     spring: &[SpringDatasource],
     root: &Path,
+    discovery: &Discovery,
 ) {
     let mut collector = Collector {
         report,
         nodes: BTreeMap::new(),
         usages: BTreeMap::new(),
-        tns: super::service_datastore_tns::load(root),
+        tns: super::service_datastore_tns::load(root, discovery),
     };
     for (file, message) in std::mem::take(&mut collector.tns.problems) {
         diagnostic(collector.report, &file, None, message);
