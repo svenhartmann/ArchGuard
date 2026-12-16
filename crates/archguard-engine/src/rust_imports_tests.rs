@@ -325,3 +325,127 @@ fn macro_lookalikes_strings_macro_rules_and_external_paths_create_no_edge() {
     assert!(!linked(&g, "parent/child.rs", "helper.rs"));
     assert!(!linked(&g, "parent/child.rs", "lib.rs"));
 }
+#[test]
+fn opaque_external_glob_reexport_resolves_imports_to_module_file() {
+    let (g, warnings) = graph(&[
+        ("src/lib.rs", "mod ui; mod caller; mod grouped;"),
+        ("src/ui.rs", "pub use other_crate::*;"),
+        ("src/caller.rs", "use crate::ui::AppWindow;"),
+        ("src/grouped.rs", "use crate::ui::{AppWindow, StartData};"),
+    ]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(linked(&g, "caller.rs", "ui.rs"));
+    assert!(linked(&g, "grouped.rs", "ui.rs"));
+}
+#[test]
+fn opaque_module_generating_macros_resolve_imports_to_module_file() {
+    let (g, warnings) = graph(&[
+        (
+            "src/lib.rs",
+            "mod gen; mod included; mod proto; mod caller; mod inc_caller; mod proto_caller;",
+        ),
+        ("src/gen.rs", "slint::include_modules!();"),
+        (
+            "src/included.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));",
+        ),
+        ("src/proto.rs", "tonic::include_proto!(\"pkg\");"),
+        ("src/caller.rs", "use crate::gen::Widget;"),
+        ("src/inc_caller.rs", "use crate::included::Generated;"),
+        ("src/proto_caller.rs", "use crate::proto::Request;"),
+    ]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(linked(&g, "caller.rs", "gen.rs"));
+    assert!(linked(&g, "inc_caller.rs", "included.rs"));
+    assert!(linked(&g, "proto_caller.rs", "proto.rs"));
+}
+#[test]
+fn non_opaque_modules_and_lookalikes_still_warn_on_missing_symbols() {
+    let (g, warnings) = graph(&[
+        (
+            "src/lib.rs",
+            "mod plain; mod private_glob; mod local_glob; mod caller; mod priv_caller; mod local_caller;",
+        ),
+        (
+            "src/plain.rs",
+            "pub struct Present;\npub fn log() { println!(\"ok\"); }",
+        ),
+        (
+            "src/private_glob.rs",
+            "use other_crate::*;\npub struct Present;",
+        ),
+        ("src/local_glob.rs", "mod inner;\npub use inner::*;"),
+        ("src/local_glob/inner.rs", "pub struct Real;"),
+        ("src/caller.rs", "use crate::plain::Missing;"),
+        ("src/priv_caller.rs", "use crate::private_glob::Missing;"),
+        ("src/local_caller.rs", "use crate::local_glob::Missing;"),
+    ]);
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(
+        warnings.iter().any(|w| {
+            w.contains("unresolved Rust-local import") && w.contains("crate::plain::Missing")
+        }),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| {
+            w.contains("unresolved Rust-local import") && w.contains("crate::private_glob::Missing")
+        }),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| {
+            w.contains("unresolved Rust-local import") && w.contains("crate::local_glob::Missing")
+        }),
+        "{warnings:?}"
+    );
+    assert!(!linked(&g, "caller.rs", "plain.rs"));
+    assert!(!linked(&g, "priv_caller.rs", "private_glob.rs"));
+    assert!(!linked(&g, "local_caller.rs", "local_glob.rs"));
+}
+#[test]
+fn opaque_grouped_nested_transitive_and_non_opaque_boundaries() {
+    let (g, warnings) = graph(&[
+        (
+            "src/lib.rs",
+            "pub use ext_root::*; mod grouped; mod self_glob; mod facade; mod plain; mod fn_inc; mod caller;",
+        ),
+        ("src/grouped.rs", "pub use other_crate::{Foo, *};"),
+        ("src/self_glob.rs", "pub use other_crate::{self, *};"),
+        ("src/facade.rs", "mod gen; pub use gen::*;"),
+        ("src/facade/gen.rs", "slint::include_modules!();"),
+        ("src/plain.rs", "pub struct Real;"),
+        (
+            "src/fn_inc.rs",
+            "pub fn data() -> &'static str { include!(\"data.inc\") }",
+        ),
+        (
+            "src/caller.rs",
+            concat!(
+                "use crate::RootGen;\n",
+                "use crate::grouped::sub::Deep;\n",
+                "use crate::self_glob::Bar;\n",
+                "use crate::facade::Widget;\n",
+                "use crate::plain::Missing;\n",
+                "use crate::fn_inc::MissingFn;\n",
+            ),
+        ),
+    ]);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings.iter().any(|w| w.contains("crate::plain::Missing")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("crate::fn_inc::MissingFn")),
+        "{warnings:?}"
+    );
+    assert!(linked(&g, "caller.rs", "lib.rs"));
+    assert!(linked(&g, "caller.rs", "grouped.rs"));
+    assert!(linked(&g, "caller.rs", "self_glob.rs"));
+    assert!(linked(&g, "caller.rs", "facade.rs"));
+    assert!(!linked(&g, "caller.rs", "plain.rs"));
+    assert!(!linked(&g, "caller.rs", "fn_inc.rs"));
+}
