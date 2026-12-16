@@ -127,21 +127,7 @@
       "gini": 0.46875,
       "top_share": 1.0
     },
-    "layer_drift": {
-      "agreement": 0.0,
-      "declared_only": [],
-      "derived_only": [],
-      "violated": [
-        "api/http.py",
-        "api/rest.py",
-        "app/report.py",
-        "app/service.py",
-        "app/usecase.py",
-        "domain/ledger.py",
-        "domain/money.py",
-        "domain/order.py"
-      ]
-    },
+    "layer_drift": null,
     "leaks": [],
     "propagation_cost": [],
     "risk_gaps": [
