@@ -1033,8 +1033,9 @@ pub(crate) struct ScanArgs {
     #[arg(long, value_enum, default_value = "module")]
     pub(crate) level: LevelArg,
     /// Also measure the Martin A/I zones of the review KPIs: runs the
-    /// call analysis with compiler helpers (javac, .NET), so it is slow.
-    /// Zones stay "not measured" without Java/C# abstractness.
+    /// call analysis (Java/C# javac/.NET helpers, slow, plus Rust syn
+    /// traits vs. structs/enums). Zones stay "not measured" without
+    /// Java, C#, or Rust abstractness.
     #[arg(long)]
     pub(crate) measure_zones: bool,
 }
@@ -1073,8 +1074,9 @@ pub(crate) struct CheckArgs {
     #[arg(long, num_args=0..=1, default_missing_value="10")]
     pub(crate) fail_on_acd_regression: Option<f64>,
     /// Also measure the Martin A/I zones of the review KPIs: runs the
-    /// call analysis with compiler helpers (javac, .NET), so it is slow.
-    /// Zones stay "not measured" without Java/C# abstractness.
+    /// call analysis (Java/C# javac/.NET helpers, slow, plus Rust syn
+    /// traits vs. structs/enums). Zones stay "not measured" without
+    /// Java, C#, or Rust abstractness.
     #[arg(long)]
     pub(crate) measure_zones: bool,
     /// Fast incremental check for specific changed source file(s) against

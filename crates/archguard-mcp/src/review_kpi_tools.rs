@@ -31,9 +31,10 @@ pub struct ReviewKpiParams {
     pub offset: Option<usize>,
     /// 1..=200 processed records, further bounded by 4 KiB.
     pub limit: Option<usize>,
-    /// Also measure Martin A/I zones: runs the call analysis with compiler
-    /// helpers (javac, .NET), so it is slow. Zones stay unmeasured when no
-    /// boundary has compiler-backed abstractness (Java/C# only).
+    /// Also measure Martin A/I zones: runs the call analysis (Java/C#
+    /// compiler helpers, slow, plus Rust syn traits vs. structs/enums).
+    /// Zones stay unmeasured when no boundary has supported Java, C#, or
+    /// Rust abstractness.
     pub measure_zones: bool,
     /// Also measure Elasticsearch/OpenSearch/Serverless setup KPIs by running the
     /// static services scan (`group = "search"`).
@@ -229,9 +230,9 @@ fn counts(records: &[Record]) -> BTreeMap<&'static str, usize> {
 fn zones_hint(kpis: Option<&ReviewKpis>, params: &ReviewKpiParams) -> Option<&'static str> {
     match kpis {
         Some(kpis) if kpis.zones.is_none() => Some(if params.measure_zones {
-            "Zones not measured: the call analysis ran but found no measurable boundary (abstractness needs complete Java or C# compiler coverage of a module)."
+            "Zones not measured: the call analysis ran but found no measurable boundary (abstractness needs complete Java/C# compiler coverage or Rust syn traits vs. structs/enums for a module)."
         } else {
-            "Zones not measured: the pipeline runs no compiler. Call again with measure_zones=true to run the call analysis (javac/.NET helpers, slow)."
+            "Zones not measured: the default pipeline skips call analysis. Call again with measure_zones=true to run it (Java/C# javac/.NET helpers, slow, and Rust syn traits vs. structs/enums)."
         }),
         _ => None,
     }
@@ -303,7 +304,7 @@ fn kpi_value_with_search(
     let offset = params.offset.unwrap_or(0).min(total);
     let mut reply = json!({
         "status": status,
-        "coverage_scope": "Records come from the review_kpis block the pipeline attached to the current analysis payload; by default the tool never computes KPIs itself. The pipeline never measures Martin A/I zones: they need compiler-backed abstractness, which only measure_zones=true computes (call analysis with javac/.NET helpers, slow; Java/C# boundaries only). An unmeasured optional KPI contributes no record — the measured map marks it false and no value is invented as zero. Empty vec groups are measured findings of none. Propagation cost, tangledness, hub Gini, risk gaps and the health index are review heuristics, not defect proofs.",
+        "coverage_scope": "Records come from the review_kpis block the pipeline attached to the current analysis payload; by default the tool never computes KPIs itself. The pipeline never measures Martin A/I zones: they need type abstractness, which only measure_zones=true computes (call analysis with javac/.NET helpers, slow, plus Rust syn traits vs. structs/enums; Java/C#/Rust boundaries). An unmeasured optional KPI contributes no record — the measured map marks it false and no value is invented as zero. Empty vec groups are measured findings of none. Propagation cost, tangledness, hub Gini, risk gaps and the health index are review heuristics, not defect proofs.",
         "not_measured_note": (status == "not_measured").then_some("The analysis payload carries no review_kpis block (graph written before the KPI pass or a pipeline without it). Absence means not measured, never clean — no KPI is reported as zero here."),
         "zones_hint": zones_hint(kpis, params),
         "measured": measured,
@@ -355,7 +356,7 @@ fn kpi_value_with_search(
 impl ArchguardTools {
     /// Review-dashboard KPIs as flat, paginated records (R33).
     #[tool(
-        description = "Read the review-dashboard KPIs the pipeline attaches to the analysis payload: propagation cost per SCC, SDP violations, Martin A/I zones, tangledness, hub Gini, layer drift, debt density, API surface, leaky encapsulation, risk coverage gaps, external dependency inventory and the composite health index, flattened into stably identified records (group + id) and paginated within 4 KiB. Query filters identities and descriptions case-insensitively; whole-payload counts and the measured map survive filtering. None means not measured, never zero: an unmeasured optional KPI yields no record and no invented value. By default read-only: reads the cached module analysis and never computes, scans or records anything — refresh with archguard analyze. Zones are never in the cached payload: pass measure_zones=true to measure them with the compiler-backed call analysis (slow; Java/C# abstractness only, otherwise zones stay not measured)."
+        description = "Read the review-dashboard KPIs the pipeline attaches to the analysis payload: propagation cost per SCC, SDP violations, Martin A/I zones, tangledness, hub Gini, layer drift, debt density, API surface, leaky encapsulation, risk coverage gaps, external dependency inventory and the composite health index, flattened into stably identified records (group + id) and paginated within 4 KiB. Query filters identities and descriptions case-insensitively; whole-payload counts and the measured map survive filtering. None means not measured, never zero: an unmeasured optional KPI yields no record and no invented value. By default read-only: reads the cached module analysis and never computes, scans or records anything — refresh with archguard analyze. Zones are never in the cached payload: pass measure_zones=true to measure them with the call analysis (slow for Java/C# compilers; supports Java/C# compiler abstractness and Rust syn traits vs. structs/enums, otherwise zones stay not measured)."
     )]
     async fn review_kpis(
         &self,
@@ -797,5 +798,75 @@ mod tests {
             "fixture must fit one page"
         );
         value["records"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn zones_hints_coverage_scope_and_tool_metadata_mention_rust() {
+        let default = kpi_value(Some(&kpis()), &params(None, None, None)).unwrap();
+        let scope = default["coverage_scope"].as_str().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                scope.contains(lang),
+                "coverage_scope misses {lang}: {scope}"
+            );
+        }
+        assert!(
+            !scope.contains("Java/C# only") && !scope.contains("Java/C# boundaries only"),
+            "coverage_scope still claims Java/C# only: {scope}"
+        );
+        let default_hint = default["zones_hint"].as_str().unwrap();
+        assert!(
+            default_hint.contains("Rust"),
+            "default zones_hint misses Rust: {default_hint}"
+        );
+
+        let mut opted = params(None, None, None);
+        opted.measure_zones = true;
+        let tried = kpi_value(Some(&kpis()), &opted).unwrap();
+        let opted_hint = tried["zones_hint"].as_str().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                opted_hint.contains(lang),
+                "measure_zones zones_hint misses {lang}: {opted_hint}"
+            );
+        }
+
+        let tools = ArchguardTools::full_router().list_all();
+        let review_tool = tools.iter().find(|t| t.name == "review_kpis").unwrap();
+        let review_desc = review_tool.description.as_deref().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                review_desc.contains(lang),
+                "review_kpis description misses {lang}: {review_desc}"
+            );
+        }
+        assert!(
+            !review_desc.contains("Java/C# only")
+                && !review_desc.contains("Java/C# abstractness only"),
+            "review_kpis description still claims Java/C# only: {review_desc}"
+        );
+        let schema = serde_json::to_value(&review_tool.input_schema).unwrap();
+        let mz_desc = schema["properties"]["measure_zones"]["description"]
+            .as_str()
+            .unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                mz_desc.contains(lang),
+                "measure_zones param description misses {lang}: {mz_desc}"
+            );
+        }
+        assert!(
+            !mz_desc.contains("Java/C# only"),
+            "measure_zones param description still claims Java/C# only: {mz_desc}"
+        );
+
+        let perf_tool = tools.iter().find(|t| t.name == "performance").unwrap();
+        let perf_desc = perf_tool.description.as_deref().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                perf_desc.contains(lang),
+                "performance description misses {lang}: {perf_desc}"
+            );
+        }
     }
 }
