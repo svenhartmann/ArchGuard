@@ -103,6 +103,15 @@ mod tests {
         }
     }
 
+    fn derived_layer(name: &str, contains: &[&str]) -> LayerConfig {
+        LayerConfig {
+            name: name.to_string(),
+            contains: contains.iter().map(|p| p.to_string()).collect(),
+            may_depend_on: Vec::new(),
+            origin: archguard_core::LayerOrigin::Derived,
+        }
+    }
+
     #[test]
     fn identical_models_agree_completely() {
         let g = graph(&["domain/money", "app/billing"], &[]);
@@ -170,6 +179,63 @@ mod tests {
         assert!(drift.declared_only.is_empty());
         assert!(drift.derived_only.is_empty());
         assert!(drift.violated.is_empty());
+    }
+
+    #[test]
+    fn custom_declared_layer_names_agree_with_structurally_identical_derived_layers() {
+        let g = graph(
+            &["pkg-core", "pkg-engine", "pkg-cli"],
+            &[("pkg-cli", "pkg-engine"), ("pkg-engine", "pkg-core")],
+        );
+        let declared = vec![
+            layer("core", &["pkg-core", "pkg-core/**"]),
+            layer("engine", &["pkg-engine", "pkg-engine/**"]),
+            layer("cli", &["pkg-cli", "pkg-cli/**"]),
+        ];
+        let derived = crate::derive::infer_layers(&g, &[]).layers;
+        let derived_names: Vec<&str> = derived.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(derived_names, ["layer-0", "layer-1", "layer-2"]);
+        let drift = layer_drift(&declared, &derived, &g);
+        assert_eq!(drift.agreement, Some(1.0), "identical partition: {drift:?}");
+        assert!(drift.violated.is_empty(), "no drift: {drift:?}");
+        assert!(drift.declared_only.is_empty());
+        assert!(drift.derived_only.is_empty());
+    }
+
+    #[test]
+    fn structural_alignment_reports_only_drifted_node_in_violated() {
+        let g = graph(&["core/types", "engine/helper", "engine/app"], &[]);
+        let declared = vec![layer("core", &["core/**"]), layer("engine", &["engine/**"])];
+        let derived = vec![
+            derived_layer("layer-0", &["core/types", "engine/helper"]),
+            derived_layer("layer-1", &["engine/app"]),
+        ];
+        let drift = layer_drift(&declared, &derived, &g);
+        assert_eq!(drift.violated, ["engine/helper"]);
+        assert!(drift.declared_only.is_empty());
+        assert!(drift.derived_only.is_empty());
+        let agreement = drift.agreement.expect("agreement present");
+        assert!(
+            agreement < 1.0,
+            "drifted partition must have agreement < 1.0"
+        );
+        assert!((agreement - 2.0 / 3.0).abs() < 1e-9, "got {agreement}");
+    }
+
+    #[test]
+    fn structural_alignment_is_injective_when_derived_splits_declared_layer() {
+        let g = graph(&["core/a", "core/b", "core/c"], &[]);
+        let declared = vec![layer("core", &["core/**"])];
+        let derived = vec![
+            derived_layer("layer-0", &["core/a", "core/b"]),
+            derived_layer("layer-1", &["core/c"]),
+        ];
+        let drift = layer_drift(&declared, &derived, &g);
+        assert_eq!(drift.violated, ["core/c"]);
+        assert!(drift.declared_only.is_empty());
+        assert!(drift.derived_only.is_empty());
+        let agreement = drift.agreement.expect("agreement present");
+        assert!((agreement - 2.0 / 3.0).abs() < 1e-9, "got {agreement}");
     }
 
     #[test]

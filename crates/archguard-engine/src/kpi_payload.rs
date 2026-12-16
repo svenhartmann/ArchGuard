@@ -637,4 +637,65 @@ mod tests {
         assert_eq!(deps.total, 2);
         assert!(!deps.by_ecosystem.contains_key("npm"));
     }
+
+    #[test]
+    fn layer_drift_respects_derive_layers_flag() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let node = |id, name: &str| Node {
+            id: NodeId(id),
+            name: name.to_string(),
+            kind: NodeKind::File,
+            parent: None,
+            lang: None,
+        };
+        let layer = |name: &str, glob: &str| LayerConfig {
+            name: name.to_string(),
+            contains: vec![glob.to_string()],
+            may_depend_on: Vec::new(),
+            origin: archguard_core::LayerOrigin::Declared,
+        };
+        let graph = Graph {
+            nodes: vec![node(0, "core/types.rs"), node(1, "engine/app.rs")],
+            edges: vec![archguard_core::Edge {
+                from: NodeId(1),
+                to: NodeId(0),
+                refs: Vec::new(),
+                count: None,
+            }],
+            ..empty_graph()
+        };
+        let mut cfg = Config::default();
+        cfg.layers = vec![layer("core", "core/**"), layer("engine", "engine/**")];
+
+        cfg.derive_layers = false;
+        let disabled =
+            compute_review_kpis_from_scans(dir.path(), &cfg, &graph, FileScans::default())
+                .expect("computes with derive_layers = false");
+        assert!(
+            disabled.layer_drift.is_none(),
+            "derive_layers=false: {:?}",
+            disabled.layer_drift
+        );
+        let hist_disabled =
+            compute_review_kpis_historical(&cfg, &graph, FileScans::default(), &graph, &[]);
+        assert!(
+            hist_disabled.layer_drift.is_none(),
+            "historical derive_layers=false"
+        );
+
+        cfg.derive_layers = true;
+        let enabled =
+            compute_review_kpis_from_scans(dir.path(), &cfg, &graph, FileScans::default())
+                .expect("computes with derive_layers = true");
+        assert!(
+            enabled.layer_drift.is_some(),
+            "derive_layers=true must compute layer_drift"
+        );
+        let hist_enabled =
+            compute_review_kpis_historical(&cfg, &graph, FileScans::default(), &graph, &[]);
+        assert!(
+            hist_enabled.layer_drift.is_some(),
+            "historical derive_layers=true"
+        );
+    }
 }
