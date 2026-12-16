@@ -147,14 +147,7 @@ pub(crate) fn compute_review_kpis_with_view(
     let sdp = sdp_violations(view);
     let pc = propagation_cost_with_sccs(view, sccs);
 
-    let declared: Vec<LayerConfig> = config
-        .layers
-        .iter()
-        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
-        .cloned()
-        .collect();
-    let drift = (!declared.is_empty())
-        .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
+    let drift = compute_layer_drift(config, view, sccs);
 
     let (risk_gaps, overall_coverage) =
         crate::risk_gap::risk_coverage_summary(root, config, full, RISK_TOP)?;
@@ -216,14 +209,7 @@ pub(crate) fn compute_review_kpis_historical(
     let hubs = hub_gini(view);
     let sdp = sdp_violations(view);
     let pc = propagation_cost_with_sccs(view, sccs);
-    let declared: Vec<LayerConfig> = config
-        .layers
-        .iter()
-        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
-        .cloned()
-        .collect();
-    let drift = (!declared.is_empty())
-        .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
+    let drift = compute_layer_drift(config, view, sccs);
     let weights = config
         .review
         .health_weights
@@ -253,6 +239,25 @@ pub(crate) fn compute_review_kpis_historical(
         dependencies: None,
         health: Some(health),
     }
+}
+
+/// Compute structural layer drift only when layer derivation is enabled and
+/// at least one declared layer exists; disabled derivation leaves it `None`.
+fn compute_layer_drift(
+    config: &Config,
+    view: &Graph,
+    sccs: &[Scc],
+) -> Option<archguard_core::LayerDrift> {
+    if !config.derive_layers {
+        return None;
+    }
+    let declared: Vec<LayerConfig> = config
+        .layers
+        .iter()
+        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
+        .cloned()
+        .collect();
+    (!declared.is_empty()).then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view))
 }
 
 /// Debt density over everything the scan covered.
@@ -639,6 +644,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn layer_drift_respects_derive_layers_flag() {
         let dir = tempfile::tempdir().expect("tempdir");
         let node = |id, name: &str| Node {
