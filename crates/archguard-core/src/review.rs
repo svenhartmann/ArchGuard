@@ -108,7 +108,7 @@ impl Default for ReviewConfig {
                 "**/test/**",
                 "**/tests/**",
                 "**/__tests__/**",
-                "**/test_*",
+                "**/test_*.py",
                 "**/*_test.*",
                 "**/*.test.*",
             ]

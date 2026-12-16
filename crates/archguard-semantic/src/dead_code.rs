@@ -889,7 +889,7 @@ impl SymbolRules {
         let file = norm_path.rsplit('/').next().unwrap_or(norm_path);
         let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
         matches!(stem, "test" | "tests")
-            || stem.starts_with("test_")
+            || (file.ends_with(".py") && stem.starts_with("test_"))
             || stem.ends_with("_test")
             || stem.ends_with("_tests")
             || stem.ends_with(".test")
