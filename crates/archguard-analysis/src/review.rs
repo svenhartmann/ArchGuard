@@ -774,6 +774,60 @@ mod tests {
     }
 
     #[test]
+    fn default_entrypoints_restrict_test_prefix_to_python_files() {
+        let product = [
+            "archguard-engine/src/test_coverage.rs",
+            "archguard-engine/src/test_evidence.rs",
+            "archguard-mcp/src/test_coverage_tools.rs",
+        ];
+        let entries = [
+            "src/test_value.py",
+            "src/foo_test.rs",
+            "tests/integration.rs",
+        ];
+        let paths: Vec<&str> = product.into_iter().chain(entries).collect();
+        let nodes: Vec<Node> = paths
+            .iter()
+            .enumerate()
+            .map(|(id, name)| Node {
+                id: NodeId(id as u32),
+                name: (*name).into(),
+                kind: NodeKind::File,
+                parent: None,
+                lang: None,
+            })
+            .collect();
+        let full = Graph {
+            semantic: None,
+            review_kpis: None,
+            schema_version: 1,
+            root: "/project".into(),
+            nodes,
+            edges: vec![],
+        };
+        let patterns = archguard_core::ReviewConfig::default().entry_points;
+        let matched =
+            match_review_entry_points(&full, &ReviewSources::default(), &patterns).unwrap();
+        let names: Vec<&str> = matched.iter().map(|id| paths[id.0 as usize]).collect();
+        assert_eq!(
+            names, entries,
+            "non-Python test_* files are not entry points"
+        );
+        let report = analyze_review(&full, &full, &ReviewSources::default(), &patterns).unwrap();
+        for (path, expected) in product
+            .into_iter()
+            .map(|p| (p, false))
+            .chain(entries.into_iter().map(|p| (p, true)))
+        {
+            let row = report.nodes.iter().find(|n| n.name == path).unwrap();
+            assert_eq!(
+                row.entry_point, expected,
+                "unexpected entry_point for {path}"
+            );
+        }
+    }
+
+    #[test]
     fn duplicate_and_unknown_edges_do_not_inflate_metrics_or_acyclic_rows() {
         let mut full = graph();
         full.edges.push(full.edges[0].clone());

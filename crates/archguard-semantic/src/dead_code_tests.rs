@@ -1021,3 +1021,83 @@ fn mixed_language_syn_only_rust_unmeasured_while_other_language_screened() {
     assert!(!internal.iter().any(|id| id.starts_with("rust:")));
     assert!(!exported.iter().any(|id| id.starts_with("rust:")));
 }
+
+fn build_test_path_calls(cases: &[(&str, &str, &str)]) -> CallAnalysis {
+    let mut calls = CallAnalysis {
+        status: "partial".into(),
+        analyzers: vec![
+            analyzer_with_backend("rust", "syn + rust-analyzer scip", "partial", 6, vec![]),
+            analyzer("python", "partial", 1),
+            analyzer("typescript", "ready", 3),
+        ],
+        files: cases.len(),
+        ..Default::default()
+    };
+    for &(lang, file, name) in cases {
+        let cls = format!("{lang}:{file}::(module)");
+        calls
+            .classes
+            .push(make_class(lang, &cls, file, "module", None, &[]));
+        calls.methods.push(make_method(
+            &format!("{cls}#{name}"),
+            &cls,
+            name,
+            file,
+            10,
+            true,
+        ));
+    }
+    calls
+}
+
+#[test]
+fn test_prefix_path_exclusion_applies_only_to_python_not_product_files() {
+    let product = [
+        (
+            "rust",
+            "crates/archguard-engine/src/test_coverage.rs",
+            "compute_coverage_ratio",
+        ),
+        (
+            "rust",
+            "crates/archguard-engine/src/test_evidence.rs",
+            "parse_evidence_row",
+        ),
+        (
+            "rust",
+            "crates/archguard-mcp/src/test_coverage_tools.rs",
+            "format_coverage_tool",
+        ),
+        ("typescript", "src/test_runner.ts", "_collect_suite"),
+    ];
+    let tests = [
+        ("python", "src/test_value.py", "_fixture_helper"),
+        ("rust", "src/foo_test.rs", "helper_check"),
+        ("rust", "src/foo_tests.rs", "helper_cases"),
+        ("rust", "tests/integration.rs", "helper_setup"),
+        ("typescript", "src/value.test.ts", "_helper_test"),
+        ("typescript", "src/value.spec.ts", "_helper_spec"),
+    ];
+    let all_cases: Vec<_> = product.into_iter().chain(tests).collect();
+    let calls = build_test_path_calls(&all_cases);
+    let default_globs = archguard_core::ReviewConfig::default().entry_points;
+    for globs in [&[][..], default_globs.as_slice()] {
+        let report = analyze_dead_code(&calls, globs, &DeadCodeEntryPoints::default()).unwrap();
+        let internal = symbol_ids(&report.internal_unreferenced);
+        let exported = symbol_ids(&report.exported_unreferenced);
+        for (lang, file, name) in product {
+            let id = format!("{lang}:{file}::(module)#{name}");
+            assert!(
+                internal.contains(&id.as_str()),
+                "{file} must not be excluded as test path"
+            );
+        }
+        for (lang, file, name) in tests {
+            let id = format!("{lang}:{file}::(module)#{name}");
+            assert!(
+                !internal.contains(&id.as_str()) && !exported.contains(&id.as_str()),
+                "{file} must remain excluded as test path"
+            );
+        }
+    }
+}
