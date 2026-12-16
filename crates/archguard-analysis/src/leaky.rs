@@ -389,6 +389,118 @@ mod tests {
     }
 
     #[test]
+    fn rust_trait_impl_default_is_clean_while_inherent_and_top_level_privates_leak() {
+        let vis = vec![visibility(
+            "crates/app/src/settings.rs",
+            &["Settings"],
+            &["private_helper", "secret_fn"],
+        )];
+
+        // Trait impl method (`Default::default`) is not internal -> 0 leaks.
+        let mut clean = graph(
+            &["crates/app/src/main.rs", "crates/app/src/settings.rs"],
+            &[("crates/app/src/main.rs", "crates/app/src/settings.rs")],
+        );
+        clean.edges[0].refs.push(archguard_core::Ref {
+            file: "crates/app/src/main.rs".to_string(),
+            line: 4,
+            raw: "let settings = Settings::default();".to_string(),
+        });
+        assert!(
+            leaky_encapsulation(&clean, &vis).is_empty(),
+            "Settings::default() from impl Default must not leak"
+        );
+
+        // Lookalike: inherent `impl Settings { fn private_helper() }` and top-level `fn secret_fn()` leak.
+        let mut leaky = graph(
+            &["crates/app/src/main.rs", "crates/app/src/settings.rs"],
+            &[("crates/app/src/main.rs", "crates/app/src/settings.rs")],
+        );
+        leaky.edges[0].refs.push(archguard_core::Ref {
+            file: "crates/app/src/main.rs".to_string(),
+            line: 7,
+            raw: "Settings::private_helper();".to_string(),
+        });
+        leaky.edges[0].refs.push(archguard_core::Ref {
+            file: "crates/app/src/main.rs".to_string(),
+            line: 8,
+            raw: "use crate::settings::secret_fn;".to_string(),
+        });
+        let leaks = leaky_encapsulation(&leaky, &vis);
+        let symbols: Vec<&str> = leaks.iter().map(|l| l.symbol.as_str()).collect();
+        assert_eq!(symbols, ["private_helper", "secret_fn"]);
+    }
+
+    #[test]
+    fn rust_grouped_pub_use_reexport_over_mod_prevents_leak() {
+        let mut vis = visibility(
+            "crates/archguard-engine/src/lib.rs",
+            &["Sbom", "sbom", "export_cdx"],
+            &[],
+        );
+        vis.crate_internal.insert("sbom".to_string());
+
+        let mut g = graph(
+            &[
+                "crates/archguard-cli/src/main.rs",
+                "crates/archguard-engine/src/lib.rs",
+            ],
+            &[(
+                "crates/archguard-cli/src/main.rs",
+                "crates/archguard-engine/src/lib.rs",
+            )],
+        );
+        g.edges[0].refs.push(archguard_core::Ref {
+            file: "crates/archguard-cli/src/main.rs".to_string(),
+            line: 3,
+            raw: "use archguard_engine::{Sbom, sbom, export_cdx};".to_string(),
+        });
+        assert!(
+            leaky_encapsulation(&g, &[vis]).is_empty(),
+            "re-exported symbols from grouped pub use must not leak"
+        );
+    }
+
+    #[test]
+    fn rust_bare_mod_crate_internal_allows_intra_crate_and_leaks_cross_crate() {
+        let mut vis = visibility("my-crate/src/lib.rs", &[], &[]);
+        vis.crate_internal.insert("editor".to_string());
+
+        let mut intra = graph(
+            &["my-crate/src/ui/panel.rs", "my-crate/src/lib.rs"],
+            &[("my-crate/src/ui/panel.rs", "my-crate/src/lib.rs")],
+        );
+        intra.edges[0].refs.push(archguard_core::Ref {
+            file: "my-crate/src/ui/panel.rs".to_string(),
+            line: 1,
+            raw: "use super::editor::Editor;".to_string(),
+        });
+        intra.edges[0].refs.push(archguard_core::Ref {
+            file: "my-crate/src/ui/panel.rs".to_string(),
+            line: 2,
+            raw: "use crate::editor::open;".to_string(),
+        });
+        assert!(
+            leaky_encapsulation(&intra, std::slice::from_ref(&vis)).is_empty(),
+            "intra-crate import of bare `mod editor;` must not leak"
+        );
+
+        let mut cross = graph(
+            &["other-crate/src/main.rs", "my-crate/src/lib.rs"],
+            &[("other-crate/src/main.rs", "my-crate/src/lib.rs")],
+        );
+        cross.edges[0].refs.push(archguard_core::Ref {
+            file: "other-crate/src/main.rs".to_string(),
+            line: 4,
+            raw: "use my_crate::editor::Editor;".to_string(),
+        });
+        let cross_leaks = leaky_encapsulation(&cross, &[vis]);
+        assert_eq!(cross_leaks.len(), 1);
+        assert_eq!(cross_leaks[0].symbol, "editor");
+        assert_eq!(cross_leaks[0].evidence, ["other-crate/src/main.rs:4"]);
+    }
+
+    #[test]
     fn signature_is_stable() {
         let f: fn(&Graph, &[Visibility]) -> Vec<Leak> = leaky_encapsulation;
         let _ = f;
