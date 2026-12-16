@@ -798,4 +798,74 @@ mod tests {
         );
         value["records"].as_array().unwrap().clone()
     }
+
+    #[test]
+    fn zones_hints_coverage_scope_and_tool_metadata_mention_rust() {
+        let default = kpi_value(Some(&kpis()), &params(None, None, None)).unwrap();
+        let scope = default["coverage_scope"].as_str().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                scope.contains(lang),
+                "coverage_scope misses {lang}: {scope}"
+            );
+        }
+        assert!(
+            !scope.contains("Java/C# only") && !scope.contains("Java/C# boundaries only"),
+            "coverage_scope still claims Java/C# only: {scope}"
+        );
+        let default_hint = default["zones_hint"].as_str().unwrap();
+        assert!(
+            default_hint.contains("Rust"),
+            "default zones_hint misses Rust: {default_hint}"
+        );
+
+        let mut opted = params(None, None, None);
+        opted.measure_zones = true;
+        let tried = kpi_value(Some(&kpis()), &opted).unwrap();
+        let opted_hint = tried["zones_hint"].as_str().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                opted_hint.contains(lang),
+                "measure_zones zones_hint misses {lang}: {opted_hint}"
+            );
+        }
+
+        let tools = ArchguardTools::full_router().list_all();
+        let review_tool = tools.iter().find(|t| t.name == "review_kpis").unwrap();
+        let review_desc = review_tool.description.as_deref().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                review_desc.contains(lang),
+                "review_kpis description misses {lang}: {review_desc}"
+            );
+        }
+        assert!(
+            !review_desc.contains("Java/C# only")
+                && !review_desc.contains("Java/C# abstractness only"),
+            "review_kpis description still claims Java/C# only: {review_desc}"
+        );
+        let schema = serde_json::to_value(&review_tool.input_schema).unwrap();
+        let mz_desc = schema["properties"]["measure_zones"]["description"]
+            .as_str()
+            .unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                mz_desc.contains(lang),
+                "measure_zones param description misses {lang}: {mz_desc}"
+            );
+        }
+        assert!(
+            !mz_desc.contains("Java/C# only"),
+            "measure_zones param description still claims Java/C# only: {mz_desc}"
+        );
+
+        let perf_tool = tools.iter().find(|t| t.name == "performance").unwrap();
+        let perf_desc = perf_tool.description.as_deref().unwrap();
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                perf_desc.contains(lang),
+                "performance description misses {lang}: {perf_desc}"
+            );
+        }
+    }
 }

@@ -446,6 +446,98 @@ mod tests {
     }
 
     #[test]
+    fn kind_fitness_rule_is_valid_and_filters_only_fitness_findings() {
+        let (_dir, mut report, _) = fixture();
+        let template = report.findings[0].clone();
+        let fitness_id = format!("fitness:no-adapter-leak:{}", "a".repeat(64));
+        let unmeasured_id = "fitness-unmeasured:needs-owners:codeowners".to_string();
+        for (id, title) in [
+            (&fitness_id, "Keep adapters out of domain"),
+            (&unmeasured_id, "CODEOWNERS missing for owner selector"),
+        ] {
+            let mut f = template.clone();
+            f.id = id.clone();
+            f.category = "fitness_rule".into();
+            f.title = title.into();
+            f.evidence["kind"] = "fitness_rule".into();
+            report.findings.push(f);
+        }
+        let params = ArchitectureFindingsParams {
+            kind: Some("fitness_rule".into()),
+            ..Default::default()
+        };
+        let page =
+            list_value(&report, "r", &params).expect("kind=fitness_rule must pass validation");
+        assert_eq!(page["total"], 2, "{page}");
+        let items = page["items"].as_array().unwrap();
+        let ids: BTreeSet<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+        assert_eq!(
+            ids,
+            BTreeSet::from([fitness_id.as_str(), unmeasured_id.as_str()])
+        );
+        assert!(items.iter().all(|i| i["finding_kind"] == "fitness_rule"));
+    }
+
+    #[test]
+    fn fitness_finding_ids_pass_validation_and_return_details() {
+        let (_dir, mut report, run) = fixture();
+        let template = report.findings[0].clone();
+        let fitness_id = format!("fitness:no-adapter-leak:{}", "b".repeat(64));
+        let unmeasured_id = "fitness-unmeasured:needs-owners:codeowners".to_string();
+        for id in [&fitness_id, &unmeasured_id] {
+            let mut f = template.clone();
+            f.id = id.clone();
+            f.category = "fitness_rule".into();
+            f.title = format!("Fitness finding {id}");
+            f.evidence["kind"] = "fitness_rule".into();
+            report.findings.push(f);
+        }
+        for id in [&fitness_id, &unmeasured_id] {
+            let params = ArchitectureFindingParams {
+                finding_id: id.clone(),
+                ..Default::default()
+            };
+            params
+                .validate()
+                .unwrap_or_else(|e| panic!("fitness id {id:?} must validate: {e:?}"));
+            let page = detail_value(&report, &run, "r", &params)
+                .unwrap_or_else(|e| panic!("detail_value failed for {id:?}: {e:?}"));
+            assert_ne!(page["status"], "not_found", "{page}");
+            assert_eq!(page["metadata"]["finding_id"], *id);
+            let summary = &page["items"][0];
+            assert_eq!(summary["kind"], "finding");
+            assert_eq!(summary["id"], *id);
+            assert_eq!(summary["finding_kind"], "fitness_rule");
+        }
+    }
+
+    #[test]
+    fn invalid_fitness_finding_ids_are_rejected() {
+        let overlong = format!("fitness:{}", "a".repeat(250));
+        for bad in [
+            "fitness:no adapter",
+            "fitness:../etc/passwd",
+            "fitness-unmeasured:../secret",
+            "fitness:rule\nline2",
+            "fitness:rule\0null",
+            "fitness:",
+            "fitness-unmeasured:",
+            overlong.as_str(),
+            "evil:abc",
+            "fitness:rule\\win",
+        ] {
+            let params = ArchitectureFindingParams {
+                finding_id: bad.into(),
+                ..Default::default()
+            };
+            let err = params
+                .validate()
+                .expect_err(&format!("invalid finding_id {bad:?} must be rejected"));
+            assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{bad:?}");
+        }
+    }
+
+    #[test]
     fn long_reference_chunks_preserve_exact_text_and_distinct_source_associations() {
         let (_dir, report, mut run) = fixture();
         let finding = report

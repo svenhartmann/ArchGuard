@@ -2431,6 +2431,127 @@ message = "Keep adapters out of domain"
         assert!(text.len() <= crate::tools::MAX_RESPONSE_BYTES);
         assert!(text.contains("Fitness-Functions"));
     }
+
+    fn write_fitness_and_cycle_repo() -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        write_cyclic_project(dir.path());
+        std::fs::create_dir_all(dir.path().join("src/domain")).unwrap();
+        std::fs::create_dir_all(dir.path().join("src/adapters")).unwrap();
+        std::fs::write(
+            dir.path().join("src/domain/order.ts"),
+            "import { Db } from '../adapters/db';\nexport const x = new Db();\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/adapters/db.ts"),
+            "export class Db {}\n",
+        )
+        .unwrap();
+        review_config(
+            dir.path(),
+            r#"[[rules.custom]]
+id = "no-adapter-leak"
+kind = "forbid_dependency"
+from = "domain/**"
+to = "adapters/**"
+severity = "warn"
+message = "Keep adapters out of domain"
+[[rules.custom]]
+id = "needs-owners"
+kind = "forbid_dependency"
+from = "owner:@team/core"
+to = "adapters/**"
+severity = "info"
+"#,
+        );
+        dir
+    }
+
+    #[tokio::test]
+    async fn architecture_findings_filters_fitness_rule_and_fetches_fitness_details() {
+        use crate::finding_tools::{ArchitectureFindingParams, ArchitectureFindingsParams};
+
+        let dir = write_fitness_and_cycle_repo();
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+        let raw = handler
+            .architecture_findings(Parameters(ArchitectureFindingsParams {
+                kind: Some("fitness_rule".into()),
+                ..Default::default()
+            }))
+            .await
+            .expect("architecture_findings(kind=fitness_rule) must succeed");
+        let list: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(list["total"], 2, "{list}");
+        let items = list["items"].as_array().unwrap();
+        assert!(
+            items.iter().all(|i| i["finding_kind"] == "fitness_rule"),
+            "only fitness_rule findings may pass kind filter: {list}"
+        );
+        let fitness_id = items
+            .iter()
+            .find_map(|i| {
+                let id = i["id"].as_str()?;
+                id.starts_with("fitness:no-adapter-leak:")
+                    .then(|| id.to_string())
+            })
+            .unwrap_or_else(|| panic!("expected fitness:no-adapter-leak:* id in {list}"));
+        let unmeasured_id = "fitness-unmeasured:needs-owners:codeowners".to_string();
+        assert!(
+            items.iter().any(|i| i["id"] == unmeasured_id),
+            "expected {unmeasured_id} in {list}"
+        );
+
+        for target_id in [&unmeasured_id, &fitness_id] {
+            let detail_raw = handler
+                .architecture_finding(Parameters(ArchitectureFindingParams {
+                    finding_id: target_id.clone(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap_or_else(|e| panic!("architecture_finding({target_id}) failed: {e:?}"));
+            let detail: Value = serde_json::from_str(&detail_raw).unwrap();
+            assert_ne!(detail["status"], "not_found", "{detail}");
+            assert_eq!(detail["metadata"]["finding_id"], *target_id);
+            assert_eq!(detail["items"][0]["id"], *target_id);
+            assert_eq!(detail["items"][0]["finding_kind"], "fitness_rule");
+        }
+
+        let bad = handler
+            .architecture_finding(Parameters(ArchitectureFindingParams {
+                finding_id: "fitness:../etc/passwd".into(),
+                ..Default::default()
+            }))
+            .await
+            .expect_err("traversal fitness finding_id must be rejected");
+        assert_eq!(bad.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn performance_limitations_mention_rust_alongside_java_and_csharp() {
+        let dir = tempdir().unwrap();
+        write_cyclic_project(dir.path());
+        review_config(dir.path(), "");
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+        let value = review_tool(&handler, "performance", json!({}))
+            .await
+            .unwrap();
+        let limitations = value["limitations"].as_array().unwrap();
+        let msd = limitations
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|line| line.contains("Main Sequence Distance"))
+            .expect("performance report must include Main Sequence Distance limitation");
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                msd.contains(lang),
+                "Main Sequence Distance limitation misses {lang}: {msd}"
+            );
+        }
+        assert!(
+            !msd.contains("Java/C# types") && !msd.contains("Java/C# only"),
+            "Main Sequence Distance limitation still restricts to Java/C#: {msd}"
+        );
+    }
 }
 
 #[cfg(test)]
