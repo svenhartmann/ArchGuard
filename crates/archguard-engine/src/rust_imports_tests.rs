@@ -403,3 +403,49 @@ fn non_opaque_modules_and_lookalikes_still_warn_on_missing_symbols() {
     assert!(!linked(&g, "priv_caller.rs", "private_glob.rs"));
     assert!(!linked(&g, "local_caller.rs", "local_glob.rs"));
 }
+#[test]
+fn opaque_grouped_nested_transitive_and_non_opaque_boundaries() {
+    let (g, warnings) = graph(&[
+        (
+            "src/lib.rs",
+            "pub use ext_root::*; mod grouped; mod self_glob; mod facade; mod plain; mod fn_inc; mod caller;",
+        ),
+        ("src/grouped.rs", "pub use other_crate::{Foo, *};"),
+        ("src/self_glob.rs", "pub use other_crate::{self, *};"),
+        ("src/facade.rs", "mod gen; pub use gen::*;"),
+        ("src/facade/gen.rs", "slint::include_modules!();"),
+        ("src/plain.rs", "pub struct Real;"),
+        (
+            "src/fn_inc.rs",
+            "pub fn data() -> &'static str { include!(\"data.inc\") }",
+        ),
+        (
+            "src/caller.rs",
+            concat!(
+                "use crate::RootGen;\n",
+                "use crate::grouped::sub::Deep;\n",
+                "use crate::self_glob::Bar;\n",
+                "use crate::facade::Widget;\n",
+                "use crate::plain::Missing;\n",
+                "use crate::fn_inc::MissingFn;\n",
+            ),
+        ),
+    ]);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings.iter().any(|w| w.contains("crate::plain::Missing")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("crate::fn_inc::MissingFn")),
+        "{warnings:?}"
+    );
+    assert!(linked(&g, "caller.rs", "lib.rs"));
+    assert!(linked(&g, "caller.rs", "grouped.rs"));
+    assert!(linked(&g, "caller.rs", "self_glob.rs"));
+    assert!(linked(&g, "caller.rs", "facade.rs"));
+    assert!(!linked(&g, "caller.rs", "plain.rs"));
+    assert!(!linked(&g, "caller.rs", "fn_inc.rs"));
+}

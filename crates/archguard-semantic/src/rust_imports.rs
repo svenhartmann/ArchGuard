@@ -11,6 +11,9 @@ use syn::{Item, UseTree, spanned::Spanned, visit::Visit};
 
 use crate::scanned_file::ScannedFile;
 
+#[path = "rust_imports_opaque.rs"]
+mod opaque;
+
 type Edge = (String, String, Ref);
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
 #[derive(Clone)]
@@ -35,6 +38,9 @@ struct Unit<'a> {
     imports: Vec<Import>,
     /// Multi-segment paths in code, which only matter when rooted at a workspace crate.
     crate_paths: Vec<Import>,
+    /// Modules with external glob re-exports or module-generating macros.
+    opaque_modules: BTreeSet<Vec<String>>,
+    pub_globs: Vec<opaque::PubGlob>,
     edges: Vec<Edge>,
 }
 impl<'a> Unit<'a> {
@@ -66,6 +72,33 @@ impl<'a> Unit<'a> {
         };
         visitor.visit_file(syntax);
         self.active.remove(file);
+    }
+    fn is_local_segment(&self, module: &[String], first: &str) -> bool {
+        let mut scoped = module.to_vec();
+        scoped.push(first.to_owned());
+        if self.modules.contains_key(&scoped) || self.names.contains_key(&scoped) {
+            return true;
+        }
+        if !self.aliases.contains_key(&scoped) {
+            return false;
+        }
+        // Aliases without an explicit `use` binding came from `propagate_globs` (local).
+        self.bindings.get(&scoped).is_none_or(|imports| {
+            imports
+                .iter()
+                .any(|imp| self.is_local_import_root(module, &imp.path))
+        })
+    }
+    fn is_local_import_root(&self, module: &[String], path: &[String]) -> bool {
+        let Some(head) = path.first() else {
+            return false;
+        };
+        if matches!(head.as_str(), "crate" | "self" | "super") {
+            return true;
+        }
+        let mut scoped = module.to_vec();
+        scoped.push(head.clone());
+        self.modules.contains_key(&scoped) || self.names.contains_key(&scoped)
     }
 }
 struct Scanner<'a, 'b> {
@@ -266,6 +299,12 @@ impl<'ast> Visit<'ast> for Scanner<'_, '_> {
         }
         syn::visit::visit_path(self, path);
     }
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if item.ident.is_none() && opaque::is_opaque_macro(&item.mac.path) {
+            self.unit.opaque_modules.insert(self.module.clone());
+        }
+        syn::visit::visit_item_macro(self, item);
+    }
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         if mac.path.is_ident("macro_rules") {
             return;
@@ -281,6 +320,14 @@ impl<'ast> Visit<'ast> for Scanner<'_, '_> {
             .saturating_add(end.saturating_sub(start) + 1)
             .min(self.lines.len());
         let raw = self.lines[from..to].join("\n");
+        if opaque::is_reexport_vis(&item.vis) {
+            opaque::collect_pub_globs(
+                &item.tree,
+                item.leading_colon.is_some(),
+                &self.module,
+                &mut self.unit.pub_globs,
+            );
+        }
         self.use_tree(&item.tree, Vec::new(), start as u32, &raw);
     }
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
@@ -421,7 +468,7 @@ fn absolute_path(unit: &Unit<'_>, import: &Import) -> Option<(Vec<String>, usize
     Some((base, scope))
 }
 fn resolve(unit: &Unit<'_>, import: &Import) -> Option<String> {
-    let (mut base, scope) = absolute_path(unit, import)?;
+    let (base, scope) = absolute_path(unit, import)?;
     let matches = unit.names.get(&base).or_else(|| unit.modules.get(&base));
     if let Some(files) = matches {
         return (files.len() == 1).then(|| files.first().unwrap().clone());
@@ -434,19 +481,21 @@ fn resolve(unit: &Unit<'_>, import: &Import) -> Option<String> {
     }
     // Associated items and enum variants belong to their declared type's file;
     // the walk keeps the first written segment, never the bare scope module.
-    while base.len() > (scope + 1).max(1) {
-        base.pop();
-        if let Some(files) = unit.aliases.get(&base)
+    let mut len = base.len();
+    while len > (scope + 1).max(1) {
+        len -= 1;
+        let prefix = &base[..len];
+        if let Some(files) = unit.aliases.get(prefix)
             && files.len() == 1
             && !files.contains(&import.file)
         {
             return files.first().cloned();
         }
-        if let Some(files) = unit.names.get(&base) {
+        if let Some(files) = unit.names.get(prefix) {
             return (files.len() == 1).then(|| files.first().unwrap().clone());
         }
     }
-    None
+    opaque::resolve_opaque(&unit.modules, &unit.opaque_modules, &base, scope)
 }
 
 /// Where a type path written in Rust source points, from syntax alone.
@@ -818,10 +867,18 @@ fn units(sources: &BTreeMap<String, (String, syn::File)>) -> Vec<(String, Unit<'
             visited: BTreeSet::new(),
             imports: Vec::new(),
             crate_paths: Vec::new(),
+            opaque_modules: BTreeSet::new(),
+            pub_globs: Vec::new(),
             edges: Vec::new(),
         };
         unit.file(&file, Vec::new(), module_directory(&file));
         propagate_globs(&mut unit);
+        let pub_globs = std::mem::take(&mut unit.pub_globs);
+        let mut opaque_modules = std::mem::take(&mut unit.opaque_modules);
+        opaque::propagate_opaque(&pub_globs, &mut opaque_modules, |module, first| {
+            unit.is_local_segment(module, first)
+        });
+        unit.opaque_modules = opaque_modules;
         visited.extend(unit.visited.iter().map(|(file, _)| file.clone()));
         units.push((file, unit));
     }
