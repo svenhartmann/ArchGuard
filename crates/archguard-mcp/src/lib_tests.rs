@@ -2461,7 +2461,7 @@ id = "needs-owners"
 kind = "forbid_dependency"
 from = "owner:@team/core"
 to = "adapters/**"
-severity = "info"
+severity = "warn"
 "#,
         );
         dir
