@@ -12,9 +12,9 @@ use std::path::Path;
 pub struct ArchitectureFindingsParams {
     #[serde(flatten)]
     pub page: crate::engineering_tools::EngineeringParams,
-    /// Exact category: architecture, quality, security, duplication, contract, tests or mutations.
+    /// Exact category: architecture, quality, security, duplication, contract, tests, mutations or fitness_rule.
     pub category: Option<String>,
-    /// Exact structural kind: cycle, layer_violation, layer_unranked, metric_threshold, dependency_rule, ownership_rule, orphan, target_architecture or search_quality.
+    /// Exact structural kind: cycle, layer_violation, layer_unranked, metric_threshold, dependency_rule, ownership_rule, orphan, target_architecture, search_quality or fitness_rule.
     pub kind: Option<String>,
     /// Exact severity: error, warning, info, critical, high, medium, low, note or unknown.
     pub severity: Option<String>,
@@ -47,6 +47,7 @@ const KINDS: &[&str] = &[
     "orphan",
     "target_architecture",
     "search_quality",
+    "fitness_rule",
 ];
 const CATEGORIES: &[&str] = &[
     "architecture",
@@ -56,7 +57,9 @@ const CATEGORIES: &[&str] = &[
     "contract",
     "tests",
     "mutations",
+    "fitness_rule",
 ];
+const MAX_FINDING_ID_BYTES: usize = 256;
 const SEVERITIES: &[&str] = &[
     "error", "warning", "info", "critical", "high", "medium", "low", "note", "unknown",
 ];
@@ -85,6 +88,48 @@ fn validate_revision(value: Option<&str>) -> Result<(), ErrorData> {
     }
     Ok(())
 }
+fn is_valid_finding_id(id: &str) -> bool {
+    if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    is_valid_fitness_finding_id(id)
+}
+fn is_valid_fitness_finding_id(id: &str) -> bool {
+    if id.len() > MAX_FINDING_ID_BYTES {
+        return false;
+    }
+    let Some(suffix) = id
+        .strip_prefix("fitness:")
+        .or_else(|| id.strip_prefix("fitness-unmeasured:"))
+        .or_else(|| id.strip_prefix("fitness-empty-scope:"))
+    else {
+        return false;
+    };
+    let mut parts = suffix.split(':');
+    let Some(rule_id) = parts.next() else {
+        return false;
+    };
+    let rule_valid = match rule_id.split_once('/') {
+        Some((pack, rule)) => is_valid_rule_slug(pack) && is_valid_rule_slug(rule),
+        None => is_valid_rule_slug(rule_id),
+    };
+    rule_valid && parts.all(is_valid_fitness_token)
+}
+fn is_valid_rule_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+fn is_valid_fitness_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('.')
+        && !token.ends_with('.')
+        && !token.contains("..")
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
 impl ArchitectureFindingParams {
     fn page(&self) -> crate::engineering_tools::EngineeringParams {
         crate::engineering_tools::EngineeringParams {
@@ -96,9 +141,9 @@ impl ArchitectureFindingParams {
     }
     pub fn validate(&self) -> Result<(), ErrorData> {
         crate::engineering_tools::validate(&self.page())?;
-        if self.finding_id.len() != 64 || !self.finding_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !is_valid_finding_id(&self.finding_id) {
             return Err(crate::tools::invalid_params(
-                "finding_id must be the 64-character id returned by architecture_findings",
+                "finding_id must be a 64-character hex id or deterministic fitness id returned by architecture_findings",
             ));
         }
         validate_revision(self.expected_revision.as_deref())
@@ -533,6 +578,46 @@ mod tests {
             let err = params
                 .validate()
                 .expect_err(&format!("invalid finding_id {bad:?} must be rejected"));
+            assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fitness_pack_and_empty_scope_ids_validate_strictly() {
+        let pack_id = format!(
+            "fitness:clean-architecture/domain-isolation:{}",
+            "c".repeat(64)
+        );
+        for good in [
+            pack_id.as_str(),
+            "fitness-unmeasured:clean-architecture/domain-cohesion:typescript",
+            "fitness-empty-scope:clean-architecture/domain-isolation",
+            "fitness-empty-scope:empty-from",
+        ] {
+            let params = ArchitectureFindingParams {
+                finding_id: good.into(),
+                ..Default::default()
+            };
+            params
+                .validate()
+                .unwrap_or_else(|e| panic!("valid fitness id {good:?} must pass: {e:?}"));
+        }
+        for bad in [
+            "fitness-empty-scope:",
+            "fitness:/etc/passwd",
+            "fitness:a/b/c",
+            "fitness:rule:sub/path",
+            "fitness:rule:",
+            "fitness:rule:..bad",
+            "fitness:rule:.hidden",
+        ] {
+            let params = ArchitectureFindingParams {
+                finding_id: bad.into(),
+                ..Default::default()
+            };
+            let err = params
+                .validate()
+                .expect_err(&format!("invalid fitness id {bad:?} must be rejected"));
             assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{bad:?}");
         }
     }

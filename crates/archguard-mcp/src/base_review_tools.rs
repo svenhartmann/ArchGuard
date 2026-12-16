@@ -162,7 +162,7 @@ impl ArchguardTools {
     }
 
     #[tool(
-        description = "Structural performance review: entry-point dependency closures, cyclic groups, configured heavy imports, re-export barrels and compiler-backed Java abstractness/normalized Main Sequence Distance. Includes concrete call evidence for contract refactoring. Does not measure runtime, guarantee build cost, or prove DIP/LSP compliance."
+        description = "Structural performance review: entry-point dependency closures, cyclic groups, configured heavy imports, re-export barrels and abstractness/normalized Main Sequence Distance (Java/C# compiler metadata and Rust syn traits vs. structs/enums). Includes concrete call evidence for contract refactoring. Does not measure runtime, guarantee build cost, or prove DIP/LSP compliance."
     )]
     pub(crate) async fn performance(
         &self,

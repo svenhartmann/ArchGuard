@@ -274,7 +274,7 @@ pub fn analyze_performance(
         "Import closure, SCC size and source lines describe structural exposure, not measured startup, bundle size, compilation time or guaranteed build parallelism.".into(),
         "Heavy-import and barrel hints use line-scanner evidence; multiline syntax and computed imports may be missed. Dynamic imports and type-only statements are excluded; bundler tree shaking may avoid loading re-exports.".into(),
         "Entry closures count project source files only; unresolved or external imports and runtime-loaded code are outside this graph. Longest paths count SCC condensation components, not individual files through a cycle.".into(),
-        "Main Sequence Distance is abs(A + I - 1), with A from compiler-declared abstract Java/C# types and I from current-scope import boundary coupling. Partial semantic coverage for a scope's languages yields no A or D; it is not a DIP/LSP proof.".into(),
+        "Main Sequence Distance is abs(A + I - 1), with A from abstract types (Java/C# compiler metadata and Rust syn traits vs. structs/enums) and I from current-scope import boundary coupling. Partial semantic coverage for a scope's languages yields no A or D; it is not a DIP/LSP proof.".into(),
         "Contract candidates identify compiler-declared cross-package calls to concrete types. Interfaces require behavioral and API review; substitution correctness cannot be established from this report.".into(),
     ];
     Ok(report)

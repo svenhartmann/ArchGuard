@@ -31,9 +31,10 @@ pub struct ReviewKpiParams {
     pub offset: Option<usize>,
     /// 1..=200 processed records, further bounded by 4 KiB.
     pub limit: Option<usize>,
-    /// Also measure Martin A/I zones: runs the call analysis with compiler
-    /// helpers (javac, .NET), so it is slow. Zones stay unmeasured when no
-    /// boundary has compiler-backed abstractness (Java/C# only).
+    /// Also measure Martin A/I zones: runs the call analysis (Java/C#
+    /// compiler helpers, slow, plus Rust syn traits vs. structs/enums).
+    /// Zones stay unmeasured when no boundary has supported Java, C#, or
+    /// Rust abstractness.
     pub measure_zones: bool,
     /// Also measure Elasticsearch/OpenSearch/Serverless setup KPIs by running the
     /// static services scan (`group = "search"`).
@@ -229,9 +230,9 @@ fn counts(records: &[Record]) -> BTreeMap<&'static str, usize> {
 fn zones_hint(kpis: Option<&ReviewKpis>, params: &ReviewKpiParams) -> Option<&'static str> {
     match kpis {
         Some(kpis) if kpis.zones.is_none() => Some(if params.measure_zones {
-            "Zones not measured: the call analysis ran but found no measurable boundary (abstractness needs complete Java or C# compiler coverage of a module)."
+            "Zones not measured: the call analysis ran but found no measurable boundary (abstractness needs complete Java/C# compiler coverage or Rust syn traits vs. structs/enums for a module)."
         } else {
-            "Zones not measured: the pipeline runs no compiler. Call again with measure_zones=true to run the call analysis (javac/.NET helpers, slow)."
+            "Zones not measured: the default pipeline skips call analysis. Call again with measure_zones=true to run it (Java/C# javac/.NET helpers, slow, and Rust syn traits vs. structs/enums)."
         }),
         _ => None,
     }
@@ -303,7 +304,7 @@ fn kpi_value_with_search(
     let offset = params.offset.unwrap_or(0).min(total);
     let mut reply = json!({
         "status": status,
-        "coverage_scope": "Records come from the review_kpis block the pipeline attached to the current analysis payload; by default the tool never computes KPIs itself. The pipeline never measures Martin A/I zones: they need compiler-backed abstractness, which only measure_zones=true computes (call analysis with javac/.NET helpers, slow; Java/C# boundaries only). An unmeasured optional KPI contributes no record — the measured map marks it false and no value is invented as zero. Empty vec groups are measured findings of none. Propagation cost, tangledness, hub Gini, risk gaps and the health index are review heuristics, not defect proofs.",
+        "coverage_scope": "Records come from the review_kpis block the pipeline attached to the current analysis payload; by default the tool never computes KPIs itself. The pipeline never measures Martin A/I zones: they need type abstractness, which only measure_zones=true computes (call analysis with javac/.NET helpers, slow, plus Rust syn traits vs. structs/enums; Java/C#/Rust boundaries). An unmeasured optional KPI contributes no record — the measured map marks it false and no value is invented as zero. Empty vec groups are measured findings of none. Propagation cost, tangledness, hub Gini, risk gaps and the health index are review heuristics, not defect proofs.",
         "not_measured_note": (status == "not_measured").then_some("The analysis payload carries no review_kpis block (graph written before the KPI pass or a pipeline without it). Absence means not measured, never clean — no KPI is reported as zero here."),
         "zones_hint": zones_hint(kpis, params),
         "measured": measured,
@@ -355,7 +356,7 @@ fn kpi_value_with_search(
 impl ArchguardTools {
     /// Review-dashboard KPIs as flat, paginated records (R33).
     #[tool(
-        description = "Read the review-dashboard KPIs the pipeline attaches to the analysis payload: propagation cost per SCC, SDP violations, Martin A/I zones, tangledness, hub Gini, layer drift, debt density, API surface, leaky encapsulation, risk coverage gaps, external dependency inventory and the composite health index, flattened into stably identified records (group + id) and paginated within 4 KiB. Query filters identities and descriptions case-insensitively; whole-payload counts and the measured map survive filtering. None means not measured, never zero: an unmeasured optional KPI yields no record and no invented value. By default read-only: reads the cached module analysis and never computes, scans or records anything — refresh with archguard analyze. Zones are never in the cached payload: pass measure_zones=true to measure them with the compiler-backed call analysis (slow; Java/C# abstractness only, otherwise zones stay not measured)."
+        description = "Read the review-dashboard KPIs the pipeline attaches to the analysis payload: propagation cost per SCC, SDP violations, Martin A/I zones, tangledness, hub Gini, layer drift, debt density, API surface, leaky encapsulation, risk coverage gaps, external dependency inventory and the composite health index, flattened into stably identified records (group + id) and paginated within 4 KiB. Query filters identities and descriptions case-insensitively; whole-payload counts and the measured map survive filtering. None means not measured, never zero: an unmeasured optional KPI yields no record and no invented value. By default read-only: reads the cached module analysis and never computes, scans or records anything — refresh with archguard analyze. Zones are never in the cached payload: pass measure_zones=true to measure them with the call analysis (slow for Java/C# compilers; supports Java/C# compiler abstractness and Rust syn traits vs. structs/enums, otherwise zones stay not measured)."
     )]
     async fn review_kpis(
         &self,
