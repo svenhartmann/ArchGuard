@@ -540,3 +540,97 @@ fn rejects_flag_injection_git_refs_path_traversal_and_invalid_request_modes() {
     };
     assert!(build_preflight(dir.path(), &loaded.config, &combined).is_err());
 }
+
+mod test_impact_resolution {
+    use super::*;
+
+    #[test]
+    fn tests_section_resolves_reverse_static_dependents_without_direct_mapping() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = setup_ts_project(dir.path());
+        write(
+            dir.path(),
+            "junit.xml",
+            "<testsuite name=\"billing\"><testcase name=\"test_invoice_total\" classname=\"InvoiceTest\" time=\"0.02\"/><testcase name=\"test_unrelated\" classname=\"OtherTest\" time=\"0.01\"/></testsuite>",
+        );
+        // Only the reverse dependent (invoice.ts) and unrelated.ts have mappings; money.ts does not.
+        write(
+            dir.path(),
+            "test-map.json",
+            r#"{"schema_version":1,"tests":[{"name":"test_invoice_total","sources":[{"path":"src/app/billing/invoice.ts","lines":[1]}]},{"name":"test_unrelated","sources":[{"path":"src/other/unrelated.ts","lines":[1]}]}]}"#,
+        );
+        let run = analyze_run_quiet(dir.path(), &loaded, Level::Module).unwrap();
+        import_test_evidence(
+            dir.path(),
+            &loaded.config,
+            &run.graph,
+            Path::new("junit.xml"),
+            Some(Path::new("test-map.json")),
+            None,
+        )
+        .unwrap();
+
+        let report = build_preflight(
+            dir.path(),
+            &loaded.config,
+            &targets_req(&["src/domain/money/money.ts"]),
+        )
+        .unwrap();
+        assert!(
+            has_item(&report.tests, "test_invoice_total"),
+            "expected reverse-dependent test in {:?}",
+            report.tests
+        );
+        assert!(has_item(&report.tests, "mapped_static_dependent"));
+        assert!(!has_item(&report.tests, "test_unrelated"));
+        assert_eq!(report.tests.count, Some(1));
+    }
+
+    #[test]
+    fn tests_section_marks_unavailable_when_staged_changes_exceed_256_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        init_git(dir.path());
+        let loaded = setup_ts_project(dir.path());
+        commit_at(dir.path(), 1_760_000_000, "initial");
+        import_sample_tests(dir.path(), &loaded);
+
+        for i in 0..260 {
+            write(dir.path(), &format!("docs/note_{i:03}.txt"), "note\n");
+        }
+        git(dir.path(), &["add", "docs"]);
+
+        let staged_req = PreflightRequest {
+            targets: vec![],
+            base: None,
+            staged: true,
+        };
+        let report = build_preflight(dir.path(), &loaded.config, &staged_req).unwrap();
+        assert_eq!(report.scope.targets.len(), 260);
+        assert_eq!(report.tests.status, PreflightEvidenceStatus::Unavailable);
+        assert_eq!(
+            report.evidence_status.get("tests"),
+            Some(&PreflightEvidenceStatus::Unavailable)
+        );
+        assert_eq!(report.tests.count, None, "must not fabricate 0");
+        assert!(
+            serde_json::to_value(&report).unwrap()["tests"]
+                .get("count")
+                .is_none()
+        );
+        assert!(!report.tests.summary.to_ascii_lowercase().contains("clean"));
+
+        // Also stays Unavailable (never Stale/Partial with fabricated count) when tests.json is stale.
+        write(
+            dir.path(),
+            "src/domain/money/money.ts",
+            "// stale edit\nexport const money = () => 99;\n",
+        );
+        git(dir.path(), &["add", "src/domain/money/money.ts"]);
+        let stale_report = build_preflight(dir.path(), &loaded.config, &staged_req).unwrap();
+        assert_eq!(
+            stale_report.tests.status,
+            PreflightEvidenceStatus::Unavailable
+        );
+        assert_eq!(stale_report.tests.count, None);
+    }
+}
