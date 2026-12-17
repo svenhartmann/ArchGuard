@@ -25,6 +25,7 @@ impl ArchguardTools {
         router.merge(Self::base_engineering_router());
         router.merge(Self::inspect_router());
         router.merge(Self::plan_router());
+        router.merge(Self::preflight_router());
         router.merge(Self::brief_router());
         router.merge(Self::review_kpi_router());
         router.merge(Self::review_decision_router());
@@ -51,6 +52,7 @@ impl ArchguardTools {
         router.merge(Self::base_engineering_router());
         router.merge(Self::inspect_router());
         router.merge(Self::plan_router());
+        router.merge(Self::preflight_router());
         router.merge(Self::brief_router());
         profile::filter_compact_router(router)
     }
@@ -144,6 +146,7 @@ mod tests {
             McpProfile::Compact,
         ));
         assert!(traced.get_tool("inspect").is_some());
+        assert!(traced.get_tool("preflight").is_some());
         assert!(traced.get_tool("validate_plan").is_some());
         assert!(traced.get_tool("sbom").is_none());
         let instructions = traced.get_info().instructions.expect("instructions");

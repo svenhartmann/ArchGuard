@@ -63,6 +63,7 @@ mod pattern_tools;
 mod plan_tool_tests;
 mod plan_tools;
 mod pr_comment_tools;
+mod preflight_tools;
 mod profile;
 #[cfg(test)]
 mod profile_tests;
@@ -106,6 +107,7 @@ pub use incremental_tools::CheckParams;
 pub use inspect_tools::InspectParams;
 pub use plan_tools::ValidatePlanParams;
 pub use pr_comment_tools::PrCommentParams;
+pub use preflight_tools::PreflightParams;
 pub use profile::McpProfile;
 pub use quality_tools::QualityFindingsParams;
 pub use review_decision_tools::ReviewDecisionParams;
