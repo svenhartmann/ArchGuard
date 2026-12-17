@@ -118,6 +118,9 @@ msgstr "Den arc42-Diagrammkatalog auflisten oder ein Diagramm als Text im Termin
 msgid "Reviews, changes & history"
 msgstr "Reviews, Änderungen & Verlauf"
 
+msgid "Bundle pre-change risk signals for --targets, --base or --staged: layers, impact, tests, hotspots, reviewers and security."
+msgstr "Risikosignale vor Änderungen für --targets, --base oder --staged bündeln: Schichten, Auswirkungen, Tests, Hotspots, Reviewer und Sicherheit."
+
 msgid "Assemble findings, change impact and evidence gaps for a review, optionally against --base."
 msgstr "Befunde, Änderungsauswirkungen und Beleglücken für ein Review zusammenstellen, optional gegenüber --base."
 
@@ -489,6 +492,9 @@ msgstr "Untersuche mit ArchGuard strukturelle Performance-Risiken wie große Abh
 
 msgid "Changes & review"
 msgstr "Änderungen & Review"
+
+msgid "Bundle pre-change risk signals for targets, base or staged within a 4 KiB budget, keeping unimported evidence explicit."
+msgstr "Risikosignale vor Änderungen für targets, base oder staged innerhalb eines 4-KiB-Budgets bündeln und nicht importierte Belege explizit ausweisen."
 
 msgid "Read dependencies, policies and impact for files changed since a Git base."
 msgstr "Abhängigkeiten, Regeln und Auswirkungen für seit einer Git-Basis geänderte Dateien lesen."

@@ -94,6 +94,8 @@ pub(crate) enum LevelArg {
 pub(crate) enum Command {
     /// Cross-layer impact analysis across data, code, domain, service, contract, UI and tests.
     Impact(Box<ImpactArgs>),
+    /// Bundle pre-change risk signals (layers, impact, tests, hotspots, reviewers, security).
+    Preflight(Box<PreflightArgs>),
     /// Assemble architecture findings, change impact, evidence gaps and review decisions.
     Review(Box<ReviewArgs>),
     /// Record and inspect review decisions (`.archguard/reviews.json`).
@@ -704,6 +706,7 @@ impl Command {
             Command::Dsm(args) => args.path.as_deref(),
             Command::Simulate(args) => args.path.as_deref(),
             Command::Suggest(args) => args.path.as_deref(),
+            Command::Preflight(args) => args.path.as_deref(),
             _ => None,
         }
     }
@@ -1475,4 +1478,24 @@ pub(crate) struct SuggestArgs {
     /// With `--brief`: write the brief to this file instead of stdout.
     #[arg(long, requires = "brief", value_name = "DATEI")]
     pub(crate) out: Option<PathBuf>,
+}
+
+/// Arguments for `archguard preflight` (F1).
+#[derive(clap::Args)]
+pub(crate) struct PreflightArgs {
+    /// Project root (default: current directory).
+    #[arg(value_name = "PFAD")]
+    pub(crate) path: Option<PathBuf>,
+    /// Git base ref whose changed files define the preflight scope.
+    #[arg(long, value_name = "REF", conflicts_with_all = ["staged", "targets"])]
+    pub(crate) base: Option<String>,
+    /// Inspect only files staged in the Git index.
+    #[arg(long, conflicts_with_all = ["base", "targets"])]
+    pub(crate) staged: bool,
+    /// Project-relative source file(s) to inspect (repeatable).
+    #[arg(long, value_name = "DATEI", conflicts_with_all = ["base", "staged"])]
+    pub(crate) targets: Vec<String>,
+    /// Output format: text (default) or json.
+    #[arg(long, value_enum, default_value = "text")]
+    pub(crate) format: Format,
 }
