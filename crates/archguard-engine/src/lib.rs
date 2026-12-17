@@ -126,6 +126,8 @@ mod pipeline;
 mod plan_validation;
 #[cfg(test)]
 mod plan_validation_tests;
+#[cfg(test)]
+mod preflight_tests;
 mod project_set;
 mod quality_findings;
 mod quality_gate;
