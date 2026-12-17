@@ -4,6 +4,7 @@ use archguard_core::CanonicalPath;
 use archguard_core::{
     ArchguardError, Cut, Finding, FindingKind, Graph, Report, Summary, aggregate,
 };
+use archguard_report::EdgeDelta;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -27,6 +28,10 @@ pub struct Comparison {
     pub acd_delta: f64,
     pub acd_percent: Option<f64>,
     pub limitations: Vec<String>,
+    /// Deterministic module-level edge delta between base and current views.
+    /// Omitted from JSON when empty so unchanged comparison Goldens remain byte-identical.
+    #[serde(default, skip_serializing_if = "EdgeDelta::is_empty")]
+    pub edge_delta: EdgeDelta,
     /// Priority review report of the isolated base tree, computed with
     /// the same policy (R27). Consumed in-process by the PR-comment
     /// renderer; never serialized into the comparison JSON.
@@ -86,7 +91,9 @@ pub fn compare_to_ref(
     )?;
     let previous_findings = comparison_findings(&base_graph, &previous, config)?;
     let current_findings = comparison_findings(current_graph, current, config)?;
-    let (base_review, base_fitness) = base_pr_snapshot(&base_root, config, &base_graph, &previous)?;
+    let (base_review, base_fitness, base_view) =
+        base_pr_snapshot(&base_root, config, &base_graph, &previous)?;
+    let edge_delta = compute_edge_delta(&base_view, current_graph, config, &current_findings);
     let old: BTreeSet<_> = previous_findings.iter().map(identity).collect();
     let new: BTreeSet<_> = current_findings.iter().map(identity).collect();
     Ok(Comparison {
@@ -97,6 +104,7 @@ pub fn compare_to_ref(
         unchanged_findings:current_findings.iter().filter(|finding|old.contains(&identity(finding))).count(),
         acd_delta:current.summary.acd-previous.summary.acd,
         acd_percent:(previous.summary.acd>0.0).then(||100.0*(current.summary.acd/previous.summary.acd-1.0)),
+        edge_delta,
         base_review:Some(base_review),
         base_fitness,
         limitations:vec![
@@ -113,7 +121,7 @@ fn base_pr_snapshot(
     config: &archguard_core::Config,
     base_graph: &Graph,
     previous: &Report,
-) -> Result<(archguard_core::ReviewReport, Vec<Finding>), ArchguardError> {
+) -> Result<(archguard_core::ReviewReport, Vec<Finding>, Graph), ArchguardError> {
     let base_view = aggregate(
         base_graph,
         &Cut::at_depth(base_graph, config.modules.depth as usize),
@@ -134,7 +142,72 @@ fn base_pr_snapshot(
     } else {
         Vec::new()
     };
-    Ok((base_review, base_fitness))
+    Ok((base_review, base_fitness, base_view))
+}
+
+fn named_edges(view: &Graph) -> BTreeSet<(String, String)> {
+    view.edges
+        .iter()
+        .filter_map(|edge| {
+            let from = view.node_name(edge.from)?;
+            let to = view.node_name(edge.to)?;
+            (from != to).then(|| (from.to_string(), to.to_string()))
+        })
+        .collect()
+}
+
+fn current_violating_edges(
+    current_view: &Graph,
+    current_findings: &[Finding],
+) -> BTreeSet<(String, String)> {
+    let mut violating = BTreeSet::new();
+    for scc in archguard_analysis::find_sccs(current_view) {
+        for (from, to) in scc.edges {
+            if let (Some(f), Some(t)) = (current_view.node_name(from), current_view.node_name(to)) {
+                violating.insert((f.to_string(), t.to_string()));
+            }
+        }
+    }
+    for finding in current_findings {
+        if finding.kind != FindingKind::LayerViolation {
+            continue;
+        }
+        for pair in finding.nodes.as_chunks::<2>().0 {
+            violating.insert((pair[0].clone(), pair[1].clone()));
+        }
+    }
+    violating
+}
+
+fn compute_edge_delta(
+    base_view: &Graph,
+    current_graph: &Graph,
+    config: &archguard_core::Config,
+    current_findings: &[Finding],
+) -> EdgeDelta {
+    let current_view = aggregate(
+        current_graph,
+        &Cut::at_depth(current_graph, config.modules.depth as usize),
+    );
+    let base_edges = named_edges(base_view);
+    let current_edges = named_edges(&current_view);
+    let violating_edges = current_violating_edges(&current_view, current_findings);
+
+    let mut added = Vec::new();
+    let mut violating = Vec::new();
+    for edge in current_edges.difference(&base_edges) {
+        if violating_edges.contains(edge) {
+            violating.push(edge.clone());
+        } else {
+            added.push(edge.clone());
+        }
+    }
+    let removed = base_edges.difference(&current_edges).cloned().collect();
+    EdgeDelta {
+        added,
+        removed,
+        violating,
+    }
 }
 
 pub(crate) fn comparison_findings(

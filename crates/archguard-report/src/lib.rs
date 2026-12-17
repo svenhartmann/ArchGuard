@@ -41,6 +41,9 @@ mod json;
 mod mermaid;
 pub mod package_map;
 mod pr_comment;
+mod pr_comment_diagram;
+#[cfg(test)]
+mod pr_comment_diagram_tests;
 mod render;
 mod share_report;
 mod structurizr;
@@ -78,7 +81,8 @@ pub use html_report_payload::{
 pub use impact::{to_impact_json, to_impact_mermaid, to_impact_text};
 pub use json::to_json;
 pub use mermaid::to_mermaid;
-pub use pr_comment::{append_fitness_section, render_pr_comment};
+pub use pr_comment::{append_delta_diagram, append_fitness_section, render_pr_comment};
+pub use pr_comment_diagram::{DEFAULT_MAX_DELTA_EDGES, EdgeDelta, render_delta_mermaid};
 pub use share_report::{ShareReport, render_share_report};
 pub use structurizr::{C4Components, to_structurizr};
 pub use text::to_text;
