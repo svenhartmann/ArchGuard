@@ -69,30 +69,32 @@ fn forbid_custom(id: &str, from: &str, to: &str) -> CustomRule {
 }
 
 fn base_config() -> Config {
-    let mut cfg = Config::default();
-    cfg.layers = vec![
-        layer("domain", "domain/**", &[]),
-        layer("domain_ext", "domain_ext/**", &[]),
-        layer("infra", "infra/**", &["domain"]),
-        layer("app", "app/**", &["domain", "infra"]),
-        layer("ui", "ui/**", &["app"]),
-    ];
-    cfg.dependency_rules = vec![
-        DependencyRule {
-            name: "no-ui-to-db".into(),
-            from: vec!["ui/**".into()],
-            to: vec!["infra/**".into()],
-            severity: Severity::Error,
-            message: "UI must not access infra".into(),
-        },
-        DependencyRule {
-            name: "no-ui-to-db-legacy".into(),
-            from: vec!["app/**".into()],
-            to: vec!["infra/**".into()],
-            severity: Severity::Warning,
-            message: "Legacy app-to-infra prohibition".into(),
-        },
-    ];
+    let mut cfg = Config {
+        layers: vec![
+            layer("domain", "domain/**", &[]),
+            layer("domain_ext", "domain_ext/**", &[]),
+            layer("infra", "infra/**", &["domain"]),
+            layer("app", "app/**", &["domain", "infra"]),
+            layer("ui", "ui/**", &["app"]),
+        ],
+        dependency_rules: vec![
+            DependencyRule {
+                name: "no-ui-to-db".into(),
+                from: vec!["ui/**".into()],
+                to: vec!["infra/**".into()],
+                severity: Severity::Error,
+                message: "UI must not access infra".into(),
+            },
+            DependencyRule {
+                name: "no-ui-to-db-legacy".into(),
+                from: vec!["app/**".into()],
+                to: vec!["infra/**".into()],
+                severity: Severity::Warning,
+                message: "Legacy app-to-infra prohibition".into(),
+            },
+        ],
+        ..Default::default()
+    };
     cfg.rules.custom = vec![
         forbid_custom("domain-no-infra", "domain/**", "infra/**"),
         forbid_custom("domain-no-infra-strict", "domain_ext/**", "infra/**"),
