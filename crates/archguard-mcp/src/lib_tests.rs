@@ -53,7 +53,7 @@ mod split_contract_tests {
     fn extracted_routers_preserve_full_and_compact_tool_surfaces() {
         let full = ArchguardTools::full_router().list_all();
         let full_names: Vec<&str> = full.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected_full = if cfg!(feature = "db") { 64 } else { 63 };
+        let expected_full = if cfg!(feature = "db") { 65 } else { 64 };
         assert_eq!(full.len(), expected_full, "full tools: {full_names:?}");
         for expected in [
             "scan",
@@ -80,6 +80,7 @@ mod split_contract_tests {
             "performance",
             "service_topology",
             "change_context",
+            "preflight",
             "compare",
             "architecture_context",
             "architecture_document",
@@ -1996,8 +1997,9 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 64 } else { 63 };
+        let expected = if cfg!(feature = "db") { 65 } else { 64 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
+        assert!(names.contains(&"preflight"), "preflight tool is missing");
         for deep in [
             "loop_depth",
             "dead_code",
@@ -3120,5 +3122,514 @@ mod path_param_tests {
                 err.message
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    use archguard_engine::{PreflightRequest, build_preflight, load_config};
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::ErrorCode;
+    use serde_json::{Value, json};
+    use tempfile::tempdir;
+
+    use crate::preflight_tools::PreflightParams;
+    use crate::profile::McpProfile;
+    use crate::server::ArchguardTools;
+    use crate::tools;
+
+    fn preflight_params(value: Value) -> PreflightParams {
+        serde_json::from_value(value).expect("PreflightParams JSON")
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn write_preflight_fixture(dir: &Path) {
+        for sub in ["src/app", "src/domain", "src/unrelated", ".github"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(
+            dir.join("archguard.toml"),
+            "derive_layers = false\n\
+             [project]\nsource_roots = ['src']\nlanguages = ['ts']\n\
+             [modules]\ndepth = 0\n\
+             [rules]\ndeny_cycles = 'file'\n\
+             [[layers]]\nname = 'app'\ncontains = ['app', 'app/**']\nmay_depend_on = ['domain']\n\
+             [[layers]]\nname = 'domain'\ncontains = ['domain', 'domain/**']\nmay_depend_on = []\n\
+             [[layers]]\nname = 'unrelated'\ncontains = ['unrelated', 'unrelated/**']\nmay_depend_on = []\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".github/CODEOWNERS"),
+            "src/domain/** @team-domain\nsrc/app/** @team-app\nsrc/unrelated/** @team-unrelated\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/app/feature.ts"),
+            "import { model } from '../domain/model';\nexport const feature = () => model() + 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/domain/model.ts"),
+            "export const model = () => 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/unrelated/quiet.ts"),
+            "export const quiet = () => 0;\n",
+        )
+        .unwrap();
+        load_config(None, dir).expect("preflight fixture archguard.toml must parse cleanly");
+    }
+
+    fn write_large_preflight_fixture(dir: &Path) {
+        for sub in ["src/core", "src/consumers", ".github"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let mut toml = String::from(
+            "derive_layers = false\n\
+             [project]\nsource_roots = ['src']\nlanguages = ['ts']\n\
+             [modules]\ndepth = 0\n\
+             [[layers]]\nname = 'consumers'\ncontains = ['consumers', 'consumers/**']\nmay_depend_on = ['core']\n\
+             [[layers]]\nname = 'core'\ncontains = ['core', 'core/**']\nmay_depend_on = []\n",
+        );
+        for i in 0..10 {
+            toml.push_str(&format!(
+                "[[dependency_rules]]\nname = 'rule-{i:02}-keep-core-isolated-from-consumers'\n\
+                 from = ['core/**']\nto = ['consumers/**']\nseverity = 'error'\n"
+            ));
+        }
+        std::fs::write(dir.join("archguard.toml"), &toml).unwrap();
+        let owners: String = (0..20)
+            .map(|i| format!("@team-core-platform-reviewer-{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::fs::write(
+            dir.join(".github/CODEOWNERS"),
+            format!("src/core/** {owners}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/core/target.ts"),
+            "export const coreTarget = () => 1;\n",
+        )
+        .unwrap();
+        for i in 0..100 {
+            std::fs::write(
+                dir.join(format!(
+                    "src/consumers/consumer_{i:02}_long_feature_module_name.ts"
+                )),
+                format!(
+                    "import {{ coreTarget }} from '../core/target';\nexport const c{i} = () => coreTarget() + {i};\n"
+                ),
+            )
+            .unwrap();
+        }
+        let loaded = load_config(None, dir).expect("large fixture archguard.toml must parse");
+        let raw = build_preflight(
+            dir,
+            &loaded.config,
+            &PreflightRequest {
+                targets: vec!["src/core/target.ts".into()],
+                base: None,
+                staged: false,
+            },
+        )
+        .expect("raw engine preflight");
+        let raw_len = serde_json::to_string(&raw).unwrap().len();
+        assert!(
+            raw_len > 8192,
+            "large preflight fixture must exceed 8 KiB before MCP budgeting, got {raw_len} B"
+        );
+    }
+
+    #[test]
+    fn preflight_router_lives_in_preflight_tools_and_not_lib_rs() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let preflight_rs =
+            std::fs::read_to_string(src.join("preflight_tools.rs")).expect("read preflight_tools");
+        let lib_rs = std::fs::read_to_string(src.join("lib.rs")).expect("read lib.rs");
+        assert!(
+            preflight_rs.contains("#[tool_router"),
+            "preflight_tools.rs must define its own #[tool_router]"
+        );
+        assert!(
+            !lib_rs.contains("#[tool_router"),
+            "lib.rs must remain free of #[tool_router]"
+        );
+    }
+
+    fn setup_git_subproject(root: &Path) {
+        let sub = root.join("sub");
+        write_preflight_fixture(&sub);
+        git_in(&sub, &["init", "--quiet", "--template="]);
+        git_in(&sub, &["add", "--all"]);
+        git_in(&sub, &["commit", "--quiet", "-m", "initial"]);
+        std::fs::write(
+            sub.join("src/domain/model.ts"),
+            "export const model = () => 2;\n",
+        )
+        .unwrap();
+        git_in(&sub, &["add", "src/domain/model.ts"]);
+        git_in(&sub, &["commit", "--quiet", "-m", "update domain model"]);
+        std::fs::write(
+            sub.join("src/domain/model.ts"),
+            "export const model = () => 3;\n",
+        )
+        .unwrap();
+        git_in(&sub, &["add", "src/domain/model.ts"]);
+        std::fs::write(
+            sub.join("src/unrelated/quiet.ts"),
+            "export const quiet = () => 99;\n",
+        )
+        .unwrap();
+    }
+
+    fn assert_targets_payload(val: &Value) {
+        assert_eq!(val["scope"]["mode"], "targets");
+        assert!(val["risk_level"].is_string());
+        for section in [
+            "layers_and_rules",
+            "impact",
+            "tests",
+            "hotspots",
+            "reviewers",
+            "security",
+        ] {
+            assert!(
+                val["evidence_status"].get(section).is_some(),
+                "missing evidence_status.{section}: {val}"
+            );
+        }
+        let impact_items = val["impact"]["items"].to_string();
+        assert!(impact_items.contains("feature"), "impact: {impact_items}");
+        assert!(!impact_items.contains("quiet"), "lookalike leaked: {val}");
+        let reviewer_items = val["reviewers"]["items"].to_string();
+        assert!(
+            reviewer_items.contains("@team-domain"),
+            "reviewers: {reviewer_items}"
+        );
+        assert!(
+            !reviewer_items.contains("@team-unrelated"),
+            "unrelated reviewer leaked: {reviewer_items}"
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_supports_targets_base_staged_and_subproject_path() {
+        let root = tempdir().unwrap();
+        setup_git_subproject(root.path());
+        let handler = ArchguardTools::with_profile(root.path().to_path_buf(), McpProfile::Compact);
+
+        let by_targets = handler
+            .preflight(Parameters(preflight_params(json!({
+                "path": "sub",
+                "targets": ["src/domain/model.ts"],
+            }))))
+            .await
+            .expect("preflight targets");
+        assert!(by_targets.len() <= tools::MAX_RESPONSE_BYTES);
+        assert_targets_payload(&serde_json::from_str(&by_targets).unwrap());
+
+        let by_base = handler
+            .preflight(Parameters(preflight_params(json!({
+                "path": "sub",
+                "base": "HEAD~1",
+            }))))
+            .await
+            .expect("preflight base");
+        assert!(by_base.len() <= tools::MAX_RESPONSE_BYTES);
+        let b_val: Value = serde_json::from_str(&by_base).unwrap();
+        assert_eq!(b_val["scope"]["mode"], "base");
+        assert_eq!(b_val["scope"]["base"], "HEAD~1");
+        assert!(
+            b_val["scope"]["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "src/domain/model.ts"),
+            "base scope missing model.ts: {b_val}"
+        );
+
+        let by_staged = handler
+            .preflight(Parameters(preflight_params(json!({
+                "path": "sub",
+                "staged": true,
+            }))))
+            .await
+            .expect("preflight staged");
+        assert!(by_staged.len() <= tools::MAX_RESPONSE_BYTES);
+        let s_val: Value = serde_json::from_str(&by_staged).unwrap();
+        assert_eq!(s_val["scope"]["mode"], "staged");
+        assert_eq!(s_val["scope"]["staged"], true);
+        let staged_targets = s_val["scope"]["targets"].as_array().unwrap();
+        assert!(staged_targets.iter().any(|v| v == "src/domain/model.ts"));
+        assert!(!staged_targets.iter().any(|v| v == "src/unrelated/quiet.ts"));
+
+        for invalid in [
+            json!({"path": "sub"}),
+            json!({"path": "sub", "targets": ["src/domain/model.ts"], "staged": true}),
+        ] {
+            let err = handler
+                .preflight(Parameters(preflight_params(invalid)))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_enforces_strict_4096_byte_budget_with_explicit_truncation() {
+        let dir = tempdir().unwrap();
+        write_large_preflight_fixture(dir.path());
+        let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+
+        let reply = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+            }))))
+            .await
+            .expect("large preflight must succeed within 4 KiB");
+        assert!(
+            reply.len() <= tools::MAX_RESPONSE_BYTES,
+            "preflight exceeded 4096 UTF-8 bytes: {} B",
+            reply.len()
+        );
+        let val: Value = serde_json::from_str(&reply).expect("valid truncated JSON");
+        assert_eq!(
+            val["truncated"],
+            json!(true),
+            "expected truncated=true: {val}"
+        );
+        let omitted = val["omitted_sections"]
+            .as_array()
+            .expect("omitted_sections must be an array");
+        assert!(
+            !omitted.is_empty(),
+            "truncated preflight must report omitted_sections: {val}"
+        );
+        assert!(val["risk_level"].is_string());
+        assert!(val["evidence_status"].is_object());
+
+        let tighter = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+                "max_bytes": 1024,
+            }))))
+            .await
+            .expect("preflight with max_bytes=1024");
+        assert!(
+            tighter.len() <= 1024,
+            "preflight exceeded max_bytes=1024: {} B",
+            tighter.len()
+        );
+        let t_val: Value = serde_json::from_str(&tighter).expect("valid 1024 B JSON");
+        assert_eq!(t_val["truncated"], json!(true));
+        assert!(
+            t_val["omitted_sections"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty()),
+            "1024 B response must list omitted_sections: {t_val}"
+        );
+
+        let zero = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+                "max_bytes": 0,
+            }))))
+            .await
+            .unwrap_err();
+        assert_eq!(zero.code, ErrorCode::INVALID_PARAMS);
+
+        match handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+                "max_bytes": 8192,
+            }))))
+            .await
+        {
+            Err(err) => assert_eq!(err.code, ErrorCode::INVALID_PARAMS),
+            Ok(capped) => assert!(
+                capped.len() <= tools::MAX_RESPONSE_BYTES,
+                "max_bytes above 4096 must not bypass 4 KiB cap: {} B",
+                capped.len()
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_rejects_path_traversal_target_limits_and_git_flag_injection() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        write_preflight_fixture(&root);
+        write_preflight_fixture(&outside);
+        git_in(&root, &["init", "--quiet", "--template="]);
+        git_in(&root, &["add", "--all"]);
+        git_in(&root, &["commit", "--quiet", "-m", "initial"]);
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+
+        let handler = ArchguardTools::with_profile(root.clone(), McpProfile::Compact);
+        let too_many: Vec<String> = (0..257).map(|i| format!("src/f{i}.ts")).collect();
+        let too_long = format!("src/{}.ts", "a".repeat(2048));
+        let mut bad_cases = vec![
+            (
+                "path traversal",
+                json!({"path": "../outside", "targets": ["src/domain/model.ts"]}),
+            ),
+            (
+                "absolute outside path",
+                json!({"path": outside.to_string_lossy(), "targets": ["src/domain/model.ts"]}),
+            ),
+            (
+                "target parent traversal",
+                json!({"targets": ["../outside/src/domain/model.ts"]}),
+            ),
+            (
+                "nested target traversal",
+                json!({"targets": ["src/../../outside/src/domain/model.ts"]}),
+            ),
+            ("absolute target", json!({"targets": ["/etc/passwd"]})),
+            (
+                "target NUL byte",
+                json!({"targets": ["src/domain/model\0.ts"]}),
+            ),
+            ("too many targets", json!({"targets": too_many})),
+            ("oversized target", json!({"targets": [too_long]})),
+            (
+                "git flag injection upload-pack",
+                json!({"base": "--upload-pack=touch pwned"}),
+            ),
+            ("git leading dash", json!({"base": "-n1"})),
+            ("git NUL byte", json!({"base": "HEAD\0--exec=id"})),
+            ("oversized base", json!({"base": "a".repeat(2048)})),
+        ];
+        #[cfg(unix)]
+        bad_cases.push((
+            "symlink path escape",
+            json!({"path": "escape_link", "targets": ["src/domain/model.ts"]}),
+        ));
+
+        for (label, payload) in bad_cases {
+            let err = handler
+                .preflight(Parameters(preflight_params(payload)))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+        assert!(
+            !root.join("pwned").exists(),
+            "flag injection must never execute external commands"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn preflight_rejects_symlink_target_escapes_and_dangling_links() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        write_preflight_fixture(&root);
+        write_preflight_fixture(&outside);
+
+        std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("src/domain/model.ts"),
+            root.join("src/domain/escape_file.ts"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("does_not_exist.ts"),
+            root.join("dangling_link"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join("src/domain"), root.join("in_root_link")).unwrap();
+
+        let handler = ArchguardTools::with_profile(root.clone(), McpProfile::Compact);
+
+        for (label, target) in [
+            (
+                "directory symlink escape to existing outside file",
+                "escape_link/src/domain/model.ts",
+            ),
+            (
+                "directory symlink escape to missing outside file",
+                "escape_link/nonexistent.ts",
+            ),
+            ("nested file symlink escape", "src/domain/escape_file.ts"),
+            (
+                "in-root symlink chained to escaping symlink",
+                "in_root_link/escape_file.ts",
+            ),
+            ("dangling symlink target", "dangling_link"),
+            ("dangling symlink prefix", "dangling_link/sub.ts"),
+        ] {
+            let err = handler
+                .preflight(Parameters(preflight_params(json!({
+                    "targets": [target],
+                }))))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+
+        let in_root_ok = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["in_root_link/model.ts"],
+            }))))
+            .await
+            .expect("in-root symlink target must stay allowed");
+        assert!(in_root_ok.len() <= tools::MAX_RESPONSE_BYTES);
+
+        let missing_in_root = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/domain/planned_new_file.ts"],
+            }))))
+            .await
+            .expect("missing in-root target must remain allowed as unresolved");
+        let val: Value = serde_json::from_str(&missing_in_root).unwrap();
+        assert!(
+            val["scope"]["unresolved_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "src/domain/planned_new_file.ts"),
+            "missing in-root target must be reported unresolved: {val}"
+        );
     }
 }

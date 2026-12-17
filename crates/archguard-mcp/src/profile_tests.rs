@@ -59,7 +59,7 @@ fn compact_profile_reduces_tool_schema_bytes() {
         compact_list.tools.len(),
         full_list.tools.len()
     );
-    assert_eq!(compact_list.tools.len(), 9);
+    assert_eq!(compact_list.tools.len(), 10);
     assert!(
         compact_bytes <= 10 * 1024,
         "compact ListToolsResult must be <= 10 KiB, got {compact_bytes} bytes"
@@ -71,6 +71,10 @@ fn compact_profile_reduces_tool_schema_bytes() {
     let names: BTreeSet<&str> = compact_list.tools.iter().map(|t| t.name.as_ref()).collect();
     let expected: BTreeSet<&str> = COMPACT_TOOL_NAMES.iter().copied().collect();
     assert_eq!(names, expected);
+    assert!(
+        names.contains("preflight"),
+        "compact profile must include `preflight`"
+    );
 }
 
 #[test]
@@ -104,6 +108,7 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
     let mut offset = 0;
     let mut saw_specialized = false;
     let mut saw_validate_plan = false;
+    let mut saw_preflight = false;
     loop {
         let reply = handler
             .development_guide(Parameters(DevelopmentGuideParams {
@@ -125,6 +130,9 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
             if name == "validate_plan" {
                 saw_validate_plan = true;
             }
+            if name == "preflight" {
+                saw_preflight = true;
+            }
         }
         for row in value["items"].as_array().unwrap() {
             for tool in row["tools"].as_array().unwrap() {
@@ -132,6 +140,9 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
                 assert!(handler.get_tool(name).is_some(), "route tool `{name}`");
                 if name == "validate_plan" {
                     saw_validate_plan = true;
+                }
+                if name == "preflight" {
+                    saw_preflight = true;
                 }
             }
             if row["note"]
@@ -153,6 +164,10 @@ async fn development_guide_in_compact_mode_only_names_compact_tools() {
     assert!(
         saw_validate_plan,
         "compact development_guide must name validate_plan"
+    );
+    assert!(
+        saw_preflight,
+        "compact development_guide must name preflight"
     );
 }
 
@@ -749,6 +764,75 @@ async fn development_guide_project_scope_matches_tool_path_schema() {
                 Some(next) => offset = next as usize,
                 None => break,
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod preflight_profile_tests {
+    use std::path::PathBuf;
+
+    use rmcp::ServerHandler;
+    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::Value;
+
+    use crate::development_tools::DevelopmentGuideParams;
+    use crate::profile::{COMPACT_TOOL_NAMES, McpProfile};
+    use crate::server::ArchguardTools;
+
+    #[test]
+    fn preflight_is_registered_in_full_and_compact_with_expected_schema() {
+        assert!(
+            COMPACT_TOOL_NAMES.contains(&"preflight"),
+            "COMPACT_TOOL_NAMES must include `preflight`"
+        );
+        for (label, tools) in [
+            ("full", ArchguardTools::full_router().list_all()),
+            ("compact", ArchguardTools::compact_router().list_all()),
+        ] {
+            let tool = tools
+                .iter()
+                .find(|t| t.name == "preflight")
+                .unwrap_or_else(|| panic!("{label} router missing `preflight`"));
+            let schema = serde_json::to_value(&tool.input_schema).unwrap();
+            for field in ["path", "targets", "base", "staged", "max_bytes"] {
+                assert!(
+                    schema["properties"].get(field).is_some(),
+                    "{label} `preflight` schema missing `{field}`: {schema}"
+                );
+            }
+        }
+        let compact = ArchguardTools::with_profile(PathBuf::from("."), McpProfile::Compact);
+        let desc = compact
+            .get_tool("preflight")
+            .and_then(|t| t.description.map(|d| d.into_owned()))
+            .expect("compact `preflight` tool must have a description");
+        assert!(
+            !desc.trim().is_empty() && desc.len() <= 300,
+            "compact `preflight` description should be concise (<= 300 B), got {} B",
+            desc.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn development_guide_recommends_preflight_in_full_and_compact_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+        for profile in [McpProfile::Full, McpProfile::Compact] {
+            let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), profile);
+            let reply = handler
+                .development_guide(Parameters(DevelopmentGuideParams::default()))
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_str(&reply).unwrap();
+            let workflow = value["metadata"]["workflow"]
+                .as_array()
+                .expect("workflow array");
+            assert!(
+                workflow.iter().any(|step| step["tool"] == "preflight"),
+                "{profile:?} development_guide workflow must recommend `preflight`: {workflow:?}"
+            );
         }
     }
 }
