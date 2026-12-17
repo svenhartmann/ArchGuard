@@ -3553,4 +3553,83 @@ mod preflight_tests {
             "flag injection must never execute external commands"
         );
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn preflight_rejects_symlink_target_escapes_and_dangling_links() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        write_preflight_fixture(&root);
+        write_preflight_fixture(&outside);
+
+        std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("src/domain/model.ts"),
+            root.join("src/domain/escape_file.ts"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("does_not_exist.ts"),
+            root.join("dangling_link"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join("src/domain"), root.join("in_root_link")).unwrap();
+
+        let handler = ArchguardTools::with_profile(root.clone(), McpProfile::Compact);
+
+        for (label, target) in [
+            (
+                "directory symlink escape to existing outside file",
+                "escape_link/src/domain/model.ts",
+            ),
+            (
+                "directory symlink escape to missing outside file",
+                "escape_link/nonexistent.ts",
+            ),
+            ("nested file symlink escape", "src/domain/escape_file.ts"),
+            (
+                "in-root symlink chained to escaping symlink",
+                "in_root_link/escape_file.ts",
+            ),
+            ("dangling symlink target", "dangling_link"),
+            ("dangling symlink prefix", "dangling_link/sub.ts"),
+        ] {
+            let err = handler
+                .preflight(Parameters(preflight_params(json!({
+                    "targets": [target],
+                }))))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+
+        let in_root_ok = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["in_root_link/model.ts"],
+            }))))
+            .await
+            .expect("in-root symlink target must stay allowed");
+        assert!(in_root_ok.len() <= tools::MAX_RESPONSE_BYTES);
+
+        let missing_in_root = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/domain/planned_new_file.ts"],
+            }))))
+            .await
+            .expect("missing in-root target must remain allowed as unresolved");
+        let val: Value = serde_json::from_str(&missing_in_root).unwrap();
+        assert!(
+            val["scope"]["unresolved_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "src/domain/planned_new_file.ts"),
+            "missing in-root target must be reported unresolved: {val}"
+        );
+    }
 }
