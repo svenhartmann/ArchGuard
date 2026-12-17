@@ -421,4 +421,15 @@ mod tests {
     fn placeholder_returns_crate_name() {
         assert_eq!(placeholder(), "archguard-engine");
     }
+
+    #[test]
+    fn crate_root_reexports_preflight_api() {
+        let _: fn(
+            &std::path::Path,
+            &archguard_core::Config,
+            &super::PreflightRequest,
+        )
+            -> Result<archguard_core::PreflightReport, archguard_core::ArchguardError> =
+            super::build_preflight;
+    }
 }

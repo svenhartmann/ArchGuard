@@ -36,7 +36,7 @@ use crate::ownership::{OwnershipStatus, analyze_ownership};
 use crate::pipeline::{Level, NamedGraph, source_node_name, walk_files};
 use crate::review_sources::collect_review_sources;
 use crate::security::{SecurityReport, read_security};
-use crate::test_evidence::{read_test_evidence, test_impact};
+use crate::test_evidence::{TestEvidenceReport, read_test_evidence, test_impact};
 
 const MAX_PREFLIGHT_TARGETS: usize = 256;
 const MAX_SELECTOR_BYTES: usize = 1024;
@@ -392,6 +392,7 @@ struct TargetSet {
     scope: PreflightScope,
     node_ids: BTreeSet<NodeId>,
     node_names: BTreeSet<String>,
+    test_targets: BTreeSet<String>,
     view_nodes: BTreeSet<String>,
     files: BTreeSet<String>,
     node_to_file: BTreeMap<NodeId, String>,
@@ -410,6 +411,7 @@ impl TargetSet {
             },
             node_ids: BTreeSet::new(),
             node_names: BTreeSet::new(),
+            test_targets: BTreeSet::new(),
             view_nodes: BTreeSet::new(),
             files: BTreeSet::new(),
             node_to_file: index.node_to_file.clone(),
@@ -434,6 +436,9 @@ impl TargetSet {
             self.node_ids.insert(id);
             if let Some(name) = run.graph.node_name(id) {
                 self.node_names.insert(name.to_string());
+                self.test_targets.insert(name.to_string());
+            } else {
+                self.test_targets.insert(target.to_string());
             }
             if let Some(file) = self.node_to_file.get(&id) {
                 self.files.insert(file.clone());
@@ -443,12 +448,15 @@ impl TargetSet {
             {
                 self.view_nodes.insert(view_name);
             }
-        } else if !root
-            .join(target)
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_file())
-        {
-            self.scope.unresolved_targets.push(target.to_string());
+        } else {
+            self.test_targets.insert(target.to_string());
+            if !root
+                .join(target)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file())
+            {
+                self.scope.unresolved_targets.push(target.to_string());
+            }
         }
     }
 
@@ -735,7 +743,7 @@ impl<'a> PreflightBuilder<'a> {
         cross_layer
     }
 
-    fn build_tests(&self) -> PreflightSection {
+    fn build_tests(&mut self) -> PreflightSection {
         let evidence = read_test_evidence(self.root, &self.run.config, &self.run.graph);
         match evidence.status.as_str() {
             "not_imported" => PreflightSection {
@@ -744,42 +752,69 @@ impl<'a> PreflightBuilder<'a> {
                 count: None,
                 items: Vec::new(),
             },
-            "ready" | "partial" | "stale" => {
-                let impact = test_impact(&self.run.graph, &evidence, &self.targets.scope.targets);
-                let items: Vec<String> = impact
-                    .selected
-                    .iter()
-                    .map(|m| format!("{} ({}, {})", m.name, m.reason, m.outcome))
-                    .collect();
-                if evidence.status == "stale" {
-                    return PreflightSection {
-                        status: PreflightEvidenceStatus::Stale,
-                        summary: format!(
-                            "Test evidence is stale ({} mapped source(s) changed since import).",
-                            impact.stale_tests
-                        ),
-                        count: (!items.is_empty()).then_some(items.len()),
-                        items,
-                    };
-                }
-                let status = if impact.status == "ready" {
-                    PreflightEvidenceStatus::Ready
-                } else {
-                    PreflightEvidenceStatus::Partial
-                };
-                PreflightSection {
-                    status,
-                    summary: format!("{} recommended test(s) from imported mappings", items.len()),
-                    count: Some(items.len()),
-                    items,
-                }
-            }
+            "ready" | "partial" | "stale" => self.build_test_impact_section(&evidence),
             _ => PreflightSection {
                 status: PreflightEvidenceStatus::Unavailable,
                 summary: "Test evidence unavailable or unreadable.".into(),
                 count: None,
                 items: Vec::new(),
             },
+        }
+    }
+
+    fn build_test_impact_section(&mut self, evidence: &TestEvidenceReport) -> PreflightSection {
+        let test_targets: Vec<String> = self
+            .targets
+            .test_targets
+            .iter()
+            .take(MAX_PREFLIGHT_TARGETS + 1)
+            .cloned()
+            .collect();
+        let impact = test_impact(&self.run.graph, evidence, &test_targets);
+        if impact.status == "unavailable" {
+            let reason = impact
+                .diagnostics
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "test impact analysis unavailable".into());
+            self.warnings.push(format!("tests: {reason}"));
+            return PreflightSection {
+                status: PreflightEvidenceStatus::Unavailable,
+                summary: format!("Test impact unavailable: {reason}"),
+                count: None,
+                items: Vec::new(),
+            };
+        }
+        let items: Vec<String> = impact
+            .selected
+            .iter()
+            .map(|m| format!("{} ({}, {})", m.name, m.reason, m.outcome))
+            .collect();
+        if evidence.status == "stale" {
+            return PreflightSection {
+                status: PreflightEvidenceStatus::Stale,
+                summary: format!(
+                    "Test evidence is stale ({} mapped source(s) changed since import).",
+                    impact.stale_tests
+                ),
+                count: (!items.is_empty()).then_some(items.len()),
+                items,
+            };
+        }
+        let status = if impact.status == "ready"
+            || (impact.status == "not_requested"
+                && evidence.status == "ready"
+                && self.targets.scope.unresolved_targets.is_empty())
+        {
+            PreflightEvidenceStatus::Ready
+        } else {
+            PreflightEvidenceStatus::Partial
+        };
+        PreflightSection {
+            status,
+            summary: format!("{} recommended test(s) from imported mappings", items.len()),
+            count: Some(items.len()),
+            items,
         }
     }
 
