@@ -181,6 +181,7 @@ mod tests {
             alternatives: vec!["Self hosted store".into()],
             trade_offs: vec!["Higher operating cost".into()],
             links: vec!["untrusted://do-not-fetch".into()],
+            guards: vec![],
         }];
         config.layers = vec![
             LayerConfig {

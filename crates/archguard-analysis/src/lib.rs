@@ -12,6 +12,7 @@
 //! refactoring simulation ([`SimOp`], [`apply_ops`], [`simulate`],
 //! [`SimDelta`]); the later tasks build their findings on top of them.
 
+mod adr_drift;
 #[cfg(test)]
 mod adr_drift_tests;
 mod baseline;
@@ -75,6 +76,7 @@ mod tangles;
 pub(crate) mod tests_helpers;
 mod zones;
 
+pub use adr_drift::evaluate_adr_drift;
 pub use baseline::{Baseline, BaselineDiff, cycle_hash, diff};
 pub use clustering::{
     CLUSTERING_DEFINITION, CLUSTERING_KIND, CLUSTERING_SCHEMA_VERSION, ClusterCutEdge,

@@ -13,6 +13,7 @@
 /// Shared UI and MCP exploration routes.
 pub const DEVELOPMENT_PATHS: &str = include_str!("development_paths.json");
 
+mod adr_drift;
 #[cfg(test)]
 mod adr_drift_tests;
 mod architecture;
@@ -118,6 +119,10 @@ mod view;
 mod workspace;
 pub mod yaml_limit;
 
+pub use adr_drift::{
+    ADR_DRIFT_SCHEMA_VERSION, AdrAssessment, AdrDriftReport, AdrDriftStatus, AdrDriftSummary,
+    AdrGuardAssessment, AdrGuardKind, AdrGuardStatus,
+};
 pub use architecture::{
     AmbiguousArchitectureNode, ArchitectureComponent, ArchitectureConfig, ArchitectureConstraint,
     ArchitectureContext, ArchitectureDecision, ArchitectureDependency, ArchitectureDirection,
