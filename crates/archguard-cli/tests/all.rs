@@ -38,6 +38,7 @@ mod metrics_cli;
 mod metrics_kpi_cli;
 mod patterns_cli;
 mod pr_comment_cli;
+mod preflight_cli;
 mod project_files_cli;
 mod quality_cli;
 mod report_cli;
