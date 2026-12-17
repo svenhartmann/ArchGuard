@@ -361,3 +361,26 @@ fn render_delta_mermaid_deduplicates_overlapping_and_large_adversarial_inputs() 
         "overflow notice should report 1970 omitted edges:\n{large_rendered}"
     );
 }
+
+#[test]
+fn append_delta_diagram_emits_visible_overflow_notice_beyond_cap() {
+    let delta = EdgeDelta {
+        added: (0..35)
+            .map(|i| (format!("src_{i:02}"), format!("dst_{i:02}")))
+            .collect(),
+        removed: Vec::new(),
+        violating: Vec::new(),
+    };
+    let report = sample_review(&["src/a.ts"]);
+    let mut md = render_pr_comment(&report, &report, &ReviewRegister::default());
+    append_delta_diagram(&mut md, &delta);
+
+    let after_fence = md
+        .rsplit_once("```\n")
+        .map(|(_, tail)| tail)
+        .unwrap_or_default();
+    assert!(
+        after_fence.contains('5') && after_fence.contains("30"),
+        "expected visible Markdown overflow notice after closing mermaid fence:\n{md}"
+    );
+}

@@ -226,6 +226,47 @@ fn compare_to_ref_marks_new_layer_violation_edge_at_module_depth_as_violating() 
 }
 
 #[test]
+fn compare_to_ref_marks_acyclic_layer_violation_edge_as_violating() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    write_file(dir.path(), "archguard.toml", LAYERED_TS_CONFIG);
+    write_file(dir.path(), "domain/model.ts", "export const m = 1;\n");
+    write_file(dir.path(), "infra/repo.ts", "export const r = 1;\n");
+    commit_base(dir.path());
+
+    // Purely acyclic layer violation: infra does NOT depend on domain, so no cycle exists.
+    write_file(dir.path(), "domain/model.ts", "import '../infra/repo';\n");
+
+    let loaded = load_config(None, dir.path()).expect("fixture config parses cleanly");
+    let run = analyze_run_quiet(dir.path(), &loaded, Level::Module).unwrap();
+    let comparison = compare_to_ref(
+        dir.path(),
+        &run.effective_config(),
+        &run.graph,
+        &run.report,
+        "base",
+    )
+    .unwrap();
+
+    assert!(
+        comparison
+            .edge_delta
+            .violating
+            .contains(&("domain".into(), "infra".into())),
+        "acyclic layer violation domain -> infra must be marked violating: {:?}",
+        comparison.edge_delta
+    );
+    assert!(
+        !comparison
+            .edge_delta
+            .added
+            .contains(&("domain".into(), "infra".into())),
+        "acyclic violating layer edge must not be in added: {:?}",
+        comparison.edge_delta
+    );
+}
+
+#[test]
 fn compare_to_ref_edge_delta_feeds_pr_comment_diagram_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path());
