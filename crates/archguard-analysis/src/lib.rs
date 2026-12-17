@@ -12,6 +12,8 @@
 //! refactoring simulation ([`SimOp`], [`apply_ops`], [`simulate`],
 //! [`SimDelta`]); the later tasks build their findings on top of them.
 
+#[cfg(test)]
+mod adr_drift_tests;
 mod baseline;
 mod clustering;
 #[cfg(test)]
@@ -133,3 +135,23 @@ pub use sdp::sdp_violations;
 pub use simulate::{SimDelta, SimNodeKind, SimOp, apply_ops, simulate, simulate_applied};
 pub use tangles::{hub_gini, tangledness, tangledness_with_sccs};
 pub use zones::zone_stats;
+
+#[cfg(test)]
+mod tests {
+    use archguard_core::{Config, Graph};
+
+    #[test]
+    fn crate_root_reexports_evaluate_adr_drift() {
+        let graph = Graph {
+            schema_version: 1,
+            root: "/project".into(),
+            nodes: vec![],
+            edges: vec![],
+            semantic: None,
+            review_kpis: None,
+        };
+        let report = super::evaluate_adr_drift(&[], &Config::default(), &graph, &[]);
+        assert_eq!(report.summary.total, 0);
+        assert!(report.decisions.is_empty());
+    }
+}

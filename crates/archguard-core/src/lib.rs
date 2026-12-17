@@ -13,6 +13,8 @@
 /// Shared UI and MCP exploration routes.
 pub const DEVELOPMENT_PATHS: &str = include_str!("development_paths.json");
 
+#[cfg(test)]
+mod adr_drift_tests;
 mod architecture;
 mod calls;
 mod canonical;
