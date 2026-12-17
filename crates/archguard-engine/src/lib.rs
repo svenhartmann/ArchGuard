@@ -126,6 +126,7 @@ mod pipeline;
 mod plan_validation;
 #[cfg(test)]
 mod plan_validation_tests;
+mod preflight;
 #[cfg(test)]
 mod preflight_tests;
 mod project_set;
@@ -315,6 +316,7 @@ pub use patterns::{
 };
 pub use pipeline::{Level, NamedGraph, SourceNames};
 pub use plan_validation::validate_project_plan;
+pub use preflight::{PreflightRequest, build_preflight};
 pub use project_set::{ProjectSet, read_project_set, resolve_project_dirs, write_project_set};
 pub use quality_findings::{
     QualityFinding, QualityReport, import_quality_findings, quality_findings_fingerprint,

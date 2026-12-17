@@ -49,6 +49,7 @@ mod impact;
 #[cfg(test)]
 mod impact_tests;
 mod performance;
+mod preflight;
 mod review;
 mod review_kpi;
 mod review_session;
@@ -164,6 +165,10 @@ pub use model::{
 pub use performance::{
     AbstractionMetric, ContractCandidate, CyclicBuildGroup, EntryClosure, PerformanceConfig,
     PerformanceReport, SourceCostFinding,
+};
+pub use preflight::{
+    PREFLIGHT_SCHEMA_VERSION, PreflightEvidenceStatus, PreflightReport, PreflightRiskLevel,
+    PreflightScope, PreflightSection,
 };
 pub use quality_goal::{
     EvidenceSource, GoalAdvisory, GoalAssessment, GoalEvidenceSource, GoalKpi, GoalStatus,
