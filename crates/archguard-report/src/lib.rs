@@ -41,6 +41,8 @@ mod json;
 mod mermaid;
 pub mod package_map;
 mod pr_comment;
+#[cfg(test)]
+mod pr_comment_diagram_tests;
 mod render;
 mod share_report;
 mod structurizr;
