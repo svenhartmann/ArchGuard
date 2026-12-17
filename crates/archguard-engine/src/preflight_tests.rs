@@ -14,7 +14,7 @@ use crate::effective::analyze_run_quiet;
 use crate::pipeline::Level;
 use crate::security::security_fingerprint;
 use crate::test_evidence::import_test_evidence;
-use crate::{PreflightRequest, build_preflight};
+use crate::preflight::{PreflightRequest, build_preflight};
 
 fn write(root: &Path, rel: &str, contents: &str) {
     let path = root.join(rel);
