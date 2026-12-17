@@ -6,9 +6,10 @@
 //! `omitted_sections`) while always preserving `risk_level` and
 //! `evidence_status`.
 
+use std::io::ErrorKind;
 use std::path::{Component, Path};
 
-use archguard_engine::core::PreflightReport;
+use archguard_engine::core::{CanonicalPath, PreflightReport};
 use archguard_engine::{PreflightRequest, build_preflight};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ErrorData, schemars, tool, tool_router};
@@ -68,6 +69,7 @@ pub(crate) fn run_preflight(
 ) -> Result<String, ErrorData> {
     let (request, max_bytes) = validate_params(params)?;
     let root = tools::resolve_root(server_root, params.path.as_deref())?;
+    validate_targets_within_root(&root, &request.targets)?;
     let loaded = tools::load_config_at(&root)?;
     let report = build_preflight(&root, &loaded.config, &request).map_err(insight_error)?;
     let doc = budget_preflight(&report, max_bytes);
@@ -141,6 +143,50 @@ fn is_safe_relative_target(value: &str) -> bool {
         && Path::new(value)
             .components()
             .all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn validate_targets_within_root(root: &Path, targets: &[String]) -> Result<(), ErrorData> {
+    for target in targets {
+        ensure_target_within_root(root, target)?;
+    }
+    Ok(())
+}
+
+fn ensure_target_within_root(root: &Path, target: &str) -> Result<(), ErrorData> {
+    let mut current = root.to_path_buf();
+    for component in Path::new(target).components() {
+        let Component::Normal(part) = component else {
+            return Err(tools::invalid_params(
+                "target must remain inside the server root",
+            ));
+        };
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let resolved = current.canonical().map_err(|_| {
+                    tools::invalid_params(
+                        "target contains a symlink that does not resolve inside the server root",
+                    )
+                })?;
+                if !resolved.starts_with(root) {
+                    return Err(tools::invalid_params(
+                        "target contains a symlink escaping the server root",
+                    ));
+                }
+                current = resolved;
+            }
+            Ok(_) => {}
+            Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                break;
+            }
+            Err(_) => {
+                return Err(tools::invalid_params(
+                    "target path metadata could not be verified inside the server root",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_valid_git_ref(value: &str) -> bool {
