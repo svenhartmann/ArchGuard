@@ -906,6 +906,7 @@ links = ["docs/adr/1.md"]
         assert_eq!(value["summary"]["edges"], 0);
         let detail = handler
             .cycle_get(Parameters(CycleGetParams {
+                path: None,
                 cycle_id: Some("file-scc-1".into()),
                 level: None,
             }))
@@ -973,6 +974,7 @@ links = ["docs/adr/1.md"]
             let detail: Value = serde_json::from_str(
                 &handler
                     .cycle_get(Parameters(CycleGetParams {
+                        path: None,
                         cycle_id: Some(cycle["id"].as_str().unwrap().into()),
                         level: Some("file".into()),
                     }))
@@ -997,6 +999,7 @@ links = ["docs/adr/1.md"]
         let cuts: Value = serde_json::from_str(
             &handler
                 .suggest_cuts(Parameters(SuggestCutsParams {
+                    path: None,
                     cycle_id: Some(id),
                     level: Some("file".into()),
                     max: None,
@@ -2378,7 +2381,10 @@ message = "Keep adapters out of domain"
         let plain_tools = ArchguardTools::new(plain_dir.path().to_path_buf());
         let plain_val: Value = serde_json::from_str(
             &plain_tools
-                .config_view(Parameters(ConfigViewParams { section: None }))
+                .config_view(Parameters(ConfigViewParams {
+                    path: None,
+                    section: None,
+                }))
                 .await
                 .unwrap(),
         )
@@ -2391,6 +2397,7 @@ message = "Keep adapters out of domain"
         let fit_tools = ArchguardTools::new(fit_dir.path().to_path_buf());
         let raw = fit_tools
             .config_view(Parameters(ConfigViewParams {
+                path: None,
                 section: Some("rules".into()),
             }))
             .await
@@ -2423,5 +2430,695 @@ message = "Keep adapters out of domain"
         let text = reply.to_string();
         assert!(text.len() <= crate::tools::MAX_RESPONSE_BYTES);
         assert!(text.contains("Fitness-Functions"));
+    }
+
+    fn write_fitness_and_cycle_repo() -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        write_cyclic_project(dir.path());
+        std::fs::create_dir_all(dir.path().join("src/domain")).unwrap();
+        std::fs::create_dir_all(dir.path().join("src/adapters")).unwrap();
+        std::fs::write(
+            dir.path().join("src/domain/order.ts"),
+            "import { Db } from '../adapters/db';\nexport const x = new Db();\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/adapters/db.ts"),
+            "export class Db {}\n",
+        )
+        .unwrap();
+        review_config(
+            dir.path(),
+            r#"[[rules.custom]]
+id = "no-adapter-leak"
+kind = "forbid_dependency"
+from = "domain/**"
+to = "adapters/**"
+severity = "warn"
+message = "Keep adapters out of domain"
+[[rules.custom]]
+id = "needs-owners"
+kind = "forbid_dependency"
+from = "owner:@team/core"
+to = "adapters/**"
+severity = "warn"
+"#,
+        );
+        dir
+    }
+
+    #[tokio::test]
+    async fn architecture_findings_filters_fitness_rule_and_fetches_fitness_details() {
+        use crate::finding_tools::{ArchitectureFindingParams, ArchitectureFindingsParams};
+
+        let dir = write_fitness_and_cycle_repo();
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+        let raw = handler
+            .architecture_findings(Parameters(ArchitectureFindingsParams {
+                kind: Some("fitness_rule".into()),
+                ..Default::default()
+            }))
+            .await
+            .expect("architecture_findings(kind=fitness_rule) must succeed");
+        let list: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(list["total"], 2, "{list}");
+        let items = list["items"].as_array().unwrap();
+        assert!(
+            items.iter().all(|i| i["finding_kind"] == "fitness_rule"),
+            "only fitness_rule findings may pass kind filter: {list}"
+        );
+        let fitness_id = items
+            .iter()
+            .find_map(|i| {
+                let id = i["id"].as_str()?;
+                id.starts_with("fitness:no-adapter-leak:")
+                    .then(|| id.to_string())
+            })
+            .unwrap_or_else(|| panic!("expected fitness:no-adapter-leak:* id in {list}"));
+        let unmeasured_id = "fitness-unmeasured:needs-owners:codeowners".to_string();
+        assert!(
+            items.iter().any(|i| i["id"] == unmeasured_id),
+            "expected {unmeasured_id} in {list}"
+        );
+
+        for target_id in [&unmeasured_id, &fitness_id] {
+            let detail_raw = handler
+                .architecture_finding(Parameters(ArchitectureFindingParams {
+                    finding_id: target_id.clone(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap_or_else(|e| panic!("architecture_finding({target_id}) failed: {e:?}"));
+            let detail: Value = serde_json::from_str(&detail_raw).unwrap();
+            assert_ne!(detail["status"], "not_found", "{detail}");
+            assert_eq!(detail["metadata"]["finding_id"], *target_id);
+            assert_eq!(detail["items"][0]["id"], *target_id);
+            assert_eq!(detail["items"][0]["finding_kind"], "fitness_rule");
+        }
+
+        let bad = handler
+            .architecture_finding(Parameters(ArchitectureFindingParams {
+                finding_id: "fitness:../etc/passwd".into(),
+                ..Default::default()
+            }))
+            .await
+            .expect_err("traversal fitness finding_id must be rejected");
+        assert_eq!(bad.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn performance_limitations_mention_rust_alongside_java_and_csharp() {
+        let dir = tempdir().unwrap();
+        write_cyclic_project(dir.path());
+        review_config(dir.path(), "");
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+        let value = review_tool(&handler, "performance", json!({}))
+            .await
+            .unwrap();
+        let limitations = value["limitations"].as_array().unwrap();
+        let msd = limitations
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|line| line.contains("Main Sequence Distance"))
+            .expect("performance report must include Main Sequence Distance limitation");
+        for lang in ["Java", "C#", "Rust"] {
+            assert!(
+                msd.contains(lang),
+                "Main Sequence Distance limitation misses {lang}: {msd}"
+            );
+        }
+        assert!(
+            !msd.contains("Java/C# types") && !msd.contains("Java/C# only"),
+            "Main Sequence Distance limitation still restricts to Java/C#: {msd}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod path_param_tests {
+    use std::path::{Path, PathBuf};
+
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::ErrorCode;
+    use serde_json::{Value, json};
+    use tempfile::tempdir;
+
+    use crate::base_params::*;
+    use crate::server::ArchguardTools;
+
+    fn write_ts_subproject(
+        dir: &Path,
+        mod_a: &str,
+        file_a: &str,
+        mod_b: &str,
+        file_b: &str,
+        layer_a: &str,
+        layer_b: &str,
+    ) {
+        std::fs::create_dir_all(dir.join("src").join(mod_a)).expect("mkdir mod_a");
+        std::fs::create_dir_all(dir.join("src").join(mod_b)).expect("mkdir mod_b");
+        std::fs::write(
+            dir.join(format!("src/{mod_a}/{file_a}.ts")),
+            format!(
+                "import {{ {file_b} }} from \"../{mod_b}/{file_b}\";\nexport const {file_a} = (): number => {file_b}();\n"
+            ),
+        )
+        .expect("write mod_a");
+        std::fs::write(
+            dir.join(format!("src/{mod_b}/{file_b}.ts")),
+            format!(
+                "import {{ {file_a} }} from \"../{mod_a}/{file_a}\";\nexport const {file_b} = (): number => {file_a}();\n"
+            ),
+        )
+        .expect("write mod_b");
+        std::fs::write(
+            dir.join("archguard.toml"),
+            format!(
+                "derive_layers = false\n\
+                 [project]\n\
+                 source_roots = [\"src\"]\n\
+                 languages = [\"ts\"]\n\
+                 [modules]\n\
+                 depth = 0\n\
+                 [rules]\n\
+                 deny_cycles = \"module\"\n\
+                 [[layers]]\n\
+                 name = \"{layer_a}\"\n\
+                 contains = [\"{mod_a}\", \"{mod_a}/**\"]\n\
+                 may_depend_on = [\"{layer_b}\"]\n\
+                 [[layers]]\n\
+                 name = \"{layer_b}\"\n\
+                 contains = [\"{mod_b}\", \"{mod_b}/**\"]\n\
+                 may_depend_on = []\n"
+            ),
+        )
+        .expect("write archguard.toml");
+    }
+
+    fn write_snapshot_file(dir: &Path, timestamp: u64, sha: &str, tag: &str, edges: u32) {
+        let history = dir.join(".archguard/history");
+        std::fs::create_dir_all(&history).expect("mkdir history");
+        let snapshot = archguard_engine::Snapshot {
+            analysis_scope: None,
+            schema_version: 1,
+            timestamp,
+            git_sha: sha.to_string(),
+            tag: Some(tag.to_string()),
+            nodes: 2,
+            edges,
+            sccs: 1,
+            largest_scc: 2,
+            acd: 2.0,
+            nccd: 1.0,
+            cycle_hashes: vec![],
+            review_kpis: None,
+            ..Default::default()
+        };
+        std::fs::write(
+            history.join(format!("{timestamp}-{sha}.json")),
+            serde_json::to_string(&snapshot).expect("serialize snapshot"),
+        )
+        .expect("write snapshot");
+    }
+
+    fn multi_project_root() -> (PathBuf, PathBuf, tempfile::TempDir) {
+        let base = tempdir().expect("tempdir");
+        let workspace = base.path().join("workspace");
+        let outside = base.path().join("outside");
+        let proj_a = workspace.join("proj-a");
+        let proj_b = workspace.join("proj-b");
+        write_ts_subproject(
+            &proj_a,
+            "alpha_app",
+            "one",
+            "alpha_lib",
+            "two",
+            "alpha-app",
+            "alpha-lib",
+        );
+        write_ts_subproject(
+            &proj_b,
+            "beta_api",
+            "entry",
+            "beta_core",
+            "helper",
+            "beta-api",
+            "beta-core",
+        );
+        write_ts_subproject(&outside, "out_a", "x", "out_b", "y", "out-a", "out-b");
+        write_snapshot_file(&workspace, 50, "0000000", "root-snap", 9);
+        write_snapshot_file(&proj_a, 100, "aaaa111", "proj-a-snap", 2);
+        write_snapshot_file(&proj_b, 200, "bbbb222", "proj-b-snap", 5);
+        write_snapshot_file(&outside, 300, "cccc333", "outside-snap", 7);
+        (workspace, outside, base)
+    }
+
+    fn sorted_strings(values: &[Value]) -> Vec<&str> {
+        let mut out: Vec<&str> = values.iter().map(|v| v.as_str().unwrap()).collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn base_param_structs_accept_path_field_and_expose_schema() {
+        let tools = ArchguardTools::full_router().list_all();
+        for name in [
+            "cycles_list",
+            "cycle_get",
+            "metrics",
+            "module_neighborhood",
+            "edge_evidence",
+            "suggest_cuts",
+            "config_view",
+            "graph_expand",
+            "dsm",
+            "trend",
+        ] {
+            let tool = tools
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"));
+            let schema = serde_json::to_value(&tool.input_schema).expect("tool schema json");
+            assert!(
+                schema["properties"].get("path").is_some(),
+                "tool `{name}` schema must expose `path`: {schema}"
+            );
+        }
+        let payload = json!({"path": "proj-b"});
+        assert_eq!(
+            serde_json::from_value::<CyclesListParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<CycleGetParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<MetricsParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<NeighborhoodParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<EdgeEvidenceParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<SuggestCutsParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<ConfigViewParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<GraphExpandParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<DsmParams>(payload.clone())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+        assert_eq!(
+            serde_json::from_value::<TrendParams>(payload)
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("proj-b")
+        );
+    }
+
+    #[tokio::test]
+    async fn base_graph_tools_with_path_target_only_selected_subproject() {
+        let (workspace, _outside, _base) = multi_project_root();
+        let handler = ArchguardTools::new(workspace);
+
+        let metrics: Value = serde_json::from_str(
+            &handler
+                .metrics(Parameters(MetricsParams {
+                    path: Some("proj-b".into()),
+                    module: None,
+                    top: None,
+                }))
+                .await
+                .expect("metrics(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(metrics["total"], 2, "{metrics}");
+        let mut modules: Vec<&str> = metrics["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["module"].as_str().unwrap())
+            .collect();
+        modules.sort_unstable();
+        assert_eq!(modules, ["beta_api", "beta_core"], "{metrics}");
+        assert!(
+            handler
+                .metrics(Parameters(MetricsParams {
+                    path: Some("proj-b".into()),
+                    module: Some("alpha_app".into()),
+                    top: None,
+                }))
+                .await
+                .is_err(),
+            "proj-a modules must not be visible under path=proj-b"
+        );
+
+        let dsm: Value = serde_json::from_str(
+            &handler
+                .dsm(Parameters(DsmParams {
+                    path: Some("proj-b".into()),
+                    expanded: vec![],
+                    within: None,
+                }))
+                .await
+                .expect("dsm(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(
+            sorted_strings(dsm["order"].as_array().unwrap()),
+            ["beta_api", "beta_core"],
+            "{dsm}"
+        );
+        assert_eq!(dsm["cells"].as_array().unwrap().len(), 2, "{dsm}");
+
+        let list: Value = serde_json::from_str(
+            &handler
+                .cycles_list(Parameters(CyclesListParams {
+                    path: Some("proj-b".into()),
+                    ..Default::default()
+                }))
+                .await
+                .expect("cycles_list(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(list["total"], 1, "{list}");
+        let cycle = &list["cycles"][0];
+        assert_eq!(
+            sorted_strings(cycle["sample_nodes"].as_array().unwrap()),
+            ["beta_api", "beta_core"],
+            "{list}"
+        );
+        let cycle_id = cycle["id"].as_str().unwrap().to_string();
+
+        let detail: Value = serde_json::from_str(
+            &handler
+                .cycle_get(Parameters(CycleGetParams {
+                    path: Some("proj-b".into()),
+                    cycle_id: Some(cycle_id.clone()),
+                    level: None,
+                }))
+                .await
+                .expect("cycle_get(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(
+            sorted_strings(detail["nodes"].as_array().unwrap()),
+            ["beta_api", "beta_core"],
+            "{detail}"
+        );
+        assert!(!detail.to_string().contains("alpha_app"), "{detail}");
+
+        let cuts: Value = serde_json::from_str(
+            &handler
+                .suggest_cuts(Parameters(SuggestCutsParams {
+                    path: Some("proj-b".into()),
+                    cycle_id: Some(cycle_id),
+                    level: None,
+                    max: None,
+                    plans: None,
+                }))
+                .await
+                .expect("suggest_cuts(proj-b)"),
+        )
+        .unwrap();
+        let cut_list = cuts["cuts"].as_array().unwrap();
+        assert!(!cut_list.is_empty(), "{cuts}");
+        for cut in cut_list {
+            let from = cut["from"].as_str().unwrap();
+            let to = cut["to"].as_str().unwrap();
+            assert!(
+                matches!(from, "beta_api" | "beta_core") && matches!(to, "beta_api" | "beta_core"),
+                "unexpected cut endpoints outside proj-b: {cuts}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn base_detail_config_and_trend_tools_with_path_target_only_selected_subproject() {
+        let (workspace, _outside, _base) = multi_project_root();
+        let handler = ArchguardTools::new(workspace);
+
+        let neighborhood: Value = serde_json::from_str(
+            &handler
+                .module_neighborhood(Parameters(NeighborhoodParams {
+                    path: Some("proj-b".into()),
+                    module: Some("beta_api".into()),
+                    depth: Some(1),
+                    direction: Some("both".into()),
+                }))
+                .await
+                .expect("module_neighborhood(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(neighborhood["module"], "beta_api");
+        assert_eq!(
+            neighborhood["nodes"],
+            json!(["beta_api", "beta_core"]),
+            "{neighborhood}"
+        );
+
+        let evidence: Value = serde_json::from_str(
+            &handler
+                .edge_evidence(Parameters(EdgeEvidenceParams {
+                    path: Some("proj-b".into()),
+                    from: Some("beta_api".into()),
+                    to: Some("beta_core".into()),
+                }))
+                .await
+                .expect("edge_evidence(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(
+            evidence["refs"][0]["file"], "beta_api/entry.ts",
+            "{evidence}"
+        );
+        assert!(
+            evidence["refs"][0]["raw"]
+                .as_str()
+                .unwrap()
+                .contains("../beta_core/helper"),
+            "{evidence}"
+        );
+
+        let config: Value = serde_json::from_str(
+            &handler
+                .config_view(Parameters(ConfigViewParams {
+                    path: Some("proj-b".into()),
+                    section: Some("layers".into()),
+                }))
+                .await
+                .expect("config_view(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(config["derive_layers"], false, "{config}");
+        let layers: Vec<&str> = config["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(layers, ["beta-api", "beta-core"], "{config}");
+
+        let expanded: Value = serde_json::from_str(
+            &handler
+                .graph_expand(Parameters(GraphExpandParams {
+                    path: Some("proj-b".into()),
+                    node: Some("beta_api".into()),
+                    expanded: vec![],
+                }))
+                .await
+                .expect("graph_expand(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(expanded["node"], "beta_api", "{expanded}");
+        assert_eq!(
+            expanded["nodes"],
+            json!(["beta_api/entry.ts"]),
+            "{expanded}"
+        );
+        assert!(!expanded.to_string().contains("alpha_app"), "{expanded}");
+
+        let trend: Value = serde_json::from_str(
+            &handler
+                .trend(Parameters(TrendParams {
+                    path: Some("proj-b".into()),
+                    last: None,
+                }))
+                .await
+                .expect("trend(proj-b)"),
+        )
+        .unwrap();
+        assert_eq!(trend["count"], 1, "{trend}");
+        assert_eq!(trend["snapshots"][0]["tag"], "proj-b-snap", "{trend}");
+        assert_eq!(trend["snapshots"][0]["edges"], 5, "{trend}");
+    }
+
+    #[tokio::test]
+    async fn base_tools_with_path_reject_traversal_outside_server_root() {
+        let (workspace, _outside, _base) = multi_project_root();
+        let handler = ArchguardTools::new(workspace);
+        let escape = Some("../outside".to_string());
+
+        let results = [
+            (
+                "cycles_list",
+                handler
+                    .cycles_list(Parameters(CyclesListParams {
+                        path: escape.clone(),
+                        ..Default::default()
+                    }))
+                    .await,
+            ),
+            (
+                "cycle_get",
+                handler
+                    .cycle_get(Parameters(CycleGetParams {
+                        path: escape.clone(),
+                        cycle_id: Some("scc-1".into()),
+                        level: None,
+                    }))
+                    .await,
+            ),
+            (
+                "metrics",
+                handler
+                    .metrics(Parameters(MetricsParams {
+                        path: escape.clone(),
+                        module: None,
+                        top: None,
+                    }))
+                    .await,
+            ),
+            (
+                "module_neighborhood",
+                handler
+                    .module_neighborhood(Parameters(NeighborhoodParams {
+                        path: escape.clone(),
+                        module: Some("out_a".into()),
+                        depth: Some(1),
+                        direction: None,
+                    }))
+                    .await,
+            ),
+            (
+                "edge_evidence",
+                handler
+                    .edge_evidence(Parameters(EdgeEvidenceParams {
+                        path: escape.clone(),
+                        from: Some("out_a".into()),
+                        to: Some("out_b".into()),
+                    }))
+                    .await,
+            ),
+            (
+                "suggest_cuts",
+                handler
+                    .suggest_cuts(Parameters(SuggestCutsParams {
+                        path: escape.clone(),
+                        cycle_id: Some("scc-1".into()),
+                        level: None,
+                        max: None,
+                        plans: None,
+                    }))
+                    .await,
+            ),
+            (
+                "config_view",
+                handler
+                    .config_view(Parameters(ConfigViewParams {
+                        path: escape.clone(),
+                        section: None,
+                    }))
+                    .await,
+            ),
+            (
+                "graph_expand",
+                handler
+                    .graph_expand(Parameters(GraphExpandParams {
+                        path: escape.clone(),
+                        node: Some("out_a".into()),
+                        expanded: vec![],
+                    }))
+                    .await,
+            ),
+            (
+                "dsm",
+                handler
+                    .dsm(Parameters(DsmParams {
+                        path: escape.clone(),
+                        expanded: vec![],
+                        within: None,
+                    }))
+                    .await,
+            ),
+            (
+                "trend",
+                handler
+                    .trend(Parameters(TrendParams {
+                        path: escape,
+                        last: None,
+                    }))
+                    .await,
+            ),
+        ];
+
+        for (name, res) in results {
+            let err = match res {
+                Ok(val) => panic!("expected traversal error for {name}, got ok: {val}"),
+                Err(err) => err,
+            };
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{name}: {}",
+                err.message
+            );
+            assert!(
+                err.message.contains("outside the server root"),
+                "{name}: {}",
+                err.message
+            );
+        }
     }
 }

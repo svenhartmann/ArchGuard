@@ -22,6 +22,7 @@ use std::path::Path;
 // re-exported so engine consumers keep a single import site.
 pub use archguard_core::ReviewKpis;
 
+use crate::dep_inventory::dependency_inventory_with_excludes as dep_inventory;
 use archguard_analysis::{
     Scc, find_sccs, health_index, hub_gini, infer_layers, layer_drift, leaky_encapsulation,
     propagation_cost_with_sccs, sdp_violations, tangledness_with_sccs,
@@ -146,18 +147,11 @@ pub(crate) fn compute_review_kpis_with_view(
     let sdp = sdp_violations(view);
     let pc = propagation_cost_with_sccs(view, sccs);
 
-    let declared: Vec<LayerConfig> = config
-        .layers
-        .iter()
-        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
-        .cloned()
-        .collect();
-    let drift = (!declared.is_empty())
-        .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
+    let drift = compute_layer_drift(config, view, sccs);
 
     let (risk_gaps, overall_coverage) =
         crate::risk_gap::risk_coverage_summary(root, config, full, RISK_TOP)?;
-    let inventory = crate::dep_inventory::dependency_inventory(root);
+    let inventory = dep_inventory(root, &config.project.exclude);
     let dependencies = (inventory.total > 0).then_some(inventory);
 
     // Declared `[review] health_weights` drive the index; unconfigured
@@ -215,14 +209,7 @@ pub(crate) fn compute_review_kpis_historical(
     let hubs = hub_gini(view);
     let sdp = sdp_violations(view);
     let pc = propagation_cost_with_sccs(view, sccs);
-    let declared: Vec<LayerConfig> = config
-        .layers
-        .iter()
-        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
-        .cloned()
-        .collect();
-    let drift = (!declared.is_empty())
-        .then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view));
+    let drift = compute_layer_drift(config, view, sccs);
     let weights = config
         .review
         .health_weights
@@ -252,6 +239,25 @@ pub(crate) fn compute_review_kpis_historical(
         dependencies: None,
         health: Some(health),
     }
+}
+
+/// Compute structural layer drift only when layer derivation is enabled and
+/// at least one declared layer exists; disabled derivation leaves it `None`.
+fn compute_layer_drift(
+    config: &Config,
+    view: &Graph,
+    sccs: &[Scc],
+) -> Option<archguard_core::LayerDrift> {
+    if !config.derive_layers {
+        return None;
+    }
+    let declared: Vec<LayerConfig> = config
+        .layers
+        .iter()
+        .filter(|layer| layer.origin == archguard_core::LayerOrigin::Declared)
+        .cloned()
+        .collect();
+    (!declared.is_empty()).then(|| layer_drift(&declared, &infer_layers(view, sccs).layers, view))
 }
 
 /// Debt density over everything the scan covered.
@@ -591,5 +597,111 @@ mod tests {
             lang: None,
         };
         assert_eq!(node.name, "x");
+    }
+
+    #[test]
+    fn review_kpis_dependencies_respects_project_exclude() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry\"\n")
+        };
+        write(
+            ".archguard/archguard.toml",
+            "[project]\nexclude = [\"**/examples/**\"]\n",
+        );
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write("examples/demo/Cargo.lock", &lock("demo-cargo", "0.1.0"));
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let loaded = crate::config::load_config(None, dir.path()).expect("load config");
+        let kpis = compute_review_kpis_from_scans(
+            dir.path(),
+            &loaded.config,
+            &empty_graph(),
+            FileScans::default(),
+        )
+        .expect("computes");
+        let deps = kpis
+            .dependencies
+            .as_ref()
+            .expect("root and lookalike manifests counted");
+        let names: Vec<&str> = deps.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["lookalike-cargo", "serde"]);
+        assert_eq!(deps.total, 2);
+        assert!(!deps.by_ecosystem.contains_key("npm"));
+    }
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn layer_drift_respects_derive_layers_flag() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let node = |id, name: &str| Node {
+            id: NodeId(id),
+            name: name.to_string(),
+            kind: NodeKind::File,
+            parent: None,
+            lang: None,
+        };
+        let layer = |name: &str, glob: &str| LayerConfig {
+            name: name.to_string(),
+            contains: vec![glob.to_string()],
+            may_depend_on: Vec::new(),
+            origin: archguard_core::LayerOrigin::Declared,
+        };
+        let graph = Graph {
+            nodes: vec![node(0, "core/types.rs"), node(1, "engine/app.rs")],
+            edges: vec![archguard_core::Edge {
+                from: NodeId(1),
+                to: NodeId(0),
+                refs: Vec::new(),
+                count: None,
+            }],
+            ..empty_graph()
+        };
+        let mut cfg = Config::default();
+        cfg.layers = vec![layer("core", "core/**"), layer("engine", "engine/**")];
+
+        cfg.derive_layers = false;
+        let disabled =
+            compute_review_kpis_from_scans(dir.path(), &cfg, &graph, FileScans::default())
+                .expect("computes with derive_layers = false");
+        assert!(
+            disabled.layer_drift.is_none(),
+            "derive_layers=false: {:?}",
+            disabled.layer_drift
+        );
+        let hist_disabled =
+            compute_review_kpis_historical(&cfg, &graph, FileScans::default(), &graph, &[]);
+        assert!(
+            hist_disabled.layer_drift.is_none(),
+            "historical derive_layers=false"
+        );
+
+        cfg.derive_layers = true;
+        let enabled =
+            compute_review_kpis_from_scans(dir.path(), &cfg, &graph, FileScans::default())
+                .expect("computes with derive_layers = true");
+        assert!(
+            enabled.layer_drift.is_some(),
+            "derive_layers=true must compute layer_drift"
+        );
+        let hist_enabled =
+            compute_review_kpis_historical(&cfg, &graph, FileScans::default(), &graph, &[]);
+        assert!(
+            hist_enabled.layer_drift.is_some(),
+            "historical derive_layers=true"
+        );
     }
 }

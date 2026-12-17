@@ -60,7 +60,7 @@ impl ArchguardTools {
         Parameters(params): Parameters<CyclesListParams>,
     ) -> Result<String, ErrorData> {
         let level = parse_level(params.level.as_deref())?;
-        let (_graph, report) = self.analyze(None, level)?;
+        let (_graph, report) = self.analyze(params.path.as_deref(), level)?;
         let mut findings: Vec<&Finding> = report
             .findings
             .iter()
@@ -102,7 +102,7 @@ impl ArchguardTools {
     ) -> Result<String, ErrorData> {
         let cycle_id = tools::required_str(&params.cycle_id, "cycle_id")?;
         let level = parse_level(params.level.as_deref())?;
-        let run = tools::Run::at(&self.root, None, level)?;
+        let run = tools::Run::at(&self.root, params.path.as_deref(), level)?;
         // `file-`/`module-` ids are the deny_cycles gate view of the other level.
         let module_view;
         let graph = if cycle_id.starts_with("file-") {
@@ -175,7 +175,7 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<MetricsParams>,
     ) -> Result<String, ErrorData> {
-        let run = tools::analyze_run(&self.root, None)?;
+        let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let top = params.top.unwrap_or(DEFAULT_LIMIT);
         let value = tools::metrics_value(&run.report, params.module.as_deref(), top)?;
         Ok(tools::guarded(&value).to_string())
@@ -190,7 +190,7 @@ impl ArchguardTools {
         Parameters(params): Parameters<NeighborhoodParams>,
     ) -> Result<String, ErrorData> {
         let module = tools::required_str(&params.module, "module")?;
-        let run = tools::analyze_run(&self.root, None)?;
+        let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let direction = tools::parse_direction(params.direction.as_deref())?;
         let value =
             tools::neighborhood_value(&run.view, module, params.depth.unwrap_or(1), direction)?;
@@ -207,7 +207,7 @@ impl ArchguardTools {
     ) -> Result<String, ErrorData> {
         let from = tools::required_str(&params.from, "from")?;
         let to = tools::required_str(&params.to, "to")?;
-        let run = tools::analyze_run(&self.root, None)?;
+        let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let value = tools::edge_evidence_value(&run.view, from, to)?;
         Ok(tools::guarded(&value).to_string())
     }
@@ -222,7 +222,7 @@ impl ArchguardTools {
     ) -> Result<String, ErrorData> {
         let cycle_id = tools::required_str(&params.cycle_id, "cycle_id")?;
         let level = parse_level(params.level.as_deref())?;
-        let run = tools::Run::at(&self.root, None, level)?;
+        let run = tools::Run::at(&self.root, params.path.as_deref(), level)?;
         let mut value = tools::suggest_cuts_value(&run.report, cycle_id, params.max)?;
         // As `archguard suggest --plans`; the id was checked just above.
         let finding = run.report.findings.iter().find(|f| f.id == cycle_id);
@@ -264,7 +264,7 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<ConfigViewParams>,
     ) -> Result<String, ErrorData> {
-        let run = tools::analyze_run(&self.root, None)?;
+        let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let value = tools::config_view_value(
             &run.file_graph,
             &run.report,
@@ -284,7 +284,7 @@ impl ArchguardTools {
         Parameters(params): Parameters<GraphExpandParams>,
     ) -> Result<String, ErrorData> {
         let node = tools::required_str(&params.node, "node")?;
-        let run = tools::analyze_run(&self.root, None)?;
+        let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let value =
             tools::graph_expand_value(&run.file_graph, &run.loaded, node, &params.expanded)?;
         Ok(tools::guarded(&value).to_string())
@@ -299,7 +299,7 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<DsmParams>,
     ) -> Result<String, ErrorData> {
-        let run = tools::analyze_run(&self.root, None)?;
+        let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let value = tools::dsm_value(
             &run.file_graph,
             &run.loaded,
@@ -336,13 +336,13 @@ impl ArchguardTools {
 
     /// Snapshot history as a time series (T41, Kap. 9/10.2 `trend`).
     #[tool(
-        description = "The snapshot history written by `archguard snapshot`: {last?}, oldest-first rows with git sha, tag, cycles, largest SCC, ACD and edge count; `last` keeps only the N newest rows (0 or absent = all). Reads .archguard/history — no analysis. Example: {\"last\": 10}."
+        description = "The snapshot history written by `archguard snapshot`: {path?, last?}, oldest-first rows with git sha, tag, cycles, largest SCC, ACD and edge count; `last` keeps only the N newest rows (0 or absent = all). Reads .archguard/history — no analysis. Example: {\"last\": 10}."
     )]
     pub(crate) async fn trend(
         &self,
         Parameters(params): Parameters<TrendParams>,
     ) -> Result<String, ErrorData> {
-        let root = tools::resolve_root(&self.root, None)?;
+        let root = tools::resolve_root(&self.root, params.path.as_deref())?;
         let value = tools::trend_value(&root, params.last.unwrap_or(0));
         Ok(tools::guarded(&value).to_string())
     }

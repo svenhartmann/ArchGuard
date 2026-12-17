@@ -15,7 +15,7 @@ use archguard_core::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::dep_inventory::{manifest_deps, pep503};
+use crate::dep_inventory::{manifest_deps_with_excludes, pep503};
 
 /// One third-party package, deduplicated by purl across manifests (pypi:
 /// by PEP 503 name, the first spelling found names it).
@@ -118,9 +118,15 @@ fn scope_rank(scope: Option<&str>) -> u8 {
 
 /// Build the SBOM for `root` and evaluate every component against `policy`.
 pub fn sbom(root: &Path, policy: &LicensesConfig) -> Sbom {
+    sbom_with_excludes(root, policy, &[])
+}
+
+/// Like [`sbom`], skipping directories and manifests matched by `exclude`
+/// (`[project].exclude` globs).
+pub fn sbom_with_excludes(root: &Path, policy: &LicensesConfig, exclude: &[String]) -> Sbom {
     let mut by_purl: BTreeMap<String, SbomComponent> = BTreeMap::new();
     let mut result = Sbom::default();
-    for (ecosystem, path, deps) in manifest_deps(root) {
+    for (ecosystem, path, deps) in manifest_deps_with_excludes(root, exclude) {
         let third_party: Vec<_> = deps.into_iter().filter(|d| !d.local).collect();
         if third_party.is_empty() {
             result.notes.push(format!(
@@ -133,34 +139,7 @@ pub fn sbom(root: &Path, policy: &LicensesConfig) -> Sbom {
             components: third_party.len(),
         });
         for dep in third_party {
-            // pypi: one package under several spellings is one component.
-            let key = match ecosystem.as_str() {
-                "pypi" => purl(&ecosystem, &pep503(&dep.name), dep.version.as_deref()),
-                _ => purl(&ecosystem, &dep.name, dep.version.as_deref()),
-            };
-            let purl = purl(&ecosystem, &dep.name, dep.version.as_deref());
-            let license = license_expression(&dep.licenses);
-            let component = by_purl.entry(key).or_insert_with(|| SbomComponent {
-                ecosystem: ecosystem.clone(),
-                name: dep.name.clone(),
-                version: dep.version.clone(),
-                purl,
-                license: None,
-                license_state: LicenseState::Unknown,
-                scope: dep.scope.map(str::to_string),
-                manifests: Vec::new(),
-            });
-            // The first manifest that states a licence wins.
-            if component.license.is_none() {
-                component.license = license;
-            }
-            // Required anywhere beats unknown beats optional everywhere.
-            if scope_rank(dep.scope) > scope_rank(component.scope.as_deref()) {
-                component.scope = dep.scope.map(str::to_string);
-            }
-            if !component.manifests.contains(&path) {
-                component.manifests.push(path.clone());
-            }
+            merge_component(&mut by_purl, &ecosystem, &path, dep);
         }
     }
     if result.manifests.is_empty() {
@@ -183,6 +162,42 @@ pub fn sbom(root: &Path, policy: &LicensesConfig) -> Sbom {
         result.components.push(component);
     }
     result
+}
+
+fn merge_component(
+    by_purl: &mut BTreeMap<String, SbomComponent>,
+    ecosystem: &str,
+    path: &str,
+    dep: crate::lockfiles::Dep,
+) {
+    // pypi: one package under several spellings is one component.
+    let key = match ecosystem {
+        "pypi" => purl(ecosystem, &pep503(&dep.name), dep.version.as_deref()),
+        _ => purl(ecosystem, &dep.name, dep.version.as_deref()),
+    };
+    let purl = purl(ecosystem, &dep.name, dep.version.as_deref());
+    let license = license_expression(&dep.licenses);
+    let component = by_purl.entry(key).or_insert_with(|| SbomComponent {
+        ecosystem: ecosystem.to_string(),
+        name: dep.name.clone(),
+        version: dep.version.clone(),
+        purl,
+        license: None,
+        license_state: LicenseState::Unknown,
+        scope: dep.scope.map(str::to_string),
+        manifests: Vec::new(),
+    });
+    // The first manifest that states a licence wins.
+    if component.license.is_none() {
+        component.license = license;
+    }
+    // Required anywhere beats unknown beats optional everywhere.
+    if scope_rank(dep.scope) > scope_rank(component.scope.as_deref()) {
+        component.scope = dep.scope.map(str::to_string);
+    }
+    if !component.manifests.iter().any(|m| m == path) {
+        component.manifests.push(path.to_string());
+    }
 }
 
 fn finding(id: String, severity: Severity, message: String, evidence: Vec<Ref>) -> Finding {
@@ -587,5 +602,58 @@ mod tests {
             "{:?}",
             sbom.notes
         );
+    }
+
+    #[test]
+    fn sbom_signatures_are_stable() {
+        let _: fn(&Path, &LicensesConfig) -> Sbom = sbom;
+        let _: fn(&Path, &LicensesConfig, &[String]) -> Sbom = sbom_with_excludes;
+    }
+
+    #[test]
+    fn sbom_with_excludes_skips_excluded_manifests_and_keeps_root_and_lookalike() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, content: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, content).expect("write");
+        };
+        let lock = |name: &str, ver: &str| {
+            format!(
+                "[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+            )
+        };
+        write("Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-gpl":{"version":"2.0.0","license":"GPL-3.0-only"}}}"#,
+        );
+        write("examples/demo/Cargo.lock", &lock("demo-cargo", "0.1.0"));
+        write(
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+
+        let policy = LicensesConfig {
+            deny: vec!["GPL-3.0-only".into()],
+            ..LicensesConfig::default()
+        };
+        assert_eq!(sbom(dir.path(), &policy).violations, 1);
+
+        let exclude = vec!["**/examples/**".to_string()];
+        let filtered = sbom_with_excludes(dir.path(), &policy, &exclude);
+        let purls: Vec<&str> = filtered
+            .components
+            .iter()
+            .map(|c| c.purl.as_str())
+            .collect();
+        assert_eq!(
+            purls,
+            ["pkg:cargo/lookalike-cargo@0.2.0", "pkg:cargo/serde@1.0.219"]
+        );
+        let manifests: Vec<&str> = filtered.manifests.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!(manifests, ["Cargo.lock", "my_examples_pkg/Cargo.lock"]);
+        assert_eq!(filtered.violations, 0);
+        assert!(license_findings(&filtered, &policy).is_empty());
     }
 }

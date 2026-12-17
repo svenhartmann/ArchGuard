@@ -14,6 +14,7 @@ use archguard_core::{
 };
 
 const REFLECTION_DISCLAIMER: &str = "Static call-graph screening cannot rule out callers invoked via reflection, dependency injection (DI), dynamic dispatch, serialization hooks, or external runtime wiring; treat results as screening candidates, not proof of dead code.";
+const SYNTAX_ONLY_RUST_REASON: &str = "Syntax-only Rust analysis (`syn`) does not resolve calls; set ARCHGUARD_TRUST_PROJECT_COMPILER=1 with rust-analyzer installed to enable dead-code screening.";
 
 /// External/framework entry points discovered outside the static call graph
 /// (for example HTTP/UI-flow route handlers and domain/integration event handlers).
@@ -557,6 +558,9 @@ impl<'a> ScreeningIndex<'a> {
             let owner = self.class_by_id.get(method.class_id.as_str()).copied();
             let lang = self.method_language(method, owner);
             coverage.record_symbol(&lang);
+            if coverage.is_unmeasured(&lang) {
+                continue;
+            }
             let norm_file = normalize_path(&method.file);
             let exclusion = self.method_exclusion_kind(method, owner, &lang, &norm_file);
             if exclusion == MethodExclusion::EntryPoint
@@ -597,6 +601,9 @@ impl<'a> ScreeningIndex<'a> {
                 .cloned()
                 .unwrap_or_else(|| SymbolRules::infer_class_language(class));
             coverage.record_symbol(&lang);
+            if coverage.is_unmeasured(&lang) {
+                continue;
+            }
             if self.referenced_classes.contains(class.id.as_str()) {
                 continue;
             }
@@ -641,6 +648,8 @@ enum MethodExclusion {
 
 struct CoverageEntry {
     statuses: Vec<String>,
+    has_call_resolver: bool,
+    has_syntax_only_analyzer: bool,
     total_symbols: u32,
     unresolved_calls: u32,
     unreferenced_internal: u32,
@@ -652,6 +661,8 @@ impl CoverageEntry {
     fn new() -> Self {
         Self {
             statuses: Vec::new(),
+            has_call_resolver: false,
+            has_syntax_only_analyzer: false,
             total_symbols: 0,
             unresolved_calls: 0,
             unreferenced_internal: 0,
@@ -660,15 +671,37 @@ impl CoverageEntry {
         }
     }
 
+    fn is_syntax_only(&self) -> bool {
+        self.has_syntax_only_analyzer && !self.has_call_resolver
+    }
+
+    fn effective_status(&self, fallback_status: &str) -> String {
+        if self.is_syntax_only() {
+            return "unmeasured".into();
+        }
+        merge_statuses(&self.statuses, fallback_status)
+    }
+
+    fn unmeasured_reason(&self) -> String {
+        if self.has_syntax_only_analyzer {
+            return self
+                .diagnostics
+                .iter()
+                .find(|d| d.contains("ARCHGUARD_TRUST_PROJECT_COMPILER=1"))
+                .cloned()
+                .unwrap_or_else(|| SYNTAX_ONLY_RUST_REASON.into());
+        }
+        self.diagnostics
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Call analyzer unavailable for this language.".into())
+    }
+
     fn into_coverage(self, language: String, fallback_status: &str) -> DeadCodeLanguageCoverage {
-        let status = merge_statuses(&self.statuses, fallback_status);
+        let status = self.effective_status(fallback_status);
         let measured = status != "unmeasured";
         let reason = match status.as_str() {
-            "unmeasured" => self
-                .diagnostics
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "Call analyzer unavailable for this language.".into()),
+            "unmeasured" => self.unmeasured_reason(),
             "partial" => {
                 "Static call resolution is partial; unresolved calls may reference reported symbols."
                     .into()
@@ -700,7 +733,12 @@ impl CoverageBuilder {
             let entry = entries
                 .entry(analyzer.language.clone())
                 .or_insert_with(CoverageEntry::new);
-            entry.statuses.push(analyzer.status.clone());
+            if is_syntax_only_backend(&analyzer.backend) {
+                entry.has_syntax_only_analyzer = true;
+            } else {
+                entry.has_call_resolver = true;
+                entry.statuses.push(analyzer.status.clone());
+            }
             entry
                 .diagnostics
                 .extend(analyzer.diagnostics.iter().cloned());
@@ -724,6 +762,12 @@ impl CoverageBuilder {
             fallback_status: calls.status.clone(),
             entries,
         }
+    }
+
+    fn is_unmeasured(&self, lang: &str) -> bool {
+        self.entries
+            .get(lang)
+            .is_some_and(|e| e.effective_status(&self.fallback_status) == "unmeasured")
     }
 
     fn record_symbol(&mut self, lang: &str) {
@@ -845,7 +889,7 @@ impl SymbolRules {
         let file = norm_path.rsplit('/').next().unwrap_or(norm_path);
         let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
         matches!(stem, "test" | "tests")
-            || stem.starts_with("test_")
+            || (file.ends_with(".py") && stem.starts_with("test_"))
             || stem.ends_with("_test")
             || stem.ends_with("_tests")
             || stem.ends_with(".test")
@@ -1090,6 +1134,10 @@ fn sort_unreferenced(items: &mut [UnreferencedSymbol]) {
             &b.symbol_id,
         ))
     });
+}
+
+fn is_syntax_only_backend(backend: &str) -> bool {
+    backend.trim().eq_ignore_ascii_case("syn")
 }
 
 fn merge_statuses(statuses: &[String], fallback: &str) -> String {

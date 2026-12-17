@@ -271,6 +271,16 @@ fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
     }
 }
 
+fn rust_calls_with_active_resolver(root: &std::path::Path, config: &Config) -> CallAnalysis {
+    let mut calls = archguard_semantic::analyze_calls(root, config);
+    for analyzer in &mut calls.analyzers {
+        if analyzer.language == "rust" && analyzer.backend == "syn" {
+            analyzer.backend = "syn + rust-analyzer scip".into();
+        }
+    }
+    calls
+}
+
 #[test]
 fn rust_dead_code_excludes_trait_impls_serde_hooks_cfg_and_tests_but_keeps_truly_dead() {
     let dir = tempfile::tempdir().unwrap();
@@ -435,7 +445,10 @@ struct UnusedInternal;
         ],
     );
 
-    let report = analyze_dead_code(dir.path(), &Config::default()).expect("dead-code report");
+    let config = Config::default();
+    let calls = rust_calls_with_active_resolver(dir.path(), &config);
+    let report =
+        analyze_dead_code_with_calls(dir.path(), &config, &calls).expect("dead-code report");
     let internal: Vec<(&str, &str)> = report
         .internal_unreferenced
         .iter()
@@ -584,7 +597,10 @@ impl ExportedStruct {
         ],
     );
 
-    let report = analyze_dead_code(dir.path(), &Config::default()).expect("dead-code report");
+    let config = Config::default();
+    let calls = rust_calls_with_active_resolver(dir.path(), &config);
+    let report =
+        analyze_dead_code_with_calls(dir.path(), &config, &calls).expect("dead-code report");
     let internal: Vec<(&str, &str)> = report
         .internal_unreferenced
         .iter()
@@ -645,4 +661,44 @@ impl ExportedStruct {
             "internal symbol {sym:?} must NOT appear in exported_unreferenced, got exported={exported:?}"
         );
     }
+}
+
+#[test]
+fn rust_analyze_dead_code_without_call_resolver_reports_unmeasured_with_zero_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[(
+            "src/lib.rs",
+            "pub struct ExportedApi;\nstruct InternalHelper;\npub fn public_fn() {}\nfn private_fn() {}\n",
+        )],
+    );
+
+    let report = analyze_dead_code(dir.path(), &Config::default()).expect("dead-code report");
+    let rust = report
+        .language_coverage
+        .iter()
+        .find(|c| c.language == "rust")
+        .expect("rust language coverage");
+
+    assert_eq!(rust.status, "unmeasured");
+    assert!(!rust.measured);
+    assert!(rust.total_symbols >= 4, "got {}", rust.total_symbols);
+    assert_eq!(rust.unreferenced_internal, 0);
+    assert_eq!(rust.unreferenced_exported, 0);
+    assert!(
+        rust.reason.contains("ARCHGUARD_TRUST_PROJECT_COMPILER=1"),
+        "reason must hint ARCHGUARD_TRUST_PROJECT_COMPILER=1, got: {:?}",
+        rust.reason
+    );
+    assert!(report.internal_unreferenced.is_empty());
+    assert!(report.exported_unreferenced.is_empty());
+    assert!(
+        report
+            .limitations
+            .iter()
+            .any(|l| l.to_ascii_lowercase().contains("rust")),
+        "limitations should mention unmeasured rust: {:?}",
+        report.limitations
+    );
 }

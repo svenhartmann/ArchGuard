@@ -2,6 +2,7 @@
 //! aliases of a project's `tnsnames.ora`. Only host, port and service name are kept;
 //! every other key, credentials included, is dropped.
 
+use archguard_flow_common::support::Discovery;
 use std::{collections::BTreeMap, fs, path::Path};
 
 /// Deepest parenthesis nesting read; real descriptors stay below five.
@@ -141,28 +142,29 @@ pub(super) struct Tns {
     pub problems: Vec<(String, String)>,
 }
 
-/// The aliases of every `tnsnames.ora` under `root`.
-pub(super) fn load(root: &Path) -> Tns {
+/// The aliases of every `tnsnames.ora` under `root` allowed by `discovery`.
+pub(super) fn load(root: &Path, discovery: &Discovery) -> Tns {
     let mut out = Tns::default();
-    let files = ignore::WalkBuilder::new(root)
-        .max_depth(Some(8))
-        .sort_by_file_name(Ord::cmp)
-        .build()
-        .flatten()
-        .filter(|e| e.file_name().eq_ignore_ascii_case("tnsnames.ora"))
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()));
+    let cached = discovery.walk_cached(root);
+    let files = cached.entries.iter().filter(|entry| {
+        entry.is_file
+            && entry.rel.split('/').count() <= MAX_DEPTH
+            && entry
+                .path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("tnsnames.ora"))
+    });
     for entry in files {
         out.files += 1;
-        let name = entry.path().strip_prefix(root).unwrap_or(entry.path());
-        let file = name.to_string_lossy().into_owned();
-        let text = match entry.metadata() {
+        let file = entry.rel.clone();
+        let text = match fs::metadata(&entry.path) {
             Ok(m) if m.len() > MAX_TNS_BYTES => {
                 let msg =
                     "tnsnames.ora is larger than 64 KiB and was not read; its aliases are unknown.";
                 out.problems.push((file, msg.into()));
                 continue;
             }
-            _ => fs::read_to_string(entry.path()),
+            _ => fs::read_to_string(&entry.path),
         };
         let Ok(text) = text else {
             let msg = "tnsnames.ora could not be read as UTF-8 text; its aliases are unknown.";

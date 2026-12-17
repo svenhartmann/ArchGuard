@@ -248,7 +248,7 @@ pub fn check_gate_findings_in(
     let policy = &config.licenses;
     if policy.is_active() {
         findings.extend(crate::sbom::license_findings(
-            &crate::sbom::sbom(root, policy),
+            &crate::sbom::sbom_with_excludes(root, policy, &config.project.exclude),
             policy,
         ));
     }

@@ -31,6 +31,7 @@ use serde::Deserialize;
 
 use crate::lockfiles::{Dep, csproj_deps, dep, lockfile_deps, scope};
 
+use archguard_core::Excludes;
 /// The inventory types live in core (the `Graph` payload field needs
 /// them there); re-exported so engine consumers keep a single import site.
 pub use archguard_core::{DependencyInventory, ExternalDependency};
@@ -97,62 +98,95 @@ const SUPERSEDED_BY: &[(&str, &[&str])] = &[
     (".csproj", &["packages.lock.json"]),
 ];
 
-/// Find every manifest below `root` (build artifacts, dependency caches and
-/// test data skipped, symlinks neither followed nor read, so the walk
-/// cannot loop or leave the root), deterministic order by path.
-fn find_manifests(root: &Path) -> Vec<(String, PathBuf)> {
-    fn known(name: &str) -> Option<&'static str> {
-        match name {
-            "Cargo.lock" => Some("cargo"),
-            "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml" => Some("npm"),
-            "pyproject.toml" | "poetry.lock" | "uv.lock" => Some("pypi"),
-            "composer.json" | "composer.lock" => Some("composer"),
-            "pom.xml" | "gradle.lockfile" => Some("maven"),
-            "packages.lock.json" => Some("nuget"),
-            "go.mod" => Some("golang"),
-            other if other.ends_with(".csproj") => Some("nuget"),
-            other if other.starts_with("requirements") && other.ends_with(".txt") => Some("pypi"),
-            _ => None,
-        }
+fn is_excluded(root: &Path, path: &Path, is_dir: bool, excludes: Option<&Excludes>) -> bool {
+    excludes.is_some_and(|ex| {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        ex.is_match(&rel, is_dir)
+    })
+}
+
+fn known_manifest(name: &str) -> Option<&'static str> {
+    match name {
+        "Cargo.lock" => Some("cargo"),
+        "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml" => Some("npm"),
+        "pyproject.toml" | "poetry.lock" | "uv.lock" => Some("pypi"),
+        "composer.json" | "composer.lock" => Some("composer"),
+        "pom.xml" | "gradle.lockfile" => Some("maven"),
+        "packages.lock.json" => Some("nuget"),
+        "go.mod" => Some("golang"),
+        other if other.ends_with(".csproj") => Some("nuget"),
+        other if other.starts_with("requirements") && other.ends_with(".txt") => Some("pypi"),
+        _ => None,
     }
-    fn superseded(path: &Path, name: &str) -> bool {
-        SUPERSEDED_BY.iter().any(|(manifest, locks)| {
-            (name.starts_with(manifest) || name.ends_with(manifest))
-                && locks.iter().any(|lock| {
-                    std::fs::symlink_metadata(path.with_file_name(lock)).is_ok_and(|m| m.is_file())
-                })
-        })
-    }
-    fn walk(dir: &Path, out: &mut Vec<(String, PathBuf)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
+}
+
+fn is_superseded(root: &Path, path: &Path, name: &str, excludes: Option<&Excludes>) -> bool {
+    SUPERSEDED_BY.iter().any(|(manifest, locks)| {
+        (name.starts_with(manifest) || name.ends_with(manifest))
+            && locks.iter().any(|lock| {
+                let lock_path = path.with_file_name(lock);
+                !is_excluded(root, &lock_path, false, excludes)
+                    && std::fs::symlink_metadata(&lock_path).is_ok_and(|m| m.is_file())
+            })
+    })
+}
+
+fn walk_manifests(
+    root: &Path,
+    dir: &Path,
+    excludes: Option<&Excludes>,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
         };
-        let mut dirs = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                // Maven/Gradle test sources (`src/test/resources/…`) are test data.
-                let test_sources = name == "test" && dir.ends_with("src");
-                if !SKIP_DIRS.contains(&name) && !test_sources {
-                    dirs.push(path);
-                }
-            } else if entry.file_type().is_ok_and(|t| t.is_file())
-                && let Some(eco) = known(name)
-                && !superseded(&path, name)
-            {
-                out.push((eco.to_string(), path));
-            }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let is_dir = file_type.is_dir();
+        if is_excluded(root, &path, is_dir, excludes) {
+            continue;
         }
-        dirs.sort();
-        for sub in dirs {
-            walk(&sub, out);
+        if is_dir {
+            // Maven/Gradle test sources (`src/test/resources/…`) are test data.
+            let test_sources = name == "test" && dir.ends_with("src");
+            if !SKIP_DIRS.contains(&name) && !test_sources {
+                dirs.push(path);
+            }
+        } else if file_type.is_file()
+            && let Some(eco) = known_manifest(name)
+            && !is_superseded(root, &path, name, excludes)
+        {
+            out.push((eco.to_string(), path));
         }
     }
+    dirs.sort();
+    for sub in dirs {
+        walk_manifests(root, &sub, excludes, out);
+    }
+}
+
+/// Find every manifest below `root` (build artifacts, dependency caches,
+/// configured excludes and test data skipped, symlinks neither followed nor
+/// read, so the walk cannot loop or leave the root), deterministic order by
+/// path.
+fn find_manifests(root: &Path, exclude: &[String]) -> Vec<(String, PathBuf)> {
+    let compiled = (!exclude.is_empty())
+        .then(|| Excludes::new(exclude).ok())
+        .flatten()
+        .filter(|ex| !ex.is_empty());
     let mut found = Vec::new();
-    walk(root, &mut found);
+    walk_manifests(root, root, compiled.as_ref(), &mut found);
     found.sort();
     found
 }
@@ -289,8 +323,18 @@ fn deps_for(eco: &str, root: &Path, path: &Path) -> Vec<Dep> {
 
 /// Every supported manifest below `root` with its project-relative path
 /// and the dependencies it states, in path order.
+#[allow(dead_code)]
 pub(crate) fn manifest_deps(root: &Path) -> Vec<(String, String, Vec<Dep>)> {
-    find_manifests(root)
+    manifest_deps_with_excludes(root, &[])
+}
+
+/// Like [`manifest_deps`], skipping directories and manifests matched by
+/// `exclude` (`[project].exclude` globs).
+pub(crate) fn manifest_deps_with_excludes(
+    root: &Path,
+    exclude: &[String],
+) -> Vec<(String, String, Vec<Dep>)> {
+    find_manifests(root, exclude)
         .into_iter()
         .map(|(eco, path)| {
             let relative = path
@@ -360,12 +404,18 @@ pub(crate) fn pep503(name: &str) -> String {
 }
 
 pub fn dependency_inventory(root: &Path) -> DependencyInventory {
+    dependency_inventory_with_excludes(root, &[])
+}
+
+/// Like [`dependency_inventory`], skipping directories and manifests matched
+/// by `exclude` (`[project].exclude` globs).
+pub fn dependency_inventory_with_excludes(root: &Path, exclude: &[String]) -> DependencyInventory {
     let mut notes = Vec::new();
     // Keyed by the PEP 503 name for PyPI (`zope.interface` = `zope-interface`);
     // the value keeps the first spelling seen.
     let mut seen: BTreeMap<(String, String, Option<String>), String> = BTreeMap::new();
 
-    for (eco, relative, entries) in manifest_deps(root) {
+    for (eco, relative, entries) in manifest_deps_with_excludes(root, exclude) {
         if entries.is_empty() {
             notes.push(format!(
                 "{relative}: no dependencies counted (empty or unparseable)"
@@ -382,27 +432,37 @@ pub fn dependency_inventory(root: &Path) -> DependencyInventory {
         }
         notes.push(format!("{relative}: {eco}"));
     }
+    finalize_inventory(root, seen, notes)
+}
+
+fn finalize_inventory(
+    root: &Path,
+    seen: BTreeMap<(String, String, Option<String>), String>,
+    mut notes: Vec<String>,
+) -> DependencyInventory {
     // One pass over the deduplicated set: the same package pinned in two
     // lockfiles counts once, `total` and `by_ecosystem` cannot drift.
     let mut by_ecosystem: BTreeMap<String, usize> = BTreeMap::new();
     for (eco, _, _) in seen.keys() {
         *by_ecosystem.entry(eco.clone()).or_default() += 1;
     }
-    let mut dependencies: Vec<ExternalDependency> = Vec::new();
     let meta = load_meta(root, &mut notes);
-    for ((ecosystem, _, version), name) in &seen {
-        let stale = meta.as_ref().and_then(|meta| {
-            let latest = meta.get(&(ecosystem.clone(), name.clone()))?;
-            version.as_ref().map(|version| version != latest)
-        });
-        dependencies.push(ExternalDependency {
-            ecosystem: ecosystem.clone(),
-            name: name.clone(),
-            version: version.clone(),
-            stale,
-        });
-    }
-    if seen.is_empty() {
+    let mut dependencies: Vec<ExternalDependency> = seen
+        .into_iter()
+        .map(|((ecosystem, _, version), name)| {
+            let stale = meta.as_ref().and_then(|meta| {
+                let latest = meta.get(&(ecosystem.clone(), name.clone()))?;
+                version.as_ref().map(|version| version != latest)
+            });
+            ExternalDependency {
+                ecosystem,
+                name,
+                version,
+                stale,
+            }
+        })
+        .collect();
+    if dependencies.is_empty() {
         notes.push(
             "no supported manifest or lockfile found (cargo, npm, pypi, composer, maven, nuget, golang)"
                 .to_string(),
@@ -771,5 +831,68 @@ version = "1.0.219"
     #[test]
     fn signature_is_stable() {
         let _: fn(&Path) -> DependencyInventory = dependency_inventory;
+    }
+
+    #[test]
+    fn dependency_inventory_with_excludes_skips_excluded_dirs_and_manifests() {
+        let _: fn(&Path) -> DependencyInventory = dependency_inventory;
+        let _: fn(&Path, &[String]) -> DependencyInventory = dependency_inventory_with_excludes;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = |name: &str, ver: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{ver}\"\nsource = \"registry\"\n")
+        };
+        write(dir.path(), "Cargo.lock", &lock("serde", "1.0.219"));
+        write(
+            dir.path(),
+            "examples/demo/package-lock.json",
+            r#"{"packages":{"":{"name":"demo"},"node_modules/demo-npm":{"version":"1.0.0"}}}"#,
+        );
+        write(
+            dir.path(),
+            "examples/demo/Cargo.lock",
+            &lock("demo-cargo", "0.1.0"),
+        );
+        write(
+            dir.path(),
+            "my_examples_pkg/Cargo.lock",
+            &lock("lookalike-cargo", "0.2.0"),
+        );
+        write(
+            dir.path(),
+            "extra/package-lock.json",
+            r#"{"packages":{"":{"name":"extra"},"node_modules/ignored-npm":{"version":"1.0.0"}}}"#,
+        );
+        write(
+            dir.path(),
+            "extra/Cargo.lock",
+            &lock("sibling-cargo", "0.3.0"),
+        );
+
+        assert_eq!(dependency_inventory(dir.path()).total, 6);
+
+        let exclude = vec!["**/examples/**".into(), "extra/package-lock.json".into()];
+        let inv = dependency_inventory_with_excludes(dir.path(), &exclude);
+        let names: Vec<&str> = inv.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["lookalike-cargo", "serde", "sibling-cargo"]);
+        assert_eq!(inv.total, 3);
+        assert!(!inv.by_ecosystem.contains_key("npm"));
+        assert!(
+            !inv.notes
+                .iter()
+                .any(|n| n.contains("examples/") || n.contains("extra/package-lock.json"))
+        );
+
+        let manifests: Vec<String> = manifest_deps_with_excludes(dir.path(), &exclude)
+            .into_iter()
+            .map(|(_, rel, _)| rel)
+            .collect();
+        assert_eq!(
+            manifests,
+            [
+                "Cargo.lock",
+                "extra/Cargo.lock",
+                "my_examples_pkg/Cargo.lock"
+            ]
+        );
     }
 }
