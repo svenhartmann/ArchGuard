@@ -18,6 +18,9 @@ pub use blame::{
     blame_finding_cancellable,
 };
 pub use world::{ArchitectureWorld, WorldCoverage, WorldEntity, architecture_world};
+mod adr_drift;
+#[cfg(test)]
+mod adr_drift_tests;
 mod agent_init;
 #[cfg(test)]
 mod agent_init_tests;
@@ -203,6 +206,7 @@ pub mod view_conventions;
 mod workspace;
 mod workspace_sources;
 
+pub use adr_drift::analyze_adr_drift;
 pub use agent_init::{
     AgentInitEntry, AgentInitOptions, AgentInitReport, AgentMcpProfile, AgentTarget,
     FileChangeKind, init_agent,
@@ -431,5 +435,15 @@ mod tests {
         )
             -> Result<archguard_core::PreflightReport, archguard_core::ArchguardError> =
             super::build_preflight;
+    }
+
+    #[test]
+    fn crate_root_reexports_analyze_adr_drift() {
+        let _: fn(
+            &std::path::Path,
+            &archguard_core::Config,
+            &archguard_core::Graph,
+            &[archguard_core::Finding],
+        ) -> archguard_core::AdrDriftReport = super::analyze_adr_drift;
     }
 }

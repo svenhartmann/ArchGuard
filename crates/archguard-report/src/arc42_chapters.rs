@@ -469,6 +469,7 @@ pub(crate) fn decisions(input: &Arc42Inputs<'_>, md: &mut String, q: &mut Vec<St
             "Keine Architekturentscheidungen deklariert.\n",
         ));
     }
+    crate::arc42_adr::chapter9_adr_drift(input, md);
     q.push(
         t(
             "Add missing decisions, rationales and consequences; detected patterns are not automatically accepted ADRs.",
