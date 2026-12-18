@@ -659,3 +659,79 @@ fn precedence_drifted_beats_unmeasured_and_summary_counts_all_five_statuses() {
     assert_eq!(report.decisions[4].status, AdrDriftStatus::Unmeasured);
     assert_eq!(report.decisions[5].status, AdrDriftStatus::Superseded);
 }
+
+#[test]
+fn finding_ids_per_guard_are_capped_with_exact_count_in_reason() {
+    const CAP: usize = 50;
+    const TOTAL: usize = 120;
+    let config = base_config();
+    let graph = graph_with_edges(&[]);
+    let mut findings: Vec<Finding> = (0..TOTAL)
+        .flat_map(|i| {
+            [
+                finding(
+                    &format!("dependency-rule:no-ui-to-db:{i:064x}"),
+                    FindingKind::DependencyRule,
+                    Severity::Error,
+                    &["ui/view.ts", "infra/db.ts"],
+                ),
+                finding(
+                    &format!("fitness-unmeasured:domain-no-infra:detail-{i:04}"),
+                    FindingKind::FitnessRule,
+                    Severity::Info,
+                    &[],
+                ),
+            ]
+        })
+        .collect();
+    findings.extend((0..CAP).map(|i| {
+        finding(
+            &format!("fitness:no-god-module:{i:064x}"),
+            FindingKind::FitnessRule,
+            Severity::Error,
+            &["app/service.ts"],
+        )
+    }));
+    let guards = [
+        "dep:no-ui-to-db",
+        "dep:no-ui-to-db",
+        "rule:domain-no-infra",
+        "cypher:no-god-module",
+    ];
+    let decisions: Vec<_> = (0..10)
+        .map(|i| decision(&format!("ADR-{i:04}"), "High volume", "accepted", &guards))
+        .collect();
+
+    let report = evaluate_adr_drift(&decisions, &config, &graph, &findings);
+    let expected_dep: Vec<_> = (0..CAP)
+        .map(|i| format!("dependency-rule:no-ui-to-db:{i:064x}"))
+        .collect();
+    let expected_unmeasured: Vec<_> = (0..CAP)
+        .map(|i| format!("fitness-unmeasured:domain-no-infra:detail-{i:04}"))
+        .collect();
+
+    for item in &report.decisions {
+        assert_eq!(item.status, AdrDriftStatus::Drifted);
+        for g in [&item.guards[0], &item.guards[1]] {
+            assert_eq!(g.status, AdrGuardStatus::Violated);
+            assert_eq!(g.finding_ids.len(), CAP);
+            assert_eq!(g.finding_ids, expected_dep);
+            assert!(g.reason.as_deref().unwrap_or("").contains("120"));
+        }
+        assert_eq!(item.guards[2].status, AdrGuardStatus::Unmeasured);
+        assert_eq!(item.guards[2].finding_ids.len(), CAP);
+        assert_eq!(item.guards[2].finding_ids, expected_unmeasured);
+        assert!(
+            item.guards[2]
+                .reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("120")
+        );
+        assert_eq!(item.guards[3].finding_ids.len(), CAP);
+        assert_eq!(
+            item.guards[3].reason.as_deref(),
+            Some("50 violation finding(s) matched")
+        );
+    }
+}
