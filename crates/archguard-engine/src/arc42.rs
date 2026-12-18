@@ -151,7 +151,8 @@ pub fn arc42_document(
         "contracts":crate::api_contracts::read_api_contracts(root,&services),
         "measurement_runs":crate::measurement_runs::read_measurement_runs(root),
         "mutations":crate::mutation_report::read_mutations(root,config,graph),
-        "duplicates":crate::duplicates::read_duplicates(root,config,graph)
+        "duplicates":crate::duplicates::read_duplicates(root,config,graph),
+        "adr_drift":crate::adr_drift::analyze_adr_drift(root,config,graph,&report.findings)
     });
     arc42_from_evidence(
         graph,

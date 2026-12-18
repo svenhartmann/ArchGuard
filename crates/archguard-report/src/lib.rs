@@ -10,6 +10,7 @@
 //! formats land in later tasks.
 
 mod arc42;
+mod arc42_adr;
 #[cfg(test)]
 mod arc42_adr_tests;
 mod arc42_blocks;

@@ -18,6 +18,7 @@ pub use blame::{
     blame_finding_cancellable,
 };
 pub use world::{ArchitectureWorld, WorldCoverage, WorldEntity, architecture_world};
+mod adr_drift;
 #[cfg(test)]
 mod adr_drift_tests;
 mod agent_init;
@@ -205,6 +206,7 @@ pub mod view_conventions;
 mod workspace;
 mod workspace_sources;
 
+pub use adr_drift::analyze_adr_drift;
 pub use agent_init::{
     AgentInitEntry, AgentInitOptions, AgentInitReport, AgentMcpProfile, AgentTarget,
     FileChangeKind, init_agent,
