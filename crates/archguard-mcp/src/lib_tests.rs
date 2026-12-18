@@ -3633,3 +3633,406 @@ mod preflight_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod pr_comment_diagram_tests {
+    use std::path::Path;
+
+    use archguard_engine::load_config;
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::ErrorCode;
+    use serde_json::{Value, json};
+    use tempfile::tempdir;
+
+    use crate::pr_comment_tools::PrCommentParams;
+    use crate::server::ArchguardTools;
+    use crate::tools;
+
+    const DIAGRAM_CONFIG: &str = "\
+derive_layers = false
+[project]
+source_roots = [\"src\"]
+languages = [\"ts\"]
+exclude = []
+[modules]
+depth = 1
+[rules]
+deny_cycles = \"module\"
+max_scc_size = 100
+";
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn diagram_repo_at(root: &Path) {
+        std::fs::create_dir_all(root).expect("mkdir root");
+        std::fs::write(root.join("archguard.toml"), DIAGRAM_CONFIG).expect("config");
+        load_config(None, root).expect("fixture config parses cleanly");
+        for module in ["app", "domain", "infra"] {
+            std::fs::create_dir_all(root.join("src").join(module)).expect("mkdir module");
+        }
+        std::fs::write(
+            root.join("src/app/index.ts"),
+            "import { m } from '../domain/model';\nexport const run = () => m;\n",
+        )
+        .expect("app");
+        std::fs::write(root.join("src/domain/model.ts"), "export const m = 1;\n").expect("domain");
+        std::fs::write(root.join("src/infra/db.ts"), "export const db = 2;\n").expect("infra");
+        git(root, &["init", "--quiet", "--template=", "."]);
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--quiet",
+                "-m",
+                "base",
+            ],
+        );
+    }
+
+    fn add_infra_edge(root: &Path) {
+        std::fs::write(
+            root.join("src/app/index.ts"),
+            "import { m } from '../domain/model';\nimport { db } from '../infra/db';\nexport const run = () => m + db;\n",
+        )
+        .expect("add app -> infra edge");
+    }
+
+    fn extract_mermaid_block(markdown: &str) -> Option<&str> {
+        let marker = "```mermaid\n";
+        let start = markdown.find(marker)? + marker.len();
+        let rest = &markdown[start..];
+        let end = rest.find("\n```")?;
+        Some(&rest[..end])
+    }
+
+    fn mermaid_node_id<'a>(diagram: &'a str, label: &str) -> Option<&'a str> {
+        let suffix = format!("[\"{label}\"]");
+        diagram
+            .lines()
+            .find_map(|line| line.trim().strip_suffix(&suffix))
+    }
+
+    async fn collect_pr_comment_pages(
+        handler: &ArchguardTools,
+        base: &str,
+        include_diagram: Option<bool>,
+        limit: usize,
+    ) -> (String, usize) {
+        let mut offset = 0usize;
+        let mut pages = 0usize;
+        let mut combined = String::new();
+        loop {
+            let answer = handler
+                .pr_comment(Parameters(PrCommentParams {
+                    base: Some(base.to_string()),
+                    offset: Some(offset),
+                    limit: Some(limit),
+                    include_diagram,
+                    ..Default::default()
+                }))
+                .await
+                .expect("pr_comment succeeds");
+            assert!(
+                answer.len() <= tools::MAX_RESPONSE_BYTES,
+                "page {pages} exceeded 4 KiB budget: {} bytes",
+                answer.len()
+            );
+            let value: Value = serde_json::from_str(&answer).expect("valid JSON");
+            assert_eq!(value["status"], "ok");
+            for block in value["blocks"].as_array().expect("blocks array") {
+                combined.push_str(block.as_str().expect("string block"));
+            }
+            pages += 1;
+            match value["next_offset"].as_u64() {
+                Some(next) => {
+                    assert!(next as usize > offset, "cursor must advance");
+                    offset = next as usize;
+                }
+                None => break,
+            }
+        }
+        (combined, pages)
+    }
+
+    #[test]
+    fn pr_comment_schema_and_params_expose_include_diagram_with_default_true() {
+        let tools_list = ArchguardTools::full_router().list_all();
+        let tool = tools_list
+            .iter()
+            .find(|tool| tool.name == "pr_comment")
+            .expect("pr_comment tool registered");
+        let schema = serde_json::to_value(&tool.input_schema).expect("schema JSON");
+        for field in ["path", "base", "offset", "limit", "include_diagram"] {
+            assert!(
+                schema["properties"].get(field).is_some(),
+                "pr_comment schema missing `{field}`: {schema}"
+            );
+        }
+
+        let default_params: PrCommentParams =
+            serde_json::from_value(json!({"base": "HEAD"})).expect("default params");
+        assert_eq!(default_params.include_diagram, None);
+
+        let disabled: PrCommentParams =
+            serde_json::from_value(json!({"base": "HEAD", "include_diagram": false}))
+                .expect("disabled params");
+        assert_eq!(disabled.include_diagram, Some(false));
+
+        let explicit = PrCommentParams {
+            base: Some("HEAD".into()),
+            include_diagram: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(explicit.include_diagram, Some(true));
+    }
+
+    #[tokio::test]
+    async fn pr_comment_includes_mermaid_diagram_for_new_edge_by_default_and_paginates() {
+        let dir = tempdir().unwrap();
+        diagram_repo_at(dir.path());
+        add_infra_edge(dir.path());
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+
+        let (default_md, default_pages) = collect_pr_comment_pages(&handler, "HEAD", None, 1).await;
+        let (explicit_md, _) = collect_pr_comment_pages(&handler, "HEAD", Some(true), 1).await;
+        assert!(default_pages >= 1);
+        assert_eq!(
+            default_md, explicit_md,
+            "omitted include_diagram must match include_diagram=true"
+        );
+        assert!(
+            default_md.contains("### Abhängigkeits-Delta"),
+            "{default_md}"
+        );
+        let diagram = extract_mermaid_block(&default_md)
+            .unwrap_or_else(|| panic!("missing mermaid block:\n{default_md}"));
+        assert!(diagram.starts_with("flowchart LR\n"), "{diagram}");
+        let app_id = mermaid_node_id(diagram, "app").expect("app node");
+        let infra_id = mermaid_node_id(diagram, "infra").expect("infra node");
+        assert!(
+            diagram.contains(&format!("  {app_id} --> {infra_id}")),
+            "expected app -> infra edge in Mermaid diagram:\n{diagram}"
+        );
+        assert!(
+            diagram.contains("stroke:#16a34a"),
+            "new edge must be styled green:\n{diagram}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_comment_include_diagram_false_omits_mermaid_block() {
+        let dir = tempdir().unwrap();
+        diagram_repo_at(dir.path());
+        add_infra_edge(dir.path());
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+
+        let (with_diagram, _) = collect_pr_comment_pages(&handler, "HEAD", None, 20).await;
+        assert!(
+            with_diagram.contains("```mermaid"),
+            "default pr_comment must include diagram:\n{with_diagram}"
+        );
+
+        let (without_diagram, _) =
+            collect_pr_comment_pages(&handler, "HEAD", Some(false), 20).await;
+        assert!(
+            without_diagram.starts_with("## Architektur-Review"),
+            "{without_diagram}"
+        );
+        assert!(
+            !without_diagram.contains("```mermaid"),
+            "include_diagram=false must omit Mermaid block:\n{without_diagram}"
+        );
+        assert!(
+            !without_diagram.contains("### Abhängigkeits-Delta"),
+            "include_diagram=false must omit delta heading:\n{without_diagram}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_comment_zero_delta_commit_omits_mermaid_block() {
+        let dir = tempdir().unwrap();
+        diagram_repo_at(dir.path());
+        add_infra_edge(dir.path());
+        git(dir.path(), &["add", "-A"]);
+        git(
+            dir.path(),
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--quiet",
+                "-m",
+                "add infra edge",
+            ],
+        );
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+
+        let (against_prev, _) = collect_pr_comment_pages(&handler, "HEAD~1", None, 20).await;
+        assert!(
+            against_prev.contains("```mermaid"),
+            "non-empty commit delta against HEAD~1 must emit diagram:\n{against_prev}"
+        );
+
+        let (zero_delta, _) = collect_pr_comment_pages(&handler, "HEAD", None, 20).await;
+        assert!(
+            !zero_delta.contains("```mermaid"),
+            "0-delta commit must not emit Mermaid block:\n{zero_delta}"
+        );
+        assert!(
+            !zero_delta.contains("### Abhängigkeits-Delta"),
+            "0-delta commit must not emit delta heading:\n{zero_delta}"
+        );
+
+        let (zero_delta_disabled, _) =
+            collect_pr_comment_pages(&handler, "HEAD", Some(false), 20).await;
+        assert_eq!(zero_delta, zero_delta_disabled);
+    }
+
+    fn write_large_delta_repo(root: &Path) {
+        std::fs::write(root.join("archguard.toml"), DIAGRAM_CONFIG).expect("config");
+        load_config(None, root).expect("fixture config parses cleanly");
+        std::fs::create_dir_all(root.join("src/app")).expect("mkdir app");
+        std::fs::write(root.join("src/app/index.ts"), "export const v = 0;\n").expect("app");
+        for i in 0..35 {
+            let mod_dir = root.join(format!("src/m{i:02}"));
+            std::fs::create_dir_all(&mod_dir).expect("mkdir leaf");
+            std::fs::write(
+                mod_dir.join("leaf.ts"),
+                format!("export const v{i} = {i};\n"),
+            )
+            .expect("leaf");
+        }
+        git(root, &["init", "--quiet", "--template=", "."]);
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--quiet",
+                "-m",
+                "base",
+            ],
+        );
+        let imports: String = (0..35)
+            .map(|i| format!("import {{ v{i} }} from '../m{i:02}/leaf';\n"))
+            .collect();
+        let sum: String = (0..35)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        std::fs::write(
+            root.join("src/app/index.ts"),
+            format!("{imports}export const total = {sum};\n"),
+        )
+        .expect("write 35 imports");
+    }
+
+    #[tokio::test]
+    async fn pr_comment_large_edge_delta_paginates_within_4kib_and_caps_at_30() {
+        let dir = tempdir().unwrap();
+        write_large_delta_repo(dir.path());
+
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+        let (first, pages) = collect_pr_comment_pages(&handler, "HEAD", Some(true), 2).await;
+        let (second, _) = collect_pr_comment_pages(&handler, "HEAD", Some(true), 20).await;
+        assert_eq!(first, second, "paginated diagram must be deterministic");
+        assert!(pages >= 2, "35-edge delta comment must span multiple pages");
+        let diagram = extract_mermaid_block(&first)
+            .unwrap_or_else(|| panic!("missing mermaid block:\n{first}"));
+        let edge_count = diagram
+            .lines()
+            .filter(|line| line.contains(" --> ") || line.contains(" -.-> "))
+            .count();
+        assert_eq!(edge_count, 30, "diagram must cap at 30 edges:\n{diagram}");
+        assert!(
+            first.contains("5 weitere Kanten ausgeblendet (Limit: 30)"),
+            "overflow notice missing:\n{first}"
+        );
+    }
+
+    fn diagram_params(path: Option<&str>, base: &str) -> PrCommentParams {
+        PrCommentParams {
+            path: path.map(str::to_string),
+            base: Some(base.to_string()),
+            include_diagram: Some(true),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn pr_comment_rejects_adversarial_paths_symlinks_and_git_refs() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        diagram_repo_at(&root);
+        diagram_repo_at(&outside);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+            std::os::unix::fs::symlink(outside.join("does_not_exist"), root.join("dangling_link"))
+                .unwrap();
+        }
+        let handler = ArchguardTools::new(root.clone());
+        let outside_str = outside.to_string_lossy().into_owned();
+        let mut cases = vec![
+            ("path traversal", diagram_params(Some("../outside"), "HEAD")),
+            (
+                "absolute outside path",
+                diagram_params(Some(&outside_str), "HEAD"),
+            ),
+            (
+                "git flag injection",
+                diagram_params(None, "--upload-pack=touch pwned"),
+            ),
+            ("git leading dash", diagram_params(None, "-n1")),
+        ];
+        #[cfg(unix)]
+        {
+            cases.push((
+                "escaping symlink path",
+                diagram_params(Some("escape_link"), "HEAD"),
+            ));
+            cases.push((
+                "dangling symlink path",
+                diagram_params(Some("dangling_link"), "HEAD"),
+            ));
+        }
+
+        for (label, params) in cases {
+            let err = handler.pr_comment(Parameters(params)).await.unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+        assert!(
+            !root.join("pwned").exists(),
+            "git flag injection must never execute external commands"
+        );
+    }
+}

@@ -155,3 +155,266 @@ fn pr_comment_out_refuses_to_write_through_a_symlink() {
             .starts_with("## Architektur-Review")
     );
 }
+
+const DIAGRAM_CONFIG: &str = "\
+derive_layers = false
+[project]
+source_roots = [\"src\"]
+languages = [\"ts\"]
+exclude = []
+[modules]
+depth = 1
+[rules]
+deny_cycles = \"module\"
+max_scc_size = 100
+";
+
+fn diagram_fixture() -> tempfile::TempDir {
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("archguard.toml"), DIAGRAM_CONFIG).expect("config");
+    archguard_engine::load_config(None, dir.path()).expect("fixture config parses cleanly");
+    for module in ["app", "domain", "infra"] {
+        fs::create_dir_all(dir.path().join("src").join(module)).expect("mkdir module");
+    }
+    fs::write(
+        dir.path().join("src/app/index.ts"),
+        "import { m } from '../domain/model';\nexport const run = () => m;\n",
+    )
+    .expect("app");
+    fs::write(
+        dir.path().join("src/domain/model.ts"),
+        "export const m = 1;\n",
+    )
+    .expect("domain");
+    fs::write(dir.path().join("src/infra/db.ts"), "export const db = 2;\n").expect("infra");
+    git(dir.path(), &["init", "--quiet", "--template=", "."]);
+    git(dir.path(), &["add", "-A"]);
+    git(
+        dir.path(),
+        &[
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "user.name=test",
+            "commit",
+            "--quiet",
+            "-m",
+            "base",
+        ],
+    );
+    dir
+}
+
+fn extract_mermaid_block(markdown: &str) -> Option<&str> {
+    let marker = "```mermaid\n";
+    let start = markdown.find(marker)? + marker.len();
+    let rest = &markdown[start..];
+    let end = rest.find("\n```")?;
+    Some(&rest[..end])
+}
+
+fn mermaid_node_id<'a>(diagram: &'a str, label: &str) -> Option<&'a str> {
+    let suffix = format!("[\"{label}\"]");
+    diagram
+        .lines()
+        .find_map(|line| line.trim().strip_suffix(&suffix))
+}
+
+fn run_pr_comment(dir: &Path, extra_args: &[&str]) -> String {
+    let output = Command::cargo_bin("archguard")
+        .expect("binary")
+        .args(["review", "--format", "pr-comment"])
+        .args(extra_args)
+        .current_dir(dir)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8(output).expect("utf-8 stdout")
+}
+
+#[test]
+fn pr_comment_includes_mermaid_delta_diagram_for_new_edge_by_default() {
+    let dir = diagram_fixture();
+    fs::write(
+        dir.path().join("src/app/index.ts"),
+        "import { m } from '../domain/model';\nimport { db } from '../infra/db';\nexport const run = () => m + db;\n",
+    )
+    .expect("add app -> infra edge");
+
+    let first = run_pr_comment(dir.path(), &["--base", "HEAD"]);
+    let second = run_pr_comment(dir.path(), &["--base", "HEAD"]);
+    assert_eq!(
+        first, second,
+        "PR comment with diagram must be deterministic"
+    );
+    assert!(first.contains("### Abhängigkeits-Delta"), "{first}");
+    let diagram =
+        extract_mermaid_block(&first).unwrap_or_else(|| panic!("missing mermaid block:\n{first}"));
+    assert!(diagram.starts_with("flowchart LR\n"), "{diagram}");
+    let app_id = mermaid_node_id(diagram, "app").expect("app node in diagram");
+    let infra_id = mermaid_node_id(diagram, "infra").expect("infra node in diagram");
+    assert!(
+        diagram.contains(&format!("  {app_id} --> {infra_id}")),
+        "new edge app -> infra missing from diagram:\n{diagram}"
+    );
+    assert!(
+        diagram.contains("stroke:#16a34a"),
+        "new non-violating edge must be styled green:\n{diagram}"
+    );
+}
+
+#[test]
+fn pr_comment_no_diagram_flag_suppresses_mermaid_block() {
+    let dir = diagram_fixture();
+    fs::write(
+        dir.path().join("src/app/index.ts"),
+        "import { m } from '../domain/model';\nimport { db } from '../infra/db';\nexport const run = () => m + db;\n",
+    )
+    .expect("add app -> infra edge");
+
+    let without_diagram = run_pr_comment(dir.path(), &["--base", "HEAD", "--no-diagram"]);
+    assert!(
+        without_diagram.starts_with("## Architektur-Review"),
+        "{without_diagram}"
+    );
+    assert!(
+        !without_diagram.contains("```mermaid"),
+        "--no-diagram must suppress the Mermaid block:\n{without_diagram}"
+    );
+    assert!(
+        !without_diagram.contains("### Abhängigkeits-Delta"),
+        "--no-diagram must suppress the delta heading:\n{without_diagram}"
+    );
+
+    let with_diagram = run_pr_comment(dir.path(), &["--base", "HEAD"]);
+    assert!(
+        with_diagram.contains("```mermaid"),
+        "default run on the same delta must emit the Mermaid block:\n{with_diagram}"
+    );
+
+    Command::cargo_bin("archguard")
+        .expect("binary")
+        .args([
+            "review",
+            "--format",
+            "pr-comment",
+            "--base",
+            "HEAD",
+            "--no-diagram",
+            "--out",
+            "--quiet",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let written =
+        fs::read_to_string(dir.path().join(".archguard/reports/pr-comment.md")).expect("written");
+    assert_eq!(written, without_diagram);
+}
+
+#[test]
+fn pr_comment_zero_delta_commit_omits_mermaid_diagram() {
+    let dir = diagram_fixture();
+    fs::write(
+        dir.path().join("src/app/index.ts"),
+        "import { m } from '../domain/model';\nimport { db } from '../infra/db';\nexport const run = () => m + db;\n",
+    )
+    .expect("add app -> infra edge");
+    git(dir.path(), &["add", "-A"]);
+    git(
+        dir.path(),
+        &[
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "user.name=test",
+            "commit",
+            "--quiet",
+            "-m",
+            "add infra edge",
+        ],
+    );
+
+    let against_prev = run_pr_comment(dir.path(), &["--base", "HEAD~1"]);
+    assert!(
+        against_prev.contains("```mermaid"),
+        "non-empty commit delta against HEAD~1 must emit diagram:\n{against_prev}"
+    );
+
+    let zero_delta = run_pr_comment(dir.path(), &["--base", "HEAD"]);
+    assert!(
+        !zero_delta.contains("```mermaid"),
+        "0-delta commit must not emit a Mermaid block:\n{zero_delta}"
+    );
+    assert!(
+        !zero_delta.contains("### Abhängigkeits-Delta"),
+        "0-delta commit must not emit the delta heading:\n{zero_delta}"
+    );
+
+    let zero_delta_no_diagram = run_pr_comment(dir.path(), &["--base", "HEAD", "--no-diagram"]);
+    assert_eq!(
+        zero_delta, zero_delta_no_diagram,
+        "0-delta output must be byte-identical with and without --no-diagram"
+    );
+}
+
+#[test]
+fn pr_comment_diagram_caps_large_delta_at_30_edges_with_overflow_notice() {
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("archguard.toml"), DIAGRAM_CONFIG).expect("config");
+    archguard_engine::load_config(None, dir.path()).expect("fixture config parses cleanly");
+    fs::create_dir_all(dir.path().join("src/app")).expect("mkdir app");
+    fs::write(dir.path().join("src/app/index.ts"), "export const v = 0;\n").expect("app");
+    for i in 0..35 {
+        let mod_dir = dir.path().join(format!("src/m{i:02}"));
+        fs::create_dir_all(&mod_dir).expect("mkdir leaf");
+        fs::write(
+            mod_dir.join("leaf.ts"),
+            format!("export const v{i} = {i};\n"),
+        )
+        .expect("leaf");
+    }
+    git(dir.path(), &["init", "--quiet", "--template=", "."]);
+    git(dir.path(), &["add", "-A"]);
+    git(
+        dir.path(),
+        &[
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "user.name=test",
+            "commit",
+            "--quiet",
+            "-m",
+            "base",
+        ],
+    );
+
+    let imports: String = (0..35)
+        .map(|i| format!("import {{ v{i} }} from '../m{i:02}/leaf';\n"))
+        .collect();
+    let sum: String = (0..35)
+        .map(|i| format!("v{i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    fs::write(
+        dir.path().join("src/app/index.ts"),
+        format!("{imports}export const total = {sum};\n"),
+    )
+    .expect("write 35 imports");
+
+    let stdout = run_pr_comment(dir.path(), &["--base", "HEAD"]);
+    let diagram = extract_mermaid_block(&stdout)
+        .unwrap_or_else(|| panic!("missing mermaid block:\n{stdout}"));
+    let edge_count = diagram
+        .lines()
+        .filter(|line| line.contains(" --> ") || line.contains(" -.-> "))
+        .count();
+    assert_eq!(edge_count, 30, "diagram must cap at 30 edges:\n{diagram}");
+    assert!(
+        stdout.contains("5 weitere Kanten ausgeblendet (Limit: 30)"),
+        "overflow notice missing:\n{stdout}"
+    );
+}
