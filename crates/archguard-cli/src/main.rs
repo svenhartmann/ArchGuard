@@ -58,6 +58,7 @@ mod export_cmd;
 mod history_cmd;
 mod impact_cmd;
 mod insights_cmd;
+mod preflight_cmd;
 mod project_files;
 mod quality_cmd;
 mod report_cmd;
@@ -400,6 +401,7 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
         Command::QualityHistory { record: false, .. } => engineering_cmd::history(cli, root),
         Command::Decompose(_) => decompose_cmd::run_project(cli, root),
         Command::ValidatePlan { .. } => validate_plan_cmd::run(cli, root),
+        Command::Preflight(args) => preflight_cmd::run(cli, root, args),
         _ => return None,
     })
 }
