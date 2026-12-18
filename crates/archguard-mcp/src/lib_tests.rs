@@ -2426,6 +2426,7 @@ message = "Keep adapters out of domain"
                 path: None,
                 offset: None,
                 limit: None,
+                include_diagram: None,
             },
         )
         .unwrap();
