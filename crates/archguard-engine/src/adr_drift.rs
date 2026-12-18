@@ -6,7 +6,7 @@
 //! `config.architecture.decisions`, and delegates enforcement evaluation to
 //! [`archguard_analysis::evaluate_adr_drift`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::iter::Peekable;
 use std::path::{Component, Path, PathBuf};
 use std::str::Lines;
@@ -20,6 +20,8 @@ const MAX_ADR_FILE_BYTES: u64 = 256 * 1024;
 const MAX_ADR_FILES: usize = 500;
 /// Upper bound on raw directory entries inspected while selecting candidates.
 const MAX_DIR_ENTRIES: usize = 10_000;
+/// Maximum number of distinct guards retained per ADR (bounds memory and evaluation cost).
+const MAX_GUARDS_PER_ADR: usize = 64;
 
 /// Scan configured Markdown ADRs, deterministically merge with
 /// `config.architecture.decisions`, and evaluate drift against `config`, `graph`,
@@ -121,21 +123,67 @@ fn collect_candidate_md_files(dir: &Path) -> Vec<String> {
     selected.into_iter().collect()
 }
 
+struct BoundedSet {
+    items: Vec<String>,
+    seen: HashSet<String>,
+    limit: usize,
+}
+
+impl BoundedSet {
+    fn new(limit: usize) -> Self {
+        Self {
+            items: Vec::new(),
+            seen: HashSet::new(),
+            limit,
+        }
+    }
+
+    fn is_full(&self) -> bool {
+        self.items.len() >= self.limit
+    }
+
+    fn push(&mut self, raw: &str) {
+        if self.is_full() {
+            return;
+        }
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !self.seen.contains(trimmed) {
+            let owned = trimmed.to_string();
+            self.seen.insert(owned.clone());
+            self.items.push(owned);
+        }
+    }
+
+    fn extend_from(&mut self, values: &[String]) {
+        for value in values {
+            if self.is_full() {
+                break;
+            }
+            self.push(value);
+        }
+    }
+}
+
+struct MergedDecision {
+    decision: ArchitectureDecision,
+    guards: BoundedSet,
+    seen_links: HashSet<String>,
+}
+
 fn merge_decisions(
     scanned: Vec<ArchitectureDecision>,
     configured: &[ArchitectureDecision],
 ) -> Vec<ArchitectureDecision> {
-    let mut by_key: BTreeMap<String, ArchitectureDecision> = BTreeMap::new();
+    let mut by_key: BTreeMap<String, MergedDecision> = BTreeMap::new();
     for mut decision in scanned {
         let raw_guards = std::mem::take(&mut decision.guards);
-        extend_unique(&mut decision.guards, &raw_guards);
         let key = canonical_adr_key(&decision.id);
-        match by_key.get_mut(&key) {
-            Some(existing) => extend_unique(&mut existing.guards, &decision.guards),
-            None => {
-                by_key.insert(key, decision);
-            }
-        }
+        let entry = by_key.entry(key).or_insert_with(|| MergedDecision {
+            decision,
+            guards: BoundedSet::new(MAX_GUARDS_PER_ADR),
+            seen_links: HashSet::new(),
+        });
+        entry.guards.extend_from(&raw_guards);
     }
     for decision in configured {
         let key = canonical_adr_key(&decision.id);
@@ -144,17 +192,33 @@ fn merge_decisions(
             None => {
                 let mut cloned = decision.clone();
                 let raw_guards = std::mem::take(&mut cloned.guards);
-                extend_unique(&mut cloned.guards, &raw_guards);
-                by_key.insert(key, cloned);
+                let mut guards = BoundedSet::new(MAX_GUARDS_PER_ADR);
+                guards.extend_from(&raw_guards);
+                let seen_links = cloned.links.iter().map(|s| s.trim().to_string()).collect();
+                by_key.insert(
+                    key,
+                    MergedDecision {
+                        decision: cloned,
+                        guards,
+                        seen_links,
+                    },
+                );
             }
         }
     }
-    let mut merged: Vec<ArchitectureDecision> = by_key.into_values().collect();
+    let mut merged: Vec<ArchitectureDecision> = by_key
+        .into_values()
+        .map(|mut entry| {
+            entry.decision.guards = entry.guards.items;
+            entry.decision
+        })
+        .collect();
     merged.sort_by(|a, b| a.id.cmp(&b.id));
     merged
 }
 
-fn apply_toml_override(target: &mut ArchitectureDecision, configured: &ArchitectureDecision) {
+fn apply_toml_override(entry: &mut MergedDecision, configured: &ArchitectureDecision) {
+    let target = &mut entry.decision;
     if !configured.title.trim().is_empty() {
         target.title = configured.title.clone();
     }
@@ -170,18 +234,13 @@ fn apply_toml_override(target: &mut ArchitectureDecision, configured: &Architect
     if !configured.trade_offs.is_empty() {
         target.trade_offs = configured.trade_offs.clone();
     }
-    extend_unique(&mut target.links, &configured.links);
-    extend_unique(&mut target.guards, &configured.guards);
-}
-
-fn extend_unique(target: &mut Vec<String>, items: &[String]) {
-    let mut seen: BTreeSet<String> = target.iter().cloned().collect();
-    for item in items {
-        let trimmed = item.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
-            target.push(trimmed.to_string());
+    for link in &configured.links {
+        let trimmed = link.trim();
+        if !trimmed.is_empty() && entry.seen_links.insert(trimmed.to_string()) {
+            target.links.push(trimmed.to_string());
         }
     }
+    entry.guards.extend_from(&configured.guards);
 }
 
 fn canonical_adr_key(id: &str) -> String {
@@ -220,11 +279,12 @@ fn strip_adr_prefix(s: &str) -> Option<&str> {
 fn parse_adr_markdown(text: &str) -> Option<ArchitectureDecision> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines().peekable();
-    let mut guards = if lines.peek().is_some_and(|l| l.trim_end() == "---") {
-        parse_frontmatter(&mut lines)?
-    } else {
-        Vec::new()
-    };
+    let mut guards = BoundedSet::new(MAX_GUARDS_PER_ADR);
+    if lines.peek().is_some_and(|l| l.trim_end() == "---")
+        && !parse_frontmatter(&mut lines, &mut guards)
+    {
+        return None;
+    }
 
     let mut heading: Option<(String, String)> = None;
     let mut status: Option<String> = None;
@@ -257,28 +317,27 @@ fn parse_adr_markdown(text: &str) -> Option<ArchitectureDecision> {
     }
 
     let (id, title) = heading?;
-    let mut deduped = Vec::with_capacity(guards.len());
-    extend_unique(&mut deduped, &guards);
     Some(ArchitectureDecision {
         id,
         title,
         status: status.unwrap_or_default(),
-        guards: deduped,
+        guards: guards.items,
         ..Default::default()
     })
 }
 
-fn parse_frontmatter(lines: &mut Peekable<Lines<'_>>) -> Option<Vec<String>> {
-    let _opening = lines.next()?;
-    let mut guards = Vec::new();
+fn parse_frontmatter(lines: &mut Peekable<Lines<'_>>, guards: &mut BoundedSet) -> bool {
+    if lines.next().is_none() {
+        return false;
+    }
     let mut in_guards_list = false;
     for line in lines {
         let end_trimmed = line.trim_end();
         if end_trimmed == "---" || end_trimmed == "..." {
-            return Some(guards);
+            return true;
         }
         if !line.starts_with([' ', '\t']) {
-            in_guards_list = handle_frontmatter_key(line, &mut guards);
+            in_guards_list = handle_frontmatter_key(line, guards);
         } else if in_guards_list {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -288,19 +347,16 @@ fn parse_frontmatter(lines: &mut Peekable<Lines<'_>>) -> Option<Vec<String>> {
                 .strip_prefix('-')
                 .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
             {
-                let value = clean_yaml_scalar(rest.trim());
-                if !value.is_empty() {
-                    guards.push(value.to_string());
-                }
+                guards.push(clean_yaml_scalar(rest.trim()));
             } else {
                 in_guards_list = false;
             }
         }
     }
-    None
+    false
 }
 
-fn handle_frontmatter_key(line: &str, guards: &mut Vec<String>) -> bool {
+fn handle_frontmatter_key(line: &str, guards: &mut BoundedSet) -> bool {
     let Some((raw_key, raw_val)) = line.split_once(':') else {
         return false;
     };
@@ -314,10 +370,10 @@ fn handle_frontmatter_key(line: &str, guards: &mut Vec<String>) -> bool {
     }
     if val.starts_with('[') && val.ends_with(']') {
         for item in val[1..val.len() - 1].split(',') {
-            let cleaned = clean_yaml_scalar(item.trim());
-            if !cleaned.is_empty() {
-                guards.push(cleaned.to_string());
+            if guards.is_full() {
+                break;
             }
+            guards.push(clean_yaml_scalar(item.trim()));
         }
     }
     false
@@ -368,12 +424,12 @@ fn parse_bullet_field(line: &str) -> Option<(&str, &str)> {
     Some((raw_label.trim(), after_colon.trim()))
 }
 
-fn parse_inline_guards(value: &str, out: &mut Vec<String>) {
+fn parse_inline_guards(value: &str, out: &mut BoundedSet) {
     for part in value.split(',') {
-        let cleaned = part.trim().trim_matches('`').trim();
-        if !cleaned.is_empty() {
-            out.push(cleaned.to_string());
+        if out.is_full() {
+            break;
         }
+        out.push(part.trim().trim_matches('`'));
     }
 }
 

@@ -271,3 +271,63 @@ fn malformed_adr_drift_insight_fails_closed_without_panicking() {
     let malformed = render_ch9(&cfg, &json!({ "adr_drift": "invalid" }), DocLang::En);
     assert_eq!(base, malformed);
 }
+
+#[test]
+fn chapter_9_caps_rendered_guards_per_row_with_overflow_count() {
+    let make_guards = |count: usize| -> Vec<AdrGuardAssessment> {
+        (1..=count)
+            .map(|i| AdrGuardAssessment {
+                guard: format!("layer:g{i:02}"),
+                kind: AdrGuardKind::Layer,
+                target: format!("g{i:02}"),
+                status: AdrGuardStatus::Enforced,
+                finding_ids: vec![],
+                reason: None,
+            })
+            .collect()
+    };
+    let drift = AdrDriftReport {
+        schema_version: ADR_DRIFT_SCHEMA_VERSION,
+        summary: AdrDriftSummary {
+            total: 2,
+            enforced: 2,
+            ..Default::default()
+        },
+        decisions: vec![
+            AdrAssessment {
+                id: "ADR-0001".into(),
+                title: "Over guard cap".into(),
+                decision_status: "accepted".into(),
+                status: AdrDriftStatus::Enforced,
+                guards: make_guards(20),
+            },
+            AdrAssessment {
+                id: "ADR-0002".into(),
+                title: "Exact guard cap".into(),
+                decision_status: "accepted".into(),
+                status: AdrDriftStatus::Enforced,
+                guards: make_guards(12),
+            },
+        ],
+    };
+    let insights = json!({ "adr_drift": drift });
+    let cfg = Config::default();
+    for lang in [DocLang::En, DocLang::De] {
+        let md = render_ch9(&cfg, &insights, lang);
+        let row1 = md
+            .lines()
+            .find(|l| l.starts_with('|') && l.contains("ADR-0001"))
+            .expect("missing ADR-0001 row");
+        assert!(row1.contains("`layer:g01`"), "{row1}");
+        assert!(row1.contains("`layer:g12`"), "{row1}");
+        assert!(!row1.contains("layer:g13"), "must cap at 12 guards: {row1}");
+        assert!(!row1.contains("layer:g20"), "must cap at 12 guards: {row1}");
+        assert!(row1.contains("(+8)"), "missing (+8) overflow note: {row1}");
+        let row2 = md
+            .lines()
+            .find(|l| l.starts_with('|') && l.contains("ADR-0002"))
+            .expect("missing ADR-0002 row");
+        assert!(row2.contains("`layer:g12`"), "{row2}");
+        assert!(!row2.contains("(+"), "12 guards must not overflow: {row2}");
+    }
+}

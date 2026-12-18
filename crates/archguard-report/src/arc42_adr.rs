@@ -87,12 +87,16 @@ fn adr_row(item: &AdrAssessment, l: DocLang) -> String {
     )
 }
 
+/// Maximum number of guards rendered per ADR row in arc42 Chapter 9.
+const MAX_RENDERED_GUARDS: usize = 12;
+
 fn format_guards(guards: &[AdrGuardAssessment], l: DocLang) -> String {
     if guards.is_empty() {
         return "–".into();
     }
-    guards
+    let mut rendered = guards
         .iter()
+        .take(MAX_RENDERED_GUARDS)
         .map(|g| {
             format!(
                 "{} ({})",
@@ -101,7 +105,12 @@ fn format_guards(guards: &[AdrGuardAssessment], l: DocLang) -> String {
             )
         })
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", ");
+    if guards.len() > MAX_RENDERED_GUARDS {
+        let extra = guards.len() - MAX_RENDERED_GUARDS;
+        let _ = write!(rendered, " (+{extra})");
+    }
+    rendered
 }
 
 fn drift_status_label(status: AdrDriftStatus, l: DocLang) -> &'static str {

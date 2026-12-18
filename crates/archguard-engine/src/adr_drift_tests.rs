@@ -608,3 +608,53 @@ fn arc42_document_renders_chapter_9_adr_drift_table_and_leaves_no_adr_doc_unchan
         assert!(ch9.markdown.contains("dep:no-ui-to-db"), "{}", ch9.markdown);
     }
 }
+
+#[test]
+fn caps_guards_per_adr_and_deduplicates_500_colliding_files_in_linear_time() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..500 {
+        let content = format!(
+            "# ADR 0001: Colliding ADR\n\n- **Status:** accepted\n- **Guards:** `layer:domain`, `rule:dup-{:03}`, `rule:shared`\n",
+            i % 120
+        );
+        write_file(
+            dir.path(),
+            &format!("docs/adr/0001-part-{i:03}.md"),
+            &content,
+        );
+    }
+
+    let mut fm_guards = String::from("---\nguards:\n");
+    for i in 0..100 {
+        fm_guards.push_str(&format!("  - rule:fm-{i:03}\n"));
+    }
+    fm_guards.push_str("---\n# ADR 0002: Many guards\n\n- **Status:** accepted\n- **Guards:** ");
+    let inline: Vec<String> = (0..100).map(|i| format!("`rule:in-{i:03}`")).collect();
+    fm_guards.push_str(&inline.join(", "));
+    fm_guards.push('\n');
+    write_file(dir.path(), "docs/adr/0000-many-guards.md", &fm_guards);
+
+    let mut config = base_config(Some("docs/adr"));
+    config.architecture.decisions.push(ArchitectureDecision {
+        id: "ADR-0003".into(),
+        title: "TOML guard cap".into(),
+        status: "accepted".into(),
+        guards: (0..120).map(|i| format!("rule:toml-{i:03}")).collect(),
+        ..Default::default()
+    });
+    let graph = base_graph(dir.path());
+    let first = analyze_adr_drift(dir.path(), &config, &graph, &[]);
+    let second = analyze_adr_drift(dir.path(), &config, &graph, &[]);
+    assert_eq!(first, second, "capped merge must be deterministic");
+
+    let by_id = |id: &str| {
+        first
+            .decisions
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    assert_eq!(by_id("ADR-0001").guards.len(), 64);
+    assert_eq!(by_id("ADR-0002").guards.len(), 64);
+    assert_eq!(by_id("ADR-0003").guards.len(), 64);
+}
