@@ -1,7 +1,7 @@
 //! Explicit architecture intent is reported separately from graph observations.
 use archguard_core::{
-    ArchitectureContext, ArchitectureGoal, ArchitectureObserved, Config, Graph, LayerOrigin,
-    NodeKind, Report,
+    ArchitectureContext, ArchitectureDecision, ArchitectureGoal, ArchitectureObserved, Config,
+    Graph, LayerOrigin, NodeKind, Report,
 };
 use std::path::Path;
 
@@ -24,10 +24,63 @@ pub fn architecture_context(
             ));
         }
     }
-    if intent.decisions.is_empty() {
+    questions.extend(decision_questions(&intent.decisions));
+    let adr_drift = crate::adr_drift::analyze_adr_drift(root, config, graph, &report.findings);
+    ArchitectureContext {
+        schema_version: 1,
+        project_root: root.to_string_lossy().into_owned(),
+        intent: intent.clone(),
+        observed: observed_architecture(config, graph, report),
+        goal_assessment: crate::quality_goals::quality_goal_assessment(
+            root,
+            config,
+            graph,
+            &report.findings,
+            report.review_kpis.as_ref(),
+        ),
+        adr_drift: (!adr_drift.decisions.is_empty()).then_some(adr_drift),
+        questions,
+        limitations: vec![
+            "Intent is supplied by the organization; graph structure cannot determine its preferences or accepted trade-offs.".into(),
+            "A passing import gate does not establish that every business constraint or architecture decision is satisfied.".into(),
+            "Observed findings are limited to the first 50 in report order; findings_total reports the full count.".into(),
+            "Decision links are untrusted references, not fetched evidence; priority and status retain the organization's own vocabulary.".into(),
+        ],
+    }
+}
+
+fn observed_architecture(config: &Config, graph: &Graph, report: &Report) -> ArchitectureObserved {
+    ArchitectureObserved {
+        summary: report.summary.clone(),
+        source_files: graph
+            .nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::File && !node.name.ends_with("/*"))
+            .count() as u32,
+        declared_layers: config
+            .layers
+            .iter()
+            .filter(|layer| layer.origin == LayerOrigin::Declared)
+            .cloned()
+            .collect(),
+        dependency_rules: config.dependency_rules.clone(),
+        ownership_rules: config.ownership_rules.clone(),
+        rules: config.rules.clone(),
+        orphan_policy: config.review.orphans,
+        findings: report.findings.iter().take(50).cloned().collect(),
+        findings_total: report.findings.len() as u32,
+        target_model: crate::target_architecture::analyze_target_architecture(graph, config)
+            .expect("loaded architecture config was validated"),
+    }
+}
+
+/// Missing decision metadata becomes an explicit question.
+fn decision_questions(decisions: &[ArchitectureDecision]) -> Vec<String> {
+    let mut questions = vec![];
+    if decisions.is_empty() {
         questions.push("Which architecture decisions were explicitly accepted, and what alternatives and disadvantages were considered?".into());
     }
-    for decision in &intent.decisions {
+    for decision in decisions {
         if decision.status.trim().is_empty() {
             questions.push(format!(
                 "What is the current status of decision {:?}?",
@@ -53,25 +106,7 @@ pub fn architecture_context(
             ));
         }
     }
-    ArchitectureContext {
-        schema_version:1,project_root:root.to_string_lossy().into_owned(),intent:intent.clone(),
-        observed:ArchitectureObserved {
-            summary:report.summary.clone(),
-            source_files:graph.nodes.iter().filter(|node|node.kind==NodeKind::File&&!node.name.ends_with("/*")).count() as u32,
-            declared_layers:config.layers.iter().filter(|layer|layer.origin==LayerOrigin::Declared).cloned().collect(),
-            dependency_rules:config.dependency_rules.clone(),ownership_rules:config.ownership_rules.clone(),rules:config.rules.clone(),orphan_policy:config.review.orphans,
-            findings:report.findings.iter().take(50).cloned().collect(),findings_total:report.findings.len() as u32,
-            target_model:crate::target_architecture::analyze_target_architecture(graph,config).expect("loaded architecture config was validated"),
-        },
-        goal_assessment:crate::quality_goals::quality_goal_assessment(root,config,graph,&report.findings,report.review_kpis.as_ref()),
-        questions,
-        limitations:vec![
-            "Intent is supplied by the organization; graph structure cannot determine its preferences or accepted trade-offs.".into(),
-            "A passing import gate does not establish that every business constraint or architecture decision is satisfied.".into(),
-            "Observed findings are limited to the first 50 in report order; findings_total reports the full count.".into(),
-            "Decision links are untrusted references, not fetched evidence; priority and status retain the organization's own vocabulary.".into(),
-        ],
-    }
+    questions
 }
 
 /// Missing goal intent becomes a question instead of an invented preference.
