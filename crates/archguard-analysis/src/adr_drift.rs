@@ -13,6 +13,12 @@ use archguard_core::{
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
+/// Maximum number of finding IDs cloned into a single [`AdrGuardAssessment`].
+///
+/// Caps per-guard cloning and serialized output to O(G) even when many guards
+/// reference a rule with thousands of findings; exact totals remain in `reason`.
+pub(crate) const MAX_FINDING_IDS_PER_GUARD: usize = 50;
+
 /// Evaluate all `decisions` against `config`, `graph`, and `findings`, producing
 /// a deterministic [`AdrDriftReport`] in input decision order.
 pub fn evaluate_adr_drift(
@@ -237,26 +243,14 @@ fn assess_rule_guard(
     if let Some(ids) = violations.get(target)
         && !ids.is_empty()
     {
-        return AdrGuardAssessment {
-            guard: raw.to_string(),
-            kind,
-            target: target.to_string(),
-            status: AdrGuardStatus::Violated,
-            finding_ids: ids.iter().cloned().collect(),
-            reason: Some(format!("{} violation finding(s) matched", ids.len())),
-        };
+        let reason = format!("{} violation finding(s) matched", ids.len());
+        return capped_guard_assessment(raw, kind, target, AdrGuardStatus::Violated, ids, reason);
     }
     if let Some(ids) = unmeasured.and_then(|map| map.get(target))
         && !ids.is_empty()
     {
-        return AdrGuardAssessment {
-            guard: raw.to_string(),
-            kind,
-            target: target.to_string(),
-            status: AdrGuardStatus::Unmeasured,
-            finding_ids: ids.iter().cloned().collect(),
-            reason: Some("Guard rule could not be measured with available evidence".into()),
-        };
+        let reason = "Guard rule could not be measured with available evidence".into();
+        return capped_guard_assessment(raw, kind, target, AdrGuardStatus::Unmeasured, ids, reason);
     }
     AdrGuardAssessment {
         guard: raw.to_string(),
@@ -265,6 +259,41 @@ fn assess_rule_guard(
         status: AdrGuardStatus::Enforced,
         finding_ids: Vec::new(),
         reason: None,
+    }
+}
+
+fn capped_guard_assessment(
+    raw: &str,
+    kind: AdrGuardKind,
+    target: &str,
+    status: AdrGuardStatus,
+    ids: &BTreeSet<String>,
+    base_reason: String,
+) -> AdrGuardAssessment {
+    let reason = if ids.len() > MAX_FINDING_IDS_PER_GUARD {
+        match status {
+            AdrGuardStatus::Violated => {
+                format!("{base_reason} (showing first {MAX_FINDING_IDS_PER_GUARD})")
+            }
+            _ => format!(
+                "{base_reason} ({} finding(s), showing first {MAX_FINDING_IDS_PER_GUARD})",
+                ids.len()
+            ),
+        }
+    } else {
+        base_reason
+    };
+    AdrGuardAssessment {
+        guard: raw.to_string(),
+        kind,
+        target: target.to_string(),
+        status,
+        finding_ids: ids
+            .iter()
+            .take(MAX_FINDING_IDS_PER_GUARD)
+            .cloned()
+            .collect(),
+        reason: Some(reason),
     }
 }
 
