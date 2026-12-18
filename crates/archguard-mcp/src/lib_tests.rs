@@ -3655,7 +3655,7 @@ source_roots = [\"src\"]
 languages = [\"ts\"]
 exclude = []
 [modules]
-depth = 1
+depth = 0
 [rules]
 deny_cycles = \"module\"
 max_scc_size = 100
