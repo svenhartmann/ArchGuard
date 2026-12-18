@@ -99,6 +99,7 @@ export global HelpData {
         { title: "archguard sbom", text: @tr("List third-party dependencies from lockfiles and manifests as CycloneDX 1.6, JSON or text; licences only where the files state them. Never fetches from a registry."), code: "archguard sbom --help" },
         { title: @tr("Architecture, services & documentation"), text: "", code: "" },
         { title: "archguard architecture", text: @tr("Compare explicitly modeled components and allowed directions with actual imports."), code: "archguard architecture --help" },
+        { title: "archguard adr", text: @tr("Check ADR-to-code drift against configured layer, dependency and fitness guards; --fail-on-drift exits 1 on drifted ADRs."), code: "archguard adr --help" },
         { title: "archguard services", text: @tr("Discover projects, applications and Compose HTTP/startup dependencies; --coupling reports self-calls and shared-type coupling."), code: "archguard services --help" },
         { title: "archguard workspace", text: @tr("Inspect declared dependencies between local projects; --sources opts into source analysis."), code: "archguard workspace --help" },
         { title: "archguard doc", text: @tr("Generate arc42 Markdown. --stdout only prints it; --check checks whether the saved document is missing or outdated."), code: "archguard doc --help" },

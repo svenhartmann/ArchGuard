@@ -247,6 +247,8 @@ pub(crate) enum Command {
         #[arg(value_name = "PFAD")]
         path: Option<PathBuf>,
     },
+    /// Check ADR-to-code drift against configured layer, dependency and fitness guards.
+    Adr(Box<AdrArgs>),
     /// Discover monorepo projects, applications and Compose HTTP/startup dependency cycles.
     Services(Box<ServicesArgs>),
     /// Access chain per endpoint: screens, endpoint check, service and data checks.
@@ -707,6 +709,7 @@ impl Command {
             Command::Simulate(args) => args.path.as_deref(),
             Command::Suggest(args) => args.path.as_deref(),
             Command::Preflight(args) => args.path.as_deref(),
+            Command::Adr(args) => args.path.as_deref(),
             _ => None,
         }
     }
@@ -1502,4 +1505,15 @@ pub(crate) struct PreflightArgs {
     /// Output format: text (default) or json.
     #[arg(long, value_enum, default_value = "text")]
     pub(crate) format: Format,
+}
+
+/// Arguments for `archguard adr` (F3).
+#[derive(clap::Args)]
+pub(crate) struct AdrArgs {
+    /// Project root (default: current directory).
+    #[arg(value_name = "PFAD")]
+    pub(crate) path: Option<PathBuf>,
+    /// Exit with code 1 when one or more ADRs are drifted.
+    #[arg(long)]
+    pub(crate) fail_on_drift: bool,
 }

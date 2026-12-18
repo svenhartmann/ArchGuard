@@ -37,6 +37,7 @@ use cycle_view::{cycle_findings, cyclic_edges};
 use export_cmd::doc;
 use output::{EXIT_FOUND, EXIT_OK, EXIT_USAGE, analysis_error, emit, to_pretty_json, usage};
 mod access_layers_cmd;
+mod adr_cmd;
 mod agent_cmd;
 mod architecture_cmd;
 mod assessment_cmd;
@@ -402,6 +403,7 @@ fn review_command(cli: &Cli, root: &Path) -> Option<i32> {
         Command::Decompose(_) => decompose_cmd::run_project(cli, root),
         Command::ValidatePlan { .. } => validate_plan_cmd::run(cli, root),
         Command::Preflight(args) => preflight_cmd::run(cli, root, args),
+        Command::Adr(args) => adr_cmd::run(cli, root, args),
         _ => return None,
     })
 }
