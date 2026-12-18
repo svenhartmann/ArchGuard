@@ -11,7 +11,7 @@
 //! tool never writes anything; it reads the register, whose writing belongs
 //! to R34.
 
-use archguard_engine::report::render_pr_comment;
+use archguard_engine::report::{append_delta_diagram, render_pr_comment};
 use archguard_engine::{collect_review_sources, compare_to_ref, load_register};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ErrorData, schemars, tool, tool_router};
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::server::ArchguardTools;
 
-/// Input of the `pr_comment` tool (R35: `{ path?, base?, offset?, limit? }`).
+/// Input of the `pr_comment` tool (R35 + F2: `{ path?, base?, offset?, limit?, include_diagram? }`).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct PrCommentParams {
@@ -32,16 +32,29 @@ pub struct PrCommentParams {
     pub offset: Option<usize>,
     /// 1..=200 line blocks, further bounded by 4 KiB.
     pub limit: Option<usize>,
+    /// Append the 1-hop dependency delta Mermaid diagram when non-empty (default: true).
+    #[serde(default)]
+    pub include_diagram: Option<bool>,
 }
 
 /// Consecutive source lines forming one block; blocks are the pagination
 /// unit so a page boundary can only fall between rendered lines.
 const BLOCK_LINES: usize = 20;
 
-/// Reject out-of-range pages before any analysis runs.
+/// Reject out-of-range pages and unsafe Git refs before any analysis runs.
 pub fn validate(params: &PrCommentParams) -> Result<(), ErrorData> {
     if !(1..=200).contains(&params.limit.unwrap_or(crate::server::DEFAULT_LIMIT)) {
         return Err(crate::tools::invalid_params("limit must be 1..=200"));
+    }
+    if let Some(base) = params.base.as_deref()
+        && !base.is_empty()
+        && (base.starts_with('-')
+            || base.len() > 1024
+            || base.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
+    {
+        return Err(crate::tools::invalid_params(
+            "base must be a valid Git ref <= 1024 bytes without leading '-', whitespace, or control chars",
+        ));
     }
     Ok(())
 }
@@ -62,7 +75,11 @@ fn line_blocks(markdown: &str) -> Vec<String> {
 /// The CLI command that renders the same document in one piece (R27).
 fn source_command(params: &PrCommentParams, base: &str) -> String {
     let target = params.path.as_deref().unwrap_or("<pfad>");
-    format!("archguard review {target} --format pr-comment --base {base} --out")
+    if params.include_diagram == Some(false) {
+        format!("archguard review {target} --format pr-comment --base {base} --no-diagram --out")
+    } else {
+        format!("archguard review {target} --format pr-comment --base {base} --out")
+    }
 }
 
 /// Build the paginated `pr_comment` answer for one rendered document.
@@ -129,9 +146,9 @@ pub fn comment_value(
 impl ArchguardTools {
     /// The architecture PR comment against a Git base, paginated (R35).
     #[tool(
-        description = "Render the architecture PR comment (R25 renderer) comparing a Git base against the working tree: KPI deltas, High/Medium priority findings new since base and fixed since base, plus the accepted risks from the decision register — delivered as contiguous line blocks whose concatenation reproduces the Markdown byte for byte. base is required (a Git commit/ref, like the CLI --base); an unknown ref is rejected as invalid params. Read-only: unlike review_decisions this tool never writes, it only reads the register — a missing register renders as no accepted risks, a fact, not an error, and nothing is invented for it. The base side is analysed on an isolated checkout under the current effective policy (R27), so base-side git churn evidence is absent. Blocks page with offset/limit within 4 KiB; an oversized block is omitted explicitly and the cursor advances. source names the equivalent CLI command for the whole document."
+        description = "Render the architecture PR comment (R25 renderer) comparing a Git base against the working tree: KPI deltas, High/Medium priority findings new since base and fixed since base, accepted risks from the decision register, and (when include_diagram is omitted or true and module edges changed) a bounded 1-hop Mermaid dependency delta diagram — delivered as contiguous line blocks whose concatenation reproduces the Markdown byte for byte. base is required (a Git commit/ref, like the CLI --base); an unknown ref is rejected as invalid params. Read-only: unlike review_decisions this tool never writes, it only reads the register — a missing register renders as no accepted risks, a fact, not an error, and nothing is invented for it. The base side is analysed on an isolated checkout under the current effective policy (R27), so base-side git churn evidence is absent. Blocks page with offset/limit within 4 KiB; an oversized block is omitted explicitly and the cursor advances. source names the equivalent CLI command for the whole document."
     )]
-    async fn pr_comment(
+    pub(crate) async fn pr_comment(
         &self,
         Parameters(params): Parameters<PrCommentParams>,
     ) -> Result<String, ErrorData> {
@@ -181,6 +198,9 @@ impl ArchguardTools {
                 &current_fitness,
                 &register,
             );
+        }
+        if params.include_diagram.unwrap_or(true) && !comparison.edge_delta.is_empty() {
+            append_delta_diagram(&mut markdown, &comparison.edge_delta);
         }
         comment_value(&markdown, base, &params).map(|value| value.to_string())
     }
@@ -283,11 +303,11 @@ mod tests {
             .find(|tool| tool.name == "pr_comment")
             .expect("the PR comment must be discoverable over MCP");
         let schema = serde_json::to_value(&tool.input_schema).unwrap();
-        for field in ["path", "base", "offset", "limit"] {
+        for field in ["path", "base", "offset", "limit", "include_diagram"] {
             assert!(schema["properties"].get(field).is_some(), "missing {field}");
         }
-        // No query parameter sneaked in beyond the four spec fields.
-        assert_eq!(schema["properties"].as_object().unwrap().len(), 4);
+        // No query parameter sneaked in beyond the five spec fields.
+        assert_eq!(schema["properties"].as_object().unwrap().len(), 5);
         let description = tool.description.as_deref().unwrap();
         assert!(
             description.to_lowercase().contains("read-only"),

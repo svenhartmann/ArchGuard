@@ -1022,6 +1022,10 @@ pub(crate) struct ReviewArgs {
         default_missing_value = ".archguard/reports/pr-comment.md"
     )]
     pub(crate) out: Option<PathBuf>,
+    /// With `--format pr-comment`: omit the 1-hop dependency delta
+    /// Mermaid diagram.
+    #[arg(long)]
+    pub(crate) no_diagram: bool,
 }
 
 #[derive(clap::Args)]
