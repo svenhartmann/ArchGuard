@@ -11,7 +11,7 @@ binary = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/archg
 checkout = ROOT / "examples/checkouts/kafka"
 out = ROOT / ".archguard/reports/kafka-world"
 with (out / "mcp.log").open("w") as log:
-    process = subprocess.Popen([str(binary), "mcp", "--root", str(checkout)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1)
+    process = subprocess.Popen([str(binary), "mcp", "--root", str(checkout), "--profile", "full"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1)
     ident = 0
 
     def rpc(method, params):

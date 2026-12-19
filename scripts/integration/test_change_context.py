@@ -20,7 +20,7 @@ import tempfile
 def mcp(binary, root, cwd, environment):
     """Use the same JSON-RPC transport for import and compiler-backed fixtures."""
     process = subprocess.Popen(
-        [str(binary), "mcp", "--root", str(root)], cwd=cwd, env=environment,
+        [str(binary), "mcp", "--root", str(root), "--format", "json"], cwd=cwd, env=environment,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, bufsize=1,
     )

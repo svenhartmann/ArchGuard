@@ -40,7 +40,7 @@ def main():
         assert after['latest']['operational']['runs']==6
         snapshots={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in (root/'src').rglob('*.java')}
         metrics=json.loads(run('metrics','--extended','--format','json'));(out/'synthetic.metrics.json').write_text(json.dumps(metrics,indent=2));(out/'synthetic.history.json').write_text(json.dumps(after,indent=2))
-        proc=subprocess.Popen([str(binary),'mcp','--root',str(root)],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        proc=subprocess.Popen([str(binary),'mcp','--root',str(root),'--profile','full'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         sequence=0
         def rpc(method,params):
             nonlocal sequence;sequence+=1;proc.stdin.write(json.dumps({'jsonrpc':'2.0','id':sequence,'method':method,'params':params})+'\n');proc.stdin.flush();assert select.select([proc.stdout],[],[],90)[0],'MCP timeout';reply=json.loads(proc.stdout.readline());assert reply['id']==sequence;return reply

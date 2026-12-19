@@ -122,7 +122,7 @@ def main():
         assert git("status", "--porcelain") == "", "analysis must not change tracked files"
 
         process = subprocess.Popen(
-            [str(binary), "mcp", "--root", str(root)], cwd=outside,
+            [str(binary), "mcp", "--root", str(root), "--profile", "full"], cwd=outside,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=git_environment, text=True, bufsize=1,
         )
@@ -157,7 +157,7 @@ def main():
             assert "result" in initialized, initialized
             send({"method": "notifications/initialized"})
             names = {item["name"] for item in rpc("tools/list", {})["result"]["tools"]}
-            assert len(names) == (64 if args.db else 63), names  # same count as archguard-mcp lib.rs tool list test
+            assert len(names) == (65 if args.db else 64), names  # same count as archguard-mcp lib.rs tool list test
             assert {"workspace_context", "review_context", "architecture_patterns", "architecture_findings", "architecture_finding"} <= names, names
             assert {"hotspots", "co_change", "ownership", "performance", "compare",
                     "architecture_context", "architecture_document", "service_topology", "semantic_model", "security_findings", "test_coverage", "quality_findings",

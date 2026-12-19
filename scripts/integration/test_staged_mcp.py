@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='archguard-staged-mcp-') as directory:
  (root/'a.ts').write_text("import './b';\n");(root/'b.ts').write_text('export const b=1;\n');git('add','.');git('commit','-qm','base')
  (root/'b.ts').write_text("import './a';\n");git('add','b.ts');(root/'b.ts').write_text('export const unstaged=2;\n');(root/'archguard.toml').write_text('[invalid')
  before=(root/'.git/index').read_bytes()
- process=subprocess.Popen([str(binary),'mcp','--root',str(root)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
+ process=subprocess.Popen([str(binary),'mcp','--root',str(root),'--profile','full'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
  identifier=0
  def rpc(method,params):
   global identifier

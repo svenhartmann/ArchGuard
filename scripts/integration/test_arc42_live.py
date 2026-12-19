@@ -44,7 +44,7 @@ def main():
             expected = run('doc', '--arc42', '--chapter', str(chapter['number']), '--stdout')
             assert expected.rstrip('\n').endswith(chapter['markdown'].rstrip('\n')), chapter['number']
             assert chapter['markdown'].rstrip('\n') in full, 'JSON chapters are the sections of the CLI document'
-        proc = subprocess.Popen([str(binary), 'mcp', '--root', str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen([str(binary), 'mcp', '--root', str(root), '--profile', 'full'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         sequence = 0
 
         def rpc(method, params):

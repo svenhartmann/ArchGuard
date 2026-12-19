@@ -50,7 +50,7 @@ include=['core/**']
 from='Application'
 to='Core'
 ''')
-        process = subprocess.Popen([str(binary), 'mcp', '--root', str(root)], cwd=base,
+        process = subprocess.Popen([str(binary), 'mcp', '--root', str(root), '--profile', 'full'], cwd=base,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, bufsize=1)
         request_id = 0

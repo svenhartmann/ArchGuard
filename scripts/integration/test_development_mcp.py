@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix='archguard-development-') as directory:
  for name,body in {'org/demo/search/a.ts':"import '../client/b';\n",'org/demo/search/types.ts':'export const value=1;\n','org/demo/client/b.ts':"import '../search/types';\n"}.items():
   file=root/name;file.parent.mkdir(parents=True,exist_ok=True);file.write_text(body)
  originals={str(f.relative_to(root)):f.read_bytes() for f in root.rglob('*.ts')}
- process=subprocess.Popen([str(binary),'mcp','--root',str(root)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
+ process=subprocess.Popen([str(binary),'mcp','--root',str(root),'--profile','full'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
  ident=0
  def rpc(method,params):
   global ident
