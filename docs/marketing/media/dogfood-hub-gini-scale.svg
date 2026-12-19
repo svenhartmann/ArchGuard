@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="980" height="480" role="img" aria-labelledby="title desc">
+  <title id="title">Fan-in-Gini: 359-fache Roh-Import-Verzerrung und Wirkung auf alle 8 CLI-Goldens</title>
+  <desc id="desc">Links: Vergleich zweier Modulkanten in soft-arch mit 718 gegenüber 2 use-Referenzen versus je 1 eindeutiger Modulkante sowie Einordnung in das empirische Normalband 0,45 bis 0,75 nach Vasa et al. (ICSM 2009). Rechts: HealthIndex vorher (mit 1 minus Gini) versus nachher (nur monotone Teile) über alle acht CLI-Goldens: ts-cyclic wird strenger (63,0 auf 57,6 Prozent), zyklische Fixtures bleiben gelb, saubere Fixtures erreichen 100 Prozent.</desc>
+  <defs>
+    <style>
+      .bg { fill: #ffffff; stroke: #dce4f0; stroke-width: 1.5; }
+      .panel { fill: #f8fafd; stroke: #dce4f0; stroke-width: 1; }
+      .title { font: 700 20px Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; fill: #14243b; letter-spacing: -0.4px; }
+      .subtitle { font: 400 13px Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; fill: #516178; }
+      .phead { font: 700 14px Inter, ui-sans-serif, system-ui, sans-serif; fill: #14243b; }
+      .psub { font: 400 12px Inter, ui-sans-serif, system-ui, sans-serif; fill: #516178; }
+      .mono { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #14243b; }
+      .mono-m { font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #516178; }
+      .val { font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .foot { font: 400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #64748b; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="978" height="478" rx="16" class="bg"/>
+
+  <!-- Header -->
+  <text x="32" y="40" class="title">Fan-in-Gini (Vasa et al.): Kanten statt Roh-Refs &amp; raus aus „1 − Gini“</text>
+  <text x="32" y="60" class="subtitle">Links: 359× Verzerrung durch Roh-Importe · Rechts: Gegenprobe über alle 8 CLI-Goldens ohne Zyklus-Bonus (ADR 0036)</text>
+
+  <!-- LEFT PANEL -->
+  <rect x="32" y="82" width="444" height="356" rx="12" class="panel"/>
+  <text x="52" y="108" class="phead">1. Zwei einzelne Modulkanten in soft-arch</text>
+  <text x="52" y="126" class="psub">Roh-Importe verzerren die Verteilung · Normalband: 0,45–0,75</text>
+
+  <text x="52" y="156" class="mono-m">VORHER · edge.weight() = Anzahl der use-Referenzen</text>
+
+  <text x="52" y="178" class="mono">archguard-desktop/src → archguard-engine/src</text>
+  <rect x="52" y="186" width="330" height="22" rx="5" fill="#f59e0b"/>
+  <text x="390" y="201" class="val" fill="#92400e">718 Refs</text>
+
+  <text x="52" y="226" class="mono">archguard-engine/src → archguard-flow-rust/src</text>
+  <rect x="52" y="234" width="3" height="22" rx="1.5" fill="#f59e0b"/>
+  <text x="64" y="249" class="val" fill="#92400e">2 Refs</text>
+  <rect x="144" y="234" width="128" height="22" rx="11" fill="#fef3c7" stroke="#fcd34d"/>
+  <text x="208" y="249" text-anchor="middle" class="val" fill="#92400e">359× Spreizung</text>
+
+  <line x1="52" y1="274" x2="456" y2="274" stroke="#dce4f0" stroke-width="1"/>
+
+  <!-- Vasa Normal Band strip -->
+  <text x="52" y="298" class="mono-m">NACHHER · Fan-in-Gini über eindeutige Modulkanten (0,0 … 1,0)</text>
+
+  <!-- Scale bar x=52..452 (400px for 0.0..1.0) -->
+  <rect x="52" y="314" width="400" height="20" rx="6" fill="#e2e8f0"/>
+  <!-- Normal band 0.45..0.75 => x = 52 + 180 = 232, width = 120 -->
+  <rect x="232" y="314" width="120" height="20" fill="#bbf7d0"/>
+  <!-- High risk > 0.75 => x = 352, width = 100 -->
+  <rect x="352" y="314" width="100" height="20" rx="6" fill="#fecaca"/>
+  <rect x="352" y="314" width="8" height="20" fill="#fecaca"/>
+
+  <!-- Markers: ts-cyclic 0.264 (x=158), soft-arch after 0.585 (x=286), soft-arch before 0.871 (x=400) -->
+  <circle cx="158" cy="324" r="6" fill="#b45309" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="286" cy="324" r="6.5" fill="#15803d" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="400" cy="324" r="6" fill="#b91c1c" stroke="#ffffff" stroke-width="2"/>
+
+  <text x="52"  y="350" class="mono-m">0,0</text>
+  <text x="232" y="350" text-anchor="middle" class="mono-m" style="fill:#15803d;font-weight:700">0,45</text>
+  <text x="352" y="350" text-anchor="middle" class="mono-m" style="fill:#b91c1c;font-weight:700">0,75</text>
+  <text x="452" y="350" text-anchor="end" class="mono-m">1,0</text>
+
+  <text x="52" y="376" class="mono-m" style="fill:#b45309">● ts-cyclic (0,264): niedrig gerade WEGEN Zyklen</text>
+  <text x="52" y="396" class="mono-m" style="fill:#15803d;font-weight:700">● soft-arch Kanten (0,585): mitten im Normalband</text>
+  <text x="52" y="416" class="mono-m" style="fill:#b91c1c">● soft-arch Roh-Refs (0,871): Fehlalarm durch use-Zahl</text>
+
+  <!-- RIGHT PANEL -->
+  <rect x="500" y="82" width="448" height="356" rx="12" class="panel"/>
+  <text x="520" y="108" class="phead">2. HealthIndex ohne „1 − Gini“-Verzerrung</text>
+  <text x="520" y="126" class="psub">Zyklisches ts-cyclic wird strenger (−5,4 pp), saubere Schichtung fair</text>
+
+  <!-- Header columns -->
+  <text x="652" y="150" text-anchor="end" class="mono-m">Fixture (Zyklen)</text>
+  <text x="720" y="150" text-anchor="end" class="mono-m">1−Gini</text>
+  <text x="794" y="150" text-anchor="end" class="mono-m">Ohne Gini</text>
+  <text x="926" y="150" text-anchor="end" class="mono-m">Delta / Stufe</text>
+  <line x1="520" y1="158" x2="928" y2="158" stroke="#dce4f0" stroke-width="1"/>
+
+  <!-- Rows (step 28px starting y=180) -->
+  <!-- ts-cyclic -->
+  <rect x="516" y="164" width="416" height="24" rx="5" fill="#fff7f7"/>
+  <text x="652" y="180" text-anchor="end" class="mono" style="fill:#991b1b">ts-cyclic (62 %)</text>
+  <text x="720" y="180" text-anchor="end" class="mono-m">63,0 %</text>
+  <text x="794" y="180" text-anchor="end" class="val" fill="#b91c1c">57,6 %</text>
+  <text x="926" y="180" text-anchor="end" class="val" fill="#b91c1c">−5,4 · yellow</text>
+
+  <!-- cs-namespaces -->
+  <text x="652" y="208" text-anchor="end" class="mono">cs-namespaces (33 %)</text>
+  <text x="720" y="208" text-anchor="end" class="mono-m">53,7 %</text>
+  <text x="794" y="208" text-anchor="end" class="val" fill="#92400e">66,7 %</text>
+  <text x="926" y="208" text-anchor="end" class="mono-m">+13,0 · yellow</text>
+
+  <!-- php-psr4 -->
+  <text x="652" y="236" text-anchor="end" class="mono">php-psr4 (33 %)</text>
+  <text x="720" y="236" text-anchor="end" class="mono-m">61,1 %</text>
+  <text x="794" y="236" text-anchor="end" class="val" fill="#92400e">70,8 %</text>
+  <text x="926" y="236" text-anchor="end" class="mono-m">+9,7 · yellow</text>
+
+  <!-- java-packages -->
+  <text x="652" y="264" text-anchor="end" class="mono">java-packages (33 %)</text>
+  <text x="720" y="264" text-anchor="end" class="mono-m">63,3 %</text>
+  <text x="794" y="264" text-anchor="end" class="val" fill="#92400e">73,3 %</text>
+  <text x="926" y="264" text-anchor="end" class="mono-m">+10,0 · yellow</text>
+
+  <!-- review-kpis -->
+  <text x="652" y="292" text-anchor="end" class="mono">review-kpis (18 %)</text>
+  <text x="720" y="292" text-anchor="end" class="mono-m">73,0 %</text>
+  <text x="794" y="292" text-anchor="end" class="val" fill="#15803d">85,9 %</text>
+  <text x="926" y="292" text-anchor="end" class="mono-m">+12,9 · green</text>
+
+  <!-- py-layers -->
+  <text x="652" y="320" text-anchor="end" class="mono">py-layers (0 %)</text>
+  <text x="720" y="320" text-anchor="end" class="mono-m">84,4 %</text>
+  <text x="794" y="320" text-anchor="end" class="val" fill="#15803d">100,0 %</text>
+  <text x="926" y="320" text-anchor="end" class="mono-m">+15,6 · green</text>
+
+  <!-- ts-derive -->
+  <text x="652" y="348" text-anchor="end" class="mono">ts-derive (0 %)</text>
+  <text x="720" y="348" text-anchor="end" class="mono-m">83,9 %</text>
+  <text x="794" y="348" text-anchor="end" class="val" fill="#15803d">100,0 %</text>
+  <text x="926" y="348" text-anchor="end" class="mono-m">+16,1 · green</text>
+
+  <!-- rs-clean -->
+  <text x="652" y="376" text-anchor="end" class="mono">rs-clean (0 %)</text>
+  <text x="720" y="376" text-anchor="end" class="mono-m">89,7 %</text>
+  <text x="794" y="376" text-anchor="end" class="val" fill="#15803d">100,0 %</text>
+  <text x="926" y="376" text-anchor="end" class="mono-m">+10,3 · green</text>
+
+  <line x1="520" y1="390" x2="928" y2="390" stroke="#dce4f0" stroke-width="1"/>
+
+  <!-- soft-arch -->
+  <rect x="516" y="396" width="416" height="28" rx="6" fill="#f4fbf6"/>
+  <text x="652" y="414" text-anchor="end" class="mono" style="fill:#15803d;font-weight:700">soft-arch (+LCOV)</text>
+  <text x="720" y="414" text-anchor="end" class="mono-m">82,9 %</text>
+  <text x="794" y="414" text-anchor="end" class="val" fill="#15803d">96,7 %</text>
+  <text x="926" y="414" text-anchor="end" class="val" fill="#15803d">+13,8 · green</text>
+
+  <!-- Footer -->
+  <text x="32" y="462" class="foot">Quelle: Vasa, Lumpe, Branch &amp; Nierstrasz (ICSM 2009) · docs/adr/0036-hub-gini-degree-calibration.md · 8 CLI-Goldens + soft-arch</text>
+</svg>

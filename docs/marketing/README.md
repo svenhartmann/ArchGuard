@@ -10,6 +10,7 @@ Das Paket setzt die Kommunikationsarbeit des Website-Marketingplans in verwendba
 | --- | --- |
 | [Kalender](calendar.md) | Themen, Verantwortungsrolle, Beleg und Abschlusskriterium für zwölf Wochen |
 | [Launch DE](launch-de.md) / [Launch EN](launch-en.md) | Blog-Einstieg, Community-Post und Social-Text |
+| [Blog Elasticsearch DE](blog-elasticsearch-de.md) | Blogbeitrag zur Elasticsearch-Karte; Entwurf, beschreibt den Stand von `integ/es-classdiagram` |
 | [Fallstudien DE](stories-de.md) / [Fallstudien EN](stories-en.md) | Redigierbare Texte, Kommandos und konkrete Capture-Aufträge |
 | [Verbreitung](distribution.md) | MCP-Eintrag, Awesome-Listen, Konferenz- und Demo-Brief |
 | [Release-Vorlage](release-template.md) | Feature-Story mit echtem Clip und reproduzierbarem Beispiel |

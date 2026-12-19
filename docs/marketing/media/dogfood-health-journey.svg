@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 470" width="980" height="470" role="img" aria-labelledby="title desc">
+  <title id="title">Der Weg des HealthIndex auf soft-arch</title>
+  <desc id="desc">Fünf Stationen des HealthIndex auf soft-arch: 70,5 Prozent Ausgangswert, 80,0 Prozent nach Umstellung des Fan-in-Gini auf Modulkanten und build.rs-Ausschluss, Absturz auf 61,4 Prozent nach LCOV-Import durch den Top-10-Risk-Gap-Bug, 82,9 Prozent nach Coverage-Fix, und 96,7 Prozent nach Entkopplung des deskriptiven Fan-in-Gini vom Standard-Score gemäß Vasa et al.</desc>
+  <defs>
+    <style>
+      .bg { fill: #ffffff; stroke: #dce4f0; stroke-width: 1.5; }
+      .title { font: 700 20px Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; fill: #14243b; letter-spacing: -0.4px; }
+      .subtitle { font: 400 13px Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; fill: #516178; }
+      .axis { font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #64748b; }
+      .grid { stroke: #e6edf5; stroke-width: 1; }
+      .thresh { stroke: #15803d; stroke-width: 1.5; stroke-dasharray: 6 5; opacity: 0.75; }
+      .thresh-lbl { font: 600 11px Inter, ui-sans-serif, system-ui, sans-serif; fill: #15803d; }
+      .step-num { font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #245bdb; }
+      .step-title { font: 700 12.5px Inter, ui-sans-serif, system-ui, sans-serif; fill: #14243b; }
+      .step-note { font: 400 11px Inter, ui-sans-serif, system-ui, sans-serif; fill: #516178; }
+      .score-lg { font: 700 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .delta { font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .card { fill: #f8fafd; stroke: #dce4f0; stroke-width: 1; }
+      .card-bug { fill: #fff7f7; stroke: #fecaca; stroke-width: 1.2; }
+      .card-ok { fill: #f4fbf6; stroke: #bbf7d0; stroke-width: 1.2; }
+      .foot { font: 400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #64748b; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="978" height="468" rx="16" class="bg"/>
+
+  <!-- Header -->
+  <text x="32" y="40" class="title">Der Weg des HealthIndex auf soft-arch</text>
+  <text x="32" y="60" class="subtitle">Fünf Stationen: von 70,5 % (Roh-Refs) über den Coverage-Absturz bis zur Bereinigung nach Vasa et al. (96,7 %)</text>
+
+  <!-- Chart area: x=76..946, y=94..274 (scale: 50% at y=274, 100% at y=94 => 3.6 px per %) -->
+  <line x1="76" y1="94"  x2="946" y2="94"  class="grid"/>
+  <line x1="76" y1="130" x2="946" y2="130" class="grid"/>
+  <line x1="76" y1="166" x2="946" y2="166" class="thresh"/>
+  <line x1="76" y1="202" x2="946" y2="202" class="grid"/>
+  <line x1="76" y1="238" x2="946" y2="238" class="grid"/>
+  <line x1="76" y1="274" x2="946" y2="274" class="grid"/>
+
+  <text x="66" y="98"  text-anchor="end" class="axis">100 %</text>
+  <text x="66" y="134" text-anchor="end" class="axis">90 %</text>
+  <text x="66" y="170" text-anchor="end" class="axis" style="fill:#15803d;font-weight:700">80 %</text>
+  <text x="66" y="206" text-anchor="end" class="axis">70 %</text>
+  <text x="66" y="242" text-anchor="end" class="axis">60 %</text>
+  <text x="66" y="278" text-anchor="end" class="axis">50 %</text>
+
+  <rect x="816" y="147" width="128" height="20" rx="6" fill="#dcfce7"/>
+  <text x="880" y="161" text-anchor="middle" class="thresh-lbl">Schwelle „Gut“ ≥ 80 %</text>
+
+  <!-- 5 x-positions (card centers): 158, 334, 510, 686, 862 (step 176)
+       S1: 70.5% => y = 274 - 20.5*3.6 = 200.2
+       S2: 80.0% => y = 274 - 30.0*3.6 = 166.0
+       S3: 61.4% => y = 274 - 11.4*3.6 = 233.0
+       S4: 82.9% => y = 274 - 32.9*3.6 = 155.6
+       S5: 96.7% => y = 274 - 46.7*3.6 = 105.9
+  -->
+
+  <line x1="158" y1="200.2" x2="334" y2="166.0" stroke="#245bdb" stroke-width="3" stroke-linecap="round"/>
+  <line x1="334" y1="166.0" x2="510" y2="233.0" stroke="#b91c1c" stroke-width="3" stroke-dasharray="7 5" stroke-linecap="round"/>
+  <line x1="510" y1="233.0" x2="686" y2="155.6" stroke="#245bdb" stroke-width="3" stroke-linecap="round"/>
+  <line x1="686" y1="155.6" x2="862" y2="105.9" stroke="#15803d" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Segment delta pills -->
+  <rect x="216" y="165" width="60" height="20" rx="10" fill="#e8f1f9" stroke="#bfdbfe"/>
+  <text x="246" y="179" text-anchor="middle" class="delta" fill="#1d4ed8">+9,5 pp</text>
+
+  <rect x="388" y="191" width="68" height="20" rx="10" fill="#fee2e2" stroke="#fca5a5"/>
+  <text x="422" y="205" text-anchor="middle" class="delta" fill="#b91c1c">−18,6 pp</text>
+
+  <rect x="564" y="185" width="68" height="20" rx="10" fill="#e8f1f9" stroke="#bfdbfe"/>
+  <text x="598" y="199" text-anchor="middle" class="delta" fill="#1d4ed8">+21,5 pp</text>
+
+  <rect x="740" y="114" width="68" height="20" rx="10" fill="#dcfce7" stroke="#86efac"/>
+  <text x="774" y="128" text-anchor="middle" class="delta" fill="#15803d">+13,8 pp</text>
+
+  <!-- Point 1: 70.5% -->
+  <circle cx="158" cy="200.2" r="7.5" fill="#ffffff" stroke="#b45309" stroke-width="3.2"/>
+  <rect x="116" y="213" width="84" height="24" rx="7" fill="#fef3c7" stroke="#fcd34d"/>
+  <text x="158" y="230" text-anchor="middle" class="score-lg" fill="#92400e">70,5 %</text>
+
+  <!-- Point 2: 80.0% -->
+  <circle cx="334" cy="166.0" r="7.5" fill="#ffffff" stroke="#245bdb" stroke-width="3.2"/>
+  <rect x="292" y="131" width="84" height="24" rx="7" fill="#e8f1f9" stroke="#bfdbfe"/>
+  <text x="334" y="148" text-anchor="middle" class="score-lg" fill="#1d4ed8">80,0 %</text>
+
+  <!-- Point 3: 61.4% -->
+  <circle cx="510" cy="233.0" r="7.5" fill="#ffffff" stroke="#b91c1c" stroke-width="3.2"/>
+  <rect x="468" y="244" width="84" height="24" rx="7" fill="#fee2e2" stroke="#fca5a5"/>
+  <text x="510" y="261" text-anchor="middle" class="score-lg" fill="#991b1b">61,4 %</text>
+
+  <!-- Point 4: 82.9% -->
+  <circle cx="686" cy="155.6" r="7.5" fill="#ffffff" stroke="#245bdb" stroke-width="3.2"/>
+  <rect x="644" y="167" width="84" height="24" rx="7" fill="#e8f1f9" stroke="#bfdbfe"/>
+  <text x="686" y="184" text-anchor="middle" class="score-lg" fill="#1d4ed8">82,9 %</text>
+
+  <!-- Point 5: 96.7% -->
+  <circle cx="862" cy="105.9" r="7.5" fill="#ffffff" stroke="#15803d" stroke-width="3.2"/>
+  <rect x="820" y="74" width="84" height="24" rx="7" fill="#dcfce7" stroke="#86efac"/>
+  <text x="862" y="91" text-anchor="middle" class="score-lg" fill="#166534">96,7 %</text>
+
+  <!-- 5 cards: width 166, gap 10, start x=75 -->
+  <!-- Card 1 -->
+  <rect x="75" y="294" width="166" height="128" rx="10" class="card"/>
+  <text x="87" y="313" class="step-num">01 · 08165271</text>
+  <text x="87" y="331" class="step-title">Mittel (yellow)</text>
+  <text x="87" y="350" class="step-note">• 0 Zyklen, 1 SDP</text>
+  <text x="87" y="367" class="step-note">• Gini 0,871 (Roh-Refs)</text>
+  <text x="87" y="384" class="step-note">• 30 Mod. inkl. build.rs</text>
+  <text x="87" y="401" class="step-note">• LCOV nicht gemessen</text>
+
+  <!-- Card 2 -->
+  <rect x="251" y="294" width="166" height="128" rx="10" class="card"/>
+  <text x="263" y="313" class="step-num">02 · KANTEN + SCOPE</text>
+  <text x="263" y="331" class="step-title">Gut (ohne LCOV)</text>
+  <text x="263" y="350" class="step-note">• Gini über Modulkanten</text>
+  <text x="263" y="367" class="step-note">• Gini 0,871 → 0,585</text>
+  <text x="263" y="384" class="step-note">• build.rs raus (26 Mod.)</text>
+  <text x="263" y="401" class="step-note">• 1−Gini noch im Score</text>
+
+  <!-- Card 3 -->
+  <rect x="427" y="294" width="166" height="128" rx="10" class="card-bug"/>
+  <text x="439" y="313" class="step-num" style="fill:#b91c1c">03 · LCOV + BUG</text>
+  <text x="439" y="331" class="step-title">Absturz auf 61,4 %</text>
+  <text x="439" y="350" class="step-note">• 91,5 % Zeilen gedeckt</text>
+  <text x="439" y="367" class="step-note">• kpi_payload mittelt</text>
+  <text x="439" y="384" class="step-note">  Top-10 worst risk_gaps</text>
+  <text x="439" y="401" class="step-note" style="fill:#b91c1c;font-weight:600">• Angerechnet: 5,6 %</text>
+
+  <!-- Card 4 -->
+  <rect x="603" y="294" width="166" height="128" rx="10" class="card"/>
+  <text x="615" y="313" class="step-num">04 · LCOV-FIX</text>
+  <text x="615" y="331" class="step-title">31fa39f8 (v0.4.1)</text>
+  <text x="615" y="350" class="step-note">• Gesamtzeilen: 91,5 %</text>
+  <text x="615" y="367" class="step-note">• Aber 1−Gini = 41,5 %</text>
+  <text x="615" y="384" class="step-note">  bestraft noch normale</text>
+  <text x="615" y="401" class="step-note">  Schichtung (Gini 0,585)</text>
+
+  <!-- Card 5 -->
+  <rect x="779" y="294" width="166" height="128" rx="10" class="card-ok"/>
+  <text x="791" y="313" class="step-num" style="fill:#15803d">05 · ADR 0036 FINAL</text>
+  <text x="791" y="331" class="step-title">Monotoner Score</text>
+  <text x="791" y="350" class="step-note">• Fan-in-Gini als Trend-</text>
+  <text x="791" y="367" class="step-note">  KPI (0,585 im Band)</text>
+  <text x="791" y="384" class="step-note">• Zyklen 100 · SDP 98,5</text>
+  <text x="791" y="401" class="step-note">• Coverage 91,5 % (6 Cr.)</text>
+
+  <!-- Footer -->
+  <text x="32" y="450" class="foot">Quelle: soft-arch · Commits 08165271 → 31fa39f8 → ADR 0036 Nachschärfung · Scope: crates/ (26 Module, LCOV für 6 Kern-Crates)</text>
+</svg>

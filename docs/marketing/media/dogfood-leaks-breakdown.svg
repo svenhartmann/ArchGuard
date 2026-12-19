@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">Rust-leaks auf soft-arch: von 2.488 auf 92 (−96,3 %)</title>
+  <desc id="desc">Zerlegung der 2.488 ursprünglich gemeldeten Rust-Leaks auf soft-arch: 2.319 legale crate-interne pub(crate)- und pub(super)-Zugriffe (93,2 Prozent), 77 falsche Cross-Crate-Treffer durch private use-Imports und Feldzugriffe wie cli.config (3,1 Prozent) und 92 verbleibende echte Prüffälle (3,7 Prozent).</desc>
+  <defs>
+    <style>
+      .bg { fill: #ffffff; stroke: #dce4f0; stroke-width: 1.5; }
+      .title { font: 700 20px Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; fill: #14243b; letter-spacing: -0.4px; }
+      .subtitle { font: 400 13px Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; fill: #516178; }
+      .card { fill: #f8fafd; stroke: #dce4f0; stroke-width: 1; }
+      .card-ok { fill: #f4fbf6; stroke: #bbf7d0; stroke-width: 1.2; }
+      .big { font: 700 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .pct { font: 700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .h3 { font: 700 13.5px Inter, ui-sans-serif, system-ui, sans-serif; fill: #14243b; }
+      .body { font: 400 12px Inter, ui-sans-serif, system-ui, sans-serif; fill: #516178; }
+      .barlbl { font: 700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+      .foot { font: 400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #64748b; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="358" rx="16" class="bg"/>
+
+  <!-- Header -->
+  <text x="32" y="40" class="title">Rust-leaks auf soft-arch: 2.488 → 92 (−96,3 %)</text>
+  <text x="32" y="60" class="subtitle">96,3 % der ursprünglich gemeldeten Kapselungsverstöße waren Fehlalarme durch Sichtbarkeits- und Text-Matching-Fehler</text>
+
+  <!-- Proportional stacked bar: total width = 896px (x=32..928)
+       2319 / 2488 = 93.21% => 835px
+         77 / 2488 =  3.09% =>  28px
+         92 / 2488 =  3.70% =>  33px
+       835 + 28 + 33 = 896px
+  -->
+  <text x="32" y="92" class="pct" fill="#516178">AUFTEILUNG DER 2.488 URSPRÜNGLICHEN TREFFER (COMMIT 08165271)</text>
+
+  <rect x="32"  y="102" width="835" height="38" rx="8" fill="#245bdb"/>
+  <!-- Square off right join of first segment -->
+  <rect x="859" y="102" width="8"   height="38" fill="#245bdb"/>
+  <rect x="867" y="102" width="28"  height="38" fill="#f59e0b"/>
+  <rect x="895" y="102" width="33"  height="38" rx="8" fill="#15803d"/>
+  <rect x="895" y="102" width="8"   height="38" fill="#15803d"/>
+
+  <text x="450" y="126" text-anchor="middle" class="barlbl">2.319 · pub(crate) / pub(super) im selben Crate (93,2 %)</text>
+
+  <!-- Pointer callouts for the two thin right segments -->
+  <path d="M 881 140 L 881 154 L 630 154 L 630 168" fill="none" stroke="#d97706" stroke-width="1.5"/>
+  <path d="M 912 140 L 912 168" fill="none" stroke="#15803d" stroke-width="1.5"/>
+  <path d="M 180 140 L 180 168" fill="none" stroke="#245bdb" stroke-width="1.5"/>
+
+  <!-- 3 Breakdown Cards -->
+  <!-- Card 1: 2.319 -->
+  <rect x="32" y="168" width="284" height="142" rx="12" class="card"/>
+  <rect x="48" y="184" width="10" height="10" rx="3" fill="#245bdb"/>
+  <text x="66" y="193" class="pct" fill="#1d4ed8">93,2 % · ENTFERNT</text>
+  <text x="48" y="226" class="big" fill="#14243b">2.319</text>
+  <text x="48" y="248" class="h3">Legale crate-interne Zugriffe</text>
+  <text x="48" y="268" class="body">pub(crate) / pub(super) wurden bisher wie</text>
+  <text x="48" y="285" class="body">dateiprivat behandelt → neue Stufe</text>
+  <text x="48" y="301" class="body" style="font-family:ui-monospace,monospace;font-size:11px;fill:#1d4ed8">Visibility::CrateInternal</text>
+
+  <!-- Card 2: 77 -->
+  <rect x="338" y="168" width="284" height="142" rx="12" class="card"/>
+  <rect x="354" y="184" width="10" height="10" rx="3" fill="#f59e0b"/>
+  <text x="372" y="193" class="pct" fill="#b45309">3,1 % · ENTFERNT</text>
+  <text x="354" y="226" class="big" fill="#14243b">77</text>
+  <text x="354" y="248" class="h3">Falsche Cross-Crate-Treffer</text>
+  <text x="354" y="268" class="body">Private use-Imports als Deklaration +</text>
+  <text x="354" y="285" class="body">Feldzugriffe wie cli.config → Fix prüft</text>
+  <text x="354" y="301" class="body">nur noch echte Rust-Pfadsegmente (::)</text>
+
+  <!-- Card 3: 92 -->
+  <rect x="644" y="168" width="284" height="142" rx="12" class="card-ok"/>
+  <rect x="660" y="184" width="10" height="10" rx="3" fill="#15803d"/>
+  <text x="678" y="193" class="pct" fill="#15803d">3,7 % · VERBLEIBEND</text>
+  <text x="660" y="226" class="big" fill="#15803d">92</text>
+  <text x="660" y="248" class="h3">Überschaubare Prüfliste</text>
+  <text x="660" y="268" class="body">Statt 2.488 Fehlalarmen bleiben 92</text>
+  <text x="660" y="285" class="body">konkrete Stellen, die im Review tatsächlich</text>
+  <text x="660" y="301" class="body">geprüft werden können.</text>
+
+  <!-- Footer -->
+  <text x="32" y="340" class="foot">Quelle: soft-arch · Commits 08165271 → 31fa39f8 (ArchGuard v0.4.1) · crates/archguard-extract/src/rust.rs &amp; leaky.rs</text>
+</svg>

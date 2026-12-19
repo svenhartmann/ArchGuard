@@ -77,10 +77,14 @@ graph TD
     end
     subgraph L2["Schicht 2 — Orchestrierung"]
         ENG["archguard-engine"]
+        SVC["archguard-services"]
+        SEM["archguard-semantic"]
         FLOWS["archguard-flow-jvm · -dotnet · -python<br/>-web · -node · -server · -rust"]
         BCK["archguard-flow-backend"]
         CLK["archguard-flow-clike"]
         COM["archguard-flow-common"]
+        SRCH["archguard-search"]
+        TF["archguard-terraform"]
     end
     subgraph L1["Schicht 1 — Fachlogik"]
         EXT["archguard-extract"]
@@ -90,23 +94,50 @@ graph TD
     end
     subgraph L0["Schicht 0 — Dependency Sink"]
         CORE["archguard-core"]
+        UPD["archguard-update"]
+        DUI["archguard-desktop-ui"]
+        TSUP["archguard-test-support (dev)"]
     end
 
     CLI --> MCP
     CLI --> ENG
+    CLI --> UPD
     MCP --> ENG
     DESK --> ENG
+    DESK --> UPD
+    DESK --> DUI
     ENG --> EXT
+    ENG --> SVC
+    ENG --> SEM
     ENG --> FLOWS
     ENG --> BCK
     ENG --> CLK
     ENG --> COM
+    ENG --> SRCH
+    SVC --> SRCH
+    SVC --> TF
+    SVC --> COM
+    SVC --> ANA
+    SVC --> CORE
+    SEM --> TF
+    SEM --> COM
+    SEM --> EXT
+    SEM --> ANA
+    SEM --> CORE
+    SRCH --> TF
+    SRCH --> COM
+    SRCH --> CORE
+    TF --> COM
+    TF --> CORE
     FLOWS --> COM
-    FLOWS --> CLK
+    FLOWS --> CORE
+    FLOWS -->|jvm, dotnet| CLK
+    FLOWS -->|server| EXT
     BCK --> CLK
     BCK --> COM
+    BCK --> CORE
     CLK --> COM
-    COM --> EXT
+    COM --> CORE
     ENG --> ANA
     ENG --> REP
     ENG --> STO
@@ -117,10 +148,14 @@ graph TD
     STO --> CORE
 ```
 
-Jede Kante führt von einer höheren zu einer niedrigeren Schicht. Innerhalb von Schicht 1 gibt es
-keine Kanten. Die dreizehn Kanten sind die vollständige Allowlist von
-`scripts/checks/check_architecture.py` (Kap. 12). `archguard-mcp` ist eine Library; das Binary
-`archguard` startet den MCP-Server über das Subkommando `archguard mcp`.
+Schichtübergreifende Kanten führen ausschließlich von einer höheren zu einer niedrigeren Schicht;
+Schicht 1 hat keine internen Kanten, während Schicht 2 einen azyklischen Orchestrierungs-DAG bildet
+(`archguard-engine` über `services`, `semantic`, `search`, `terraform`, `flow-*`, `flow-backend`,
+`flow-clike` und `flow-common`) und Schicht 3 `archguard-cli → archguard-mcp` enthält. Die Allowlist in
+`scripts/checks/check_architecture.py` ist die vollständige Kantenliste (das Diagramm fasst die sieben
+Reader-Crates `archguard-flow-*` zu einem Knoten zusammen; nur `-jvm` und `-dotnet` hängen von `-clike`
+ab, und nur `-server` hängt von `archguard-extract` ab) (Kap. 12). `archguard-mcp` ist eine Library;
+das Binary `archguard` startet den MCP-Server über das Subkommando `archguard mcp`.
 
 ---
 
@@ -196,15 +231,22 @@ archguard/
 ├── .archguard/archguard.toml      # Architekturregeln für dieses Repository
 ├── crates/
 │   ├── archguard-core/           # L0: Typen, keine eigene Logik-Abhängigkeit
-│   ├── archguard-extract/        # L1: Walker, Extractor-Trait, Scanner (Java, C#, Py, TS/JS, PHP, Rust, Go), Resolver
+│   ├── archguard-update/         # L0: Selbst-Update aus GitHub-Releases (CLI und Desktop)
+│   ├── archguard-desktop-ui/     # L0: generierter Slint-UI-Code und Übersetzungen (ADR 0009)
+│   ├── archguard-test-support/   # L0: reine Dev-Testhelfer (Thread-CPU-Uhr für Wachstumstests)
+│   ├── archguard-extract/        # L1: Walker, Extractor-Trait, Scanner (Java, Kotlin, C#, Py, TS/JS, PHP, Rust, Go, C++, Swift, Ruby, Scala), Resolver
 │   ├── archguard-analysis/       # L1: SCC, Zyklen, Metriken, Layer-Regeln, Cut-Vorschläge, Baseline
-│   ├── archguard-report/         # L1: Formatter (json, text, mermaid, dot, graphml, sarif)
+│   ├── archguard-report/         # L1: Formatter (json, text, mermaid, dot, dsm, graphml, gexf, arc42, structurizr, pr-comment)
 │   ├── archguard-store/          # L1: Graph-DB-Spiegel (openCypher), Query-Guard
 │   ├── archguard-flow-common/    # L2: Reader-Unterbau: Extract-Kontext, Dateisuche, No-Follow-Lesen, Text-Lexer
 │   ├── archguard-flow-clike/     # L2: Java/Kotlin/C#-Kern: Quellen, Deklarationen, Lexing, Handler-Sends
 │   ├── archguard-flow-backend/   # L2: Spring- und ASP.NET-UI-Flow-Treiber, WebFlux
 │   ├── archguard-flow-{jvm,dotnet,python,web,node,server,rust}/  # L2: Framework-Reader je Sprachfamilie
-│   ├── archguard-engine/         # L2: Config laden, Pipeline orchestrieren, Graph-Cache, Reader-Registry
+│   ├── archguard-terraform/      # L2: Terraform-HCL-Ausdrucksauswertung und Modul-Walker (ADR 0015)
+│   ├── archguard-search/         # L2: Elasticsearch-Karte: Terraform-/Template-/Code-Quellen, Merge, Befunde, Graph (ADR 0025)
+│   ├── archguard-services/       # L2: Service-Topologie, Datastores, SQL-/DDL-Tabellen, Deployments, GraphQL-Verträge (ADR 0026)
+│   ├── archguard-semantic/       # L2: Compiler-Aufruf-/Typ-Analyzer, SCIP-Indexierung, Codemetriken, Performance, Sandbox (ADR 0026)
+│   ├── archguard-engine/         # L2: Config laden, Pipeline orchestrieren, Graph-Cache, UI-Flow-/Domain-/Review-Fassaden
 │   ├── archguard-mcp/            # L3: MCP-Server (stdio), Tool-Registrierung
 │   ├── archguard-cli/            # L3: Binary `archguard`, clap-Kommandos
 │   └── archguard-desktop/        # L3: native Desktop-App (Slint)
@@ -215,15 +257,22 @@ archguard/
 | Crate | Verantwortung | Externe Abhängigkeiten |
 | --- | --- | --- |
 | `archguard-core` | `Node`, `Edge`, `Ref`, `Graph`, `GraphBuilder`, `Finding`, `Report`, `Config`, `ArchguardError`, `Excludes` | `globset`, `serde`, `serde_json`, `thiserror` |
-| `archguard-extract` | Dateisuche (`.gitignore`-aware), `Extractor`-Trait, Scanner für Java, C#, Python, TS/JS, PHP, Rust, Go; zweistufige Auflösung (Pfad + Deklarations-Map/PSR-4) | `ignore`, `serde_json` |
+| `archguard-update` | Latest-Release-Abfrage, Versionsvergleich, größenbegrenzter Download, `SHA256SUMS`-Prüfung; CLI-Binary- und Desktop-Paket-Installation (AppImage, `.app` aus `.dmg`, `.msi`) | `ureq`, `sha2`, `tar`, `flate2`, `zip`, `self-replace` |
+| `archguard-desktop-ui` | Aus der Slint-UI der Desktop-App generierter Rust-Code und gebündelte Übersetzungen ([ADR 0009](docs/adr/0009-desktop-ui-crate.md)) | `slint`, `slint-build` |
+| `archguard-test-support` | Reine Dev-Thread-CPU-Uhr (`test_clock`) für Wachstumstests in den Workspace-Crates | `rustix` (`time`, Unix), `windows-sys` (Windows) |
+| `archguard-extract` | Dateisuche (`.gitignore`-aware), `Extractor`-Trait, Scanner für Java/Kotlin/C#/Python/TS/JS/PHP/Rust/Go/C++/Swift/Ruby/Scala; zweistufige Auflösung (Pfad + Deklarations-Map/PSR-4) | `ignore`, `serde_json` |
 | `archguard-analysis` | SCC, begrenzte Zyklen-Aufzählung, Fan-in/out, Instabilität, Layer-Check, **Layer-Ableitung (Ranking + Namensaffinität)**, Cut-Scoring, Baseline-Diff | `petgraph` |
-| `archguard-report` | Serialisierung der `Report`-Typen in alle Ausgabeformate | `serde_json` |
-| `archguard-store` | `LadybugStore`-DB-Spiegel + read-only openCypher-Queries, Query-Sanitizer | `lbug = "=0.22.1"` (LadybugDB, nur hinter Cargo-Feature `db`) |
-| `archguard-flow-common` | Extract-Kontext, Dateisuche, No-Follow-Lesen, Text-Lexer (`lang_*`) der UI-Flow- und Domain-Reader | `ignore`, `toml`, `rustix` |
-| `archguard-flow-clike` | Quellmodell, Deklarationen, Rohtext-Lexing und Handler-Sends für Java, Kotlin und C# | nur flow-common |
+| `archguard-report` | Serialisierung der `Report`- und `Graph`-Typen in alle Ausgabeformate (JSON, Text, Mermaid, DOT, DSM, GraphML, GEXF, arc42 Markdown/AsciiDoc/DOCX, Structurizr, PR-Kommentar) | `serde_json` |
+| `archguard-store` | `LadybugStore`-DB-Spiegel + read-only openCypher-Queries, Query-Sanitizer | `lbug = "=0.22.3"` (LadybugDB, nur hinter Cargo-Feature `db`) |
+| `archguard-flow-common` | Extract-Kontext, Dateisuche, No-Follow-Lesen/-Schreiben, begrenzte Subprozess-Ausführung, paralleles Chunking, Text-Lexer (`lang_*`) | `ignore`, `tempfile`, `toml`, `rustix` |
+| `archguard-flow-clike` | Quellmodell, Deklarationen, Rohtext-Lexing und Handler-Sends für Java, Kotlin und C# | keine über `flow-common` hinaus |
 | `archguard-flow-backend` | Spring- und ASP.NET-Treiber (ein Durchlauf über `.cs`/`.java`/`.kt`), WebFlux-Routen | `roxmltree` |
 | `archguard-flow-jvm`, `-dotnet`, `-python`, `-web`, `-node`, `-server`, `-rust` | Je eine Reader-Familie (ADR 0021, 0022); kein Reader-Crate hängt von einem anderen ab | `serde`, `serde_yaml_ng`, `serde_json` nach Bedarf |
-| `archguard-engine` | `analyze(path, config) -> Report`, Config-Parsing **+ Auflösung deklariert/abgeleitet/Default** (Kap. 11), Caching, DB-Sync | `toml` |
+| `archguard-terraform` | Terraform-HCL-Ausdrucksauswertung und Modul-Walker ([ADR 0015](docs/adr/0015-terraform-deployment-evidence.md)) | `hcl-edit` |
+| `archguard-search` | Elasticsearch-Index-/Alias-/Template-/Code-Karte, Merge, Befunde und Graph ([ADR 0025](docs/adr/0025-search-crate.md)) | `hcl-edit`, `serde_json`, `serde_yaml_ng` |
+| `archguard-services` | Statische Service-Topologie, Datastores, SQL-/DDL-Tabellen & Zugriffsleser, Kubernetes-/Helm-/Terraform-Deployments, Trace-Korrelation, GraphQL-Verträge ([ADR 0026](docs/adr/0026-engine-domain-crates.md)) | `sqlparser`, `hcl-edit`, `roxmltree`, `serde`, `serde_json`, `serde_yaml_ng`, `sha2`, `ignore`, `tempfile`, `toml`, `tracing`, `rustix` |
+| `archguard-semantic` | Compiler-gestützte Aufruf-/Typ-Extraktion, Rust-SCIP-Indexierung, Rust-Importauflösung, Codemetriken, Klassenkohäsion, strukturelle Performance, Quell-Fingerprints, Compiler-Sandbox ([ADR 0026](docs/adr/0026-engine-domain-crates.md)) | `scip`, `protobuf`, `syn`, `quote`, `proc-macro2`, `hcl-edit`, `serde`, `serde_json`, `sha2`, `ignore`, `tempfile`, `toml`, `tracing`, `landlock` (Linux), `windows-sys` (Windows) |
+| `archguard-engine` | `analyze(path, config) -> Report`, Config-Parsing **+ Auflösung deklariert/abgeleitet/Default** (Kap. 11), Graph-Cache, UI-Flow-/Domain-/Review-/arc42-Orchestrierung, DB-Sync | `toml`, `serde`, `serde_json`, `serde_yaml_ng`, `globset`, `ignore`, `sha2`, `roxmltree`, `tempfile`, `tracing`, `tracing-subscriber`, `rustix` |
 | `archguard-mcp` | MCP-Tools, JSON-Schemas, Pagination-Guard | `rmcp` (offizielles MCP-Rust-SDK), `tokio` (nur hier), `schemars` |
 | `archguard-cli` | Argument-Parsing, Exit-Codes, Formatauswahl | `clap`, `anyhow` |
 | `archguard-desktop` | Native Desktop-App auf der Engine-API ([ADR 0002](docs/adr/0002-native-desktop-ui.md)) | `slint`, `rfd` |
@@ -397,12 +446,12 @@ Die Analyse-Algorithmen (Kap. 7) laufen in-memory auf `petgraph` und lesen nicht
 
 ### 8.1 Backend: LadybugDB hinter einem Trait
 
-Backend ist **[LadybugDB](https://ladybugdb.com/)** (embedded, spaltenorientiert, openCypher, MIT-Lizenz, kein Server-Prozess), der gepflegte Nachfolger des im Oktober 2025 archivierten Kuzu mit demselben Cypher-Dialekt. Das Speicherformat (Version 49 in 0.22.1) kann Dateien von Kuzu 0.11.3 (Version 39) nicht lesen.
+Backend ist **[LadybugDB](https://ladybugdb.com/)** (embedded, spaltenorientiert, openCypher, MIT-Lizenz, kein Server-Prozess), der gepflegte Nachfolger des im Oktober 2025 archivierten Kuzu mit demselben Cypher-Dialekt. Das Speicherformat (Version 49 in 0.22.x) kann Dateien von Kuzu 0.11.3 (Version 39) nicht lesen.
 
 Umsetzung:
 
 1. **Direktabhängigkeit auf das eine Backend:** CLI und MCP rufen `LadybugStore::{sync, query, record_snapshot}` direkt auf. *Geändert 2026-11-09:* Das frühere Trait `GraphStore` (und der unbenutzte `NullStore`) hatte nur eine Implementierung und wurde entfernt (YAGNI). Ein zweites Backend bringt das Trait zusammen mit seiner zweiten Implementierung zurück.
-2. **Binding:** gepinntes `lbug = "=0.22.1"`, das offizielle Rust-Crate von LadybugDB, gebaut aus den C++-Quellen im Crate (`LBUG_BUILD_FROM_SOURCE` in `.cargo/config.toml`; braucht CMake und OpenSSL 3). Eine vom früheren Backend `kuzu = "=0.11.3"` geschriebene `graph.db` lässt sich nicht öffnen: `.archguard/graph.db*` löschen und `archguard db sync` neu ausführen. Darin gespeicherte Trend-Snapshots gehen verloren.
+2. **Binding:** gepinntes `lbug = "=0.22.3"`, das offizielle Rust-Crate von LadybugDB, gebaut aus den C++-Quellen im Crate (`LBUG_BUILD_FROM_SOURCE` in `.cargo/config.toml`; braucht CMake und OpenSSL 3). Eine vom früheren Backend `kuzu = "=0.11.3"` geschriebene `graph.db` lässt sich nicht öffnen: `.archguard/graph.db*` löschen und `archguard db sync` neu ausführen. Darin gespeicherte Trend-Snapshots gehen verloren.
 3. **Optionales Cargo-Feature `db`:** Das C++-Backend vergrößert Build-Zeit und Binary. Ohne `db` fehlen nur die `db`-Kommandos und `graph_query`; alle Analysen sind enthalten. Release-Archive enthalten den Build ohne `db` ([RELEASES.md](RELEASES.md)); `cargo build -p archguard-cli --features db` fügt es hinzu.
 4. **Read-only nach außen:** Query-Zugang (CLI/MCP) läuft durch einen Sanitizer — nur `MATCH`/`RETURN`, erzwungenes `LIMIT`. Schreiben kann ausschließlich `sync`.
 
@@ -591,7 +640,7 @@ Vorschläge.
 
 ## 12. Sicherungen der eigenen Architektur
 
-1. **Cargo-Metadaten-Allowlist:** `scripts/checks/check_architecture.py` prüft die einundzwanzig Workspace-Crates und sämtliche Manifest-Abhängigkeiten gegen Kap. 3.2 — auch Build-, Dev-, optionale und Target-Einträge. Aktuell sind neunundvierzig Kanten erlaubt und vorhanden. Cargo allein verhindert keine unerlaubte azyklische Schichtkante.
+1. **Cargo-Metadaten-Allowlist:** `scripts/checks/check_architecture.py` prüft die sechsundzwanzig Workspace-Crates und sämtliche Manifest-Abhängigkeiten gegen Kap. 3.2 — auch Build-, Dev-, optionale und Target-Einträge. Aktuell sind sechsundsiebzig Kanten erlaubt und vorhanden (darunter zehn reine Dev-Kanten zu `archguard-test-support`). Cargo allein verhindert keine unerlaubte azyklische Schichtkante.
 2. **Dependency Sink:** Gemeinsame Typen liegen in `archguard-core`. Die L1-Crates (`extract`, `analysis`, `report`, `store`) haben keine Abhängigkeiten untereinander; ein Typ, den mehrere L1-Crates brauchen, gehört nach `archguard-core`.
 3. **Quellscan in CI:** `archguard check .` läuft zusätzlich mit eigener `archguard.toml`. Er löst Importe zwischen den Workspace-Crates auf, aber nur die im gescannten Quellcode ohne Tests genutzten; die Manifest-Allowlist prüft zusätzlich deklarierte Build-, Dev-, optionale und zielspezifische Abhängigkeiten, deshalb ersetzt der Scan sie nicht.
 
@@ -750,7 +799,8 @@ sortiert gerendert, zwei Läufe ergeben dasselbe Markdown.
 Der Start-Tab der Desktop-App zeigt die KPI-Karten, die A/I-Zonen und den
 Gesundheitsverlauf aus dem KPI-Block und den Snapshots. Ohne KPI-Block (etwa bei
 einem Graphen aus dem Bestand vor der KPI-Pipeline) oder Snapshot-Historie
-zeigen die Panels „not measured“ statt 0. Entscheidungen schreiben nur CLI und
-MCP.
+zeigen die Panels „not measured“ statt 0. Entscheidungen werden über das atomare
+Register der Engine geschrieben (CLI, MCP oder den Desktop-Dialog Ansicht →
+Review-Entscheidungen …).
 
 ---
