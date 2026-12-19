@@ -10,8 +10,8 @@
 #   gate.sh full                      the workspace as CI checks it (before main)
 #
 # Waits for one of two slots and a calm machine. Logs: $GATE_LOG_DIR.
-# shortcut: CI's compiler-backed scripts (scripts/integration: Java, Roslyn,
-# TypeScript, CLI smoke) are not run here; add them when the toolchains are pinned locally.
+# Toolchain-free CLI/MCP smoke scripts (scripts/integration) run here; only
+# external-toolchain scripts (Java, Roslyn, TypeScript compiler) remain CI-only.
 set -u
 
 die() { echo "gate: $*" >&2; exit 2; }
@@ -89,6 +89,23 @@ run_dogfood() {
     ARCHGUARD_TRUST_PROJECT_COMPILER=1 "${target_dir%/}/debug/archguard" check . --format text
 }
 
+run_mcp_smoke() {
+    local target_dir=${CARGO_TARGET_DIR:-./target}
+    local bin="${target_dir%/}/debug/archguard"
+    if [ "${1:-}" = "--db" ]; then
+        cargo build -p archguard-cli --all-features --locked || return $?
+        python3 scripts/integration/smoke_cli.py "$bin" --db || return $?
+    else
+        cargo build -p archguard-cli --locked || return $?
+        python3 scripts/integration/smoke_cli.py "$bin" || return $?
+    fi
+    python3 scripts/integration/test_change_context.py "$bin" || return $?
+    python3 scripts/integration/test_architecture_findings.py "$bin" || return $?
+    python3 scripts/integration/test_development_mcp.py "$bin" || return $?
+    python3 scripts/integration/test_staged_mcp.py "$bin" || return $?
+    python3 scripts/integration/test_branch_mcp.py "$bin" || return $?
+}
+
 run fmt cargo fmt --all -- --check
 if [ "$mode" = full ]; then
     run clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -120,6 +137,17 @@ if [ "$mode" = full ]; then
     run audit cargo audit --file Cargo.lock
     run deny cargo deny check licenses sources
     run dogfood run_dogfood
+    run mcp-smoke run_mcp_smoke --db
+elif [ "$mode" = crate ]; then
+    need_mcp_smoke=0
+    if printf '%s\n' "$pkgs" | grep -qxE 'archguard-cli|archguard-mcp'; then
+        need_mcp_smoke=1
+    elif printf '%s\n' "$files" | grep -qE '^scripts/integration/'; then
+        need_mcp_smoke=1
+    fi
+    if [ "$need_mcp_smoke" -eq 1 ]; then
+        run mcp-smoke run_mcp_smoke
+    fi
 fi
 
 echo "gate=$failed logs=$logs"

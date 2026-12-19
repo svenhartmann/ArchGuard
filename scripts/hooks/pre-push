@@ -1,0 +1,58 @@
+#!/bin/sh
+# Runs scripts/checks/gate.sh automatically before pushing to refs/heads/main.
+# Feature branches and branch deletions skip the gate.
+#
+# Install:  git config core.hooksPath scripts/hooks
+# Override: $ARCHGUARD_GATE_BIN (defaults to <repo-root>/scripts/checks/gate.sh)
+# Bypass:   ARCHGUARD_SKIP_PRE_PUSH=1 or git push --no-verify
+set -eu
+
+if [ "${ARCHGUARD_SKIP_PRE_PUSH:-0}" = "1" ]; then
+    echo "pre-push: skipped via ARCHGUARD_SKIP_PRE_PUSH=1" >&2
+    exit 0
+fi
+
+zero=0000000000000000000000000000000000000000
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    if [ "${remote_ref:-}" != "refs/heads/main" ] || [ "${local_sha:-}" = "$zero" ]; then
+        continue
+    fi
+
+    top=$(git rev-parse --show-toplevel)
+    gate=${ARCHGUARD_GATE_BIN:-$top/scripts/checks/gate.sh}
+
+    if [ "$remote_sha" = "$zero" ]; then
+        if git rev-parse --verify -q origin/main >/dev/null; then
+            base=origin/main
+        else
+            echo "pre-push: running $gate full" >&2
+            rc=0
+            "$gate" full </dev/null || rc=$?
+            if [ "$rc" -ne 0 ]; then
+                exit "$rc"
+            fi
+            continue
+        fi
+    else
+        base=$remote_sha
+    fi
+
+    files=$(git diff --name-only "$base".."$local_sha")
+    if [ -z "$files" ]; then
+        continue
+    fi
+
+    if printf '%s\n' "$files" | grep -qvE '^(crates/|docs/|scripts/|\.github/|\.archguard/archguard\.toml$|[^/]*\.md$)'; then
+        echo "pre-push: running $gate full" >&2
+        rc=0
+        "$gate" full </dev/null || rc=$?
+    else
+        echo "pre-push: running $gate crate $base" >&2
+        rc=0
+        "$gate" crate "$base" </dev/null || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        exit "$rc"
+    fi
+done

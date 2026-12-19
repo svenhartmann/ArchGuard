@@ -63,9 +63,20 @@ class GateTest(unittest.TestCase):
     def test_full_green_reports_every_step_and_frees_the_slot(self):
         result = self.gate("full")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for step in ("fmt", "clippy", "test", "test-db", "checks", "architecture", "audit", "deny", "dogfood"):
+        for step in ("fmt", "clippy", "test", "test-db", "checks", "architecture", "audit", "deny", "dogfood", "mcp-smoke"):
             self.assertRegex(result.stdout, rf"(?m)^{step}=0 ")
-        self.assertIn("cargo clippy --workspace --all-targets --all-features --locked -- -D warnings", self.calls())
+        calls = self.calls()
+        self.assertIn("cargo clippy --workspace --all-targets --all-features --locked -- -D warnings", calls)
+        archguard_bin = str(self.dir / "target" / "debug" / "archguard")
+        for script_call in (
+            f"python3 scripts/integration/smoke_cli.py {archguard_bin} --db",
+            f"python3 scripts/integration/test_change_context.py {archguard_bin}",
+            f"python3 scripts/integration/test_architecture_findings.py {archguard_bin}",
+            f"python3 scripts/integration/test_development_mcp.py {archguard_bin}",
+            f"python3 scripts/integration/test_staged_mcp.py {archguard_bin}",
+            f"python3 scripts/integration/test_branch_mcp.py {archguard_bin}",
+        ):
+            self.assertIn(script_call, calls)
         self.assertEqual(list(self.dir.glob("lock.*")), [])
 
     def test_red_step_gives_its_code_and_a_red_gate(self):
@@ -159,6 +170,50 @@ class GateTest(unittest.TestCase):
         result = self.gate("crate", "integ/x", diff=".archguard/archguard.toml\n")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("crates: archguard-cli", result.stdout)
+
+    def test_crate_gate_runs_mcp_smoke_for_cli_mcp_and_integration_diffs(self):
+        archguard_bin = str(self.dir / "target" / "debug" / "archguard")
+        expected_scripts = (
+            f"python3 scripts/integration/smoke_cli.py {archguard_bin}",
+            f"python3 scripts/integration/test_change_context.py {archguard_bin}",
+            f"python3 scripts/integration/test_architecture_findings.py {archguard_bin}",
+            f"python3 scripts/integration/test_development_mcp.py {archguard_bin}",
+            f"python3 scripts/integration/test_staged_mcp.py {archguard_bin}",
+            f"python3 scripts/integration/test_branch_mcp.py {archguard_bin}",
+        )
+        for diff in (
+            "crates/archguard-mcp/src/tools.rs\n",
+            "crates/archguard-cli/src/args.rs\n",
+            "scripts/integration/smoke_cli.py\n",
+        ):
+            log_file = self.dir / "calls"
+            if log_file.exists():
+                log_file.unlink()
+            result = self.gate("crate", "integ/x", diff=diff)
+            self.assertEqual(result.returncode, 0, f"{diff}: {result.stdout}{result.stderr}")
+            self.assertRegex(result.stdout, r"(?m)^mcp-smoke=0 ", diff)
+            calls = self.calls()
+            self.assertIn("cargo build -p archguard-cli --locked", calls, diff)
+            for script_call in expected_scripts:
+                self.assertIn(script_call, calls, diff)
+            self.assertFalse(any("smoke_cli.py" in c and "--db" in c for c in calls), diff)
+
+        log_file = self.dir / "calls"
+        if log_file.exists():
+            log_file.unlink()
+        doc_result = self.gate("crate", "integ/x", diff="docs/y.md\n")
+        self.assertEqual(doc_result.returncode, 0, doc_result.stdout + doc_result.stderr)
+        self.assertNotIn("mcp-smoke=", doc_result.stdout)
+
+    def test_mcp_smoke_failure_marks_gate_red(self):
+        result = self.gate("full", fail="python3 scripts/integration/smoke_cli.py")
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stdout, r"(?m)^mcp-smoke=1 ")
+
+    def test_rdeps_lib_skips_mcp_smoke(self):
+        result = self.gate("rdeps-lib", "integ/x", diff="crates/archguard-cli/src/args.rs\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("mcp-smoke=", result.stdout)
 
 
 if __name__ == "__main__":
