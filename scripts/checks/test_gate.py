@@ -155,6 +155,11 @@ class GateTest(unittest.TestCase):
         self.assertEqual(crate_result.returncode, 0, crate_result.stdout + crate_result.stderr)
         self.assertNotIn("dogfood=", crate_result.stdout)
 
+    def test_archguard_toml_change_selects_archguard_cli(self):
+        result = self.gate("crate", "integ/x", diff=".archguard/archguard.toml\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("crates: archguard-cli", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

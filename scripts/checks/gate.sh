@@ -41,6 +41,10 @@ crate|rdeps-lib)
     if printf '%s\n' "$touched" | grep -qxE 'archguard-cli|archguard-mcp'; then
         pkgs="$pkgs archguard-desktop"
     fi
+    # Repo policy changes in .archguard/archguard.toml exercise archguard-cli.
+    if printf '%s\n' "$files" | grep -qx '.archguard/archguard.toml'; then
+        pkgs="$pkgs archguard-cli"
+    fi
     pkgs=$(printf '%s\n' $pkgs | sort -u)
     # Without a crate, clippy and test are skipped only for paths no crate reads.
     if [ -z "$pkgs" ] && printf '%s\n' "$files" | grep -qvE '^(docs/|scripts/|\.github/|[^/]*\.md$|$)'; then

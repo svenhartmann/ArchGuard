@@ -411,6 +411,8 @@ mod tests {
         std::fs::write(root.join("archguard.toml"), format!(
             "derive_layers = false\n[project]\nsource_roots = ['src']\nlanguages = ['ts']\nexclude = []\n[modules]\ndepth = 1\n[rules]\ndeny_cycles = 'module'\nmax_scc_size = 100\n{extra}"
         )).unwrap();
+        archguard_engine::load_config(None, root)
+            .expect("review_config fixture must be valid archguard.toml");
     }
 
     fn git(root: &Path, arguments: &[&str]) -> String {
