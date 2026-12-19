@@ -103,6 +103,9 @@ msgstr "Architektur, Services & Dokumentation"
 msgid "Compare explicitly modeled components and allowed directions with actual imports."
 msgstr "Explizit modellierte Komponenten und erlaubte Richtungen mit tatsächlichen Imports vergleichen."
 
+msgid "Check ADR-to-code drift against configured layer, dependency and fitness guards; --fail-on-drift exits 1 on drifted ADRs."
+msgstr "ADR-zu-Code-Drift gegen konfigurierte Schichten-, Abhängigkeits- und Fitness-Guards prüfen; --fail-on-drift beendet sich bei gedrifteten ADRs mit Exit-Code 1."
+
 msgid "Discover projects, applications and Compose HTTP/startup dependencies; --coupling reports self-calls and shared-type coupling."
 msgstr "Projekte, Anwendungen sowie Compose-HTTP-/Startabhängigkeiten entdecken; --coupling meldet Selbstaufrufe und Shared-Type-Kopplung."
 
