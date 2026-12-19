@@ -91,7 +91,7 @@ fn health(report: &Report) -> String {
             ));
         }
         if let Some(h) = &k.hub_gini {
-            lines.push(format!("Hub concentration (Gini) {:.2}", h.gini));
+            lines.push(format!("Fan-in concentration (Gini) {:.2}", h.gini));
         }
         lines.push(format!(
             "{} stable-dependency violations",

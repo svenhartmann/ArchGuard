@@ -11,7 +11,7 @@ export global StartKpiTexts {
     // Card kinds (src/start_ui/kpis.rs, module `card`).
     public pure function label(k: int) -> string {
         return k == 0 ? @tr("Architecture score · /100") : k == 1 ? @tr("Propagation cost (top cycle)")
-            : k == 2 ? @tr("SDP violations") : k == 3 ? @tr("Tangledness") : k == 4 ? @tr("Hub Gini")
+            : k == 2 ? @tr("SDP violations") : k == 3 ? @tr("Tangledness") : k == 4 ? @tr("Fan-in Gini")
             : k == 5 ? @tr("Debt markers") : k == 6 ? @tr("Leaks") : k == 7 ? @tr("Risk coverage gaps")
             : @tr("Lines of code");
     }
@@ -20,7 +20,7 @@ export global StartKpiTexts {
     public pure function what(k: int) -> string {
         return k == 0 ? @tr("Overall rating; higher is better") : k == 1 ? @tr("Share of the system the top cycle reaches")
             : k == 2 ? @tr("Stable modules depending on less stable ones") : k == 3 ? @tr("Share of nodes inside cycles")
-            : k == 4 ? @tr("Concentration of incoming dependencies: 0 even, 1 one hub")
+            : k == 4 ? @tr("Fan-in inequality (Gini): ~0.45–0.75 typical, >0.75 hub risk")
             : k == 5 ? @tr("TODO/FIXME/HACK/XXX in the sources") : k == 6 ? @tr("Access to internals a module does not export")
             : k == 7 ? @tr("Hotspots without test coverage") : @tr("Physical lines of the scanned sources");
     }
@@ -47,7 +47,7 @@ export global StartKpiTexts {
             : c.kind == 2 ? (c.a == "" ? @tr("No Stable Dependencies Principle violations recorded.")
                 : @tr("A stable module imports a less stable one: {} → {}.", c.a, c.b))
             : c.kind == 3 ? @tr("{} of {} nodes live in a cyclic group.", c.a, c.b)
-            : c.kind == 4 ? @tr("Inequality of the fan-in distribution (0 equal … 1 single hub); top-5 hubs take {} of all edges.", c.a)
+            : c.kind == 4 ? @tr("Gini coefficient of incoming module edges (Vasa et al.): layered architectures naturally sit around 0.45–0.75; >0.75 signals hub concentration. Top-5 hubs hold {} of all edges.", c.a)
             : c.kind == 5 ? @tr("{} TODO/FIXME/HACK/XXX markers in {} source lines.", c.a, c.b)
             : c.kind == 6 ? (c.a == "" ? @tr("No leaky-encapsulation findings recorded.")
                 : @tr("{} reaches {}, which {} does not export.", c.a, c.b, c.c))

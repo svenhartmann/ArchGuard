@@ -377,8 +377,8 @@ msgstr "SDP-Verstöße"
 msgid "Tangledness"
 msgstr "Verflechtung"
 
-msgid "Hub Gini"
-msgstr "Hub-Gini"
+msgid "Fan-in Gini"
+msgstr "Fan-in-Gini"
 
 msgid "Debt markers"
 msgstr "Schuld-Marker"
@@ -428,8 +428,8 @@ msgstr "Ein stabiles Modul importiert ein instabileres: {} → {}."
 msgid "{} of {} nodes live in a cyclic group."
 msgstr "{} von {} Knoten liegen in einer zyklischen Gruppe."
 
-msgid "Inequality of the fan-in distribution (0 equal … 1 single hub); top-5 hubs take {} of all edges."
-msgstr "Ungleichheit der Fan-in-Verteilung (0 gleich … 1 einzelner Hub); die Top-5-Hubs halten {} aller Kanten."
+msgid "Gini coefficient of incoming module edges (Vasa et al.): layered architectures naturally sit around 0.45–0.75; >0.75 signals hub concentration. Top-5 hubs hold {} of all edges."
+msgstr "Gini-Koeffizient eingehender Modulkanten (Vasa et al.): geschichtete Architekturen liegen typisch bei 0,45–0,75; >0,75 warnt vor Hub-Ballung. Die Top-5-Hubs halten {} aller Kanten."
 
 msgid "{} TODO/FIXME/HACK/XXX markers in {} source lines."
 msgstr "{} TODO/FIXME/HACK/XXX-Marker in {} Quellzeilen."
@@ -473,8 +473,8 @@ msgstr "Stabile Module, die von instabileren abhängen"
 msgid "Share of nodes inside cycles"
 msgstr "Anteil der Knoten in Zyklen"
 
-msgid "Concentration of incoming dependencies: 0 even, 1 one hub"
-msgstr "Bündelung eingehender Abhängigkeiten: 0 gleichmäßig, 1 ein Hub"
+msgid "Fan-in inequality (Gini): ~0.45–0.75 typical, >0.75 hub risk"
+msgstr "Fan-in-Ungleichheit (Gini): ~0,45–0,75 typisch, >0,75 Hub-Risiko"
 
 msgid "TODO/FIXME/HACK/XXX in the sources"
 msgstr "TODO/FIXME/HACK/XXX in den Quellen"

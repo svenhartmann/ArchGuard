@@ -1,8 +1,10 @@
 //! Tangledness quote and hub concentration (R07, ADR 0036).
 //!
 //! * Tangledness: share of nodes inside a cyclic SCC (> 1 member).
-//! * Hub-Gini: Gini coefficient of the module-edge fan-in distribution
-//!   plus the edge share of the five biggest hubs.
+//! * Fan-in Gini (`hub_gini`): Gini coefficient of the module-edge fan-in
+//!   distribution (Vasa et al., ICSM 2009) plus the edge share of the five
+//!   biggest hubs. Layered codebases typically sit around 0.45–0.75; values
+//!   above 0.75 or a rising trend signal hub concentration.
 //!
 //! Fan-in counts distinct directed edges (`(from, to)` with `from != to`,
 //! matching `compute_metrics` and `sdp_violations`), not raw import

@@ -116,11 +116,10 @@
     "health": {
       "level": "green",
       "parts": {
-        "hubs": 0.53125,
         "sdp": 1.0,
         "tangledness": 1.0
       },
-      "score": 84.375,
+      "score": 100.0,
       "trend": null
     },
     "hub_gini": {

@@ -192,7 +192,7 @@ pub(crate) fn compute_review_kpis_with_view(
 ///
 /// Omits nested Git churn, imported coverage, dependency inventories, and compiler
 /// abstractness (`zones = None`, `risk_gaps = []`, `dependencies = None`) so
-/// `HealthIndex` depends purely on static structural metrics (tangledness, hub Gini, SDP).
+/// `HealthIndex` depends purely on static structural metrics (tangledness, SDP; opt-in hubs).
 pub(crate) fn compute_review_kpis_historical(
     config: &Config,
     full: &Graph,
@@ -309,19 +309,41 @@ fn sdp_violation_share(view: &Graph, violations: &[archguard_core::SdpViolation]
     (!view.edges.is_empty()).then(|| (violations.len() as f64 / view.edges.len() as f64).min(1.0))
 }
 
+/// Empirical upper bound of fan-in Gini in layered architectures (Vasa et al., ICSM 2009).
+const FAN_IN_GINI_NORMAL_UPPER: f64 = 0.75;
+/// Severe single-hub concentration ceiling where an opt-in `hubs` part reaches `0.0`.
+const FAN_IN_GINI_SEVERE: f64 = 0.95;
+
+/// Score for an opt-in `hubs` health part: `1.0` inside the normal layered band
+/// (`≤ 0.75`), ramping linearly to `0.0` at `≥ 0.95` (ADR 0036).
+fn fan_in_gini_health(gini: f64) -> f64 {
+    if gini <= FAN_IN_GINI_NORMAL_UPPER {
+        1.0
+    } else if gini >= FAN_IN_GINI_SEVERE {
+        0.0
+    } else {
+        (FAN_IN_GINI_SEVERE - gini) / (FAN_IN_GINI_SEVERE - FAN_IN_GINI_NORMAL_UPPER)
+    }
+}
+
 /// The health index from the objectively measurable parts; every part
 /// is `0.0..=1.0`, higher is better, and a part without evidence is
 /// simply absent (see [`health_index`], which then stays `None`).
 fn health_parts(
     tangled_quote: &f64,
-    hub_gini: &f64,
+    fan_in_gini: &f64,
     sdp_share: &Option<f64>,
     overall_coverage: Option<f64>,
     weights: &HealthWeights,
 ) -> HealthIndex {
     let mut parts: BTreeMap<String, f64> = BTreeMap::new();
     parts.insert("tangledness".to_string(), 1.0 - tangled_quote);
-    parts.insert("hubs".to_string(), 1.0 - hub_gini);
+    // Fan-in Gini is descriptive (Vasa et al., ICSM 2009: ~0.45–0.75 typical
+    // in layered codebases); include `hubs` only when explicitly opted into
+    // via `[review.health_weights]` (ADR 0036).
+    if weights.weights.contains_key("hubs") {
+        parts.insert("hubs".to_string(), fan_in_gini_health(*fan_in_gini));
+    }
     if let Some(share) = sdp_share {
         parts.insert("sdp".to_string(), 1.0 - share);
     }
@@ -416,19 +438,39 @@ mod tests {
 
     #[test]
     fn declared_weights_move_the_health_score() {
-        // tangledness part = 1.0 (quote 0.0), hubs part = 0.0 (gini 1.0):
+        // tangledness part = 1.0 (quote 0.0), sdp part = 0.0 (share 1.0):
         // equal weights halve the score, a dominant tangledness weight
         // pulls it towards 100.
-        let equal = health_parts(&0.0, &1.0, &None, None, &HealthWeights::default());
+        let equal = health_parts(&0.0, &0.5, &Some(1.0), None, &HealthWeights::default());
         let mut weights = BTreeMap::new();
         weights.insert("tangledness".to_string(), 10.0);
-        let weighted = health_parts(&0.0, &1.0, &None, None, &HealthWeights { weights });
+        let weighted = health_parts(&0.0, &0.5, &Some(1.0), None, &HealthWeights { weights });
         assert_eq!(equal.score, Some(50.0));
         assert!(
             weighted.score.is_some_and(|score| score > 80.0),
             "declared weight must dominate: {:?}",
             weighted.score
         );
+    }
+
+    #[test]
+    fn default_health_excludes_fan_in_gini_and_opt_in_uses_vasa_band() {
+        // Layered architecture (0 cycles, 0 SDP violations, normal Gini 0.585)
+        // must not be penalized by `1.0 - gini` under default weights.
+        let layered = health_parts(&0.0, &0.585, &Some(0.0), None, &HealthWeights::default());
+        assert!(!layered.parts.contains_key("hubs"));
+        assert_eq!(layered.score, Some(100.0));
+
+        // Opt-in `hubs` weight activates the Vasa normal band (≤0.75 → 1.0, ≥0.95 → 0.0).
+        let opt_in = HealthWeights {
+            weights: [("hubs".to_string(), 1.0)].into_iter().collect(),
+        };
+        let in_band = health_parts(&0.0, &0.75, &None, None, &opt_in);
+        assert_eq!(in_band.parts.get("hubs"), Some(&1.0));
+        let mid_excess = health_parts(&0.0, &0.85, &None, None, &opt_in);
+        assert!((mid_excess.parts["hubs"] - 0.5).abs() < 1e-9);
+        let severe = health_parts(&0.0, &0.95, &None, None, &opt_in);
+        assert_eq!(severe.parts.get("hubs"), Some(&0.0));
     }
 
     #[test]

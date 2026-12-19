@@ -151,11 +151,10 @@
     "health": {
       "level": "yellow",
       "parts": {
-        "hubs": 0.43333333333333335,
         "sdp": 0.8,
         "tangledness": 0.6666666666666667
       },
-      "score": 63.33333333333334,
+      "score": 73.33333333333334,
       "trend": null
     },
     "hub_gini": {

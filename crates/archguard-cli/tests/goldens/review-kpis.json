@@ -184,13 +184,12 @@
     },
     "dependencies": null,
     "health": {
-      "level": "yellow",
+      "level": "green",
       "parts": {
-        "hubs": 0.4727272727272728,
         "sdp": 0.9,
         "tangledness": 0.8181818181818181
       },
-      "score": 73.03030303030303,
+      "score": 85.9090909090909,
       "trend": null
     },
     "hub_gini": {

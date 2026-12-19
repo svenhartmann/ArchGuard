@@ -81,7 +81,7 @@ sync_on_check = false
 git_since = "180.days"       # commit touches, not lines changed
 orphans = "off"             # opt-in candidates: off | info | warning | error
 # entry_points = ["**/main.*", "**/index.*", "**/cli/**"]
-# health_weights = { tangledness = 2.0, hubs = 1.0, sdp = 1.0, coverage = 1.0 }
+# health_weights = { tangledness = 2.0, sdp = 1.0, coverage = 1.0 } # optional: hubs = 0.5
 # max_sdp_violations = 0          # gate: SDP violations (absent = off)
 # max_tangledness = 0.5           # gate: tangledness quote 0..1 (absent = off)
 # max_propagation_cost = 0.5      # gate: propagation cost 0..1 (absent = off)
