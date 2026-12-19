@@ -134,8 +134,11 @@ fn analyze_with_zones(
 
 /// `mcp`, `doctor`, `update` and `impact` manage their own project root(s).
 fn tool_command(cli: &Cli) -> Option<i32> {
+    if let Some(code) = export_cmd::reject_compact_outside_mcp(cli) {
+        return Some(code);
+    }
     match &cli.command {
-        Command::Mcp { root, profile } => Some(mcp(root, *profile)),
+        Command::Mcp { root, profile } => Some(mcp(cli, root, *profile)),
         Command::Doctor => Some(doctor_cmd::run(cli)),
         Command::Update { check } => Some(update_cmd::run(cli, *check)),
         Command::Impact(args) => Some(impact_cmd::run(
@@ -470,7 +473,7 @@ fn resolve_root(path: Option<&Path>) -> Result<PathBuf, std::io::Error> {
 
 /// The `mcp` subcommand: canonicalise `--root` (an unreadable path is a
 /// Kap. 9 error 3) and hand over to the stdio MCP server (Kap. 10).
-fn mcp(root: &Path, profile: McpProfileArg) -> i32 {
+fn mcp(cli: &Cli, root: &Path, profile: McpProfileArg) -> i32 {
     let root = match resolve_root(Some(root)) {
         Ok(root) => root,
         Err(err) => return analysis_error(err),
@@ -479,7 +482,21 @@ fn mcp(root: &Path, profile: McpProfileArg) -> i32 {
         McpProfileArg::Full => archguard_mcp::McpProfile::Full,
         McpProfileArg::Compact => archguard_mcp::McpProfile::Compact,
     };
-    match archguard_mcp::run_stdio_server_with_profile(root, profile) {
+    let response_format = if !cli.format_explicit {
+        profile.default_response_format()
+    } else {
+        match cli.format {
+            Format::Compact => archguard_mcp::McpResponseFormat::Compact,
+            Format::Json => archguard_mcp::McpResponseFormat::Json,
+            other => {
+                return usage(format!(
+                    "invalid value '{}' for '--format': mcp supports compact and json",
+                    format_label(other)
+                ));
+            }
+        }
+    };
+    match archguard_mcp::run_stdio_server_with_options(root, profile, response_format) {
         Ok(()) => EXIT_OK,
         Err(err) => analysis_error(err),
     }

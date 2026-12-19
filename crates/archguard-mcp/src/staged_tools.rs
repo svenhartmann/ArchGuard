@@ -45,6 +45,14 @@ pub fn run_staged(
     server_root: &std::path::Path,
     params: &StagedDiffParams,
 ) -> Result<String, ErrorData> {
+    run_staged_with_format(server_root, params, crate::profile::McpResponseFormat::Json)
+}
+
+pub fn run_staged_with_format(
+    server_root: &std::path::Path,
+    params: &StagedDiffParams,
+    format: crate::profile::McpResponseFormat,
+) -> Result<String, ErrorData> {
     crate::engineering_tools::validate(&params.page)?;
     let root = crate::tools::resolve_root(server_root, params.page.path.as_deref())?;
     let base = params.base.as_deref().unwrap_or("HEAD");
@@ -55,10 +63,63 @@ pub fn run_staged(
     }
     let diff = archguard_engine::compare_staged(&root, base, None)
         .map_err(crate::server::insight_error)?;
-    value(&diff, params).map(|v| v.to_string())
+    value_with_format(&diff, params, format).map(|v| v.to_string())
 }
 
-pub fn value(diff: &StagedArchitectureDiff, params: &StagedDiffParams) -> Result<Value, ErrorData> {
+fn push_staged_edges(rows: &mut Vec<Value>, diff: &StagedArchitectureDiff) {
+    for (kind, edges) in [
+        ("added_edge", &diff.added_edges),
+        ("removed_edge", &diff.removed_edges),
+        ("changed_edge", &diff.changed_edges),
+    ] {
+        for e in edges {
+            rows.push(json!({"kind":kind,"from":e.from,"to":e.to,"before_total":e.before.len(),"after_total":e.after.len()}));
+            for (side, refs) in [("base", &e.before), ("index", &e.after)] {
+                for r in refs {
+                    rows.push(json!({"kind":"edge_evidence","side":side,"from":e.from,"to":e.to,"evidence":r}));
+                }
+            }
+        }
+    }
+}
+
+fn push_staged_findings(rows: &mut Vec<Value>, diff: &StagedArchitectureDiff) {
+    for (kind, findings) in [
+        ("new_finding", &diff.new_findings),
+        ("resolved_finding", &diff.resolved_findings),
+    ] {
+        for f in findings {
+            rows.push(json!({"kind":kind,"id":f.id,"finding_kind":f.kind,"severity":f.severity,"message":f.message,"nodes_total":f.nodes.len()}));
+            for node in &f.nodes {
+                rows.push(json!({"kind":"finding_node","change":kind,"finding":f.id,"node":node}));
+            }
+            for e in &f.evidence {
+                rows.push(
+                    json!({"kind":"finding_evidence","change":kind,"finding":f.id,"evidence":e}),
+                );
+            }
+        }
+    }
+}
+
+fn push_staged_diagnostics(rows: &mut Vec<Value>, diff: &StagedArchitectureDiff) {
+    for (side, graph) in [("base", &diff.base_graph), ("index", &diff.staged_graph)] {
+        if let Some(coverage) = &graph.semantic {
+            for diagnostic in &coverage.diagnostics {
+                rows.push(json!({"kind":"coverage_diagnostic","side":side,"message":diagnostic}));
+            }
+        }
+    }
+    for message in &diff.limitations {
+        rows.push(json!({"kind":"limitation","message":message}));
+    }
+}
+
+pub fn value_with_format(
+    diff: &StagedArchitectureDiff,
+    params: &StagedDiffParams,
+    format: crate::profile::McpResponseFormat,
+) -> Result<Value, ErrorData> {
     let revision = format!("{}:{}", diff.base_commit, diff.index_fingerprint);
     if params
         .expected_revision
@@ -79,53 +140,17 @@ pub fn value(diff: &StagedArchitectureDiff, params: &StagedDiffParams) -> Result
             rows.push(json!({"kind":kind,"node":node}));
         }
     }
-    for (kind, edges) in [
-        ("added_edge", &diff.added_edges),
-        ("removed_edge", &diff.removed_edges),
-        ("changed_edge", &diff.changed_edges),
-    ] {
-        for e in edges {
-            rows.push(json!({"kind":kind,"from":e.from,"to":e.to,"before_total":e.before.len(),"after_total":e.after.len()}));
-            for (side, refs) in [("base", &e.before), ("index", &e.after)] {
-                for r in refs {
-                    rows.push(json!({"kind":"edge_evidence","side":side,"from":e.from,"to":e.to,"evidence":r}));
-                }
-            }
-        }
-    }
-    for (kind, findings) in [
-        ("new_finding", &diff.new_findings),
-        ("resolved_finding", &diff.resolved_findings),
-    ] {
-        for f in findings {
-            rows.push(json!({"kind":kind,"id":f.id,"finding_kind":f.kind,"severity":f.severity,"message":f.message,"nodes_total":f.nodes.len()}));
-            for node in &f.nodes {
-                rows.push(json!({"kind":"finding_node","change":kind,"finding":f.id,"node":node}));
-            }
-            for e in &f.evidence {
-                rows.push(
-                    json!({"kind":"finding_evidence","change":kind,"finding":f.id,"evidence":e}),
-                );
-            }
-        }
-    }
-    for (side, graph) in [("base", &diff.base_graph), ("index", &diff.staged_graph)] {
-        if let Some(coverage) = &graph.semantic {
-            for diagnostic in &coverage.diagnostics {
-                rows.push(json!({"kind":"coverage_diagnostic","side":side,"message":diagnostic}));
-            }
-        }
-    }
-    for message in &diff.limitations {
-        rows.push(json!({"kind":"limitation","message":message}));
-    }
+    push_staged_edges(&mut rows, diff);
+    push_staged_findings(&mut rows, diff);
+    push_staged_diagnostics(&mut rows, diff);
     let query = params.page.query.as_deref().unwrap_or("").to_lowercase();
-    crate::engineering_tools::page(
+    crate::engineering_tools::page_with_format(
         "ready",
         json!({"revision":revision,"definition":diff.definition,"target":"index","base_commit":diff.base_commit,"policy_source":diff.policy_source,"added_edges":diff.added_edges.len(),"removed_edges":diff.removed_edges.len(),"changed_edges":diff.changed_edges.len(),"new_findings":diff.new_findings.len(),"resolved_findings":diff.resolved_findings.len(),"base_semantic_status":diff.base_graph.semantic.as_ref().map(|s|&s.status),"index_semantic_status":diff.staged_graph.semantic.as_ref().map(|s|&s.status)}),
         rows.iter()
             .filter(|r| query.is_empty() || r.to_string().to_lowercase().contains(&query)),
         &params.page,
         |r| r.clone(),
+        format,
     )
 }

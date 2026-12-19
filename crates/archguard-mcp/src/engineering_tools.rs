@@ -196,7 +196,7 @@ pub fn duplicates_value(
 }
 pub(crate) fn page<I, F>(
     status: &str,
-    mut metadata: Value,
+    metadata: Value,
     rows: I,
     p: &EngineeringParams,
     build: F,
@@ -205,10 +205,18 @@ where
     I: Iterator + Clone,
     F: Fn(I::Item) -> Value,
 {
-    validate(p)?;
-    let total = rows.clone().count();
-    let offset = p.offset.unwrap_or(0).min(total);
-    let mut omitted_metadata = Vec::new();
+    page_with_format(
+        status,
+        metadata,
+        rows,
+        p,
+        build,
+        crate::profile::McpResponseFormat::Json,
+    )
+}
+
+fn trim_page_metadata(metadata: &mut Value) -> Vec<String> {
+    let mut omitted = Vec::new();
     while metadata.to_string().len() > 1500 {
         let key = metadata
             .as_object()
@@ -218,17 +226,116 @@ where
             .map(|(k, _)| k.clone());
         let Some(key) = key else { break };
         metadata.as_object_mut().unwrap().remove(&key);
-        omitted_metadata.push(key);
+        omitted.push(key);
     }
-    let mut value = json!({"status":status,"metadata":metadata,"metadata_truncated":!omitted_metadata.is_empty(),"omitted_metadata":omitted_metadata,"total":total,"offset":offset,"processed":0,"returned":0,"next_offset":null,"truncated":false,"items":[],"record_scope":"Flattened evidence records; query filters records, overall status and totals remain unchanged. Follow next_offset only while inputs remain unchanged."});
-    let mut processed = 0;
-    let mut returned = 0;
-    let mut omitted = false;
+    omitted
+}
+
+fn initial_page_envelope(
+    status: &str,
+    metadata: Value,
+    omitted_metadata: Vec<String>,
+    total: usize,
+    offset: usize,
+    format: crate::profile::McpResponseFormat,
+) -> Value {
+    if format == crate::profile::McpResponseFormat::Json {
+        return json!({
+            "status": status,
+            "metadata": metadata,
+            "metadata_truncated": !omitted_metadata.is_empty(),
+            "omitted_metadata": omitted_metadata,
+            "total": total,
+            "offset": offset,
+            "processed": 0,
+            "returned": 0,
+            "next_offset": null,
+            "truncated": false,
+            "items": [],
+            "record_scope": "Flattened evidence records; query filters records, overall status and totals remain unchanged. Follow next_offset only while inputs remain unchanged."
+        });
+    }
+    let mut value = json!({
+        "status": status,
+        "metadata": metadata,
+        "total": total,
+        "returned": 0,
+        "items": [],
+    });
+    if offset > 0 {
+        value["offset"] = offset.into();
+    }
+    if !omitted_metadata.is_empty() {
+        value["metadata_truncated"] = true.into();
+        value["omitted_metadata"] = omitted_metadata.into();
+    }
+    value
+}
+
+struct PageCounts {
+    offset: usize,
+    total: usize,
+    processed: usize,
+    returned: usize,
+    omitted: bool,
+}
+
+fn finalize_page_counts(value: &mut Value, counts: PageCounts, compact: bool) {
+    let has_next = counts.offset + counts.processed < counts.total;
+    let truncated = counts.offset > 0 || has_next || counts.omitted;
+    value["returned"] = counts.returned.into();
+    if !compact || counts.processed != counts.returned {
+        value["processed"] = counts.processed.into();
+    }
+    if has_next {
+        value["next_offset"] = (counts.offset + counts.processed).into();
+    } else if !compact {
+        value["next_offset"] = Value::Null;
+    }
+    if truncated {
+        value["truncated"] = true.into();
+    } else if !compact {
+        value["truncated"] = false.into();
+    }
+}
+
+pub(crate) fn page_with_format<I, F>(
+    status: &str,
+    mut metadata: Value,
+    rows: I,
+    p: &EngineeringParams,
+    build: F,
+    format: crate::profile::McpResponseFormat,
+) -> Result<Value, ErrorData>
+where
+    I: Iterator + Clone,
+    F: Fn(I::Item) -> Value,
+{
+    validate(p)?;
+    let compact = format == crate::profile::McpResponseFormat::Compact;
+    let total = rows.clone().count();
+    let offset = p.offset.unwrap_or(0).min(total);
+    if compact {
+        if offset > 0
+            && let Some(obj) = metadata.as_object_mut()
+        {
+            obj.remove("limitations");
+        }
+        crate::compact_wire::compact_value(&mut metadata);
+    }
+    let omitted_metadata = trim_page_metadata(&mut metadata);
+    let mut value =
+        initial_page_envelope(status, metadata, omitted_metadata, total, offset, format);
+    let (mut processed, mut returned, mut omitted) = (0, 0, false);
     for row in rows
         .skip(offset)
         .take(p.limit.unwrap_or(crate::server::DEFAULT_LIMIT))
     {
-        value["items"].as_array_mut().unwrap().push(build(row));
+        let mut item = build(row);
+        if compact {
+            crate::compact_wire::compact_value(&mut item);
+        }
+        value["items"].as_array_mut().unwrap().push(item);
         if value.to_string().len() > crate::tools::MAX_RESPONSE_BYTES - 150 {
             value["items"].as_array_mut().unwrap().pop();
             if processed > 0 {
@@ -242,14 +349,17 @@ where
         processed += 1;
         returned += 1;
     }
-    value["processed"] = processed.into();
-    value["returned"] = returned.into();
-    value["next_offset"] = if offset + processed < total {
-        (offset + processed).into()
-    } else {
-        Value::Null
-    };
-    value["truncated"] = (offset > 0 || offset + processed < total || omitted).into();
+    finalize_page_counts(
+        &mut value,
+        PageCounts {
+            offset,
+            total,
+            processed,
+            returned,
+            omitted,
+        },
+        compact,
+    );
     Ok(value)
 }
 #[derive(Clone, Copy)]

@@ -24,6 +24,8 @@ fn twice(root: &Path, language: &str, env: &[(&str, String)], counter: &Path) ->
         .arg("mcp")
         .arg("--root")
         .arg(root)
+        .arg("--profile")
+        .arg("full")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

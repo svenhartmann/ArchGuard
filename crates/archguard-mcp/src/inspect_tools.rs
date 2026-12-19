@@ -92,23 +92,26 @@ impl ArchguardTools {
 }
 
 fn dispatch_inspect(handler: &ArchguardTools, p: &InspectParams) -> Result<String, ErrorData> {
-    if let Some(result) = dispatch_deep_inspect(handler, p) {
-        return result;
+    if p.kind == "context" {
+        return inspect_context(handler, p);
     }
-    match p.kind.as_str() {
+    if let Some(result) = dispatch_deep_inspect(handler, p) {
+        return result.map(|s| handler.finish_json_str(s));
+    }
+    let raw = match p.kind.as_str() {
         "findings" => inspect_findings(handler, p),
         "finding" => inspect_finding(handler, p),
         "cycle" => inspect_cycle(handler, p),
         "cuts" => inspect_cuts(handler, p),
         "edge" => inspect_edge(handler, p),
         "module" => inspect_module(handler, p),
-        "context" => inspect_context(handler, p),
         "semantic" => inspect_semantic(handler, p),
         "services" => inspect_services(handler, p),
         other => Err(tools::invalid_params(format!(
             "unknown inspect kind {other:?}: expected findings, finding, cycle, cuts, edge, module, context, semantic, services, loops, dead_code, hotspot_profiles or service_coupling"
         ))),
-    }
+    };
+    raw.map(|s| handler.finish_json_str(s))
 }
 
 fn dispatch_deep_inspect(
@@ -246,7 +249,10 @@ fn inspect_context(handler: &ArchguardTools, p: &InspectParams) -> Result<String
         &run.file_graph,
         &run.report,
     );
-    Ok(architecture_tools::context_value(&context).to_string())
+    Ok(
+        architecture_tools::context_value_with_format(&context, handler.response_format)
+            .to_string(),
+    )
 }
 
 fn inspect_semantic(handler: &ArchguardTools, p: &InspectParams) -> Result<String, ErrorData> {

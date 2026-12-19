@@ -132,7 +132,8 @@ impl ArchguardTools {
                 params.path.as_deref(),
                 changed,
                 params.use_baseline.unwrap_or(false),
-            );
+            )
+            .map(|s| self.finish_json_str(s));
         }
         let mut run = tools::analyze_run(&self.root, params.path.as_deref())?;
         if let Some(message) = archguard_engine::empty_analysis_error(&run.root, &run.file_graph) {
@@ -164,7 +165,7 @@ impl ArchguardTools {
         let notes = archguard_engine::view_notes(&run.root, &run.loaded.config)
             .map_err(tools::invalid_params)?;
         let answer = tools::check_value(&run.report, baseline.as_ref(), &notes);
-        Ok(tools::guarded(&answer).to_string())
+        Ok(self.finish_json(tools::guarded(&answer)))
     }
 
     /// Module metrics rows (Kap. 10.2 `metrics`).
@@ -332,6 +333,7 @@ impl ArchguardTools {
                 expected_revision: params.expected_revision.as_deref(),
             },
         )
+        .map(|s| self.finish_json_str(s))
     }
 
     /// Snapshot history as a time series (T41, Kap. 9/10.2 `trend`).

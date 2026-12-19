@@ -61,12 +61,12 @@ fn compact_profile_reduces_tool_schema_bytes() {
     );
     assert_eq!(compact_list.tools.len(), 10);
     assert!(
-        compact_bytes <= 10 * 1024,
-        "compact ListToolsResult must be <= 10 KiB, got {compact_bytes} bytes"
+        compact_bytes <= 7 * 1024,
+        "compact ListToolsResult must be <= 7168 B, got {compact_bytes} bytes"
     );
     assert!(
-        compact_bytes * 4 <= full_bytes,
-        "compact ({compact_bytes} B) must be >= 75% smaller than full ({full_bytes} B)"
+        compact_bytes * 25 <= full_bytes * 2,
+        "compact ({compact_bytes} B) must be >= 92.0% smaller than full ({full_bytes} B)"
     );
     let names: BTreeSet<&str> = compact_list.tools.iter().map(|t| t.name.as_ref()).collect();
     let expected: BTreeSet<&str> = COMPACT_TOOL_NAMES.iter().copied().collect();
@@ -74,6 +74,62 @@ fn compact_profile_reduces_tool_schema_bytes() {
     assert!(
         names.contains("preflight"),
         "compact profile must include `preflight`"
+    );
+}
+
+#[test]
+fn compact_schema_injects_fixed_domain_enums() {
+    let tools = ArchguardTools::compact_router().list_all();
+    let prop_enum = |tool_name: &str, prop: &str| -> Vec<String> {
+        let tool = tools
+            .iter()
+            .find(|t| t.name == tool_name)
+            .unwrap_or_else(|| panic!("missing tool `{tool_name}`"));
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        schema["properties"][prop]["enum"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{tool_name}.{prop} missing enum: {schema}"))
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        prop_enum("inspect", "kind"),
+        vec![
+            "findings",
+            "finding",
+            "cycle",
+            "cuts",
+            "edge",
+            "module",
+            "context",
+            "semantic",
+            "services",
+            "loops",
+            "dead_code",
+            "hotspot_profiles",
+            "service_coupling",
+        ]
+    );
+    assert_eq!(
+        prop_enum("inspect", "semantic_kind"),
+        vec![
+            "classes",
+            "methods",
+            "calls",
+            "type_uses",
+            "fields",
+            "field_accesses",
+            "cohesion",
+            "cohesion_groups",
+        ]
+    );
+    assert_eq!(prop_enum("inspect", "direction"), vec!["both", "in", "out"]);
+    assert_eq!(prop_enum("inspect", "level"), vec!["module", "file"]);
+    assert_eq!(prop_enum("simulate", "brief_format"), vec!["json", "md"]);
+    assert_eq!(
+        prop_enum("development_guide", "mission"),
+        vec!["understand", "improve", "verify"]
     );
 }
 
@@ -834,5 +890,427 @@ mod preflight_profile_tests {
                 "{profile:?} development_guide workflow must recommend `preflight`: {workflow:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod compact_wire_tests {
+    use serde_json::{Value, json};
+
+    use crate::brief_tools::{SimulateParams, VerifyBriefParams};
+    use crate::change_context_tools::{ChangeContextParams, context_value_with_format};
+    use crate::development_tools::{ArchitectureAtlasParams, DevelopmentGuideParams};
+    use crate::engineering_tools::EngineeringParams;
+    use crate::inspect_tools::InspectParams;
+    use crate::plan_tools::ValidatePlanParams;
+    use crate::preflight_tools::PreflightParams;
+    use crate::profile::{McpProfile, McpResponseFormat};
+    use crate::server::ArchguardTools;
+    use crate::staged_tools::CompareParams;
+    use crate::tools;
+    use rmcp::handler::server::wrapper::Parameters;
+
+    fn multi_pkg_fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut layers = String::new();
+        for i in 0..45 {
+            let pkg = format!("pkg{i:02}");
+            let pkg_dir = dir.path().join("src").join(&pkg);
+            std::fs::create_dir_all(&pkg_dir).unwrap();
+            let import = if i > 0 {
+                format!(
+                    "import {{ v{prev:02} }} from '../pkg{prev:02}/m';\n",
+                    prev = i - 1
+                )
+            } else {
+                String::new()
+            };
+            std::fs::write(
+                pkg_dir.join("m.ts"),
+                format!("{import}export const v{i:02} = {i};\n"),
+            )
+            .unwrap();
+            let allow = if i > 0 {
+                format!("[\"pkg{prev:02}\"]", prev = i - 1)
+            } else {
+                "[]".to_string()
+            };
+            layers.push_str(&format!(
+                "[[layers]]\nname = \"{pkg}\"\ncontains = [\"{pkg}\"]\nmay_depend_on = {allow}\n"
+            ));
+        }
+        std::fs::write(
+            dir.path().join("archguard.toml"),
+            format!(
+                "derive_layers = false\n[project]\nsource_roots = ['src']\nlanguages = ['ts']\n[modules]\ndepth = 1\n{layers}"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn profile_and_response_format_defaults_and_overrides() {
+        let full = ArchguardTools::new(std::path::PathBuf::from("."));
+        assert_eq!(full.profile(), McpProfile::Full);
+        assert_eq!(full.response_format(), McpResponseFormat::Json);
+        let compact =
+            ArchguardTools::with_profile(std::path::PathBuf::from("."), McpProfile::Compact);
+        assert_eq!(compact.profile(), McpProfile::Compact);
+        assert_eq!(compact.response_format(), McpResponseFormat::Compact);
+        let override_json = ArchguardTools::with_options(
+            std::path::PathBuf::from("."),
+            McpProfile::Compact,
+            McpResponseFormat::Json,
+        );
+        assert_eq!(override_json.profile(), McpProfile::Compact);
+        assert_eq!(override_json.response_format(), McpResponseFormat::Json);
+        assert_eq!(McpResponseFormat::Json.as_str(), "json");
+        assert_eq!(McpResponseFormat::Compact.as_str(), "compact");
+    }
+
+    #[test]
+    fn change_context_compact_packs_more_items_and_paginates() {
+        let items: Vec<Value> = (0..40)
+            .map(|i| {
+                json!({
+                    "kind": "dependent",
+                    "depth": 0,
+                    "file": format!("crates/foo/src/mod_{i:02}.rs"),
+                    "node": format!("foo/src/mod_{i:02}.rs"),
+                    "path": [{
+                        "from": format!("foo/src/mod_{i:02}.rs"),
+                        "to": "foo/src/core.rs",
+                        "evidence_count_exact": true,
+                        "evidence_total": 1,
+                        "evidence": [{
+                            "file": format!("crates/foo/src/mod_{i:02}.rs"),
+                            "reference_file": format!("crates/foo/src/mod_{i:02}.rs"),
+                            "line": i + 1,
+                            "raw": "   use crate::core::run;   "
+                        }]
+                    }]
+                })
+            })
+            .collect();
+        let ctx = archguard_engine::ChangeContext {
+            revision: "a".repeat(64),
+            scope: json!({"source_files": 40, "graph_nodes": 40, "graph_edges": 39}),
+            coverage: json!({"status": "partial", "limitations": "Very verbose default limitations sentence repeated on every page."}),
+            selection: json!({"requested_targets": 1, "base_commit": null}),
+            items,
+        };
+        let p0 = ChangeContextParams {
+            targets: Some(vec!["crates/foo/src/core.rs".into()]),
+            limit: Some(40),
+            ..Default::default()
+        };
+        let json_p0 = context_value_with_format(&ctx, &p0, McpResponseFormat::Json).unwrap();
+        let compact_p0 = context_value_with_format(&ctx, &p0, McpResponseFormat::Compact).unwrap();
+        assert!(compact_p0.to_string().len() <= 4096);
+        let j_ret = json_p0["returned"].as_u64().unwrap();
+        let c_ret = compact_p0["returned"].as_u64().unwrap();
+        eprintln!(
+            "change_context page0: compact={c_ret} items ({} B) vs json={j_ret} items ({} B)",
+            compact_p0.to_string().len(),
+            json_p0.to_string().len()
+        );
+        assert!(
+            c_ret > j_ret,
+            "compact must pack more items ({c_ret} vs {j_ret})"
+        );
+        assert!(compact_p0.get("offset").is_none());
+        let rev = compact_p0["revision"].as_str().unwrap().to_string();
+        let mut offset = compact_p0["next_offset"].as_u64().unwrap() as usize;
+        let mut total_seen = c_ret as usize;
+        loop {
+            let p = ChangeContextParams {
+                targets: Some(vec!["crates/foo/src/core.rs".into()]),
+                offset: Some(offset),
+                limit: Some(40),
+                expected_revision: Some(rev.clone()),
+                ..Default::default()
+            };
+            let page = context_value_with_format(&ctx, &p, McpResponseFormat::Compact).unwrap();
+            assert!(page.to_string().len() <= 4096);
+            assert!(page["coverage"].get("limitations").is_none());
+            total_seen += page["returned"].as_u64().unwrap() as usize;
+            match page["next_offset"].as_u64() {
+                Some(next) => offset = next as usize,
+                None => break,
+            }
+        }
+        assert_eq!(total_seen, 40);
+    }
+
+    #[tokio::test]
+    async fn atlas_and_context_compact_reduce_bytes_and_avoid_truncation() {
+        let dir = multi_pkg_fixture();
+        let json_h = ArchguardTools::with_options(
+            dir.path().to_path_buf(),
+            McpProfile::Compact,
+            McpResponseFormat::Json,
+        );
+        let compact_h = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+
+        let j_atlas = json_h
+            .architecture_atlas(Parameters(ArchitectureAtlasParams {
+                page: EngineeringParams {
+                    limit: Some(50),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let c_atlas = compact_h
+            .architecture_atlas(Parameters(ArchitectureAtlasParams {
+                page: EngineeringParams {
+                    limit: Some(50),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let j_av: Value = serde_json::from_str(&j_atlas).unwrap();
+        let c_av: Value = serde_json::from_str(&c_atlas).unwrap();
+        let j_ar = j_av["returned"].as_u64().unwrap();
+        let c_ar = c_av["returned"].as_u64().unwrap();
+        eprintln!(
+            "architecture_atlas page0: compact={c_ar} rows ({} B) vs json={j_ar} rows ({} B)",
+            c_atlas.len(),
+            j_atlas.len()
+        );
+        assert!(c_ar >= j_ar, "compact atlas rows {c_ar} < {j_ar}");
+        assert!(c_atlas.len() < j_atlas.len() || c_ar > j_ar);
+        if let Some(next) = c_av["next_offset"].as_u64() {
+            let rev = c_av["metadata"]["revision"].as_str().unwrap().to_string();
+            let p2 = compact_h
+                .architecture_atlas(Parameters(ArchitectureAtlasParams {
+                    page: EngineeringParams {
+                        offset: Some(next as usize),
+                        limit: Some(50),
+                        ..Default::default()
+                    },
+                    expected_revision: Some(rev),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap();
+            assert!(p2.len() <= tools::MAX_RESPONSE_BYTES);
+            let p2v: Value = serde_json::from_str(&p2).unwrap();
+            assert!(p2v["metadata"].get("limitations").is_none());
+        }
+
+        let j_ctx = json_h
+            .inspect(Parameters(InspectParams {
+                kind: "context".into(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let c_ctx = compact_h
+            .inspect(Parameters(InspectParams {
+                kind: "context".into(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let j_cv: Value = serde_json::from_str(&j_ctx).unwrap();
+        let c_cv: Value = serde_json::from_str(&c_ctx).unwrap();
+        eprintln!(
+            "inspect(context): compact={} B (truncated={:?}) vs json={} B (truncated={:?})",
+            c_ctx.len(),
+            c_cv.get("truncated"),
+            j_ctx.len(),
+            j_cv.get("truncated")
+        );
+        assert!(c_ctx.len() <= tools::MAX_RESPONSE_BYTES);
+        assert!(c_ctx.len() < j_ctx.len());
+        assert_eq!(j_cv["truncated"], true);
+        assert!(c_cv.get("truncated").is_none() || c_cv["truncated"] == false);
+    }
+
+    #[tokio::test]
+    async fn remaining_compact_tools_are_valid_smaller_and_bounded() {
+        let dir = super::cyclic_fixture();
+        super::git_in(dir.path(), &["init", "--quiet", "--template="]);
+        super::git_in(dir.path(), &["add", "src", "archguard.toml"]);
+        super::git_in(dir.path(), &["commit", "--quiet", "-m", "init"]);
+
+        let json_h = ArchguardTools::with_options(
+            dir.path().to_path_buf(),
+            McpProfile::Compact,
+            McpResponseFormat::Json,
+        );
+        let compact_h = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+
+        let j_guide = json_h
+            .development_guide(Parameters(DevelopmentGuideParams {
+                view: Some("graph".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let c_guide = compact_h
+            .development_guide(Parameters(DevelopmentGuideParams {
+                view: Some("graph".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let pairs = [
+            ("development_guide", j_guide, c_guide),
+            (
+                "check",
+                json_h.check(Parameters(Default::default())).await.unwrap(),
+                compact_h
+                    .check(Parameters(Default::default()))
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "compare",
+                json_h
+                    .compare(Parameters(CompareParams {
+                        path: None,
+                        base: "HEAD".into(),
+                        target: None,
+                        staged: None,
+                        query: None,
+                        offset: None,
+                        limit: None,
+                        expected_revision: None,
+                    }))
+                    .await
+                    .unwrap(),
+                compact_h
+                    .compare(Parameters(CompareParams {
+                        path: None,
+                        base: "HEAD".into(),
+                        target: None,
+                        staged: None,
+                        query: None,
+                        offset: None,
+                        limit: None,
+                        expected_revision: None,
+                    }))
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "preflight",
+                json_h
+                    .preflight(Parameters(PreflightParams {
+                        targets: Some(vec!["src/app/one.ts".into()]),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap(),
+                compact_h
+                    .preflight(Parameters(PreflightParams {
+                        targets: Some(vec!["src/app/one.ts".into()]),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "validate_plan",
+                json_h
+                    .validate_plan(Parameters(ValidatePlanParams {
+                        ops: vec![tools::SimOpWire::CutEdge {
+                            from: "lib".into(),
+                            to: "app".into(),
+                        }],
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap(),
+                compact_h
+                    .validate_plan(Parameters(ValidatePlanParams {
+                        ops: vec![tools::SimOpWire::CutEdge {
+                            from: "lib".into(),
+                            to: "app".into(),
+                        }],
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "simulate",
+                json_h
+                    .simulate(Parameters(SimulateParams {
+                        ops: vec![tools::SimOpWire::CutEdge {
+                            from: "lib".into(),
+                            to: "app".into(),
+                        }],
+                        brief: Some(true),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap(),
+                compact_h
+                    .simulate(Parameters(SimulateParams {
+                        ops: vec![tools::SimOpWire::CutEdge {
+                            from: "lib".into(),
+                            to: "app".into(),
+                        }],
+                        brief: Some(true),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap(),
+            ),
+        ];
+
+        for (name, j, c) in &pairs {
+            assert!(
+                c.len() <= tools::MAX_RESPONSE_BYTES,
+                "{name} exceeded budget"
+            );
+            let _: Value = serde_json::from_str(c).unwrap();
+            let pct = 100.0 * (1.0 - c.len() as f64 / j.len() as f64);
+            eprintln!(
+                "{name}: compact={} B vs json={} B ({pct:.1}% smaller)",
+                c.len(),
+                j.len()
+            );
+            assert!(
+                c.len() < j.len(),
+                "{name}: compact ({}) not smaller than json ({})",
+                c.len(),
+                j.len()
+            );
+        }
+
+        let sim_val: Value = serde_json::from_str(&pairs[5].1).unwrap();
+        let inv = sim_val["target_invariants"].clone();
+        let j_vb = json_h
+            .verify_brief(Parameters(VerifyBriefParams {
+                target_invariants: Some(inv.clone()),
+                view_depth: Some(0),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let c_vb = compact_h
+            .verify_brief(Parameters(VerifyBriefParams {
+                target_invariants: Some(inv),
+                view_depth: Some(0),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        assert!(c_vb.len() <= tools::MAX_RESPONSE_BYTES);
+        let _: Value = serde_json::from_str(&c_vb).unwrap();
+        eprintln!(
+            "verify_brief: compact={} B vs json={} B",
+            c_vb.len(),
+            j_vb.len()
+        );
+        assert!(c_vb.len() <= j_vb.len());
     }
 }

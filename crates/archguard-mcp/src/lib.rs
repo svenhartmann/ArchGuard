@@ -33,6 +33,7 @@ mod boundary_tools;
 mod brief_tools;
 mod budget;
 mod change_context_tools;
+mod compact_wire;
 #[cfg(feature = "db")]
 mod db_router;
 #[cfg(feature = "db")]
@@ -108,7 +109,7 @@ pub use inspect_tools::InspectParams;
 pub use plan_tools::ValidatePlanParams;
 pub use pr_comment_tools::PrCommentParams;
 pub use preflight_tools::PreflightParams;
-pub use profile::McpProfile;
+pub use profile::{McpProfile, McpResponseFormat};
 pub use quality_tools::QualityFindingsParams;
 pub use review_decision_tools::ReviewDecisionParams;
 pub use review_kpi_tools::ReviewKpiParams;
@@ -145,6 +146,15 @@ pub fn run_stdio_server(root: PathBuf) -> anyhow::Result<()> {
 
 /// Start the stdio MCP server bound to `root` with an explicit [`McpProfile`].
 pub fn run_stdio_server_with_profile(root: PathBuf, profile: McpProfile) -> anyhow::Result<()> {
+    run_stdio_server_with_options(root, profile, profile.default_response_format())
+}
+
+/// Start the stdio MCP server bound to `root` with explicit [`McpProfile`] and [`McpResponseFormat`].
+pub fn run_stdio_server_with_options(
+    root: PathBuf,
+    profile: McpProfile,
+    response_format: McpResponseFormat,
+) -> anyhow::Result<()> {
     // F02: canonicalise the server root once; an unreadable root is a
     // startup error (the CLI's `mcp --root` resolves it the same way).
     let root = paths::server_root(&root).map_err(anyhow::Error::msg)?;
@@ -152,7 +162,7 @@ pub fn run_stdio_server_with_profile(root: PathBuf, profile: McpProfile) -> anyh
         .enable_all()
         .build()?;
     runtime.block_on(async move {
-        let service = traced::Traced(ArchguardTools::with_profile(root, profile))
+        let service = traced::Traced(ArchguardTools::with_options(root, profile, response_format))
             .serve(stdio())
             .await?;
         service.waiting().await?;

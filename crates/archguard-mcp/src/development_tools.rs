@@ -1,6 +1,7 @@
 //! Task-oriented discovery and exact, paginated architecture maps.
+use crate::compact_wire;
 use crate::engineering_tools::EngineeringParams;
-use crate::profile::McpProfile;
+use crate::profile::{McpProfile, McpResponseFormat};
 use archguard_engine::{ArchitectureAtlas, core::DEVELOPMENT_PATHS};
 use rmcp::{ErrorData, schemars};
 use serde::Deserialize;
@@ -89,7 +90,25 @@ pub fn validate_atlas(p: &ArchitectureAtlasParams) -> Result<(), ErrorData> {
     }
     Ok(())
 }
-fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<&'static str>) {
+fn strip_compact_tool_paths(mut tools: Value) -> Value {
+    if let Some(items) = tools.as_array_mut() {
+        for tool in items {
+            if let Some(args) = tool.get_mut("arguments").and_then(Value::as_object_mut) {
+                args.remove("path");
+                if args.is_empty() {
+                    tool.as_object_mut().unwrap().remove("arguments");
+                }
+            }
+        }
+    }
+    tools
+}
+
+fn compact_tools_for_view(
+    view: &str,
+    root: &std::path::Path,
+    format: McpResponseFormat,
+) -> (Value, Option<&'static str>) {
     let p = json!(root);
     let tools = match view {
         "graph" => json!([
@@ -130,6 +149,11 @@ fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<
             );
         }
     };
+    let tools = if format == McpResponseFormat::Compact {
+        strip_compact_tool_paths(tools)
+    } else {
+        tools
+    };
     (tools, None)
 }
 
@@ -145,7 +169,11 @@ fn full_tools_for_route(route: &Value, root: &std::path::Path) -> Value {
     tools
 }
 
-fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
+fn guide_metadata(
+    run: &crate::tools::Run,
+    profile: McpProfile,
+    format: McpResponseFormat,
+) -> Value {
     let source_files = run
         .file_graph
         .nodes
@@ -168,29 +196,46 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
             ],
             "limitations": "Guidance and static observations, not a successful build or test run. Read source evidence, use project tests, then re-analyze. Unknown or stale evidence is not a pass."
         }),
-        McpProfile::Compact => json!({
-            "profile": "compact",
-            "project": run.root,
-            "source_files": source_files,
-            "workflow": [
-                {"step":"run bundled pre-edit/pre-PR risk check","tool":"preflight","requires_one_of":["targets","base","staged"]},
-                {"step":"understand constraints","tool":"inspect","arguments":{"kind":"context"}},
-                {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
-                {"step":"validate planned files, modules and edges before coding","tool":"validate_plan","requires":["ops"]},
-                {"step":"simulate virtual refactorings or build a brief","tool":"simulate","requires_one_of":["ops","cycle_id"]},
-                {"step":"verify brief invariants after editing","tool":"verify_brief","requires_one_of":["brief_path","target_invariants"]},
-                {"step":"check after editing and running project tests","tool":"check"},
-                {"step":"compare the result","tool":"compare","requires":["base"]}
-            ],
-            "limitations": "Compact profile active: specialized views (sbom, ui_flow, domain_model, runtime_profile, security_findings) require --profile full or the CLI. Guidance and static observations do not replace project tests. Unknown or stale evidence is not a pass."
-        }),
+        McpProfile::Compact => {
+            let limitations = if format == McpResponseFormat::Compact {
+                "Compact profile; specialized views need --profile full or CLI. Static guidance only."
+            } else {
+                "Compact profile active: specialized views (sbom, ui_flow, domain_model, runtime_profile, security_findings) require --profile full or the CLI. Guidance and static observations do not replace project tests. Unknown or stale evidence is not a pass."
+            };
+            json!({
+                "profile": "compact",
+                "project": run.root,
+                "source_files": source_files,
+                "workflow": [
+                    {"step":"run bundled pre-edit/pre-PR risk check","tool":"preflight","requires_one_of":["targets","base","staged"]},
+                    {"step":"understand constraints","tool":"inspect","arguments":{"kind":"context"}},
+                    {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
+                    {"step":"validate planned files, modules and edges before coding","tool":"validate_plan","requires":["ops"]},
+                    {"step":"simulate virtual refactorings or build a brief","tool":"simulate","requires_one_of":["ops","cycle_id"]},
+                    {"step":"verify brief invariants after editing","tool":"verify_brief","requires_one_of":["brief_path","target_invariants"]},
+                    {"step":"check after editing and running project tests","tool":"check"},
+                    {"step":"compare the result","tool":"compare","requires":["base"]}
+                ],
+                "limitations": limitations
+            })
+        }
     }
 }
 
+#[cfg(test)]
 pub fn guide_value(
     run: &crate::tools::Run,
     p: &DevelopmentGuideParams,
     profile: McpProfile,
+) -> Result<Value, ErrorData> {
+    guide_value_with_format(run, p, profile, McpResponseFormat::Json)
+}
+
+pub fn guide_value_with_format(
+    run: &crate::tools::Run,
+    p: &DevelopmentGuideParams,
+    profile: McpProfile,
+    format: McpResponseFormat,
 ) -> Result<Value, ErrorData> {
     let q = p.page.query.as_deref().unwrap_or("").to_lowercase();
     let rows: Vec<_> = routes()
@@ -205,7 +250,7 @@ pub fn guide_value(
             let view = r["view"].as_str().unwrap_or("");
             let (tools, note) = match profile {
                 McpProfile::Full => (full_tools_for_route(&r, &run.root), None),
-                McpProfile::Compact => compact_tools_for_view(view, &run.root),
+                McpProfile::Compact => compact_tools_for_view(view, &run.root, format),
             };
             let mut row = json!({
                 "view": r["view"],
@@ -227,17 +272,19 @@ pub fn guide_value(
         .as_ref()
         .map(|s| s.status.as_str())
         .unwrap_or("imports_only");
-    crate::engineering_tools::page(
+    crate::engineering_tools::page_with_format(
         status,
-        guide_metadata(run, profile),
+        guide_metadata(run, profile, format),
         rows.iter(),
         &p.page,
         Clone::clone,
+        format,
     )
 }
-pub fn atlas_value(
+pub fn atlas_value_with_format(
     atlas: &ArchitectureAtlas,
     p: &ArchitectureAtlasParams,
+    format: McpResponseFormat,
 ) -> Result<Value, ErrorData> {
     if p.expected_revision
         .as_ref()
@@ -260,13 +307,25 @@ pub fn atlas_value(
         rows.push(row);
     }
     let q = p.page.query.as_deref().unwrap_or("").to_lowercase();
-    crate::engineering_tools::page(
+    let limitations = if format == McpResponseFormat::Compact {
+        "Aggregation cycles may differ from file cycles; follow next_offset with revision."
+    } else {
+        "Cycles belong to this package/file aggregation, not necessarily to individual files. incoming/outgoing count visible area neighbors; external counts count original source connections crossing the selected scope. Unknown evidence counts remain null. No runtime or change-risk prediction. Follow all pages using the same query, scope and revision."
+    };
+    crate::engineering_tools::page_with_format(
         &atlas.status,
-        json!({"definition":atlas.definition,"revision":atlas.revision,"scope":atlas.scope,"areas":atlas.areas.len(),"connections":atlas.connections.len(),"cycle_groups":atlas.cycle_groups,"external_connections":atlas.external_connections,"limitations":"Cycles belong to this package/file aggregation, not necessarily to individual files. incoming/outgoing count visible area neighbors; external counts count original source connections crossing the selected scope. Unknown evidence counts remain null. No runtime or change-risk prediction. Follow all pages using the same query, scope and revision."}),
+        json!({"definition":atlas.definition,"revision":atlas.revision,"scope":atlas.scope,"areas":atlas.areas.len(),"connections":atlas.connections.len(),"cycle_groups":atlas.cycle_groups,"external_connections":atlas.external_connections,"limitations":limitations}),
         rows.iter()
             .filter(|r| q.is_empty() || r.to_string().to_lowercase().contains(&q)),
         &p.page,
-        Clone::clone,
+        |r| {
+            let mut row = r.clone();
+            if format == McpResponseFormat::Compact {
+                compact_wire::compact_atlas_row(&mut row);
+            }
+            row
+        },
+        format,
     )
 }
 

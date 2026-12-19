@@ -9,6 +9,15 @@ use archguard_engine::core::{Graph, Report};
 use archguard_engine::report::{markdown_to_asciidoc, markdown_to_docx};
 use std::path::{Path, PathBuf};
 
+const COMPACT_FORMAT_USAGE: &str =
+    "invalid value 'compact' for '--format': compact is an `mcp` format";
+
+/// Reject `--format compact` on every command other than `mcp`.
+pub(crate) fn reject_compact_outside_mcp(cli: &Cli) -> Option<i32> {
+    (cli.format == Format::Compact && !matches!(cli.command, Command::Mcp { .. }))
+        .then(|| usage(COMPACT_FORMAT_USAGE))
+}
+
 /// The exports that run outside the shared analysis: usage errors for an
 /// export format outside its command (`structurizr` belongs to `graph`,
 /// `asciidoc` and `docx` to `doc --arc42`), and `graph --format structurizr`.

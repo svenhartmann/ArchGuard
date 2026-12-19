@@ -339,3 +339,27 @@ are required:
   - Promoted `validate_plan` as the **9th tool** in the `compact` MCP profile
     (measured 9,400 B <= 10 KiB ceiling, 89.1% reduction vs `full`) and updated
     `development_guide` and `archguard agent init` instructions accordingly.
+
+## Verlauf
+
+### 2026-12-19: Compact-Default, Schema-Kompaktierung und kompaktes Antwortformat
+
+- **`--profile compact` als Default:** `archguard mcp` startet ohne explizites
+  `--profile` nun im 10-Tool-`compact`-Profil (inkl. `preflight`); spezialisierte
+  Ansichten (`sbom`, `ui_flow`, `domain_model`, `runtime_profile`,
+  `security_findings` usw.) bleiben über `--profile full` oder die CLI erreichbar.
+- **`--format compact|json` auf `archguard mcp`:** Das globale Flag `--format`
+  kennt `compact` (token-optimiertes JSON). Unter `archguard mcp` ist der Default
+  `compact` im `compact`-Profil und `json` im `full`-Profil; andere MCP-Formate
+  sowie `--format compact` außerhalb von `mcp` werden mit Exit-Code `2` abgelehnt.
+- **Tiefe Schema-Kompaktierung (`<= 7 KiB`):** Im `compact`-Profil entfernt
+  `profile.rs` rekursiv `$schema`, `default`, `format`, `minimum` und
+  `additionalProperties` sowie nullable-Wrapper (`type: [T, "null"]` /
+  `anyOf: [T, null]`) und injiziert feste JSON-Schema-`enum`-Werte für
+  `inspect`, `simulate` und `development_guide`, sodass `tools/list` bei
+  `<= 7 KiB` (gemessen 6 784 UTF-8-Bytes, -92,8 % gegenüber `full`) liegt.
+- **Kompaktes Wire-Antwortformat (`compact_wire.rs`):** Verdichtet Items vor der
+  Paginierung, dedupliziert Pfade, rundet Fließkommazahlen und lässt Default-,
+  Leer- und Boilerplate-Felder (z. B. `record_scope`) im Envelope weg.
+- **Instruktionen synchronisiert:** `archguard agent init` beschreibt das
+  `compact`-Profil nun als 10-Tool-Profil inkl. `preflight`.

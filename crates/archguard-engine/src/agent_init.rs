@@ -268,7 +268,7 @@ fn instructions_block(target: AgentTarget, profile: AgentMcpProfile, install_hoo
     };
     let profile_note = match profile {
         AgentMcpProfile::Compact => {
-            "- ArchGuard MCP uses the `compact` 9-tool profile (`development_guide`, `architecture_atlas`, `change_context`, `inspect`, `validate_plan`, `simulate`, `check`, `compare`, `verify_brief`)."
+            "- ArchGuard MCP uses the `compact` 10-tool profile (`development_guide`, `architecture_atlas`, `preflight`, `change_context`, `inspect`, `validate_plan`, `simulate`, `check`, `compare`, `verify_brief`)."
         }
         AgentMcpProfile::Full => {
             "- ArchGuard MCP uses the `full` tool profile; start with `development_guide`, `change_context` or `validate_plan`."

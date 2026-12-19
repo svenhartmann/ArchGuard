@@ -6,31 +6,70 @@ use std::path::PathBuf;
 use rmcp::ErrorData;
 use serde_json::{Value, json};
 
-use crate::profile::McpProfile;
+use crate::compact_wire;
+use crate::profile::{McpProfile, McpResponseFormat};
 
 /// Default page size for [`cycles_list`] (Kap. 10.1: „limit (Default 20)").
 pub const DEFAULT_LIMIT: usize = 20;
-/// The MCP tool handler bound to one project root and tool-surface profile.
+/// The MCP tool handler bound to one project root, tool-surface profile, and response format.
 #[derive(Debug, Clone)]
 pub struct ArchguardTools {
     pub(crate) root: PathBuf,
     pub(crate) profile: McpProfile,
+    pub(crate) response_format: McpResponseFormat,
 }
 impl ArchguardTools {
     /// Bind the tools to `root` using the backward-compatible [`McpProfile::Full`]
     /// surface (the project analysed when a tool does not override the path).
     pub fn new(root: PathBuf) -> Self {
-        Self::with_profile(root, McpProfile::Full)
+        Self::with_options(root, McpProfile::Full, McpResponseFormat::Json)
     }
 
-    /// Bind the tools to `root` with an explicit [`McpProfile`].
+    /// Bind the tools to `root` with an explicit [`McpProfile`] and its default response format.
     pub fn with_profile(root: PathBuf, profile: McpProfile) -> Self {
-        Self { root, profile }
+        Self::with_options(root, profile, profile.default_response_format())
+    }
+
+    /// Bind the tools to `root` with explicit [`McpProfile`] and [`McpResponseFormat`].
+    pub fn with_options(
+        root: PathBuf,
+        profile: McpProfile,
+        response_format: McpResponseFormat,
+    ) -> Self {
+        Self {
+            root,
+            profile,
+            response_format,
+        }
     }
 
     /// The active MCP tool-surface profile.
     pub fn profile(&self) -> McpProfile {
         self.profile
+    }
+
+    /// The active MCP response format.
+    pub fn response_format(&self) -> McpResponseFormat {
+        self.response_format
+    }
+
+    /// Serialize a JSON response, applying compact wire stripping when enabled.
+    pub(crate) fn finish_json(&self, mut value: Value) -> String {
+        if self.response_format == McpResponseFormat::Compact {
+            compact_wire::compact_value(&mut value);
+        }
+        value.to_string()
+    }
+
+    /// Compact an already-serialized JSON response string when compact mode is active.
+    pub(crate) fn finish_json_str(&self, raw: String) -> String {
+        if self.response_format != McpResponseFormat::Compact {
+            return raw;
+        }
+        match serde_json::from_str::<Value>(&raw) {
+            Ok(value) => self.finish_json(value),
+            Err(_) => raw,
+        }
     }
 }
 

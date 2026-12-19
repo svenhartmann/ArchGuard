@@ -52,7 +52,7 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<ValidatePlanParams>,
     ) -> Result<String, ErrorData> {
-        run_validate_plan(&self.root, &params)
+        run_validate_plan(&self.root, &params).map(|s| self.finish_json_str(s))
     }
 }
 

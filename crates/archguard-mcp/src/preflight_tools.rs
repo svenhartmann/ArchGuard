@@ -59,20 +59,21 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<PreflightParams>,
     ) -> Result<String, ErrorData> {
-        run_preflight(&self.root, &params)
+        run_preflight_with_format(&self.root, &params, self.response_format)
     }
 }
 
-pub(crate) fn run_preflight(
+pub(crate) fn run_preflight_with_format(
     server_root: &Path,
     params: &PreflightParams,
+    format: crate::profile::McpResponseFormat,
 ) -> Result<String, ErrorData> {
     let (request, max_bytes) = validate_params(params)?;
     let root = tools::resolve_root(server_root, params.path.as_deref())?;
     validate_targets_within_root(&root, &request.targets)?;
     let loaded = tools::load_config_at(&root)?;
     let report = build_preflight(&root, &loaded.config, &request).map_err(insight_error)?;
-    let doc = budget_preflight(&report, max_bytes);
+    let doc = budget_preflight_with_format(&report, max_bytes, format);
     Ok(doc.to_string())
 }
 
@@ -211,12 +212,23 @@ fn record_omitted(doc: &mut Value, omitted: &mut Vec<String>, label: &str) {
     doc["omitted_sections"] = json!(omitted);
 }
 
-fn budget_preflight(report: &PreflightReport, max_bytes: usize) -> Value {
+fn budget_preflight_with_format(
+    report: &PreflightReport,
+    max_bytes: usize,
+    format: crate::profile::McpResponseFormat,
+) -> Value {
     let mut doc = serde_json::to_value(report).expect("PreflightReport always serializes");
-    doc["truncated"] = json!(false);
-    doc["omitted_sections"] = json!([]);
-    if json_len(&doc) <= max_bytes {
-        return doc;
+    if format == crate::profile::McpResponseFormat::Compact {
+        crate::compact_wire::compact_value(&mut doc);
+        if json_len(&doc) <= max_bytes {
+            return doc;
+        }
+    } else {
+        doc["truncated"] = json!(false);
+        doc["omitted_sections"] = json!([]);
+        if json_len(&doc) <= max_bytes {
+            return doc;
+        }
     }
 
     doc["truncated"] = json!(true);

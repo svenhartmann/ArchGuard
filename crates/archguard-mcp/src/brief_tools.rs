@@ -75,7 +75,7 @@ impl ArchguardTools {
         &self,
         Parameters(params): Parameters<VerifyBriefParams>,
     ) -> Result<String, ErrorData> {
-        run_verify_brief(&self.root, &params)
+        run_verify_brief(&self.root, &params).map(|s| self.finish_json_str(s))
     }
 }
 

@@ -30,7 +30,13 @@ impl ArchguardTools {
     ) -> Result<String, ErrorData> {
         development_tools::validate_guide(&params)?;
         let run = tools::analyze_run(&self.root, params.page.path.as_deref())?;
-        development_tools::guide_value(&run, &params, self.profile).map(|v| v.to_string())
+        development_tools::guide_value_with_format(
+            &run,
+            &params,
+            self.profile,
+            self.response_format,
+        )
+        .map(|v| v.to_string())
     }
 
     #[tool(
@@ -44,7 +50,8 @@ impl ArchguardTools {
         let run = tools::analyze_run(&self.root, params.page.path.as_deref())?;
         let atlas = archguard_engine::architecture_atlas(&run.file_graph, params.within.as_deref())
             .map_err(insight_error)?;
-        development_tools::atlas_value(&atlas, &params).map(|v| v.to_string())
+        development_tools::atlas_value_with_format(&atlas, &params, self.response_format)
+            .map(|v| v.to_string())
     }
 
     #[tool(
@@ -273,7 +280,8 @@ impl ArchguardTools {
             },
         )
         .map_err(insight_error)?;
-        change_context_tools::context_value(&context, &params).map(|value| value.to_string())
+        change_context_tools::context_value_with_format(&context, &params, self.response_format)
+            .map(|value| value.to_string())
     }
 
     #[tool(
@@ -297,7 +305,11 @@ impl ArchguardTools {
                 base: Some(params.base),
                 expected_revision: params.expected_revision,
             };
-            return staged_tools::run_staged(&self.root, &staged_params);
+            return staged_tools::run_staged_with_format(
+                &self.root,
+                &staged_params,
+                self.response_format,
+            );
         }
         if let Some(target) = params.target.as_deref() {
             let root = tools::resolve_root(&self.root, params.path.as_deref())?;
@@ -321,7 +333,7 @@ impl ArchguardTools {
                 "acd_percent": (base_acd > 0.0).then(|| 100.0 * delta / base_acd),
                 "limitations": diff.limitations,
             });
-            return Ok(tools::guarded(&report).to_string());
+            return Ok(self.finish_json(tools::guarded(&report)));
         }
         let run = tools::analyze_run(&self.root, params.path.as_deref())?;
         let report = archguard_engine::compare_to_ref(
@@ -332,7 +344,7 @@ impl ArchguardTools {
             &params.base,
         )
         .map_err(insight_error)?;
-        Ok(tools::guarded(&report).to_string())
+        Ok(self.finish_json(tools::guarded(&report)))
     }
 
     #[tool(

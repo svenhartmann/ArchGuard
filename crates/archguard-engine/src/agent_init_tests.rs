@@ -252,13 +252,13 @@ fn dry_run_makes_zero_fs_changes_and_user_scope_writes_to_isolated_home() {
 }
 
 #[test]
-fn instructions_block_documents_validate_plan_and_nine_tool_compact_profile() {
+fn instructions_block_documents_validate_plan_and_ten_tool_compact_profile() {
     let compact_dir = tempfile::tempdir().unwrap();
     init_agent(compact_dir.path(), &default_opts(AgentTarget::Claude)).unwrap();
     let claude_md = String::from_utf8(read_bytes(compact_dir.path(), "CLAUDE.md")).unwrap();
     assert!(
-        claude_md.contains("9-tool profile"),
-        "expected 9-tool compact profile note in CLAUDE.md:\n{claude_md}"
+        claude_md.contains("10-tool profile"),
+        "expected 10-tool compact profile note in CLAUDE.md:\n{claude_md}"
     );
     assert!(
         claude_md.contains("`validate_plan`"),
@@ -267,6 +267,7 @@ fn instructions_block_documents_validate_plan_and_nine_tool_compact_profile() {
     for tool in [
         "development_guide",
         "architecture_atlas",
+        "preflight",
         "change_context",
         "inspect",
         "validate_plan",

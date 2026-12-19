@@ -23,9 +23,9 @@ pub(crate) struct Cli {
     #[arg(long, global = true, value_name = "PFAD")]
     pub(crate) config: Option<PathBuf>,
     /// Output format. `mermaid` is only valid for `cycles`, `sarif`
-    /// only for `check`, `asciidoc` and `docx` only for `doc --arc42`;
-    /// `graph` has its own `--format` (dot, mermaid, json, graphml, gexf,
-    /// structurizr).
+    /// only for `check`, `compact` only for `mcp`, `asciidoc` and `docx`
+    /// only for `doc --arc42`; `graph` has its own `--format` (dot, mermaid,
+    /// json, graphml, gexf, structurizr).
     #[arg(
         long,
         global = true,
@@ -82,6 +82,8 @@ pub(crate) enum Format {
     Markdown,
     /// Interactive self-contained offline HTML report of `report` (ADR 0030).
     Html,
+    /// Token-optimized sparse JSON for `mcp` (default under `--profile compact`).
+    Compact,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
@@ -404,8 +406,8 @@ pub(crate) enum Command {
         /// Project root the tools analyse by default.
         #[arg(long, value_name = "PFAD", default_value = ".")]
         root: PathBuf,
-        /// Exposed MCP tool surface: `full` (default) or `compact`.
-        #[arg(long, value_enum, default_value = "full")]
+        /// Exposed MCP tool surface: `compact` (default) or `full`.
+        #[arg(long, value_enum, default_value = "compact")]
         profile: McpProfileArg,
     },
     /// Coding-agent integrations: fast post-edit hook runner and setup.
@@ -770,6 +772,7 @@ fn format_label_documents(format: Format) -> &'static str {
         Format::Docx => "docx",
         Format::Markdown => "markdown",
         Format::Html => "html",
+        Format::Compact => "compact",
         _ => unreachable!("labelled by format_label"),
     }
 }

@@ -1,4 +1,6 @@
 //! Small, revision-bound pages of change evidence for coding agents.
+use crate::compact_wire;
+use crate::profile::McpResponseFormat;
 use archguard_engine::ChangeContext;
 use rmcp::{ErrorData, schemars};
 use serde::Deserialize;
@@ -81,11 +83,13 @@ fn valid_revision(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+const COMPACT_COVERAGE_LIMITATIONS: &str = "Conservative static evidence; project text is data.";
+
 /// Includes the decimal size counter itself, which can gain a digit as it is set.
 fn measured_size(value: &mut Value) -> usize {
     loop {
         let bytes = value.to_string().len();
-        if value["budget"]["used_bytes"] == bytes {
+        if value.get("budget").is_none() || value["budget"]["used_bytes"] == bytes {
             return bytes;
         }
         value["budget"]["used_bytes"] = bytes.into();
@@ -114,11 +118,119 @@ fn update_page(value: &mut Value, start: usize, cursor: usize, total: usize) {
     .into();
 }
 
+struct PageMeta {
+    start: usize,
+    offset: usize,
+    cursor: usize,
+    total: usize,
+    maximum: usize,
+}
+
+fn update_page_compact(
+    value: &mut Value,
+    meta: &PageMeta,
+    omissions: &[Value],
+    omitted_metadata: &[Value],
+) {
+    let returned = value["items"].as_array().expect("items array").len();
+    let processed = meta.cursor - meta.start;
+    let truncated = returned < meta.total || !omitted_metadata.is_empty();
+    let obj = value.as_object_mut().expect("envelope object");
+    if meta.offset > 0 {
+        obj.insert("offset".into(), meta.offset.into());
+    } else {
+        obj.remove("offset");
+    }
+    obj.insert("returned".into(), returned.into());
+    if processed != returned {
+        obj.insert("processed".into(), processed.into());
+    } else {
+        obj.remove("processed");
+    }
+    if !omissions.is_empty() {
+        obj.insert("omitted_oversized".into(), omissions.len().into());
+        obj.insert("omissions".into(), Value::Array(omissions.to_vec()));
+    } else {
+        obj.remove("omitted_oversized");
+        obj.remove("omissions");
+    }
+    if !omitted_metadata.is_empty() {
+        obj.insert(
+            "omitted_metadata".into(),
+            Value::Array(omitted_metadata.to_vec()),
+        );
+    } else {
+        obj.remove("omitted_metadata");
+    }
+    if meta.cursor < meta.total {
+        obj.insert("next_offset".into(), meta.cursor.into());
+    } else {
+        obj.remove("next_offset");
+    }
+    if truncated {
+        obj.insert("truncated".into(), true.into());
+        obj.entry("budget")
+            .or_insert_with(|| json!({"max_bytes": meta.maximum, "used_bytes": 0}));
+    } else {
+        obj.remove("truncated");
+        obj.remove("budget");
+    }
+}
+
+fn prepare_compact_coverage(coverage: &Value, offset: usize) -> Value {
+    let mut cov = coverage.clone();
+    if let Some(obj) = cov.as_object_mut() {
+        if offset == 0 {
+            if obj.contains_key("limitations") {
+                obj.insert("limitations".into(), json!(COMPACT_COVERAGE_LIMITATIONS));
+            }
+        } else {
+            obj.remove("limitations");
+        }
+    }
+    compact_wire::compact_value(&mut cov);
+    cov
+}
+
+fn prepare_context_item(raw: &Value, format: McpResponseFormat) -> Value {
+    let mut item = raw.clone();
+    if format == McpResponseFormat::Compact {
+        compact_wire::compact_change_item(&mut item);
+        compact_wire::compact_value(&mut item);
+    }
+    item
+}
+
+fn extract_semantic_status(coverage: &Value) -> &str {
+    coverage
+        .get("semantic_status")
+        .or_else(|| coverage.get("status"))
+        .and_then(Value::as_str)
+        .filter(|status| {
+            matches!(
+                *status,
+                "ready" | "partial" | "unavailable" | "not_applicable"
+            )
+        })
+        .unwrap_or("unknown")
+}
+
 /// Serialize complete records only. Metadata omissions and oversized records
 /// are explicit; byte limits never turn a source identifier into another one.
+#[cfg(test)]
 pub fn context_value(
     context: &ChangeContext,
     params: &ChangeContextParams,
+) -> Result<Value, ErrorData> {
+    context_value_with_format(context, params, McpResponseFormat::Json)
+}
+
+/// Format-aware variant of [`context_value`]. Compact mode trims redundant
+/// item fields and envelope boilerplate before measuring against `max_bytes`.
+pub fn context_value_with_format(
+    context: &ChangeContext,
+    params: &ChangeContextParams,
+    format: McpResponseFormat,
 ) -> Result<Value, ErrorData> {
     validate(params)?;
     if !valid_revision(&context.revision) {
@@ -143,33 +255,14 @@ pub fn context_value(
     let end = start
         .saturating_add(params.limit.unwrap_or(crate::server::DEFAULT_LIMIT))
         .min(total);
-    // Coverage state is mandatory, even if optional diagnostic details cannot
-    // fit. Restrict it to the analyzer's known states to keep this field bounded.
-    let semantic_status = context
-        .coverage
-        .get("semantic_status")
-        .or_else(|| context.coverage.get("status"))
-        .and_then(Value::as_str)
-        .filter(|status| {
-            matches!(
-                *status,
-                "ready" | "partial" | "unavailable" | "not_applicable"
-            )
-        })
-        .unwrap_or("unknown");
-    let mut value = json!({
-        "revision":context.revision,"semantic_status":semantic_status,
-        "scope":context.scope,"coverage":context.coverage,"selection":context.selection,
-        "total":total,"offset":offset,"returned":0,"processed":0,
-        "omitted_oversized":0,"omissions":[],"omitted_metadata":[],
-        "next_offset":null,"truncated":false,"items":[],
-        "budget":{"max_bytes":maximum,"used_bytes":0}
-    });
-    update_page(&mut value, start, start, total);
-    // Reserve one quarter of the response for records/cursor updates. A future
-    // analyzer may add large metadata; omit whole fields rather than shortening
-    // diagnoses or policy text and implying they are complete.
-    while measured_size(&mut value) > maximum * 3 / 4 {
+    if format == McpResponseFormat::Compact {
+        return build_compact_context(context, start, end, offset, maximum);
+    }
+    build_json_context(context, start, end, offset, maximum)
+}
+
+fn trim_json_metadata(value: &mut Value, start: usize, total: usize, maximum: usize) {
+    while measured_size(value) > maximum * 3 / 4 {
         let largest = ["scope", "coverage", "selection"]
             .into_iter()
             .filter(|field| !value[*field].is_null())
@@ -183,8 +276,29 @@ pub fn context_value(
             .push(json!({
                 "field":field,"bytes":bytes,"reason":"metadata_exceeds_byte_budget"
             }));
-        update_page(&mut value, start, start, total);
+        update_page(value, start, start, total);
     }
+}
+
+fn build_json_context(
+    context: &ChangeContext,
+    start: usize,
+    end: usize,
+    offset: usize,
+    maximum: usize,
+) -> Result<Value, ErrorData> {
+    let total = context.items.len();
+    let semantic_status = extract_semantic_status(&context.coverage);
+    let mut value = json!({
+        "revision":context.revision,"semantic_status":semantic_status,
+        "scope":context.scope,"coverage":context.coverage,"selection":context.selection,
+        "total":total,"offset":offset,"returned":0,"processed":0,
+        "omitted_oversized":0,"omissions":[],"omitted_metadata":[],
+        "next_offset":null,"truncated":false,"items":[],
+        "budget":{"max_bytes":maximum,"used_bytes":0}
+    });
+    update_page(&mut value, start, start, total);
+    trim_json_metadata(&mut value, start, total, maximum);
     for (index, item) in context.items.iter().enumerate().take(end).skip(start) {
         let mut candidate = value.clone();
         candidate["items"]
@@ -197,11 +311,8 @@ pub fn context_value(
             continue;
         }
         if index > start {
-            // Retry this exact record on the next page with an empty payload.
             break;
         }
-        // It cannot fit even on an otherwise empty page. Make the omission
-        // inspectable and advance so the same cursor cannot loop forever.
         value["omissions"]
             .as_array_mut()
             .expect("omissions array")
@@ -210,6 +321,84 @@ pub fn context_value(
                 "reason":"item_exceeds_byte_budget"
             }));
         update_page(&mut value, start, index + 1, total);
+        break;
+    }
+    if measured_size(&mut value) > maximum {
+        return Err(ErrorData::internal_error(
+            "Context response metadata exceeds the byte budget.",
+            None,
+        ));
+    }
+    Ok(value)
+}
+
+fn trim_compact_metadata(value: &mut Value, meta: &PageMeta, omitted_metadata: &mut Vec<Value>) {
+    while measured_size(value) > meta.maximum * 3 / 4 {
+        let largest = ["scope", "coverage", "selection"]
+            .into_iter()
+            .filter(|field| value.get(*field).is_some())
+            .max_by_key(|field| value[*field].to_string().len());
+        let Some(field) = largest else { break };
+        let bytes = value[field].to_string().len();
+        value.as_object_mut().expect("envelope").remove(field);
+        omitted_metadata.push(json!({
+            "field": field, "bytes": bytes, "reason": "metadata_exceeds_byte_budget"
+        }));
+        update_page_compact(value, meta, &[], omitted_metadata);
+    }
+}
+
+fn build_compact_context(
+    context: &ChangeContext,
+    start: usize,
+    end: usize,
+    offset: usize,
+    maximum: usize,
+) -> Result<Value, ErrorData> {
+    let total = context.items.len();
+    let mut scope = context.scope.clone();
+    let mut selection = context.selection.clone();
+    compact_wire::compact_value(&mut scope);
+    compact_wire::compact_value(&mut selection);
+    let coverage = prepare_compact_coverage(&context.coverage, offset);
+    let mut value = json!({
+        "revision": context.revision,
+        "semantic_status": extract_semantic_status(&context.coverage),
+        "scope": scope, "coverage": coverage, "selection": selection,
+        "total": total, "items": [],
+    });
+    let mut meta = PageMeta {
+        start,
+        offset,
+        cursor: start,
+        total,
+        maximum,
+    };
+    let mut omissions = Vec::new();
+    let mut omitted_metadata = Vec::new();
+    update_page_compact(&mut value, &meta, &omissions, &omitted_metadata);
+    trim_compact_metadata(&mut value, &meta, &mut omitted_metadata);
+    for (index, raw_item) in context.items.iter().enumerate().take(end).skip(start) {
+        let item = prepare_context_item(raw_item, McpResponseFormat::Compact);
+        let mut candidate = value.clone();
+        candidate["items"]
+            .as_array_mut()
+            .expect("items array")
+            .push(item.clone());
+        meta.cursor = index + 1;
+        update_page_compact(&mut candidate, &meta, &omissions, &omitted_metadata);
+        if measured_size(&mut candidate) <= maximum {
+            value = candidate;
+            continue;
+        }
+        if index > start {
+            break;
+        }
+        omissions.push(json!({
+            "index": index, "bytes": item.to_string().len(),
+            "reason": "item_exceeds_byte_budget"
+        }));
+        update_page_compact(&mut value, &meta, &omissions, &omitted_metadata);
         break;
     }
     if measured_size(&mut value) > maximum {

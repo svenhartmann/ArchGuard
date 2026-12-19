@@ -54,7 +54,39 @@ fn shorten_goal_findings(value: &mut Value) {
         .extend(omitted);
 }
 pub(crate) fn context_value(context: &ArchitectureContext) -> Value {
+    context_value_with_format(context, crate::profile::McpResponseFormat::Json)
+}
+
+fn context_overflow_fallback(context: &ArchitectureContext) -> Value {
+    let target = context.observed.target_model.as_ref().map(|target| json!({"status":target.status,"source_nodes":target.source_nodes,"mapped_nodes":target.mapped_nodes,"unmapped_nodes":target.unmapped_nodes,"ambiguous_nodes":target.ambiguous_nodes,"violating_dependencies":target.violating_dependencies,"components_total":target.components.len(),"dependencies_total":target.dependencies.len(),"unclassified_edges":target.unclassified_edges}));
+    let mut goal_statuses = std::collections::BTreeMap::<&str, usize>::new();
+    for goal in &context.goal_assessment {
+        *goal_statuses.entry(goal.status.as_str()).or_default() += 1;
+    }
+    json!({"schema_version":context.schema_version,"truncated":true,
+        "omitted":"context_exceeds_response_limit",
+        "hint":"Use archguard architecture --format json and archguard config for complete model and intent.",
+        "observed":{"summary":context.observed.summary,"source_files":context.observed.source_files,"findings_total":context.observed.findings_total,"target_model":target},
+        "goal_status_counts":goal_statuses,
+        "intent_totals":{"goals":context.intent.goals.len(),"constraints":context.intent.constraints.len(),"decisions":context.intent.decisions.len()}})
+}
+
+fn finish_context(mut value: Value, compact: bool) -> Value {
+    if compact {
+        crate::compact_wire::compact_value(&mut value);
+    }
+    value
+}
+
+pub(crate) fn context_value_with_format(
+    context: &ArchitectureContext,
+    format: crate::profile::McpResponseFormat,
+) -> Value {
     let mut value = serde_json::to_value(context).expect("architecture context serializes");
+    let compact = format == crate::profile::McpResponseFormat::Compact;
+    if compact {
+        crate::compact_wire::compact_architecture_context(&mut value);
+    }
     if bytes(&value) <= crate::tools::MAX_RESPONSE_BYTES {
         return value;
     }
@@ -87,23 +119,11 @@ pub(crate) fn context_value(context: &ArchitectureContext) -> Value {
             }
             *value.pointer_mut(&path).unwrap() = json!(full[..low]);
             value["omitted_arrays"][index]["returned"] = low.into();
-            return value;
+            return finish_context(value, compact);
         }
     }
     if bytes(&value) <= crate::tools::MAX_RESPONSE_BYTES {
-        return value;
+        return finish_context(value, compact);
     }
-    // Huge scalar intent/identifiers cannot be safely shortened without changing
-    // their identity. Return measured numeric metadata rather than forged names.
-    let target = context.observed.target_model.as_ref().map(|target| json!({"status":target.status,"source_nodes":target.source_nodes,"mapped_nodes":target.mapped_nodes,"unmapped_nodes":target.unmapped_nodes,"ambiguous_nodes":target.ambiguous_nodes,"violating_dependencies":target.violating_dependencies,"components_total":target.components.len(),"dependencies_total":target.dependencies.len(),"unclassified_edges":target.unclassified_edges}));
-    let mut goal_statuses = std::collections::BTreeMap::<&str, usize>::new();
-    for goal in &context.goal_assessment {
-        *goal_statuses.entry(goal.status.as_str()).or_default() += 1;
-    }
-    json!({"schema_version":context.schema_version,"truncated":true,
-        "omitted":"context_exceeds_response_limit",
-        "hint":"Use archguard architecture --format json and archguard config for complete model and intent.",
-        "observed":{"summary":context.observed.summary,"source_files":context.observed.source_files,"findings_total":context.observed.findings_total,"target_model":target},
-        "goal_status_counts":goal_statuses,
-        "intent_totals":{"goals":context.intent.goals.len(),"constraints":context.intent.constraints.len(),"decisions":context.intent.decisions.len()}})
+    finish_context(context_overflow_fallback(context), compact)
 }

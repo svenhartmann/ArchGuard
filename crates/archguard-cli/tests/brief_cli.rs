@@ -2,11 +2,12 @@
 //! `verify-brief`, and `mcp --profile` (ADR 0031 T01 & T03).
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::Output;
+use std::process::{Output, Stdio};
 
 use assert_cmd::Command;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 
 fn copy_dir_recursive(src: &Path, dst: &Path) {
@@ -258,6 +259,108 @@ fn suggest_plans_brief_and_error_exit_codes() {
     // Invalid mcp --profile -> exit 2.
     assert_eq!(
         archguard(&["mcp", "--root", root, "--profile", "bogus"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+fn mcp_probe(args: &[&str]) -> (Value, Value) {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_archguard"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn archguard mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut send = |msg: Value| {
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+    };
+    let mut read = || {
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap_or_else(|e| panic!("bad json {line:?}: {e}"))
+    };
+    send(json!({
+        "jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "cli-test", "version": "1"}}
+    }));
+    let init = read();
+    assert!(init.get("result").is_some(), "{init}");
+    send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}));
+    let tools_reply = read();
+    send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "development_guide", "arguments": {}}
+    }));
+    let guide_reply = read();
+    drop(send);
+    let _ = child.kill();
+    let _ = child.wait();
+    (tools_reply, guide_reply)
+}
+
+fn guide_payload(reply: &Value) -> Value {
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected text content: {reply}"));
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("bad guide json {text}: {e}"))
+}
+
+#[test]
+fn mcp_defaults_to_compact_profile_and_honors_format_flags() {
+    let dir = copy_ts_cyclic();
+    let root = dir.path().to_str().unwrap();
+
+    // Default: compact profile (10 tools, <= 7168 B) and compact wire (no record_scope).
+    let (default_list, default_guide) = mcp_probe(&["mcp", "--root", root]);
+    let default_tools = default_list["result"]["tools"].as_array().unwrap();
+    assert_eq!(default_tools.len(), 10, "{default_list}");
+    let list_bytes = serde_json::to_vec(&default_list["result"]).unwrap().len();
+    assert!(
+        list_bytes <= 7 * 1024,
+        "compact tools/list must be <= 7168 B, got {list_bytes}"
+    );
+    let default_payload = guide_payload(&default_guide);
+    assert!(
+        default_payload.get("record_scope").is_none(),
+        "compact wire should omit record_scope: {default_payload}"
+    );
+
+    // Compact profile with --format json: 10 tools, full JSON wire (includes record_scope).
+    let (json_list, json_guide) = mcp_probe(&["mcp", "--root", root, "--format", "json"]);
+    assert_eq!(json_list["result"]["tools"].as_array().unwrap().len(), 10);
+    let json_payload = guide_payload(&json_guide);
+    assert!(
+        json_payload.get("record_scope").is_some(),
+        "json wire should include record_scope: {json_payload}"
+    );
+
+    // Full profile: > 50 tools, full JSON wire (includes record_scope).
+    let (full_list, full_guide) = mcp_probe(&["mcp", "--root", root, "--profile", "full"]);
+    assert!(
+        full_list["result"]["tools"].as_array().unwrap().len() > 50,
+        "{full_list}"
+    );
+    let full_payload = guide_payload(&full_guide);
+    assert!(
+        full_payload.get("record_scope").is_some(),
+        "full profile should include record_scope: {full_payload}"
+    );
+
+    // Foreign format on mcp and compact format on non-mcp -> exit 2.
+    assert_eq!(
+        archguard(&["mcp", "--root", root, "--format", "sarif"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        archguard(&["check", root, "--format", "compact"])
             .status
             .code(),
         Some(2)
