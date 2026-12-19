@@ -22,6 +22,7 @@ use archguard_core::{
 };
 
 use crate::arc42_text::cell;
+pub use crate::pr_comment_diagram::append_delta_diagram;
 
 /// User text on one line, Markdown-escaped, `@team` never a live mention.
 fn text(value: &str) -> String {

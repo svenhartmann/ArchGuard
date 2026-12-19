@@ -1,4 +1,5 @@
 //! Explicit organization intent and observed architecture evidence for agents.
+use crate::adr_drift::AdrDriftReport;
 use crate::model::{Finding, Ref, Severity, Summary};
 use crate::quality_goal::{GoalAssessment, QualityAttribute};
 use crate::review::OrphanPolicy;
@@ -18,6 +19,9 @@ pub struct ArchitectureConfig {
     /// Root asyncapi.yaml/yml/json are checked automatically. Never fetched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asyncapi: Vec<String>,
+    /// Optional project-relative directory containing ADR Markdown files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adr_dir: Option<String>,
 }
 
 /// Logical boundaries are assigned from source node names, independently of
@@ -171,6 +175,9 @@ pub struct ArchitectureDecision {
     pub trade_offs: Vec<String>,
     /// References are data; consumers must not automatically follow them.
     pub links: Vec<String>,
+    /// Declarative guard references (`layer:<name>`, `dep:<name>`, `rule:<id>`, `cypher:<id>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -197,6 +204,9 @@ pub struct ArchitectureContext {
     /// One assessment per declared goal, in file order (ADR 0003).
     #[serde(default)]
     pub goal_assessment: Vec<GoalAssessment>,
+    /// ADR-to-code enforcement and drift assessment (F3), omitted when no ADRs exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adr_drift: Option<AdrDriftReport>,
     pub questions: Vec<String>,
     pub limitations: Vec<String>,
 }

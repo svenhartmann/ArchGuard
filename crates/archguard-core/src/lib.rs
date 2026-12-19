@@ -13,6 +13,9 @@
 /// Shared UI and MCP exploration routes.
 pub const DEVELOPMENT_PATHS: &str = include_str!("development_paths.json");
 
+mod adr_drift;
+#[cfg(test)]
+mod adr_drift_tests;
 mod architecture;
 mod calls;
 mod canonical;
@@ -49,6 +52,7 @@ mod impact;
 #[cfg(test)]
 mod impact_tests;
 mod performance;
+mod preflight;
 mod review;
 mod review_kpi;
 mod review_session;
@@ -115,6 +119,10 @@ mod view;
 mod workspace;
 pub mod yaml_limit;
 
+pub use adr_drift::{
+    ADR_DRIFT_SCHEMA_VERSION, AdrAssessment, AdrDriftReport, AdrDriftStatus, AdrDriftSummary,
+    AdrGuardAssessment, AdrGuardKind, AdrGuardStatus,
+};
 pub use architecture::{
     AmbiguousArchitectureNode, ArchitectureComponent, ArchitectureConfig, ArchitectureConstraint,
     ArchitectureContext, ArchitectureDecision, ArchitectureDependency, ArchitectureDirection,
@@ -164,6 +172,10 @@ pub use model::{
 pub use performance::{
     AbstractionMetric, ContractCandidate, CyclicBuildGroup, EntryClosure, PerformanceConfig,
     PerformanceReport, SourceCostFinding,
+};
+pub use preflight::{
+    PREFLIGHT_SCHEMA_VERSION, PreflightEvidenceStatus, PreflightReport, PreflightRiskLevel,
+    PreflightScope, PreflightSection,
 };
 pub use quality_goal::{
     EvidenceSource, GoalAdvisory, GoalAssessment, GoalEvidenceSource, GoalKpi, GoalStatus,

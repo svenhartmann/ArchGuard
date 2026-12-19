@@ -37,6 +37,18 @@ fn routes() -> Vec<Value> {
             .unwrap_or(tools.len());
         tools.insert(pos, json!({"name": "suggest_boundaries", "arguments": {}}));
     }
+    if let Some(assessment) = list.iter_mut().find(|r| r["view"] == "assessment")
+        && let Some(tools) = assessment.get_mut("tools").and_then(Value::as_array_mut)
+    {
+        tools.insert(
+            0,
+            json!({
+                "name": "preflight",
+                "arguments": {},
+                "requires_one_of": ["targets", "base", "staged"],
+            }),
+        );
+    }
     list
 }
 pub fn validate_guide(p: &DevelopmentGuideParams) -> Result<(), ErrorData> {
@@ -103,6 +115,7 @@ fn compact_tools_for_view(view: &str, root: &std::path::Path) -> (Value, Option<
             {"name":"validate_plan","project_scope":"selected_project","arguments":{"path":p},"requires":["ops"]}
         ]),
         "assessment" => json!([
+            {"name":"preflight","project_scope":"selected_project","arguments":{"path":p},"requires_one_of":["targets","base","staged"]},
             {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"findings","path":p}},
             {"name":"inspect","project_scope":"selected_project","arguments":{"kind":"finding","path":p},"requires":["id"]},
             {"name":"compare","project_scope":"selected_project","arguments":{"path":p},"requires":["base"]}
@@ -145,6 +158,7 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
             "project": run.root,
             "source_files": source_files,
             "workflow": [
+                {"step":"run bundled pre-edit/pre-PR risk check","tool":"preflight","requires_one_of":["targets","base","staged"]},
                 {"step":"understand constraints","tool":"architecture_context"},
                 {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
                 {"step":"validate planned files, modules and edges before coding","tool":"validate_plan","requires":["ops"]},
@@ -159,6 +173,7 @@ fn guide_metadata(run: &crate::tools::Run, profile: McpProfile) -> Value {
             "project": run.root,
             "source_files": source_files,
             "workflow": [
+                {"step":"run bundled pre-edit/pre-PR risk check","tool":"preflight","requires_one_of":["targets","base","staged"]},
                 {"step":"understand constraints","tool":"inspect","arguments":{"kind":"context"}},
                 {"step":"inspect a proposed change","tool":"change_context","requires_one_of":["targets","symbols","base"]},
                 {"step":"validate planned files, modules and edges before coding","tool":"validate_plan","requires":["ops"]},

@@ -7,6 +7,7 @@ mod class_cohesion;
 mod code_metrics;
 mod cohesion;
 mod comparison_boundaries;
+mod comparison_edge_delta;
 mod component_contracts;
 mod config_validation;
 mod cpp;

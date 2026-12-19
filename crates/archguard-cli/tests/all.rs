@@ -2,6 +2,7 @@
 // Guard: a file not listed here (and not its own [[test]]) is never compiled.
 
 mod access_layers_cli;
+mod adr_cli;
 mod agent_hook_cli;
 mod agent_init_cli;
 mod arc42_file_cli;
@@ -38,6 +39,7 @@ mod metrics_cli;
 mod metrics_kpi_cli;
 mod patterns_cli;
 mod pr_comment_cli;
+mod preflight_cli;
 mod project_files_cli;
 mod quality_cli;
 mod report_cli;

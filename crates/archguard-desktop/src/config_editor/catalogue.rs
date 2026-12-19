@@ -111,10 +111,18 @@ pub struct Field {
 /// Config keys the editor does not list because their shape has no field
 /// kind: `views.run` holds one table per application with test users and
 /// `views.access` maps project-specific names to meanings; both are edited
-/// in `archguard.toml` only (ADR 0021, decision 7). `search_quality` and
-/// `security` are file-only until dedicated editor controls are added.
+/// in `archguard.toml` only (ADR 0021, decision 7). `search_quality`,
+/// `security`, `architecture.adr_dir`, and `architecture.decisions[].guards`
+/// are file-only until dedicated editor controls are added.
 #[cfg(test)]
-pub const FILE_ONLY: &[&str] = &["views.access", "views.run", "search_quality", "security"];
+pub const FILE_ONLY: &[&str] = &[
+    "views.access",
+    "views.run",
+    "search_quality",
+    "security",
+    "architecture.adr_dir",
+    "architecture.decisions[].guards",
+];
 
 pub const SEVERITIES: &[&str] = &["error", "warning", "info"];
 pub const FITNESS_SEVERITIES: &[&str] = &["error", "warn"];

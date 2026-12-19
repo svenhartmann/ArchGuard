@@ -1,5 +1,5 @@
 //! Review priorities (`hotspots`) and the PR comment.
-use crate::args::{Cli, Format};
+use crate::args::{Cli, Command, Format};
 use crate::output::{EXIT_OK, analysis_error, emit, usage};
 use archguard_engine::analysis::analyze_review;
 use archguard_engine::core::CanonicalPath;
@@ -104,30 +104,44 @@ pub(crate) fn pr_comment(cli: &Cli, root: &Path, base: Option<&str>, out: Option
             ArchguardError::Analysis("comparison returned no base review report".to_string())
         })?;
         let register = archguard_engine::load_register(&root)?;
-        render_pr_markdown(&root, &run, base_report, &current, &comparison, &register)
+        let mut markdown =
+            render_pr_markdown(&root, &run, base_report, &current, &comparison, &register)?;
+        append_optional_delta_diagram(cli, &comparison, &mut markdown);
+        Ok(markdown)
     };
     match result() {
-        Ok(markdown) => match out {
-            Some(path) => {
-                let target = if path.is_absolute() {
-                    path.to_path_buf()
-                } else {
-                    root.join(path)
-                };
-                if let Err(error) = write_pr_comment(root, &target, &markdown) {
-                    return analysis_error(error);
-                }
-                if !cli.quiet {
-                    outln!("Wrote {}", target.display());
-                }
-                EXIT_OK
-            }
-            None => {
-                emit(&markdown);
-                EXIT_OK
-            }
-        },
+        Ok(markdown) => deliver_pr_comment(cli, root, out, &markdown),
         Err(error) => analysis_error(error),
+    }
+}
+
+fn deliver_pr_comment(cli: &Cli, root: &Path, out: Option<&Path>, markdown: &str) -> i32 {
+    let Some(path) = out else {
+        emit(markdown);
+        return EXIT_OK;
+    };
+    let target = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    };
+    if let Err(error) = write_pr_comment(root, &target, markdown) {
+        return analysis_error(error);
+    }
+    if !cli.quiet {
+        outln!("Wrote {}", target.display());
+    }
+    EXIT_OK
+}
+
+fn append_optional_delta_diagram(
+    cli: &Cli,
+    comparison: &archguard_engine::Comparison,
+    markdown: &mut String,
+) {
+    let suppress = matches!(&cli.command, Command::Review(args) if args.no_diagram);
+    if !suppress && !comparison.edge_delta.is_empty() {
+        archguard_engine::report::append_delta_diagram(markdown, &comparison.edge_delta);
     }
 }
 

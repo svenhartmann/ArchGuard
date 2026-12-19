@@ -53,7 +53,7 @@ mod split_contract_tests {
     fn extracted_routers_preserve_full_and_compact_tool_surfaces() {
         let full = ArchguardTools::full_router().list_all();
         let full_names: Vec<&str> = full.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected_full = if cfg!(feature = "db") { 64 } else { 63 };
+        let expected_full = if cfg!(feature = "db") { 65 } else { 64 };
         assert_eq!(full.len(), expected_full, "full tools: {full_names:?}");
         for expected in [
             "scan",
@@ -80,6 +80,7 @@ mod split_contract_tests {
             "performance",
             "service_topology",
             "change_context",
+            "preflight",
             "compare",
             "architecture_context",
             "architecture_document",
@@ -1996,8 +1997,9 @@ links = ["docs/adr/1.md"]
     fn graph_query_is_registered_only_with_the_db_feature() {
         let tools = ArchguardTools::full_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        let expected = if cfg!(feature = "db") { 64 } else { 63 };
+        let expected = if cfg!(feature = "db") { 65 } else { 64 };
         assert_eq!(tools.len(), expected, "registered tools: {names:?}");
+        assert!(names.contains(&"preflight"), "preflight tool is missing");
         for deep in [
             "loop_depth",
             "dead_code",
@@ -2424,6 +2426,7 @@ message = "Keep adapters out of domain"
                 path: None,
                 offset: None,
                 limit: None,
+                include_diagram: None,
             },
         )
         .unwrap();
@@ -3120,5 +3123,917 @@ mod path_param_tests {
                 err.message
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    use archguard_engine::{PreflightRequest, build_preflight, load_config};
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::ErrorCode;
+    use serde_json::{Value, json};
+    use tempfile::tempdir;
+
+    use crate::preflight_tools::PreflightParams;
+    use crate::profile::McpProfile;
+    use crate::server::ArchguardTools;
+    use crate::tools;
+
+    fn preflight_params(value: Value) -> PreflightParams {
+        serde_json::from_value(value).expect("PreflightParams JSON")
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn write_preflight_fixture(dir: &Path) {
+        for sub in ["src/app", "src/domain", "src/unrelated", ".github"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(
+            dir.join("archguard.toml"),
+            "derive_layers = false\n\
+             [project]\nsource_roots = ['src']\nlanguages = ['ts']\n\
+             [modules]\ndepth = 0\n\
+             [rules]\ndeny_cycles = 'file'\n\
+             [[layers]]\nname = 'app'\ncontains = ['app', 'app/**']\nmay_depend_on = ['domain']\n\
+             [[layers]]\nname = 'domain'\ncontains = ['domain', 'domain/**']\nmay_depend_on = []\n\
+             [[layers]]\nname = 'unrelated'\ncontains = ['unrelated', 'unrelated/**']\nmay_depend_on = []\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".github/CODEOWNERS"),
+            "src/domain/** @team-domain\nsrc/app/** @team-app\nsrc/unrelated/** @team-unrelated\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/app/feature.ts"),
+            "import { model } from '../domain/model';\nexport const feature = () => model() + 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/domain/model.ts"),
+            "export const model = () => 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/unrelated/quiet.ts"),
+            "export const quiet = () => 0;\n",
+        )
+        .unwrap();
+        load_config(None, dir).expect("preflight fixture archguard.toml must parse cleanly");
+    }
+
+    fn write_large_preflight_fixture(dir: &Path) {
+        for sub in ["src/core", "src/consumers", ".github"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let mut toml = String::from(
+            "derive_layers = false\n\
+             [project]\nsource_roots = ['src']\nlanguages = ['ts']\n\
+             [modules]\ndepth = 0\n\
+             [[layers]]\nname = 'consumers'\ncontains = ['consumers', 'consumers/**']\nmay_depend_on = ['core']\n\
+             [[layers]]\nname = 'core'\ncontains = ['core', 'core/**']\nmay_depend_on = []\n",
+        );
+        for i in 0..10 {
+            toml.push_str(&format!(
+                "[[dependency_rules]]\nname = 'rule-{i:02}-keep-core-isolated-from-consumers'\n\
+                 from = ['core/**']\nto = ['consumers/**']\nseverity = 'error'\n"
+            ));
+        }
+        std::fs::write(dir.join("archguard.toml"), &toml).unwrap();
+        let owners: String = (0..20)
+            .map(|i| format!("@team-core-platform-reviewer-{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::fs::write(
+            dir.join(".github/CODEOWNERS"),
+            format!("src/core/** {owners}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/core/target.ts"),
+            "export const coreTarget = () => 1;\n",
+        )
+        .unwrap();
+        for i in 0..100 {
+            std::fs::write(
+                dir.join(format!(
+                    "src/consumers/consumer_{i:02}_long_feature_module_name.ts"
+                )),
+                format!(
+                    "import {{ coreTarget }} from '../core/target';\nexport const c{i} = () => coreTarget() + {i};\n"
+                ),
+            )
+            .unwrap();
+        }
+        let loaded = load_config(None, dir).expect("large fixture archguard.toml must parse");
+        let raw = build_preflight(
+            dir,
+            &loaded.config,
+            &PreflightRequest {
+                targets: vec!["src/core/target.ts".into()],
+                base: None,
+                staged: false,
+            },
+        )
+        .expect("raw engine preflight");
+        let raw_len = serde_json::to_string(&raw).unwrap().len();
+        assert!(
+            raw_len > 8192,
+            "large preflight fixture must exceed 8 KiB before MCP budgeting, got {raw_len} B"
+        );
+    }
+
+    #[test]
+    fn preflight_router_lives_in_preflight_tools_and_not_lib_rs() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let preflight_rs =
+            std::fs::read_to_string(src.join("preflight_tools.rs")).expect("read preflight_tools");
+        let lib_rs = std::fs::read_to_string(src.join("lib.rs")).expect("read lib.rs");
+        assert!(
+            preflight_rs.contains("#[tool_router"),
+            "preflight_tools.rs must define its own #[tool_router]"
+        );
+        assert!(
+            !lib_rs.contains("#[tool_router"),
+            "lib.rs must remain free of #[tool_router]"
+        );
+    }
+
+    fn setup_git_subproject(root: &Path) {
+        let sub = root.join("sub");
+        write_preflight_fixture(&sub);
+        git_in(&sub, &["init", "--quiet", "--template="]);
+        git_in(&sub, &["add", "--all"]);
+        git_in(&sub, &["commit", "--quiet", "-m", "initial"]);
+        std::fs::write(
+            sub.join("src/domain/model.ts"),
+            "export const model = () => 2;\n",
+        )
+        .unwrap();
+        git_in(&sub, &["add", "src/domain/model.ts"]);
+        git_in(&sub, &["commit", "--quiet", "-m", "update domain model"]);
+        std::fs::write(
+            sub.join("src/domain/model.ts"),
+            "export const model = () => 3;\n",
+        )
+        .unwrap();
+        git_in(&sub, &["add", "src/domain/model.ts"]);
+        std::fs::write(
+            sub.join("src/unrelated/quiet.ts"),
+            "export const quiet = () => 99;\n",
+        )
+        .unwrap();
+    }
+
+    fn assert_targets_payload(val: &Value) {
+        assert_eq!(val["scope"]["mode"], "targets");
+        assert!(val["risk_level"].is_string());
+        for section in [
+            "layers_and_rules",
+            "impact",
+            "tests",
+            "hotspots",
+            "reviewers",
+            "security",
+        ] {
+            assert!(
+                val["evidence_status"].get(section).is_some(),
+                "missing evidence_status.{section}: {val}"
+            );
+        }
+        let impact_items = val["impact"]["items"].to_string();
+        assert!(impact_items.contains("feature"), "impact: {impact_items}");
+        assert!(!impact_items.contains("quiet"), "lookalike leaked: {val}");
+        let reviewer_items = val["reviewers"]["items"].to_string();
+        assert!(
+            reviewer_items.contains("@team-domain"),
+            "reviewers: {reviewer_items}"
+        );
+        assert!(
+            !reviewer_items.contains("@team-unrelated"),
+            "unrelated reviewer leaked: {reviewer_items}"
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_supports_targets_base_staged_and_subproject_path() {
+        let root = tempdir().unwrap();
+        setup_git_subproject(root.path());
+        let handler = ArchguardTools::with_profile(root.path().to_path_buf(), McpProfile::Compact);
+
+        let by_targets = handler
+            .preflight(Parameters(preflight_params(json!({
+                "path": "sub",
+                "targets": ["src/domain/model.ts"],
+            }))))
+            .await
+            .expect("preflight targets");
+        assert!(by_targets.len() <= tools::MAX_RESPONSE_BYTES);
+        assert_targets_payload(&serde_json::from_str(&by_targets).unwrap());
+
+        let by_base = handler
+            .preflight(Parameters(preflight_params(json!({
+                "path": "sub",
+                "base": "HEAD~1",
+            }))))
+            .await
+            .expect("preflight base");
+        assert!(by_base.len() <= tools::MAX_RESPONSE_BYTES);
+        let b_val: Value = serde_json::from_str(&by_base).unwrap();
+        assert_eq!(b_val["scope"]["mode"], "base");
+        assert_eq!(b_val["scope"]["base"], "HEAD~1");
+        assert!(
+            b_val["scope"]["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "src/domain/model.ts"),
+            "base scope missing model.ts: {b_val}"
+        );
+
+        let by_staged = handler
+            .preflight(Parameters(preflight_params(json!({
+                "path": "sub",
+                "staged": true,
+            }))))
+            .await
+            .expect("preflight staged");
+        assert!(by_staged.len() <= tools::MAX_RESPONSE_BYTES);
+        let s_val: Value = serde_json::from_str(&by_staged).unwrap();
+        assert_eq!(s_val["scope"]["mode"], "staged");
+        assert_eq!(s_val["scope"]["staged"], true);
+        let staged_targets = s_val["scope"]["targets"].as_array().unwrap();
+        assert!(staged_targets.iter().any(|v| v == "src/domain/model.ts"));
+        assert!(!staged_targets.iter().any(|v| v == "src/unrelated/quiet.ts"));
+
+        for invalid in [
+            json!({"path": "sub"}),
+            json!({"path": "sub", "targets": ["src/domain/model.ts"], "staged": true}),
+        ] {
+            let err = handler
+                .preflight(Parameters(preflight_params(invalid)))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_enforces_strict_4096_byte_budget_with_explicit_truncation() {
+        let dir = tempdir().unwrap();
+        write_large_preflight_fixture(dir.path());
+        let handler = ArchguardTools::with_profile(dir.path().to_path_buf(), McpProfile::Compact);
+
+        let reply = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+            }))))
+            .await
+            .expect("large preflight must succeed within 4 KiB");
+        assert!(
+            reply.len() <= tools::MAX_RESPONSE_BYTES,
+            "preflight exceeded 4096 UTF-8 bytes: {} B",
+            reply.len()
+        );
+        let val: Value = serde_json::from_str(&reply).expect("valid truncated JSON");
+        assert_eq!(
+            val["truncated"],
+            json!(true),
+            "expected truncated=true: {val}"
+        );
+        let omitted = val["omitted_sections"]
+            .as_array()
+            .expect("omitted_sections must be an array");
+        assert!(
+            !omitted.is_empty(),
+            "truncated preflight must report omitted_sections: {val}"
+        );
+        assert!(val["risk_level"].is_string());
+        assert!(val["evidence_status"].is_object());
+
+        let tighter = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+                "max_bytes": 1024,
+            }))))
+            .await
+            .expect("preflight with max_bytes=1024");
+        assert!(
+            tighter.len() <= 1024,
+            "preflight exceeded max_bytes=1024: {} B",
+            tighter.len()
+        );
+        let t_val: Value = serde_json::from_str(&tighter).expect("valid 1024 B JSON");
+        assert_eq!(t_val["truncated"], json!(true));
+        assert!(
+            t_val["omitted_sections"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty()),
+            "1024 B response must list omitted_sections: {t_val}"
+        );
+
+        let zero = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+                "max_bytes": 0,
+            }))))
+            .await
+            .unwrap_err();
+        assert_eq!(zero.code, ErrorCode::INVALID_PARAMS);
+
+        match handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/core/target.ts"],
+                "max_bytes": 8192,
+            }))))
+            .await
+        {
+            Err(err) => assert_eq!(err.code, ErrorCode::INVALID_PARAMS),
+            Ok(capped) => assert!(
+                capped.len() <= tools::MAX_RESPONSE_BYTES,
+                "max_bytes above 4096 must not bypass 4 KiB cap: {} B",
+                capped.len()
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_rejects_path_traversal_target_limits_and_git_flag_injection() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        write_preflight_fixture(&root);
+        write_preflight_fixture(&outside);
+        git_in(&root, &["init", "--quiet", "--template="]);
+        git_in(&root, &["add", "--all"]);
+        git_in(&root, &["commit", "--quiet", "-m", "initial"]);
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+
+        let handler = ArchguardTools::with_profile(root.clone(), McpProfile::Compact);
+        let too_many: Vec<String> = (0..257).map(|i| format!("src/f{i}.ts")).collect();
+        let too_long = format!("src/{}.ts", "a".repeat(2048));
+        let mut bad_cases = vec![
+            (
+                "path traversal",
+                json!({"path": "../outside", "targets": ["src/domain/model.ts"]}),
+            ),
+            (
+                "absolute outside path",
+                json!({"path": outside.to_string_lossy(), "targets": ["src/domain/model.ts"]}),
+            ),
+            (
+                "target parent traversal",
+                json!({"targets": ["../outside/src/domain/model.ts"]}),
+            ),
+            (
+                "nested target traversal",
+                json!({"targets": ["src/../../outside/src/domain/model.ts"]}),
+            ),
+            ("absolute target", json!({"targets": ["/etc/passwd"]})),
+            (
+                "target NUL byte",
+                json!({"targets": ["src/domain/model\0.ts"]}),
+            ),
+            ("too many targets", json!({"targets": too_many})),
+            ("oversized target", json!({"targets": [too_long]})),
+            (
+                "git flag injection upload-pack",
+                json!({"base": "--upload-pack=touch pwned"}),
+            ),
+            ("git leading dash", json!({"base": "-n1"})),
+            ("git NUL byte", json!({"base": "HEAD\0--exec=id"})),
+            ("oversized base", json!({"base": "a".repeat(2048)})),
+        ];
+        #[cfg(unix)]
+        bad_cases.push((
+            "symlink path escape",
+            json!({"path": "escape_link", "targets": ["src/domain/model.ts"]}),
+        ));
+
+        for (label, payload) in bad_cases {
+            let err = handler
+                .preflight(Parameters(preflight_params(payload)))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+        assert!(
+            !root.join("pwned").exists(),
+            "flag injection must never execute external commands"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn preflight_rejects_symlink_target_escapes_and_dangling_links() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        write_preflight_fixture(&root);
+        write_preflight_fixture(&outside);
+
+        std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("src/domain/model.ts"),
+            root.join("src/domain/escape_file.ts"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("does_not_exist.ts"),
+            root.join("dangling_link"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join("src/domain"), root.join("in_root_link")).unwrap();
+
+        let handler = ArchguardTools::with_profile(root.clone(), McpProfile::Compact);
+
+        for (label, target) in [
+            (
+                "directory symlink escape to existing outside file",
+                "escape_link/src/domain/model.ts",
+            ),
+            (
+                "directory symlink escape to missing outside file",
+                "escape_link/nonexistent.ts",
+            ),
+            ("nested file symlink escape", "src/domain/escape_file.ts"),
+            (
+                "in-root symlink chained to escaping symlink",
+                "in_root_link/escape_file.ts",
+            ),
+            ("dangling symlink target", "dangling_link"),
+            ("dangling symlink prefix", "dangling_link/sub.ts"),
+        ] {
+            let err = handler
+                .preflight(Parameters(preflight_params(json!({
+                    "targets": [target],
+                }))))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+
+        let in_root_ok = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["in_root_link/model.ts"],
+            }))))
+            .await
+            .expect("in-root symlink target must stay allowed");
+        assert!(in_root_ok.len() <= tools::MAX_RESPONSE_BYTES);
+
+        let missing_in_root = handler
+            .preflight(Parameters(preflight_params(json!({
+                "targets": ["src/domain/planned_new_file.ts"],
+            }))))
+            .await
+            .expect("missing in-root target must remain allowed as unresolved");
+        let val: Value = serde_json::from_str(&missing_in_root).unwrap();
+        assert!(
+            val["scope"]["unresolved_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "src/domain/planned_new_file.ts"),
+            "missing in-root target must be reported unresolved: {val}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod pr_comment_diagram_tests {
+    use std::path::Path;
+
+    use archguard_engine::load_config;
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::ErrorCode;
+    use serde_json::{Value, json};
+    use tempfile::tempdir;
+
+    use crate::pr_comment_tools::PrCommentParams;
+    use crate::server::ArchguardTools;
+    use crate::tools;
+
+    const DIAGRAM_CONFIG: &str = "\
+derive_layers = false
+[project]
+source_roots = [\"src\"]
+languages = [\"ts\"]
+exclude = []
+[modules]
+depth = 0
+[rules]
+deny_cycles = \"module\"
+max_scc_size = 100
+";
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn diagram_repo_at(root: &Path) {
+        std::fs::create_dir_all(root).expect("mkdir root");
+        std::fs::write(root.join("archguard.toml"), DIAGRAM_CONFIG).expect("config");
+        load_config(None, root).expect("fixture config parses cleanly");
+        for module in ["app", "domain", "infra"] {
+            std::fs::create_dir_all(root.join("src").join(module)).expect("mkdir module");
+        }
+        std::fs::write(
+            root.join("src/app/index.ts"),
+            "import { m } from '../domain/model';\nexport const run = () => m;\n",
+        )
+        .expect("app");
+        std::fs::write(root.join("src/domain/model.ts"), "export const m = 1;\n").expect("domain");
+        std::fs::write(root.join("src/infra/db.ts"), "export const db = 2;\n").expect("infra");
+        git(root, &["init", "--quiet", "--template=", "."]);
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--quiet",
+                "-m",
+                "base",
+            ],
+        );
+    }
+
+    fn add_infra_edge(root: &Path) {
+        std::fs::write(
+            root.join("src/app/index.ts"),
+            "import { m } from '../domain/model';\nimport { db } from '../infra/db';\nexport const run = () => m + db;\n",
+        )
+        .expect("add app -> infra edge");
+    }
+
+    fn extract_mermaid_block(markdown: &str) -> Option<&str> {
+        let marker = "```mermaid\n";
+        let start = markdown.find(marker)? + marker.len();
+        let rest = &markdown[start..];
+        let end = rest.find("\n```")?;
+        Some(&rest[..end])
+    }
+
+    fn mermaid_node_id<'a>(diagram: &'a str, label: &str) -> Option<&'a str> {
+        let suffix = format!("[\"{label}\"]");
+        diagram
+            .lines()
+            .find_map(|line| line.trim().strip_suffix(&suffix))
+    }
+
+    async fn collect_pr_comment_pages(
+        handler: &ArchguardTools,
+        base: &str,
+        include_diagram: Option<bool>,
+        limit: usize,
+    ) -> (String, usize) {
+        let mut offset = 0usize;
+        let mut pages = 0usize;
+        let mut combined = String::new();
+        loop {
+            let answer = handler
+                .pr_comment(Parameters(PrCommentParams {
+                    base: Some(base.to_string()),
+                    offset: Some(offset),
+                    limit: Some(limit),
+                    include_diagram,
+                    ..Default::default()
+                }))
+                .await
+                .expect("pr_comment succeeds");
+            assert!(
+                answer.len() <= tools::MAX_RESPONSE_BYTES,
+                "page {pages} exceeded 4 KiB budget: {} bytes",
+                answer.len()
+            );
+            let value: Value = serde_json::from_str(&answer).expect("valid JSON");
+            assert_eq!(value["status"], "ok");
+            for block in value["blocks"].as_array().expect("blocks array") {
+                combined.push_str(block.as_str().expect("string block"));
+            }
+            pages += 1;
+            match value["next_offset"].as_u64() {
+                Some(next) => {
+                    assert!(next as usize > offset, "cursor must advance");
+                    offset = next as usize;
+                }
+                None => break,
+            }
+        }
+        (combined, pages)
+    }
+
+    #[test]
+    fn pr_comment_schema_and_params_expose_include_diagram_with_default_true() {
+        let tools_list = ArchguardTools::full_router().list_all();
+        let tool = tools_list
+            .iter()
+            .find(|tool| tool.name == "pr_comment")
+            .expect("pr_comment tool registered");
+        let schema = serde_json::to_value(&tool.input_schema).expect("schema JSON");
+        for field in ["path", "base", "offset", "limit", "include_diagram"] {
+            assert!(
+                schema["properties"].get(field).is_some(),
+                "pr_comment schema missing `{field}`: {schema}"
+            );
+        }
+
+        let default_params: PrCommentParams =
+            serde_json::from_value(json!({"base": "HEAD"})).expect("default params");
+        assert_eq!(default_params.include_diagram, None);
+
+        let disabled: PrCommentParams =
+            serde_json::from_value(json!({"base": "HEAD", "include_diagram": false}))
+                .expect("disabled params");
+        assert_eq!(disabled.include_diagram, Some(false));
+
+        let explicit = PrCommentParams {
+            base: Some("HEAD".into()),
+            include_diagram: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(explicit.include_diagram, Some(true));
+    }
+
+    #[tokio::test]
+    async fn pr_comment_includes_mermaid_diagram_for_new_edge_by_default_and_paginates() {
+        let dir = tempdir().unwrap();
+        diagram_repo_at(dir.path());
+        add_infra_edge(dir.path());
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+
+        let (default_md, default_pages) = collect_pr_comment_pages(&handler, "HEAD", None, 1).await;
+        let (explicit_md, _) = collect_pr_comment_pages(&handler, "HEAD", Some(true), 1).await;
+        assert!(default_pages >= 1);
+        assert_eq!(
+            default_md, explicit_md,
+            "omitted include_diagram must match include_diagram=true"
+        );
+        assert!(
+            default_md.contains("### Abhängigkeits-Delta"),
+            "{default_md}"
+        );
+        let diagram = extract_mermaid_block(&default_md)
+            .unwrap_or_else(|| panic!("missing mermaid block:\n{default_md}"));
+        assert!(diagram.starts_with("flowchart LR\n"), "{diagram}");
+        let app_id = mermaid_node_id(diagram, "app").expect("app node");
+        let infra_id = mermaid_node_id(diagram, "infra").expect("infra node");
+        assert!(
+            diagram.contains(&format!("  {app_id} --> {infra_id}")),
+            "expected app -> infra edge in Mermaid diagram:\n{diagram}"
+        );
+        assert!(
+            diagram.contains("stroke:#16a34a"),
+            "new edge must be styled green:\n{diagram}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_comment_include_diagram_false_omits_mermaid_block() {
+        let dir = tempdir().unwrap();
+        diagram_repo_at(dir.path());
+        add_infra_edge(dir.path());
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+
+        let (with_diagram, _) = collect_pr_comment_pages(&handler, "HEAD", None, 20).await;
+        assert!(
+            with_diagram.contains("```mermaid"),
+            "default pr_comment must include diagram:\n{with_diagram}"
+        );
+
+        let (without_diagram, _) =
+            collect_pr_comment_pages(&handler, "HEAD", Some(false), 20).await;
+        assert!(
+            without_diagram.starts_with("## Architektur-Review"),
+            "{without_diagram}"
+        );
+        assert!(
+            !without_diagram.contains("```mermaid"),
+            "include_diagram=false must omit Mermaid block:\n{without_diagram}"
+        );
+        assert!(
+            !without_diagram.contains("### Abhängigkeits-Delta"),
+            "include_diagram=false must omit delta heading:\n{without_diagram}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_comment_zero_delta_commit_omits_mermaid_block() {
+        let dir = tempdir().unwrap();
+        diagram_repo_at(dir.path());
+        add_infra_edge(dir.path());
+        git(dir.path(), &["add", "-A"]);
+        git(
+            dir.path(),
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--quiet",
+                "-m",
+                "add infra edge",
+            ],
+        );
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+
+        let (against_prev, _) = collect_pr_comment_pages(&handler, "HEAD~1", None, 20).await;
+        assert!(
+            against_prev.contains("```mermaid"),
+            "non-empty commit delta against HEAD~1 must emit diagram:\n{against_prev}"
+        );
+
+        let (zero_delta, _) = collect_pr_comment_pages(&handler, "HEAD", None, 20).await;
+        assert!(
+            !zero_delta.contains("```mermaid"),
+            "0-delta commit must not emit Mermaid block:\n{zero_delta}"
+        );
+        assert!(
+            !zero_delta.contains("### Abhängigkeits-Delta"),
+            "0-delta commit must not emit delta heading:\n{zero_delta}"
+        );
+
+        let (zero_delta_disabled, _) =
+            collect_pr_comment_pages(&handler, "HEAD", Some(false), 20).await;
+        assert_eq!(zero_delta, zero_delta_disabled);
+    }
+
+    fn write_large_delta_repo(root: &Path) {
+        std::fs::write(root.join("archguard.toml"), DIAGRAM_CONFIG).expect("config");
+        load_config(None, root).expect("fixture config parses cleanly");
+        std::fs::create_dir_all(root.join("src/app")).expect("mkdir app");
+        std::fs::write(root.join("src/app/index.ts"), "export const v = 0;\n").expect("app");
+        for i in 0..35 {
+            let mod_dir = root.join(format!("src/m{i:02}"));
+            std::fs::create_dir_all(&mod_dir).expect("mkdir leaf");
+            std::fs::write(
+                mod_dir.join("leaf.ts"),
+                format!("export const v{i} = {i};\n"),
+            )
+            .expect("leaf");
+        }
+        git(root, &["init", "--quiet", "--template=", "."]);
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--quiet",
+                "-m",
+                "base",
+            ],
+        );
+        let imports: String = (0..35)
+            .map(|i| format!("import {{ v{i} }} from '../m{i:02}/leaf';\n"))
+            .collect();
+        let sum: String = (0..35)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        std::fs::write(
+            root.join("src/app/index.ts"),
+            format!("{imports}export const total = {sum};\n"),
+        )
+        .expect("write 35 imports");
+    }
+
+    #[tokio::test]
+    async fn pr_comment_large_edge_delta_paginates_within_4kib_and_caps_at_30() {
+        let dir = tempdir().unwrap();
+        write_large_delta_repo(dir.path());
+
+        let handler = ArchguardTools::new(dir.path().to_path_buf());
+        let (first, pages) = collect_pr_comment_pages(&handler, "HEAD", Some(true), 2).await;
+        let (second, _) = collect_pr_comment_pages(&handler, "HEAD", Some(true), 20).await;
+        assert_eq!(first, second, "paginated diagram must be deterministic");
+        assert!(pages >= 2, "35-edge delta comment must span multiple pages");
+        let diagram = extract_mermaid_block(&first)
+            .unwrap_or_else(|| panic!("missing mermaid block:\n{first}"));
+        let edge_count = diagram
+            .lines()
+            .filter(|line| line.contains(" --> ") || line.contains(" -.-> "))
+            .count();
+        assert_eq!(edge_count, 30, "diagram must cap at 30 edges:\n{diagram}");
+        assert!(
+            first.contains("5 weitere Kanten ausgeblendet (Limit: 30)"),
+            "overflow notice missing:\n{first}"
+        );
+    }
+
+    fn diagram_params(path: Option<&str>, base: &str) -> PrCommentParams {
+        PrCommentParams {
+            path: path.map(str::to_string),
+            base: Some(base.to_string()),
+            include_diagram: Some(true),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn pr_comment_rejects_adversarial_paths_symlinks_and_git_refs() {
+        let base = tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        diagram_repo_at(&root);
+        diagram_repo_at(&outside);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
+            std::os::unix::fs::symlink(outside.join("does_not_exist"), root.join("dangling_link"))
+                .unwrap();
+        }
+        let handler = ArchguardTools::new(root.clone());
+        let outside_str = outside.to_string_lossy().into_owned();
+        let mut cases = vec![
+            ("path traversal", diagram_params(Some("../outside"), "HEAD")),
+            (
+                "absolute outside path",
+                diagram_params(Some(&outside_str), "HEAD"),
+            ),
+            (
+                "git flag injection",
+                diagram_params(None, "--upload-pack=touch pwned"),
+            ),
+            ("git leading dash", diagram_params(None, "-n1")),
+        ];
+        #[cfg(unix)]
+        {
+            cases.push((
+                "escaping symlink path",
+                diagram_params(Some("escape_link"), "HEAD"),
+            ));
+            cases.push((
+                "dangling symlink path",
+                diagram_params(Some("dangling_link"), "HEAD"),
+            ));
+        }
+
+        for (label, params) in cases {
+            let err = handler.pr_comment(Parameters(params)).await.unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::INVALID_PARAMS,
+                "{label}: expected INVALID_PARAMS, got {err:?}"
+            );
+        }
+        assert!(
+            !root.join("pwned").exists(),
+            "git flag injection must never execute external commands"
+        );
     }
 }
